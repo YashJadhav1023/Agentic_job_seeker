@@ -12,7 +12,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
-  testWidgets('RunsScreen shows standard 3-pill Run Receipt from outcome_summary', (tester) async {
+  testWidgets('RunsScreen shows one receipt line from outcome_summary', (tester) async {
     await tester.pumpWidget(
       ProviderScope(
         overrides: [
@@ -47,10 +47,11 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.byKey(const ValueKey('run-receipt:gs-receipt-1')), findsOneWidget);
-    expect(find.text('Discovered: 33'), findsOneWidget);
-    // The outcome line already carries these counts; no second copy.
-    expect(find.text('Applied: 5'), findsNothing);
-    expect(find.text('Needs review: 2'), findsNothing);
+    // One line carries every count; there is no second copy.
+    expect(
+      find.text('33 jobs found, 5 applied, 2 need review'),
+      findsOneWidget,
+    );
   });
 
   testWidgets('JobsScreen shows Ready and one Failed (incl. retryable) pill with live counts', (tester) async {

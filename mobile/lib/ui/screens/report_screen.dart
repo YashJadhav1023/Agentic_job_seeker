@@ -5,32 +5,15 @@ import 'package:go_router/go_router.dart';
 import '../../state/providers.dart';
 import '../theme.dart';
 import '../widgets/common.dart';
+import '../widgets/lucide_icon.dart';
+import '../widgets/nextrole.dart';
 import '../widgets/queue_banner.dart';
-
-Widget _card(Widget child) => Builder(
-      builder: (context) => Container(
-        margin: const EdgeInsets.only(bottom: 12),
-        padding: const EdgeInsets.all(16),
-        decoration: AppTheme.cardDecoration(context, radius: 20),
-        child: child,
-      ),
-    );
-
-Widget _title(String t) => Builder(
-      builder: (context) => Padding(
-        padding: const EdgeInsets.only(bottom: 8),
-        child: Text(
-          t,
-          style: TextStyle(
-            fontWeight: FontWeight.w800,
-            fontSize: 14.5,
-            color: AppTheme.textOf(context),
-          ),
-        ),
-      ),
-    );
+import 'runs_screen.dart' show NrActivityBars;
 
 int _n(dynamic v) => v is num ? v.round() : 0;
+
+TextStyle _small(BuildContext context) =>
+    nrText(context, size: 13, color: AppTheme.textMutedOf(context));
 
 /// Counts reflect live attempts only. A legacy or empty report must never imply success.
 class AutomationProgress extends StatelessWidget {
@@ -44,51 +27,136 @@ class AutomationProgress extends StatelessWidget {
     final other = data['other_by_state'] as Map? ?? const {};
     final breakdown = [
       for (final (key, label) in [
-        ('failed', 'failed'), ('closed', 'closed'), ('retryable', 'retryable'),
-        ('cancelled', 'cancelled'), ('already_applied', 'already applied'),
+        ('failed', 'Failed'),
+        ('closed', 'Job closed'),
+        ('retryable', 'To retry'),
+        ('cancelled', 'Cancelled'),
+        ('already_applied', 'Applied earlier'),
       ])
-        if (_n(other[key]) > 0) '${_n(other[key])} $label',
+        if (_n(other[key]) > 0) (label, _n(other[key])),
     ];
     final activity = [
       for (final (key, label) in [
-        ('model_no_answer', 'tried without a usable answer'), ('model_unused', 'available but unused'),
-        ('model_unavailable', 'unavailable'), ('model_unknown', 'activity unknown'),
+        ('model_no_answer', 'tried without a usable answer'),
+        ('model_unused', 'available but unused'),
+        ('model_unavailable', 'unavailable'),
+        ('model_unknown', 'activity unknown'),
       ])
         if (_n(data[key]) > 0) '${_n(data[key])} $label',
     ];
     final confirmed = _n(data['hands_free']).clamp(0, total < 0 ? 0 : total);
     final ratio = total > 0 ? confirmed / total : 0.0;
     final percent = (ratio * 1000).floor() / 10;
-    return _card(Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-      _title('Hands-free applications'),
-      Text(
-        total > 0 ? '$percent%  ·  98% target' : '98% target',
-        style: TextStyle(fontSize: 22, fontWeight: FontWeight.w700, color: AppTheme.primaryOf(context)),
+    return NrSection(
+      title: 'Done without your help',
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          if (total > 0) ...[
+            Row(
+              crossAxisAlignment: CrossAxisAlignment.baseline,
+              textBaseline: TextBaseline.alphabetic,
+              children: [
+                Text(
+                  '$percent%',
+                  style: nrText(
+                    context,
+                    size: 40,
+                    weight: FontWeight.w800,
+                    height: 1.1,
+                  ),
+                ),
+                const SizedBox(width: 10),
+                Expanded(child: Text('98% target', style: _small(context))),
+              ],
+            ),
+            const SizedBox(height: 10),
+            NrProgressBar(value: ratio, colors: [AppTheme.primaryOf(context)]),
+            const SizedBox(height: 10),
+            Text(
+              '$confirmed of $total jobs confirmed without a prompt for help',
+              style: nrText(context, size: 15),
+            ),
+            const SizedBox(height: 12),
+            NrGroup(
+              children: [
+                NrDisclosure(
+                  title: 'What happened to the rest',
+                  childrenPadding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
+                  children: [
+                    for (final (label, value) in [
+                      ('Blocked', _n(data['blocked'])),
+                      ('Needs review', _n(data['review'])),
+                      ('Not confirmed', _n(data['unconfirmed'])),
+                      ('You helped', _n(data['assisted'])),
+                      ('Unknown', _n(data['unknown'])),
+                      if (breakdown.isEmpty) ('Other', _n(data['other'])),
+                      ...breakdown,
+                    ])
+                      _Line(label, value),
+                    const SizedBox(height: 10),
+                    Text(
+                      'AI answers recorded for ${_n(data['model_answered'])} of $total jobs. '
+                      '${activity.isEmpty ? (_n(data['model_answered']) < total ? 'Other AI activity was not recorded.' : '') : activity.join(' · ')}',
+                      style: _small(context),
+                    ),
+                  ],
+                ),
+              ],
+            ),
+          ] else ...[
+            Text(
+              'No completed live attempts in the last 7 days.',
+              style: nrText(
+                context,
+                size: 15,
+                color: AppTheme.textSecondaryOf(context),
+              ),
+            ),
+            Text('98% target', style: _small(context)),
+          ],
+          const SizedBox(height: 8),
+          Text(
+            'Jobs first tried for real in the last 7 days. Practice runs and repeat attempts are not counted.',
+            style: _small(context),
+          ),
+        ],
       ),
-      const SizedBox(height: 8),
-      if (total > 0) ...[
-        LinearProgressIndicator(value: ratio, color: AppTheme.primaryOf(context), backgroundColor: AppTheme.borderOf(context)),
-        const SizedBox(height: 8),
-        Text('$confirmed of $total jobs confirmed without a prompt for help',
-            style: TextStyle(color: AppTheme.textOf(context))),
-        const SizedBox(height: 6),
-        Text(
-          '${_n(data['blocked'])} blocked  ·  ${_n(data['review'])} need review  ·  ${_n(data['unconfirmed'])} unconfirmed\n'
-          '${_n(data['assisted'])} assisted  ·  ${_n(data['unknown'])} unknown'
-          '${breakdown.isEmpty ? '  ·  ${_n(data['other'])} other' : '\n${breakdown.join('  ·  ')}'}',
-          style: TextStyle(color: AppTheme.textSecondaryOf(context), height: 1.55),
-        ),
-        const SizedBox(height: 6),
-        Text('AI answers recorded for ${_n(data['model_answered'])} of $total jobs. '
-            '${activity.isEmpty ? (_n(data['model_answered']) < total ? 'Other AI activity was not recorded.' : '') : activity.join(' · ')}',
-            style: TextStyle(color: AppTheme.textSecondaryOf(context))),
-      ] else
-        Text('No completed live attempts in the last 7 days.', style: TextStyle(color: AppTheme.textSecondaryOf(context))),
-      const SizedBox(height: 6),
-      Text('Counts vacancies whose first live attempt was in the last 7 days. Previews and repeat attempts are excluded.',
-          style: TextStyle(fontSize: 12, color: AppTheme.textMutedOf(context))),
-    ]));
+    );
   }
+}
+
+/// A label with its number on the right.
+class _Line extends StatelessWidget {
+  const _Line(this.label, this.value);
+  final String label;
+  final int value;
+
+  @override
+  Widget build(BuildContext context) => Padding(
+    padding: const EdgeInsets.symmetric(vertical: 5),
+    child: MergeSemantics(
+      child: Row(
+        children: [
+          Expanded(
+            child: Text(
+              label,
+              style: nrText(
+                context,
+                size: 14,
+                color: AppTheme.textSecondaryOf(context),
+              ),
+            ),
+          ),
+          const SizedBox(width: 12),
+          Text(
+            '$value',
+            style: nrText(context, size: 14, weight: FontWeight.w700),
+          ),
+        ],
+      ),
+    ),
+  );
 }
 
 /// Zero-PII application funnel: stages, portal/ATS breakdown, and fit-band stats.
@@ -104,143 +172,86 @@ class FunnelCard extends StatelessWidget {
     final portals = (data['by_portal'] as List? ?? const [])
         .whereType<Map>()
         .toList(growable: false);
-    final bands = (data['by_fit'] as List? ?? const [])
-        .whereType<Map>()
-        .toList(growable: false);
+    final bands = (data['by_fit'] as List? ?? const []).whereType<Map>().toList(
+      growable: false,
+    );
     final maxCount = stages.fold<int>(
       1,
       (m, s) => _n(s['count']) > m ? _n(s['count']) : m,
     );
-    return _card(
-      Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          _title('Application funnel'),
-          for (final s in stages) ...[
-            Padding(
-              padding: const EdgeInsets.only(bottom: 8),
-              child: Row(
-                children: [
-                  SizedBox(
-                    width: 112,
-                    child: Text(
-                      '${s['label'] ?? ''}',
-                      style: TextStyle(
-                        fontSize: 12.5,
-                        color: AppTheme.textSecondaryOf(context),
-                      ),
-                    ),
-                  ),
-                  Expanded(
-                    child: ClipRRect(
-                      borderRadius: BorderRadius.circular(6),
-                      child: LinearProgressIndicator(
-                        minHeight: 8,
-                        value: (_n(s['count']) / maxCount).clamp(0.0, 1.0),
-                        color: AppTheme.primaryOf(context),
-                        backgroundColor: AppTheme.borderOf(context),
-                      ),
-                    ),
-                  ),
-                  const SizedBox(width: 8),
-                  SizedBox(
-                    width: 44,
-                    child: Text(
-                      '${_n(s['count'])}',
-                      textAlign: TextAlign.right,
-                      style: const TextStyle(
-                        fontWeight: FontWeight.w800,
-                        fontSize: 12.5,
-                      ),
-                    ),
-                  ),
-                ],
-              ),
-            ),
-          ],
-          if (portals.isNotEmpty) ...[
-            const Divider(height: 20),
-            _title('By portal / ATS'),
-            for (final p in portals.take(10))
-              Padding(
-                padding: const EdgeInsets.only(bottom: 8),
-                child: Row(
-                  children: [
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                            '${p['label'] ?? p['portal'] ?? ''}',
-                            style: const TextStyle(
-                              fontWeight: FontWeight.w700,
-                              fontSize: 13,
-                            ),
-                          ),
-                          Text(
-                            '${_n(p['applied'])} applied · ${_n(p['unconfirmed'])} unconfirmed · ${_n(p['blocked'])} blocked (of ${_n(p['attempted'])})',
-                            style: TextStyle(
-                              fontSize: 11.5,
-                              color: AppTheme.textSecondaryOf(context),
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                    if (p['copilot_recommended'] == true)
-                      Container(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 8,
-                          vertical: 3,
-                        ),
-                        decoration: BoxDecoration(
-                          color: AppTheme.warnOf(context).withValues(alpha: 0.14),
-                          borderRadius: BorderRadius.circular(12),
-                        ),
-                        child: Text(
-                          'Use Copilot',
-                          style: TextStyle(
-                            fontSize: 11,
-                            fontWeight: FontWeight.w700,
-                            color: AppTheme.warnOf(context),
-                          ),
-                        ),
-                      )
-                    else
-                      Text(
-                        '${p['apply_pct'] ?? 0}%',
-                        style: TextStyle(
-                          fontWeight: FontWeight.w800,
-                          fontSize: 12.5,
-                          color: AppTheme.successOf(context),
-                        ),
-                      ),
-                  ],
-                ),
-              ),
-          ],
-          if (bands.isNotEmpty) ...[
-            const Divider(height: 20),
-            _title('By fit score'),
-            Wrap(
-              spacing: 8,
-              runSpacing: 6,
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        if (stages.isNotEmpty)
+          NrSection(
+            title: 'From found to reply',
+            child: Column(
               children: [
-                for (final b in bands)
-                  _CountChip(
-                    '${b['label'] ?? b['band']} · ${_n(b['applied'])} applied',
-                    _n(b['jobs']),
+                for (final s in stages)
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: 12),
+                    child: Column(
+                      children: [
+                        _Line('${s['label'] ?? ''}', _n(s['count'])),
+                        NrProgressBar(
+                          value: (_n(s['count']) / maxCount).clamp(0.0, 1.0),
+                          colors: [AppTheme.primaryOf(context)],
+                        ),
+                      ],
+                    ),
                   ),
               ],
             ),
-          ],
-        ],
-      ),
+          ),
+        if (portals.isNotEmpty)
+          NrSection(
+            title: 'By job site',
+            child: NrGroup(
+              children: [
+                for (final p in portals.take(10))
+                  NrListRow(
+                    title: '${p['label'] ?? p['portal'] ?? ''}',
+                    subtitle:
+                        '${_n(p['applied'])} of ${_n(p['attempted'])} applied, ${_n(p['unconfirmed'])} not confirmed, ${_n(p['blocked'])} blocked',
+                    trailing: p['copilot_recommended'] == true
+                        ? const NrStatusPill(
+                            'Use Copilot',
+                            tone: NrTone.needsYou,
+                          )
+                        : Text(
+                            '${p['apply_pct'] ?? 0}%',
+                            style: nrText(
+                              context,
+                              size: 16,
+                              weight: FontWeight.w800,
+                            ),
+                          ),
+                  ),
+              ],
+            ),
+          ),
+        if (bands.isNotEmpty)
+          NrSection(
+            title: 'By match',
+            child: NrGroup(
+              children: [
+                for (final b in bands)
+                  NrListRow(
+                    title: '${b['label'] ?? b['band']}',
+                    subtitle: '${_n(b['applied'])} applied',
+                    value: _jobs(_n(b['jobs'])),
+                  ),
+              ],
+            ),
+          ),
+      ],
     );
   }
 }
 
-/// Progress report: totals, the last seven days, jobs by stage, best jobs still waiting, recent emails.
+String _jobs(int n) => '$n ${n == 1 ? 'job' : 'jobs'}';
+
+/// Progress report: today, the last seven days, totals, jobs by stage, best jobs still waiting, recent emails.
 class ReportScreen extends ConsumerWidget {
   const ReportScreen({super.key});
 
@@ -254,12 +265,13 @@ class ReportScreen extends ConsumerWidget {
         actions: [
           IconButton(
             tooltip: 'Refresh tracker report',
-            icon: const Icon(Icons.refresh_rounded),
+            icon: const LucideIcon('refresh-cw', size: 20),
             onPressed: () {
               ref.invalidate(trackerProvider);
               ref.invalidate(funnelProvider);
             },
           ),
+          const SizedBox(width: 8),
         ],
       ),
       body: ContentFrame(
@@ -267,224 +279,210 @@ class ReportScreen extends ConsumerWidget {
         child: AsyncBody<Map<String, dynamic>>(
           value: rep,
           onRetry: () => ref.invalidate(trackerProvider),
-          data: (r) {
-          final totals = ((r['totals'] as Map?) ?? const {}).cast<String, dynamic>();
-          final week = ((r['last_7_days'] as List?) ?? const []).cast<Map<String, dynamic>>();
-          final jobs = ((r['jobs_by_status'] as Map?) ?? const {}).cast<String, dynamic>();
-          final apps = ((r['applications_by_platform'] as Map?) ?? const {}).cast<String, dynamic>();
-          final waiting = ((r['top_waiting_jobs'] as List?) ?? const []).cast<Map<String, dynamic>>();
-          final emails = ((r['recent_emails'] as List?) ?? const []).cast<Map<String, dynamic>>();
-          final maxDay = week.fold<int>(1, (m, d) => [m, _n(d['emails']), _n(d['applications'])].reduce((a, b) => a > b ? a : b));
-          return RefreshIndicator(
+          data: (r) => RefreshIndicator(
             onRefresh: () async {
               ref.invalidate(funnelProvider);
               await ref.refresh(trackerProvider.future).then<void>((_) {});
             },
             child: ListView(
-              padding: const EdgeInsets.all(16),
-              children: [
-                if (funnelAsync.hasValue)
-                  FunnelCard(funnelAsync.value!),
-                _card(_StatGrid(children: [
-                  _Stat('Emails sent', _n(totals['emails_sent']), AppTheme.textSecondaryOf(context)),
-                  _Stat('Applications', _n(totals['applications']), AppTheme.successOf(context)),
-                  _Stat('Jobs found', _n(totals['jobs_found']), AppTheme.primaryOf(context)),
-                  _Stat('HR contacts', _n(totals['hr_contacts']), AppTheme.warnOf(context)),
-                ])),
-                _card(_StatGrid(children: [
-                  _Stat('Emails today', _n(r['emails_sent_today']), AppTheme.textSecondaryOf(context)),
-                  _Stat('Applied today', _n(r['applications_today']), AppTheme.successOf(context)),
-                  _Stat('Send failures', _n(totals['emails_failed']), AppTheme.errorOf(context)),
-                ])),
-                if (r['automation_7d'] is Map)
-                  AutomationProgress((r['automation_7d'] as Map).cast<String, dynamic>()),
-                _card(
-                  Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      _title('Last 7 days'),
-                      Semantics(
-                        container: true,
-                        excludeSemantics: true,
-                        label:
-                            'Last 7 days chart. Emails total: ${week.fold<int>(0, (sum, d) => sum + _n(d['emails']))}. Applications total: ${week.fold<int>(0, (sum, d) => sum + _n(d['applications']))}.',
-                        child: SizedBox(
-                          height: 110,
-                          child: Row(
-                            crossAxisAlignment: CrossAxisAlignment.end,
-                            children: [
-                              for (final d in week)
-                                Expanded(
-                                  child: Column(
-                                    mainAxisAlignment: MainAxisAlignment.end,
-                                    children: [
-                                      Row(
-                                        mainAxisAlignment: MainAxisAlignment.center,
-                                        crossAxisAlignment: CrossAxisAlignment.end,
-                                        children: [
-                                          _Bar(_n(d['emails']) / maxDay, AppTheme.primaryOf(context)),
-                                          const SizedBox(width: 3),
-                                          _Bar(_n(d['applications']) / maxDay, AppTheme.successOf(context)),
-                                        ],
-                                      ),
-                                      const SizedBox(height: 4),
-                                      Builder(
-                                        builder: (_) {
-                                          final dayStr = '${d['day'] ?? ''}';
-                                          final shortDay = dayStr.length > 8
-                                              ? dayStr.substring(8)
-                                              : dayStr;
-                                          return Text(
-                                            shortDay,
-                                            style: TextStyle(fontSize: 10.5, color: AppTheme.textMutedOf(context)),
-                                          );
-                                        },
-                                      ),
-                                    ],
-                                  ),
-                                ),
-                            ],
-                          ),
-                        ),
-                      ),
-                      const SizedBox(height: 6),
-                      Row(
-                        children: [
-                          ExcludeSemantics(
-                            child: Icon(Icons.square_rounded, size: 10, color: AppTheme.primaryOf(context)),
-                          ),
-                          const SizedBox(width: 4),
-                          Text('emails', style: TextStyle(fontSize: 11.5, color: AppTheme.textSecondaryOf(context))),
-                          const SizedBox(width: 12),
-                          ExcludeSemantics(
-                            child: Icon(Icons.square_rounded, size: 10, color: AppTheme.successOf(context)),
-                          ),
-                          SizedBox(width: 4),
-                          Text('applications', style: TextStyle(fontSize: 11.5, color: AppTheme.textSecondaryOf(context))),
-                        ],
-                      ),
-                    ],
-                  ),
-                ),
-                if (jobs.isNotEmpty || apps.isNotEmpty)
-                  _card(Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                    _title('Jobs by stage'),
-                    Wrap(spacing: 8, runSpacing: 6, children: [
-                      for (final e in jobs.entries) _CountChip(statusLabel(e.key), _n(e.value)),
-                    ]),
-                    if (apps.isNotEmpty) ...[
-                      const SizedBox(height: 12),
-                      _title('Applied by platform'),
-                      Wrap(spacing: 8, runSpacing: 6, children: [for (final e in apps.entries) _CountChip(e.key, _n(e.value))]),
-                    ],
-                  ])),
-                if (waiting.isNotEmpty)
-                  _card(Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                    _title('Best jobs still waiting'),
-                    for (final j in waiting)
-                      ListTile(
-                        dense: true,
-                        contentPadding: EdgeInsets.zero,
-                        title: Text('${j['title']}', maxLines: 1, overflow: TextOverflow.ellipsis),
-                        subtitle: Text('${j['company']}'),
-                        trailing: Text('${_n(j['score'])}', style: const TextStyle(fontWeight: FontWeight.w800)),
-                      ),
-                    TextButton(onPressed: () => context.go('/jobs'), child: const Text('Open Jobs')),
-                  ])),
-                _card(Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                  _title('Recent emails'),
-                  if (emails.isEmpty) Text('No emails sent yet.', style: TextStyle(color: AppTheme.textSecondaryOf(context))),
-                  for (final m in emails)
-                    ListTile(
-                      dense: true,
-                      contentPadding: EdgeInsets.zero,
-                      title: Text('${m['to_email']}', maxLines: 1, overflow: TextOverflow.ellipsis),
-                      subtitle: Text('${m['subject']}', maxLines: 1, overflow: TextOverflow.ellipsis),
-                      trailing: StatusChip('${m['result']}'.startsWith('sent') ? 'sent' : 'failed', isMini: true),
-                    ),
-                ])),
-              ],
+              physics: const AlwaysScrollableScrollPhysics(),
+              padding: nrPagePadding(context),
+              children: _content(context, r, funnelAsync.value),
             ),
-          );
-        },
+          ),
         ),
       ),
     );
   }
-}
 
-/// Reflow totals on small screens instead of squeezing four large values into a row.
-class _StatGrid extends StatelessWidget {
-  const _StatGrid({required this.children});
-  final List<Widget> children;
-
-  @override
-  Widget build(BuildContext context) => LayoutBuilder(
-    builder: (context, constraints) {
-      final minimum = MediaQuery.textScalerOf(context).scale(100);
-      final columns = constraints.maxWidth >= minimum * children.length
-          ? children.length
-          : constraints.maxWidth >= minimum * 2 && children.length.isEven ? 2 : 1;
-      return Wrap(
-        runSpacing: 12,
-        children: [
-          for (final child in children)
-            SizedBox(width: constraints.maxWidth / columns, child: child),
+  List<Widget> _content(
+    BuildContext context,
+    Map<String, dynamic> r,
+    Map<String, dynamic>? funnel,
+  ) {
+    Map<String, dynamic> map(String key) =>
+        ((r[key] as Map?) ?? const {}).cast<String, dynamic>();
+    List<Map<String, dynamic>> rows(String key) =>
+        ((r[key] as List?) ?? const []).cast<Map<String, dynamic>>();
+    final totals = map('totals');
+    final week = rows('last_7_days');
+    final jobs = map('jobs_by_status');
+    final apps = map('applications_by_platform');
+    final waiting = rows('top_waiting_jobs');
+    final emails = rows('recent_emails');
+    const names = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
+    return [
+      _TodayField(
+        figures: [
+          (_n(r['applications_today']), 'applied today', null),
+          (_n(r['emails_sent_today']), 'emails today', null),
         ],
-      );
-    },
-  );
-}
-
-class _Stat extends StatelessWidget {
-  const _Stat(this.label, this.value, this.color);
-  final String label;
-  final int value;
-  final Color color;
-
-  @override
-  Widget build(BuildContext context) => Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 3),
-        child: DecoratedBox(
-          decoration: BoxDecoration(
-            color: color.withValues(alpha: .07),
-            borderRadius: BorderRadius.circular(13),
-          ),
-          child: Padding(
-            padding: const EdgeInsets.symmetric(vertical: 12, horizontal: 3),
-            child: Column(children: [
-              Text('$value', style: TextStyle(fontSize: 23, fontWeight: FontWeight.w800, color: color)),
-              const SizedBox(height: 2),
-              Text(label, textAlign: TextAlign.center, style: TextStyle(fontSize: 11.5, color: AppTheme.textSecondaryOf(context))),
-            ]),
+      ),
+      if (week.isNotEmpty)
+        NrSection(
+          title: 'Last 7 days',
+          child: NrActivityBars(
+            days: [
+              for (final d in week)
+                (
+                  label: switch (nrParseDate(d['day'])) {
+                    final DateTime at => names[at.weekday - 1],
+                    _ => '${d['day'] ?? ''}',
+                  },
+                  applied: _n(d['applications']),
+                  emails: _n(d['emails']),
+                  today: nrDay(d['day']) == 'Today',
+                ),
+            ],
           ),
         ),
-      );
+      NrSection(
+        title: 'All time',
+        child: NrGroup(
+          children: [
+            for (final (icon, label, key) in [
+              ('search', 'Jobs found', 'jobs_found'),
+              ('briefcase', 'Applications', 'applications'),
+              ('mail', 'Emails sent', 'emails_sent'),
+              ('users', 'HR contacts', 'hr_contacts'),
+              ('circle-alert', 'Emails that failed', 'emails_failed'),
+            ])
+              _FigureRow(icon, label, _n(totals[key])),
+          ],
+        ),
+      ),
+      if (waiting.isNotEmpty)
+        NrSection(
+          title: 'Best jobs still waiting',
+          actionLabel: 'Open Jobs',
+          onAction: () => context.go('/jobs'),
+          child: Column(
+            children: [
+              for (final j in waiting)
+                NrListRow(
+                  padding: const EdgeInsets.symmetric(vertical: 10),
+                  leading: NrMonogram('${j['company'] ?? ''}'),
+                  title: '${j['title']}',
+                  subtitle: '${j['company']}',
+                  trailing: Text(
+                    '${_n(j['score'])}%',
+                    semanticsLabel: '${_n(j['score'])}% match',
+                    style: nrText(
+                      context,
+                      size: 16,
+                      weight: FontWeight.w800,
+                      color: AppTheme.primaryTextOf(context),
+                    ),
+                  ),
+                ),
+            ],
+          ),
+        ),
+      if (funnel != null) FunnelCard(funnel),
+      if (r['automation_7d'] is Map)
+        AutomationProgress((r['automation_7d'] as Map).cast<String, dynamic>()),
+      if (jobs.isNotEmpty)
+        NrSection(
+          title: 'Jobs by stage',
+          child: NrGroup(
+            children: [
+              for (final e in jobs.entries)
+                _FigureRow(null, statusLabel(e.key), _n(e.value)),
+            ],
+          ),
+        ),
+      if (apps.isNotEmpty)
+        NrSection(
+          title: 'Applied by job site',
+          child: NrGroup(
+            children: [
+              for (final e in apps.entries)
+                _FigureRow(null, friendlyPlatformName(e.key), _n(e.value)),
+            ],
+          ),
+        ),
+      NrSection(
+        title: 'Recent emails',
+        child: emails.isEmpty
+            ? Text('No emails sent yet.', style: _small(context))
+            : Column(
+                children: [
+                  for (final m in emails)
+                    NrListRow(
+                      padding: const EdgeInsets.symmetric(vertical: 8),
+                      title: '${m['to_email']}',
+                      subtitle: '${m['subject']}',
+                      subtitleMaxLines: 1,
+                      trailing: '${m['result']}'.startsWith('sent')
+                          ? const NrStatusPill('Sent', tone: NrTone.success)
+                          : const NrStatusPill('Failed', tone: NrTone.danger),
+                    ),
+                ],
+              ),
+      ),
+    ];
+  }
 }
 
-class _Bar extends StatelessWidget {
-  const _Bar(this.fraction, this.color);
-  final double fraction;
-  final Color color;
+/// Today's figures on the cobalt field that opens a report.
+class _TodayField extends StatelessWidget {
+  const _TodayField({required this.figures});
+  final List<(int, String, String? detail)> figures;
 
   @override
   Widget build(BuildContext context) => Container(
-        width: 9,
-        height: 4 + 72 * fraction.clamp(0.0, 1.0),
-        decoration: BoxDecoration(color: color, borderRadius: BorderRadius.circular(3)),
-      );
+    padding: const EdgeInsets.fromLTRB(20, 20, 12, 20),
+    decoration: BoxDecoration(
+      color: AppTheme.primary,
+      borderRadius: BorderRadius.circular(AppTheme.radiusField),
+    ),
+    child: LayoutBuilder(
+      builder: (context, box) {
+        // Large text gets fewer figures per line instead of squeezed ones.
+        final room = box.maxWidth / MediaQuery.textScalerOf(context).scale(96);
+        final columns = room.floor().clamp(1, figures.length);
+        return Wrap(
+          runSpacing: 16,
+          children: [
+            for (final (value, label, detail) in figures)
+              SizedBox(
+                width: box.maxWidth / columns,
+                child: Padding(
+                  padding: const EdgeInsets.only(right: 8),
+                  child: NrStatFigure(
+                    value: value,
+                    label: label,
+                    detail: detail,
+                    size: figures.length > 2 ? 36 : 48,
+                    color: Colors.white,
+                    labelColor: Colors.white,
+                  ),
+                ),
+              ),
+          ],
+        );
+      },
+    ),
+  );
 }
 
-class _CountChip extends StatelessWidget {
-  const _CountChip(this.label, this.count);
+class _FigureRow extends StatelessWidget {
+  const _FigureRow(this.icon, this.label, this.value);
+  final String? icon;
   final String label;
-  final int count;
+  final int value;
 
   @override
-  Widget build(BuildContext context) => Chip(
-        visualDensity: VisualDensity.compact,
-        label: Text('$label  $count'),
-      );
+  Widget build(BuildContext context) => MergeSemantics(
+    child: NrListRow(
+      icon: icon,
+      title: label,
+      trailing: Text(
+        '$value',
+        style: nrText(context, size: 17, weight: FontWeight.w800),
+      ),
+    ),
+  );
 }
 
 /// Readiness checks with a fix button for each problem.
@@ -500,9 +498,10 @@ class StatusScreen extends ConsumerWidget {
         actions: [
           IconButton(
             tooltip: 'Refresh system status',
-            icon: const Icon(Icons.refresh_rounded),
+            icon: const LucideIcon('refresh-cw', size: 20),
             onPressed: () => ref.invalidate(statusProvider),
           ),
+          const SizedBox(width: 8),
         ],
       ),
       body: ContentFrame(
@@ -510,97 +509,177 @@ class StatusScreen extends ConsumerWidget {
         child: AsyncBody<Map<String, dynamic>>(
           value: st,
           onRetry: () => ref.invalidate(statusProvider),
-          data: (s) {
-          final creds = ((s['credentials'] as Map?) ?? const {}).cast<String, dynamic>();
-          final sessions = ((s['login_sessions_saved'] as Map?) ?? const {}).cast<String, dynamic>();
-          final resume = ((s['resume'] as Map?) ?? const {}).cast<String, dynamic>();
-          final llm = ((s['llm'] as Map?) ?? const {}).cast<String, dynamic>();
-          final ap = ((s['autopilot'] as Map?) ?? const {}).cast<String, dynamic>();
-          final today = ((s['today'] as Map?) ?? const {}).cast<String, dynamic>();
-          final caps = ((today['caps'] as Map?) ?? const {}).cast<String, dynamic>();
-          final missing = ((s['missing_profile_fields'] as List?) ?? const []).cast<String>();
-          final runs = ((s['runs'] as Map?) ?? const {}).cast<String, dynamic>();
-          final cool = ((ap['cooldowns'] as Map?) ?? const {}).cast<String, dynamic>();
-          final rows = <_Check>[
-            _Check('Resume', resume['exists'] == true,
-                resume['exists'] == true
-                    ? '${resume['original_filename'] ?? 'resume.pdf'} · ${_n(resume['bytes']) >= 1024 ? '${(_n(resume['bytes']) / 1024).round()} KB' : '${_n(resume['bytes'])} B'}'
-                    : 'Upload it in Settings',
-                resume['exists'] == true ? null : () => context.go('/settings')),
-            _Check('Profile', missing.isEmpty, missing.isEmpty ? 'Complete' : 'Missing: ${missing.join(', ')}', missing.isEmpty ? null : () => context.go('/settings')),
-            _Check('Gmail (sending)', creds['gmail_app_password'] == true, '${creds['gmail_user'] ?? ''}',
-                creds['gmail_app_password'] == true ? null : () => context.go('/settings')),
-            _Check('LinkedIn session', sessions['linkedin'] == true, sessions['linkedin'] == true ? 'Linked' : 'Not linked',
-                () => context.push('/tools/login_platform', extra: {'platform': 'linkedin'})),
-            _Check('Naukri session', sessions['naukri'] == true, sessions['naukri'] == true ? 'Linked' : 'Not linked',
-                () => context.push('/tools/login_platform', extra: {'platform': 'naukri'})),
-            _Check('Indeed session', sessions['indeed'] == true, sessions['indeed'] == true ? 'Linked' : 'Not linked (optional)',
-                () => context.push('/tools/login_platform', extra: {'platform': 'indeed'}),
-                optional: true),
-            _Check(
-                'AI post analysis',
-                llm['ready'] == true,
-                llm['ready'] == true
-                    ? [
-                        '${llm['provider'] ?? ''}'.trim(),
-                        '${llm['model'] ?? ''}'.trim(),
-                      ].where((part) => part.isNotEmpty).join(' · ')
-                    : '${llm['reason'] ?? 'off'}',
-                llm['ready'] == true ? null : () => context.go('/settings'),
-                optional: true),
-            _Check('Live actions', s['real_actions_allowed'] == true,
-                s['real_actions_allowed'] == true ? 'Allowed (emails and applications are real)' : '${s['real_actions_blocked_reason'] ?? 'blocked'}',
-                s['real_actions_allowed'] == true ? null : () => context.go('/settings'), optional: true),
-            _Check('Browser for job sites', s['chromium_installed'] == true, s['chromium_installed'] == true ? 'Installed' : 'Missing on the server', null),
-            _Check('Automatic sending pause (STOP)', ap['stopped'] != true, ap['stopped'] == true ? 'ON: everything is stopped' : 'Off', null),
-            _Check(
-                'Job site wait timers',
-                cool.isEmpty,
-                cool.isEmpty
-                    ? 'None'
-                    : cool.entries
-                          .map((e) {
-                            final msg = friendlyCooldownMessage(e.key, e.value);
-                            return isStandaloneCooldownMessage(msg)
-                                ? msg
-                                : '${friendlyPlatformName(e.key)}: $msg';
-                          })
-                          .join('; '),
-                null),
-          ];
-          return RefreshIndicator(
+          data: (s) => RefreshIndicator(
             onRefresh: () => ref.refresh(statusProvider.future),
             child: ListView(
-              padding: const EdgeInsets.all(16),
-              children: [
-                const QueueBanner(),
-                _card(Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                  _title('Today'),
-                  Row(children: [
-                    _Stat('Applications (cap\u00a0${_n(caps['applications'])})', _n(today['applications']), AppTheme.successOf(context)),
-                    _Stat('Emails (cap\u00a0${_n(caps['emails'])})', _n(today['emails_sent']), AppTheme.textSecondaryOf(context)),
-                    _Stat(
-                      _n(runs['max_parallel']) > 0
-                          ? 'Running now (max\u00a0${_n(runs['max_parallel'])})'
-                          : 'Running now',
-                      ((runs['running'] as List?) ?? const []).length,
-                      AppTheme.primaryOf(context),
-                    ),
-                  ]),
-                ])),
-                _card(Column(children: [for (final c in rows) c])),
-              ],
+              physics: const AlwaysScrollableScrollPhysics(),
+              padding: nrPagePadding(context),
+              children: _content(context, s),
             ),
-          );
-        },
+          ),
         ),
       ),
     );
   }
+
+  List<Widget> _content(BuildContext context, Map<String, dynamic> s) {
+    Map<String, dynamic> map(Object? value) =>
+        ((value as Map?) ?? const {}).cast<String, dynamic>();
+    final creds = map(s['credentials']);
+    final sessions = map(s['login_sessions_saved']);
+    final resume = map(s['resume']);
+    final llm = map(s['llm']);
+    final ap = map(s['autopilot']);
+    final today = map(s['today']);
+    final caps = map(today['caps']);
+    final missing = ((s['missing_profile_fields'] as List?) ?? const [])
+        .cast<String>();
+    final runs = map(s['runs']);
+    final cool = map(ap['cooldowns']);
+    void settings() => context.go('/settings');
+    VoidCallback link(String platform) =>
+        () => context.push(
+          '/tools/login_platform',
+          extra: {'platform': platform},
+        );
+    final bytes = _n(resume['bytes']);
+    final checks = <_Check>[
+      _Check(
+        'Resume',
+        resume['exists'] == true,
+        resume['exists'] == true
+            ? '${resume['original_filename'] ?? 'resume.pdf'} · ${bytes >= 1024 ? '${(bytes / 1024).round()} KB' : '$bytes B'}'
+            : 'Upload it in Settings',
+        fix: settings,
+      ),
+      _Check(
+        'Profile',
+        missing.isEmpty,
+        missing.isEmpty ? 'Complete' : 'Missing: ${missing.join(', ')}',
+        fix: settings,
+      ),
+      _Check(
+        'Gmail for sending',
+        creds['gmail_app_password'] == true,
+        '${creds['gmail_user'] ?? ''}',
+        fix: settings,
+      ),
+      for (final (id, name, optional) in [
+        ('linkedin', 'LinkedIn', false),
+        ('naukri', 'Naukri', false),
+        ('indeed', 'Indeed', true),
+      ])
+        _Check(
+          '$name sign-in',
+          sessions[id] == true,
+          sessions[id] == true
+              ? 'Linked'
+              : optional
+              ? 'Not linked (optional)'
+              : 'Not linked',
+          fix: link(id),
+          optional: optional,
+        ),
+      _Check(
+        'AI for reading posts',
+        llm['ready'] == true,
+        llm['ready'] == true
+            ? [
+                '${llm['provider'] ?? ''}'.trim(),
+                '${llm['model'] ?? ''}'.trim(),
+              ].where((part) => part.isNotEmpty).join(' · ')
+            : '${llm['reason'] ?? 'off'}',
+        fix: settings,
+        optional: true,
+      ),
+      _Check(
+        'Sending for real',
+        s['real_actions_allowed'] == true,
+        s['real_actions_allowed'] == true
+            ? 'Allowed. Emails and applications are real.'
+            : '${s['real_actions_blocked_reason'] ?? 'blocked'}',
+        fix: settings,
+        optional: true,
+      ),
+      _Check(
+        'Browser for job sites',
+        s['chromium_installed'] == true,
+        s['chromium_installed'] == true ? 'Installed' : 'Missing on the server',
+      ),
+      _Check(
+        'Stop switch',
+        ap['stopped'] != true,
+        ap['stopped'] == true ? 'On: everything is stopped' : 'Off',
+      ),
+      _Check(
+        'Job site wait timers',
+        cool.isEmpty,
+        cool.isEmpty
+            ? 'None'
+            : cool.entries
+                  .map((e) {
+                    final msg = friendlyCooldownMessage(e.key, e.value);
+                    return isStandaloneCooldownMessage(msg)
+                        ? msg
+                        : '${friendlyPlatformName(e.key)}: $msg';
+                  })
+                  .join('; '),
+      ),
+    ];
+    final problems = checks.where((c) => !c.ok && !c.optional).toList();
+    final options = checks.where((c) => !c.ok && c.optional).toList();
+    final fine = checks.where((c) => c.ok).toList();
+    final slots = _n(runs['max_parallel']);
+    String? of(Object? cap) => cap is num ? 'of ${_n(cap)}' : null;
+    return [
+      Text(
+        problems.isEmpty
+            ? 'Everything needed is working'
+            : problems.length == 1
+            ? '1 thing needs fixing'
+            : '${problems.length} things need fixing',
+        style: nrText(context, size: 28, weight: FontWeight.w800, height: 1.2),
+      ),
+      const SizedBox(height: 16),
+      _TodayField(
+        figures: [
+          (
+            _n(today['applications']),
+            'applied today',
+            of(caps['applications']),
+          ),
+          (_n(today['emails_sent']), 'emails today', of(caps['emails'])),
+          (
+            ((runs['running'] as List?) ?? const []).length,
+            'running now',
+            slots > 0 ? 'of $slots' : null,
+          ),
+        ],
+      ),
+      const SizedBox(height: 12),
+      const QueueBanner(),
+      for (final (title, group) in [
+        ('Needs fixing', problems),
+        ('Could be better', options),
+        ('Working', fine),
+      ])
+        if (group.isNotEmpty)
+          NrSection(
+            title: title,
+            child: NrGroup(children: group),
+          ),
+    ];
+  }
 }
 
 class _Check extends StatelessWidget {
-  const _Check(this.label, this.ok, this.detail, this.fix, {this.optional = false});
+  const _Check(
+    this.label,
+    this.ok,
+    this.detail, {
+    this.fix,
+    this.optional = false,
+  });
   final String label;
   final bool ok;
   final String detail;
@@ -608,17 +687,27 @@ class _Check extends StatelessWidget {
   final bool optional;
 
   @override
-  Widget build(BuildContext context) {
-    final color = ok
-        ? AppTheme.successOf(context)
-        : (optional ? AppTheme.warnOf(context) : AppTheme.errorOf(context));
-    return ListTile(
-      dense: true,
-      contentPadding: EdgeInsets.zero,
-      leading: Icon(ok ? Icons.check_circle_rounded : (optional ? Icons.info_rounded : Icons.error_rounded), color: color),
-      title: Text(label, style: const TextStyle(fontWeight: FontWeight.w600)),
-      subtitle: Text(detail),
-      trailing: !ok && fix != null ? TextButton(onPressed: fix, child: const Text('Fix')) : null,
-    );
-  }
+  Widget build(BuildContext context) => NrListRow(
+    leading: LucideIcon(
+      ok ? 'circle-check' : (optional ? 'info' : 'circle-alert'),
+      size: 22,
+      color: ok
+          ? AppTheme.successOf(context)
+          : optional
+          ? AppTheme.textMutedOf(context)
+          : AppTheme.errorOf(context),
+    ),
+    title: label,
+    subtitle: detail,
+    subtitleMaxLines: 6,
+    trailing: !ok && fix != null
+        ? NrButton(
+            label: 'Fix',
+            kind: NrButtonKind.tonal,
+            height: 48,
+            expand: false,
+            onPressed: fix,
+          )
+        : null,
+  );
 }

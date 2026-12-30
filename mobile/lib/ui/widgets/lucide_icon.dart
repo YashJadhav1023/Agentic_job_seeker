@@ -92,7 +92,8 @@ class LucideIcon extends StatelessWidget {
   final double strokeWidth;
   final String? semanticLabel;
 
-  static bool has(String name) => lucideIconData.containsKey(name);
+  static bool has(String name) =>
+      lucideIconData.containsKey(name) || _extraIcons.containsKey(name);
 
   @override
   Widget build(BuildContext context) {
@@ -100,7 +101,7 @@ class LucideIcon extends StatelessWidget {
     final paint = CustomPaint(
       size: Size.square(size),
       painter: _LucidePainter(
-        lucideIconData[name] ?? const [],
+        lucideIconData[name] ?? _extraIcons[name] ?? const [],
         color ?? iconTheme.color ?? const Color(0xFF000000),
         fill,
         strokeWidth,
@@ -111,6 +112,128 @@ class LucideIcon extends StatelessWidget {
         : Semantics(label: semanticLabel, child: paint);
   }
 }
+
+/// Further Lucide glyphs (ISC License) kept beside the generated set, which is
+/// rebuilt from an SVG export that is not part of this repository.
+const _extraIcons = <String, List<LucideShape>>{
+  'arrow-left': [LucidePath('m12 19-7-7 7-7'), LucidePath('M19 12H5')],
+  'arrow-right': [LucidePath('M5 12h14'), LucidePath('m12 5 7 7-7 7')],
+  'arrow-up-right': [LucidePath('M7 7h10v10'), LucidePath('M7 17 17 7')],
+  'bookmark': [
+    LucidePath('m19 21-7-4-7 4V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2v16z'),
+  ],
+  'chevron-left': [LucidePath('m15 18-6-6 6-6')],
+  'chevron-right': [LucidePath('m9 18 6-6-6-6')],
+  'circle-help': [
+    LucideCircle(12, 12, 10),
+    LucidePath('M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3'),
+    LucidePath('M12 17h.01'),
+  ],
+  'copy': [
+    LucideRect(8, 8, 14, 14, 2, 2),
+    LucidePath('M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2'),
+  ],
+  'download': [
+    LucidePath('M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4'),
+    LucidePolyline([7, 10, 12, 15, 17, 10]),
+    LucideLine(12, 15, 12, 3),
+  ],
+  'ellipsis': [
+    LucideCircle(12, 12, 1),
+    LucideCircle(19, 12, 1),
+    LucideCircle(5, 12, 1),
+  ],
+  'ellipsis-vertical': [
+    LucideCircle(12, 12, 1),
+    LucideCircle(12, 5, 1),
+    LucideCircle(12, 19, 1),
+  ],
+  'external-link': [
+    LucidePath('M15 3h6v6'),
+    LucidePath('M10 14 21 3'),
+    LucidePath('M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6'),
+  ],
+  'eye': [
+    LucidePath(
+      'M2.062 12.348a1 1 0 0 1 0-.696 10.75 10.75 0 0 1 19.876 0 1 1 0 0 1 0 .696 10.75 10.75 0 0 1-19.876 0',
+    ),
+    LucideCircle(12, 12, 3),
+  ],
+  'filter': [
+    LucidePolygon([22, 3, 2, 3, 10, 12.46, 10, 19, 14, 21, 14, 12.46]),
+  ],
+  'globe': [
+    LucideCircle(12, 12, 10),
+    LucidePath('M12 2a14.5 14.5 0 0 0 0 20 14.5 14.5 0 0 0 0-20'),
+    LucidePath('M2 12h20'),
+  ],
+  'info': [
+    LucideCircle(12, 12, 10),
+    LucidePath('M12 16v-4'),
+    LucidePath('M12 8h.01'),
+  ],
+  'key': [
+    LucidePath(
+      'm15.5 7.5 2.3 2.3a1 1 0 0 0 1.4 0l2.1-2.1a1 1 0 0 0 0-1.4L19 4',
+    ),
+    LucidePath('m21 2-9.6 9.6'),
+    LucideCircle(7.5, 15.5, 5.5),
+  ],
+  'lock': [
+    LucideRect(3, 11, 18, 11, 2, 2),
+    LucidePath('M7 11V7a5 5 0 0 1 10 0v4'),
+  ],
+  'log-out': [
+    LucidePath('M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4'),
+    LucidePolyline([16, 17, 21, 12, 16, 7]),
+    LucideLine(21, 12, 9, 12),
+  ],
+  'minus': [LucidePath('M5 12h14')],
+  'pencil': [
+    LucidePath(
+      'M21.174 6.812a1 1 0 0 0-3.986-3.987L3.842 16.174a2 2 0 0 0-.5.83l-1.321 4.352a.5.5 0 0 0 .623.622l4.353-1.32a2 2 0 0 0 .83-.497z',
+    ),
+    LucidePath('m15 5 4 4'),
+  ],
+  'sliders-horizontal': [
+    LucideLine(21, 4, 14, 4),
+    LucideLine(10, 4, 3, 4),
+    LucideLine(21, 12, 12, 12),
+    LucideLine(8, 12, 3, 12),
+    LucideLine(21, 20, 16, 20),
+    LucideLine(12, 20, 3, 20),
+    LucideLine(14, 2, 14, 6),
+    LucideLine(8, 10, 8, 14),
+    LucideLine(16, 18, 16, 22),
+  ],
+  'square': [LucideRect(3, 3, 18, 18, 2, 2)],
+  'trash-2': [
+    LucidePath('M3 6h18'),
+    LucidePath('M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6'),
+    LucidePath('M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2'),
+    LucideLine(10, 11, 10, 17),
+    LucideLine(14, 11, 14, 17),
+  ],
+  'undo-2': [
+    LucidePath('M9 14 4 9l5-5'),
+    LucidePath('M4 9h10.5a5.5 5.5 0 0 1 5.5 5.5a5.5 5.5 0 0 1-5.5 5.5H11'),
+  ],
+  'upload': [
+    LucidePath('M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4'),
+    LucidePolyline([17, 8, 12, 3, 7, 8]),
+    LucideLine(12, 3, 12, 15),
+  ],
+  'user': [
+    LucidePath('M19 21v-2a4 4 0 0 0-4-4H9a4 4 0 0 0-4 4v2'),
+    LucideCircle(12, 7, 4),
+  ],
+  'wifi': [
+    LucidePath('M12 20h.01'),
+    LucidePath('M2 8.82a15 15 0 0 1 20 0'),
+    LucidePath('M5 12.859a10 10 0 0 1 14 0'),
+    LucidePath('M8.5 16.429a5 5 0 0 1 7 0'),
+  ],
+};
 
 final _cache = Map<List<LucideShape>, Path>.identity();
 

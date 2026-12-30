@@ -60,6 +60,11 @@ void main() {
     );
 
     await tester.pumpAndSettle();
+    await tester.scrollUntilVisible(
+      find.textContaining('Server commit:'),
+      300,
+      scrollable: find.byType(Scrollable).first,
+    );
 
     expect(find.text('App build: local (local)'), findsOneWidget);
     expect(find.text('Server commit: abc123def456'), findsOneWidget);

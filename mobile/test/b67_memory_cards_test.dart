@@ -113,29 +113,40 @@ void main() {
     final listScroll = find.byWidgetPredicate(
       (w) => w is Scrollable && w.axisDirection == AxisDirection.down,
     ).first;
+    final advanced = find.text('Advanced');
+    await tester.scrollUntilVisible(advanced, 250, scrollable: listScroll);
+    expect(find.byKey(const ValueKey('menu-layouts')), findsNothing);
+    await tester.ensureVisible(advanced);
+    await tester.pumpAndSettle();
+    await tester.tap(advanced);
+    await tester.pumpAndSettle();
     await tester.scrollUntilVisible(
       find.byKey(const ValueKey('menu-layouts')),
       250,
       scrollable: listScroll,
     );
     expect(find.byKey(const ValueKey('menu-layouts')), findsOneWidget);
-    expect(find.text('Saved layouts'), findsOneWidget);
-    expect(find.text('2 learned'), findsOneWidget);
+    expect(find.text('Form layouts learned'), findsOneWidget);
+    expect(
+      find.descendant(
+        of: find.byKey(const ValueKey('menu-layouts')),
+        matching: find.text('2'),
+      ),
+      findsOneWidget,
+    );
     expect(find.text('workday · entry'), findsOneWidget);
-    expect(find.text('3✓ / 0✗'), findsOneWidget);
+    expect(find.textContaining('Worked 3, failed 0'), findsOneWidget);
     expect(find.text('careers.example.com · form'), findsOneWidget);
 
     await tester.scrollUntilVisible(
       find.byKey(const ValueKey('menu-site-accounts')),
-      250,
+      -250,
       scrollable: listScroll,
     );
-    expect(find.text('Saved site logins'), findsOneWidget);
-    expect(find.text('2 sites'), findsOneWidget);
-    expect(find.text('a.myworkdayjobs.com'), findsOneWidget);
-    expect(find.text('Confirmed'), findsOneWidget);
-    expect(find.text('dice.com'), findsOneWidget);
-    expect(find.text('Pending'), findsOneWidget);
+    // The row counts the logins; each one is listed on its own screen, which
+    // site_logins_screen_test covers.
+    expect(find.text('Site logins'), findsOneWidget);
+    expect(find.textContaining('2 company sites'), findsOneWidget);
     expect(find.textContaining('secret-pw-123'), findsNothing);
     expect(find.textContaining('hidden@example.invalid'), findsNothing);
   });
@@ -151,19 +162,30 @@ void main() {
     final listScroll = find.byWidgetPredicate(
       (w) => w is Scrollable && w.axisDirection == AxisDirection.down,
     ).first;
+    final advanced = find.text('Advanced');
+    await tester.scrollUntilVisible(advanced, 250, scrollable: listScroll);
+    expect(find.byKey(const ValueKey('menu-layouts')), findsNothing);
+    await tester.ensureVisible(advanced);
+    await tester.pumpAndSettle();
+    await tester.tap(advanced);
+    await tester.pumpAndSettle();
     await tester.scrollUntilVisible(
       find.byKey(const ValueKey('menu-layouts')),
       250,
       scrollable: listScroll,
     );
-    expect(find.text('0 learned'), findsOneWidget);
+    expect(find.descendant(
+        of: find.byKey(const ValueKey('menu-layouts')),
+        matching: find.text('0'),
+      ), findsOneWidget);
     expect(find.textContaining('No layouts learned yet'), findsOneWidget);
     await tester.scrollUntilVisible(
       find.byKey(const ValueKey('menu-site-accounts')),
-      250,
+      -250,
       scrollable: listScroll,
     );
-    expect(find.textContaining('No career-site accounts created yet'), findsOneWidget);
+    expect(find.text('Site logins'), findsOneWidget);
+    expect(find.textContaining('0 company sites'), findsOneWidget);
   });
 
   testWidgets('Menu shows retry rows on API error', (tester) async {
@@ -179,17 +201,29 @@ void main() {
     final listScroll = find.byWidgetPredicate(
       (w) => w is Scrollable && w.axisDirection == AxisDirection.down,
     ).first;
+    final advanced = find.text('Advanced');
+    await tester.scrollUntilVisible(advanced, 250, scrollable: listScroll);
+    expect(find.byKey(const ValueKey('menu-layouts')), findsNothing);
+    await tester.ensureVisible(advanced);
+    await tester.pumpAndSettle();
+    await tester.tap(advanced);
+    await tester.pumpAndSettle();
     await tester.scrollUntilVisible(
       find.byKey(const ValueKey('menu-layouts')),
       250,
       scrollable: listScroll,
     );
-    expect(find.text('Saved layouts could not be loaded.'), findsOneWidget);
+    expect(find.textContaining('Saved layouts could not be loaded.'), findsOneWidget);
     await tester.scrollUntilVisible(
       find.byKey(const ValueKey('menu-site-accounts')),
-      250,
+      -250,
       scrollable: listScroll,
     );
-    expect(find.text('Saved site logins could not be loaded.'), findsOneWidget);
+    // The combined list reports an error once the automatic retries end.
+    final failed = find.text('Could not load. Open to try again.');
+    for (var i = 0; i < 120 && failed.evaluate().isEmpty; i++) {
+      await tester.pump(const Duration(seconds: 1));
+    }
+    expect(failed, findsOneWidget);
   });
 }

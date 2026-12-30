@@ -4,7 +4,9 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../api/client.dart';
 import '../../state/providers.dart';
+import '../theme.dart';
 import '../widgets/common.dart';
+import '../widgets/nextrole.dart';
 
 class ResumeAtsScreen extends StatelessWidget {
   const ResumeAtsScreen({super.key});
@@ -13,9 +15,9 @@ class ResumeAtsScreen extends StatelessWidget {
   Widget build(BuildContext context) => Scaffold(
     appBar: AppBar(title: const Text('Resume ATS score')),
     body: ContentFrame(
-      maxWidth: 960,
+      maxWidth: 720,
       child: ListView(
-        padding: const EdgeInsets.all(16),
+        padding: nrPagePadding(context),
         children: const [ResumeAtsPanel()],
       ),
     ),
@@ -168,25 +170,15 @@ class _ResumeAtsPanelState extends ConsumerState<ResumeAtsPanel> {
     }
   }
 
-  Widget _keywordGroup(String title, dynamic values, IconData icon) {
+  Widget _keywordGroup(String title, dynamic values, String icon) {
     final words = values is List ? values : const [];
     if (words.isEmpty) return const SizedBox.shrink();
-    return Padding(
-      padding: const EdgeInsets.only(top: 16),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Text(title, style: Theme.of(context).textTheme.titleSmall),
-          const SizedBox(height: 8),
-          Wrap(
-            spacing: 6,
-            runSpacing: 6,
-            children: [
-              for (final word in words)
-                Chip(avatar: Icon(icon, size: 16), label: Text('$word')),
-            ],
-          ),
-        ],
+    return NrSection(
+      title: title,
+      child: Wrap(
+        spacing: 6,
+        runSpacing: 6,
+        children: [for (final word in words) NrStatusPill('$word', icon: icon)],
       ),
     );
   }
@@ -196,24 +188,33 @@ class _ResumeAtsPanelState extends ConsumerState<ResumeAtsPanel> {
         ? rawFixes.where((f) => '$f'.trim().isNotEmpty).toList()
         : const [];
     if (fixes.isEmpty) return const SizedBox.shrink();
-    return Padding(
-      padding: const EdgeInsets.only(top: 16),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
+    return NrSection(
+      title: 'Top fixes',
+      child: NrGroup(
+        dividerIndent: 48,
         children: [
-          Text('Top fixes', style: Theme.of(context).textTheme.titleSmall),
-          const SizedBox(height: 8),
-          for (final fix in fixes)
+          for (final (i, fix) in fixes.indexed)
             Padding(
-              padding: const EdgeInsets.only(bottom: 6),
+              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
               child: Row(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  const Padding(
-                    padding: EdgeInsets.only(top: 2, right: 8),
-                    child: Icon(Icons.build_outlined, size: 16),
+                  ConstrainedBox(
+                    constraints: const BoxConstraints(minWidth: 20),
+                    child: Text(
+                      '${i + 1}',
+                      style: nrText(
+                        context,
+                        size: 15,
+                        weight: FontWeight.w800,
+                        color: AppTheme.primaryTextOf(context),
+                      ),
+                    ),
                   ),
-                  Expanded(child: Text('$fix')),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: Text('$fix', style: nrText(context, size: 15)),
+                  ),
                 ],
               ),
             ),
@@ -228,47 +229,25 @@ class _ResumeAtsPanelState extends ConsumerState<ResumeAtsPanel> {
         : const <Map>[];
     if (roles.isEmpty) return const SizedBox.shrink();
     final refined = source == 'ollama' || source == 'ollama+rules';
-    return Padding(
-      padding: const EdgeInsets.only(top: 16),
+    return NrSection(
+      title: 'Suggested roles',
       child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          Text(
-            'Suggested roles',
-            style: Theme.of(context).textTheme.titleSmall,
+          NrGroup(
+            children: [
+              for (final role in roles)
+                NrListRow(
+                  title: '${role['title'] ?? ''}',
+                  subtitle: '${role['why'] ?? ''}'.trim(),
+                  subtitleMaxLines: 5,
+                ),
+            ],
           ),
-          if (refined)
-            Padding(
-              padding: const EdgeInsets.only(top: 2),
-              child: Text(
-                'Refined using your local model',
-                style: Theme.of(context).textTheme.bodySmall,
-              ),
-            ),
-          const SizedBox(height: 8),
-          for (final role in roles)
-            Padding(
-              padding: const EdgeInsets.only(bottom: 10),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    '${role['title'] ?? ''}',
-                    style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-                      fontWeight: FontWeight.w600,
-                    ),
-                  ),
-                  if ((role['why'] ?? '').toString().trim().isNotEmpty)
-                    Padding(
-                      padding: const EdgeInsets.only(top: 2),
-                      child: Text(
-                        '${role['why']}',
-                        style: Theme.of(context).textTheme.bodySmall,
-                      ),
-                    ),
-                ],
-              ),
-            ),
+          if (refined) ...[
+            const SizedBox(height: 8),
+            _quiet('Refined using your local model'),
+          ],
         ],
       ),
     );
@@ -279,63 +258,178 @@ class _ResumeAtsPanelState extends ConsumerState<ResumeAtsPanel> {
         ? rawBreakdown.whereType<Map>().toList()
         : const <Map>[];
     if (items.isEmpty) return const SizedBox.shrink();
-    return Padding(
-      padding: const EdgeInsets.only(top: 16),
+    return NrSection(
+      title: 'Score breakdown',
       child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          Text(
-            'Score breakdown',
-            style: Theme.of(context).textTheme.titleSmall,
-          ),
-          const SizedBox(height: 8),
-          for (final item in items)
-            Builder(
-              builder: (context) {
-                final points = item['points'] is num ? item['points'] as num : 0;
-                final maxPts = item['max'] is num ? item['max'] as num : 1;
-                final ratio = maxPts > 0
-                    ? (points / maxPts).clamp(0.0, 1.0).toDouble()
-                    : 0.0;
-                return Padding(
-                  padding: const EdgeInsets.only(bottom: 10),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Row(
-                        children: [
-                          Expanded(
-                            child: Text(
-                              '${item['part'] ?? ''}',
-                              style: Theme.of(context).textTheme.bodyMedium
-                                  ?.copyWith(fontWeight: FontWeight.w600),
-                            ),
-                          ),
-                          Text('${points.round()} / ${maxPts.round()}'),
-                        ],
-                      ),
-                      const SizedBox(height: 4),
-                      LinearProgressIndicator(
-                  value: ratio,
-                  minHeight: 7,
-                  borderRadius: BorderRadius.circular(8),
-                ),
-                      if ((item['reason'] ?? '').toString().trim().isNotEmpty)
-                        Padding(
-                          padding: const EdgeInsets.only(top: 3),
-                          child: Text(
-                            '${item['reason']}',
-                            style: Theme.of(context).textTheme.bodySmall,
-                          ),
-                        ),
-                    ],
-                  ),
-                );
-              },
-            ),
+          for (final item in items) ...[
+            if (item != items.first) const SizedBox(height: 18),
+            _part(item),
+          ],
         ],
       ),
     );
+  }
+
+  Widget _part(Map item) {
+    final points = item['points'] is num ? item['points'] as num : 0;
+    final maxPts = item['max'] is num ? item['max'] as num : 1;
+    final reason = '${item['reason'] ?? ''}'.trim();
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Row(
+          children: [
+            Expanded(
+              child: Text(
+                '${item['part'] ?? ''}',
+                style: nrText(context, size: 15, weight: FontWeight.w600),
+              ),
+            ),
+            const SizedBox(width: 12),
+            Text(
+              '${points.round()} / ${maxPts.round()}',
+              style: nrText(context, size: 14, weight: FontWeight.w600),
+            ),
+          ],
+        ),
+        const SizedBox(height: 6),
+        ExcludeSemantics(
+          child: LinearProgressIndicator(
+            value: maxPts > 0
+                ? (points / maxPts).clamp(0.0, 1.0).toDouble()
+                : 0,
+            minHeight: 8,
+          ),
+        ),
+        if (reason.isNotEmpty) ...[const SizedBox(height: 6), _quiet(reason)],
+      ],
+    );
+  }
+
+  Widget _quiet(String text) => Text(
+    text,
+    style: nrText(context, size: 13, color: AppTheme.textMutedOf(context)),
+  );
+
+  Widget _source({
+    required bool selected,
+    required String title,
+    required String subtitle,
+    required VoidCallback onTap,
+  }) => Semantics(
+    inMutuallyExclusiveGroup: true,
+    checked: selected,
+    child: NrListRow(
+      leading: _RadioDot(selected: selected),
+      title: title,
+      subtitle: subtitle,
+      trailing: const SizedBox.shrink(),
+      onTap: _disabled ? null : onTap,
+    ),
+  );
+
+  List<Widget> _reportSections(Map<String, dynamic> report) {
+    final readable = report['readable'] == true;
+    final score = report['score'];
+    final coverage = report['keyword_coverage_pct'];
+    final words = report['words'];
+    final pages = report['pages'];
+    final chars = report['chars'];
+    final size = [
+      if (pages != null) '$pages ${pages == 1 ? 'page' : 'pages'}',
+      if (words != null) '$words words',
+      if (chars != null) '$chars characters',
+    ].join(', ');
+    return [
+      if (!readable) ...[
+        const SizedBox(height: 24),
+        const InfoNotice(
+          message: 'No text could be read from this PDF. It may be a scan. Save it again as a text PDF and try once more.',
+          attention: true,
+        ),
+      ],
+      if (score is num) ...[
+        const SizedBox(height: 24),
+        NrHeroCard(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              FittedBox(
+                fit: BoxFit.scaleDown,
+                alignment: Alignment.centerLeft,
+                child: Text.rich(
+                  TextSpan(
+                    text: '${score.round()}',
+                    children: [
+                      TextSpan(
+                        text: ' / 100',
+                        style: nrText(
+                          context,
+                          size: 18,
+                          weight: FontWeight.w600,
+                          color: Colors.white,
+                        ),
+                      ),
+                    ],
+                  ),
+                  style: nrText(
+                    context,
+                    size: 48,
+                    weight: FontWeight.w800,
+                    height: 1.05,
+                    color: Colors.white,
+                  ),
+                ),
+              ),
+              const SizedBox(height: 14),
+              ExcludeSemantics(
+                child: LinearProgressIndicator(
+                  value: (score / 100).clamp(0.0, 1.0).toDouble(),
+                  minHeight: 8,
+                  color: Colors.white,
+                  backgroundColor: AppTheme.primaryPressed,
+                ),
+              ),
+              if (readable && coverage is num) ...[
+                const SizedBox(height: 14),
+                Text(
+                  '${coverage.round()}% keyword match',
+                  style: nrText(
+                    context,
+                    size: 16,
+                    weight: FontWeight.w700,
+                    color: Colors.white,
+                  ),
+                ),
+              ],
+              if (size.isNotEmpty) ...[
+                const SizedBox(height: 6),
+                Text(
+                  size,
+                  style: nrText(context, size: 13, color: Colors.white),
+                ),
+              ],
+            ],
+          ),
+        ),
+      ] else if (size.isNotEmpty) ...[
+        const SizedBox(height: 12),
+        _quiet(size),
+      ],
+      _fixesSection(report['fixes']),
+      _rolesSection(report['roles'], report['roles_source']),
+      _breakdownSection(report['breakdown']),
+      if (widget.showDetails) ...[
+        _keywordGroup('Found in resume', report['matched_keywords'], 'check'),
+        _keywordGroup('Missing keywords', report['missing_keywords'], 'plus'),
+      ],
+      if (report['note'] != null) ...[
+        const SizedBox(height: 20),
+        _quiet('${report['note']}'),
+      ],
+    ];
   }
 
   @override
@@ -351,92 +445,62 @@ class _ResumeAtsPanelState extends ConsumerState<ResumeAtsPanel> {
       }
     });
     final report = _report;
-    final score = report?['score'];
-    final coverage = report?['keyword_coverage_pct'];
-    final words = report?['words'];
-    final pages = report?['pages'];
-    final chars = report?['chars'];
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        NrContextPanel(
-          icon: Icons.fact_check_outlined,
+        Text(
+          widget.showDetails ? 'Check your whole resume' : 'Resume ATS score',
+          style: nrText(
+            context,
+            size: widget.showDetails ? 24 : 20,
+            weight: FontWeight.w800,
+          ),
+        ),
+        const SizedBox(height: 6),
+        Text(
+          'See how well software can read your resume, what to fix first, and roles that fit it.',
+          style: nrText(
+            context,
+            size: 15,
+            color: AppTheme.textSecondaryOf(context),
+          ),
+        ),
+        const SizedBox(height: 20),
+        NrGroup(
+          dividerIndent: 54,
           children: [
-            Text(
-              widget.showDetails ? 'Check your whole resume' : 'Resume ATS score',
-              style: widget.showDetails
-                  ? Theme.of(context).textTheme.headlineSmall
-                  : Theme.of(context).textTheme.titleMedium,
+            _source(
+              selected: _useSaved,
+              title: 'Use saved resume',
+              subtitle: widget.savedResumeAvailable == false
+                  ? 'No resume saved on the server'
+                  : 'The PDF already on your server',
+              onTap: () => setState(() {
+                _useSaved = true;
+                _report = null;
+                _error = null;
+              }),
             ),
-            const SizedBox(height: 8),
-            const Text(
-              'Get a full ATS score, quick fixes, and job roles that fit your resume.',
+            _source(
+              selected: !_useSaved,
+              title: 'Upload a PDF',
+              subtitle: _fileName ?? 'For this check only, up to 5 MB',
+              onTap: _choosePdf,
             ),
-            const Text("This is not an employer's ATS score or hiring decision."),
           ],
         ),
-        const SizedBox(height: 20),
-        Text('Resume source', style: Theme.of(context).textTheme.titleMedium),
-        const SizedBox(height: 8),
-        Card(
-          child: Semantics(
-            inMutuallyExclusiveGroup: true,
-            selected: _useSaved,
-            child: ListTile(
-              enabled: !_disabled,
-              leading: const Icon(Icons.description_outlined),
-              title: const Text('Use saved resume'),
-              subtitle: Text(
-                widget.savedResumeAvailable == false
-                    ? 'No resume saved on the server'
-                    : 'Check the PDF already uploaded to your account',
-              ),
-              trailing: Icon(
-                _useSaved
-                    ? Icons.radio_button_checked
-                    : Icons.radio_button_unchecked,
-              ),
-              onTap: _disabled
-                  ? null
-                  : () => setState(() {
-                      _useSaved = true;
-                      _report = null;
-                      _error = null;
-                    }),
-            ),
-          ),
-        ),
-        Card(
-          child: Semantics(
-            inMutuallyExclusiveGroup: true,
-            selected: !_useSaved,
-            child: ListTile(
-              enabled: !_disabled,
-              leading: const Icon(Icons.upload_file_outlined),
-              title: const Text('Upload a PDF'),
-              subtitle: Text(
-                _fileName ?? 'Choose a PDF for this check only (max 5 MB)',
-              ),
-              trailing: Icon(
-                !_useSaved
-                    ? Icons.radio_button_checked
-                    : Icons.radio_button_unchecked,
-              ),
-              onTap: _disabled ? null : _choosePdf,
-            ),
-          ),
-        ),
-        const SizedBox(height: 20),
+        const SizedBox(height: 16),
         TextField(
           controller: _keywords,
           enabled: !_disabled,
+          minLines: 1,
           maxLines: widget.showDetails ? 3 : 2,
           decoration: const InputDecoration(
             labelText: 'Add job keywords (optional)',
             hintText: 'Python, AWS, Docker, Terraform',
             helperMaxLines: 2,
             helperText:
-                'Leave blank to check your whole resume, or add keywords from a job posting.',
+                'Copy a few from a job posting to see how well you match it.',
             alignLabelWithHint: true,
           ),
           onChanged: (_) {
@@ -448,90 +512,51 @@ class _ResumeAtsPanelState extends ConsumerState<ResumeAtsPanel> {
             }
           },
         ),
-        const SizedBox(height: 20),
-        FilledButton.icon(
+        const SizedBox(height: 16),
+        NrButton(
+          label: _busy ? 'Checking resume' : 'Check resume',
+          busy: _busy,
           onPressed: _disabled ? null : _check,
-          icon: const Icon(Icons.fact_check_outlined),
-          label: Text(_busy ? 'Checking resume…' : 'Check resume'),
         ),
-        if (_busy) const LinearProgressIndicator(),
+        const SizedBox(height: 10),
+        _quiet("This is not an employer's ATS score or hiring decision."),
         if (_error != null) ...[
-          const SizedBox(height: 12),
+          const SizedBox(height: 16),
           InfoNotice(message: _error!, attention: true),
         ],
-        if (report != null) ...[
-          const SizedBox(height: 20),
-          Card(
-            child: Padding(
-              padding: const EdgeInsets.all(16),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    'Resume report',
-                    style: Theme.of(context).textTheme.titleLarge,
-                  ),
-                  const SizedBox(height: 8),
-                  if (report['readable'] != true)
-                    const InfoNotice(
-                      message:
-                          'No extractable text found. Use a text-based PDF instead of a scanned image.',
-                      attention: true,
-                    ),
-                  if (score is num) ...[
-                    if (report['readable'] != true) const SizedBox(height: 10),
-                    Text(
-                      '${score.round()} / 100',
-                      style: Theme.of(context).textTheme.headlineMedium,
-                    ),
-                    const SizedBox(height: 8),
-                    LinearProgressIndicator(
-                      value: (score / 100).clamp(0.0, 1.0).toDouble(),
-                    ),
-                  ],
-                  if (report['readable'] == true && coverage is num) ...[
-                    const SizedBox(height: 10),
-                    Text(
-                      '${coverage.round()}% keyword match',
-                      style: Theme.of(context).textTheme.titleMedium,
-                    ),
-                  ],
-                  if (pages != null || words != null || chars != null) ...[
-                    const SizedBox(height: 8),
-                    Text([
-                      if (pages != null) '$pages page(s)',
-                      if (words != null) '$words words',
-                      if (chars != null) '$chars characters',
-                    ].join(' · ')),
-                  ],
-                  _fixesSection(report['fixes']),
-                  _rolesSection(report['roles'], report['roles_source']),
-                  _breakdownSection(report['breakdown']),
-                  if (widget.showDetails) ...[
-                    _keywordGroup(
-                      'Found in resume',
-                      report['matched_keywords'],
-                      Icons.check_circle_outline,
-                    ),
-                    _keywordGroup(
-                      'Missing keywords',
-                      report['missing_keywords'],
-                      Icons.info_outline,
-                    ),
-                  ],
-                  if (report['note'] != null) ...[
-                    const SizedBox(height: 12),
-                    Text(
-                      '${report['note']}',
-                      style: Theme.of(context).textTheme.bodySmall,
-                    ),
-                  ],
-                ],
-              ),
-            ),
+        if (_busy) ...[
+          const SizedBox(height: 24),
+          const NrSkeleton(height: 132, radius: AppTheme.radiusField),
+          const NrSkeletonList(
+            rows: 3,
+            leading: false,
+            padding: EdgeInsets.symmetric(vertical: 16),
           ),
         ],
+        if (report != null) ..._reportSections(report),
       ],
     );
   }
+}
+
+class _RadioDot extends StatelessWidget {
+  const _RadioDot({required this.selected});
+  final bool selected;
+
+  @override
+  Widget build(BuildContext context) => AnimatedContainer(
+    duration: nrMotion(context, 160),
+    width: 24,
+    height: 24,
+    decoration: BoxDecoration(
+      shape: BoxShape.circle,
+      color: AppTheme.surfaceOf(context),
+      border: Border.all(
+        color: selected
+            ? AppTheme.primaryOf(context)
+            : AppTheme.fieldBorderOf(context),
+        width: selected ? 7 : 1.6,
+      ),
+    ),
+  );
 }

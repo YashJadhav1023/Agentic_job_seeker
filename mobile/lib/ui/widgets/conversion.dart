@@ -2,53 +2,53 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../state/providers.dart';
+import 'nextrole.dart';
 
 final conversionProvider = FutureProvider.autoDispose<Map<String, dynamic>>(
   (ref) => requireClient(ref).conversion(),
 );
 
-class ConversionPanel extends ConsumerStatefulWidget {
+/// How many saved jobs from each site ended in an application. Loads only once
+/// opened.
+class ConversionPanel extends StatelessWidget {
   const ConversionPanel({super.key});
 
   @override
-  ConsumerState<ConversionPanel> createState() => _ConversionPanelState();
-}
-
-class _ConversionPanelState extends ConsumerState<ConversionPanel> {
-  bool _expanded = false;
-
-  @override
-  Widget build(BuildContext context) {
-    return Card(
-      child: ExpansionTile(
-        title: const Text('Application results'),
-        subtitle: const Text('By job source and phone handoff'),
-        onExpansionChanged: (value) => setState(() => _expanded = value),
-        childrenPadding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
+  Widget build(BuildContext context) => NrGroup(
+    children: [
+      NrDisclosure(
+        title: 'Application results',
+        subtitle: 'How many jobs from each site you applied to',
+        icon: 'chart-column',
+        childrenPadding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
         children: [
-          if (_expanded)
-            ref
-                .watch(conversionProvider)
-                .when(
-                  loading: () => const LinearProgressIndicator(),
-                  data: (data) => ConversionResults(data),
-                  error: (_, _) => const Text(
-                    'Results are unavailable. Check that your server is up to date.',
+          Consumer(
+            builder: (context, ref, _) => Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                ref
+                    .watch(conversionProvider)
+                    .when(
+                      loading: () => const LinearProgressIndicator(),
+                      data: (data) => ConversionResults(data),
+                      error: (_, _) => const Text(
+                        'Results are unavailable. Check that your server is up to date.',
+                      ),
+                    ),
+                Align(
+                  alignment: Alignment.centerRight,
+                  child: TextButton(
+                    onPressed: () => ref.invalidate(conversionProvider),
+                    child: const Text('Refresh results'),
                   ),
                 ),
-          if (_expanded)
-            Align(
-              alignment: Alignment.centerRight,
-              child: TextButton.icon(
-                onPressed: () => ref.invalidate(conversionProvider),
-                icon: const Icon(Icons.refresh_rounded),
-                label: const Text('Refresh results'),
-              ),
+              ],
             ),
+          ),
         ],
       ),
-    );
-  }
+    ],
+  );
 }
 
 String _source(String value) {
@@ -80,24 +80,27 @@ class ConversionResults extends StatelessWidget {
     final rows = (data['platforms'] as List? ?? const []).whereType<Map>();
     final phone = data['phone'] as Map? ?? const {};
     final small = Theme.of(context).textTheme.bodySmall;
+    final strong = nrText(context, size: 15, weight: FontWeight.w600);
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        const Text('Applied · all saved jobs'),
+        const Text('Applied, out of all saved jobs'),
         if (rows.isEmpty) const Text('No saved jobs yet.'),
         for (final row in rows) ...[
-          const SizedBox(height: 12),
-          Text(
-            _source('${row['source'] ?? ''}'),
-            style: const TextStyle(fontWeight: FontWeight.bold),
+          const SizedBox(height: 10),
+          Wrap(
+            alignment: WrapAlignment.spaceBetween,
+            spacing: 12,
+            children: [
+              Text(_source('${row['source'] ?? ''}'), style: strong),
+              Text(
+                '${row['applied']} of ${row['jobs']}${row['applied_pct'] == null ? '' : ' · ${row['applied_pct']}%'}',
+              ),
+            ],
           ),
-          Text('${row['applied']} of ${row['jobs']}${row['applied_pct'] == null ? '' : ' · ${row['applied_pct']}%'}'),
         ],
         const Divider(height: 28),
-        const Text(
-          'Phone apply (Naukri & Indeed)',
-          style: TextStyle(fontWeight: FontWeight.bold),
-        ),
+        Text('Finished on your phone (Naukri and Indeed)', style: strong),
         if (phone['completion_pct'] == null)
           const Text('No phone handoffs yet.')
         else ...[

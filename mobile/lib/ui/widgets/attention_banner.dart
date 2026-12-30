@@ -13,11 +13,13 @@ import '../screens/remote_view_screen.dart';
 import '../screens/tool_run_screen.dart' show requireClientFrom;
 import '../theme.dart';
 import 'job_widgets.dart' show openJobPosting;
+import 'lucide_icon.dart';
 import 'multi_item_input.dart';
+import 'nextrole.dart';
 import 'polling_helper.dart';
 
-/// Interactive Human Interface: prompts the user when a career portal requires
-/// account creation, sign-in, or a security verification check.
+/// Everything the bot is waiting on right now: a code, a form answer, a sign-in
+/// or a security check. One apricot block per request.
 class AttentionBanner extends ConsumerStatefulWidget {
   const AttentionBanner({super.key});
 
@@ -148,10 +150,10 @@ class _AttentionBannerState extends ConsumerState<AttentionBanner>
           SnackBar(
             content: Text(
               closed
-                  ? 'Sent. The bot is continuing.'
+                  ? 'Sent. NextRole is carrying on.'
                   : savedForNextTime
-                      ? 'Bot moved on, but your answer was saved for next time.'
-                      : 'This request has expired; the bot moved on.',
+                      ? 'Too late for this form, but your answer was saved for next time.'
+                      : 'This request has expired, so NextRole moved on.',
             ),
           ),
         );
@@ -181,7 +183,7 @@ class _AttentionBannerState extends ConsumerState<AttentionBanner>
         ScaffoldMessenger.of(context).showSnackBar(
           const SnackBar(
             content: Text(
-              'Your update was sent. Check Progress for the next step.',
+              'Thanks. NextRole is carrying on. Follow it in Activity.',
             ),
           ),
         );
@@ -220,259 +222,82 @@ class _AttentionBannerState extends ConsumerState<AttentionBanner>
   }
 
   void _showGuidanceModal(Map<String, dynamic> r) {
-    final site = '${r['site'] ?? 'Company Portal'}';
+    final site = '${r['site'] ?? 'the company site'}';
     final job = '${r['job'] ?? ''}';
-    final kind = '${r['kind'] ?? 'login'}';
+    final login = '${r['kind'] ?? 'login'}' == 'login';
     final openUrl = '${r['open_url'] ?? ''}';
     final id = r['id'] as int;
 
-    showModalBottomSheet(
-      context: context,
-      useRootNavigator: true,
-      isScrollControlled: true,
-      useSafeArea: true,
-      backgroundColor: AppTheme.surfaceOf(context),
-      shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
-      ),
-      builder: (ctx) => SafeArea(
-        child: Padding(
-          padding: EdgeInsets.only(bottom: MediaQuery.viewInsetsOf(ctx).bottom),
-          child: SingleChildScrollView(
-            padding: const EdgeInsets.all(20),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.start,
+    showNrSheet<void>(
+      context,
+      builder: (ctx) => NrSheet(
+        title: login ? 'Sign in to $site' : 'Security check on $site',
+        subtitle: job.isEmpty ? null : job,
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            const SizedBox(height: 4),
+            const _Step(
+              '1',
+              'Open the site here in the app, or in your own browser.',
+            ),
+            const _Step(
+              '2',
+              'Sign in, or complete any security check the site shows.',
+            ),
+            const _Step(
+              '3',
+              'Come back and tap "I\'m done, continue" so the application can go on.',
+            ),
+            const SizedBox(height: 12),
+            NrButton(
+              label: 'Open in the app',
+              icon: 'smartphone',
+              onPressed: () {
+                Navigator.pop(ctx);
+                _openInApp(r);
+              },
+            ),
+            const SizedBox(height: 10),
+            NrButton(
+              label: "I'm done, continue",
+              icon: 'check',
+              kind: NrButtonKind.tonal,
+              onPressed: () {
+                Navigator.pop(ctx);
+                _confirmResolved(id);
+              },
+            ),
+            const SizedBox(height: 14),
+            NrGroup(
+              dividerIndent: 51,
               children: [
-                Row(
-                  children: [
-                    Container(
-                      padding: const EdgeInsets.all(8),
-                      decoration: BoxDecoration(
-                        color: AppTheme.warnSoftOf(context),
-                        borderRadius: BorderRadius.circular(10),
-                      ),
-                      child: Icon(
-                        Icons.person_pin_rounded,
-                        color: AppTheme.warnOf(context),
-                        size: 22,
-                      ),
-                    ),
-                    const SizedBox(width: 12),
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                            kind == 'login'
-                                ? 'Sign In / Account Required'
-                                : 'Security Check Required',
-                            style: TextStyle(
-                              fontWeight: FontWeight.w700,
-                              fontSize: 16,
-                              color: AppTheme.textOf(context),
-                            ),
-                          ),
-                          Text(
-                            site,
-                            style: TextStyle(
-                              fontSize: 12.5,
-                              color: AppTheme.textSecondaryOf(context),
-                              fontWeight: FontWeight.w600,
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                    IconButton(
-                      tooltip: 'Close',
-                      icon: const Icon(Icons.close_rounded),
-                      onPressed: () => Navigator.pop(ctx),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 16),
-                if (job.isNotEmpty) ...[
-                  Container(
-                    width: double.infinity,
-                    padding: const EdgeInsets.all(12),
-                    decoration: BoxDecoration(
-                      color: AppTheme.surfaceOf(context),
-                      borderRadius: BorderRadius.circular(12),
-                      border: Border.all(color: AppTheme.borderOf(context)),
-                    ),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          'Target Position:',
-                          style: TextStyle(
-                            fontSize: 11.5,
-                            color: AppTheme.textMutedOf(context),
-                            fontWeight: FontWeight.w600,
-                          ),
+                NrListRow(
+                  icon: 'globe',
+                  title: 'Use my browser',
+                  subtitle: openUrl.isEmpty
+                      ? 'Not available for this request.'
+                      : null,
+                  onTap: openUrl.isEmpty
+                      ? null
+                      : () => launchUrl(
+                          Uri.parse(openUrl),
+                          mode: LaunchMode.externalApplication,
                         ),
-                        const SizedBox(height: 2),
-                        Text(
-                          job,
-                          style: TextStyle(
-                            fontSize: 13,
-                            fontWeight: FontWeight.w600,
-                            color: AppTheme.textOf(context),
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                  const SizedBox(height: 16),
-                ],
-                Text(
-                  'How it works:',
-                  style: TextStyle(
-                    fontWeight: FontWeight.w700,
-                    fontSize: 13.5,
-                    color: AppTheme.textOf(context),
-                  ),
                 ),
-                const SizedBox(height: 8),
-                _buildStep(
-                  '1',
-                  'Tap "Open in app" (recommended on phone) or "Open Browser" (noVNC fallback).',
-                ),
-                _buildStep(
-                  '2',
-                  'Sign in to your account or complete any security check shown on the site.',
-                ),
-                _buildStep(
-                  '3',
-                  'Return here and tap "I\'ve Logged In, Continue Application" so your application can resume.',
-                ),
-                const SizedBox(height: 16),
-                SizedBox(
-                  width: double.infinity,
-                  child: FilledButton.icon(
-                    icon: const Icon(Icons.touch_app_rounded, size: 18),
-                    label: const Text(
-                      'Open in app',
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                    ),
-                    onPressed: () {
-                      Navigator.pop(ctx);
-                      _openInApp(r);
-                    },
-                  ),
-                ),
-                const SizedBox(height: 10),
-                LayoutBuilder(
-                  builder: (context, constraints) {
-                    final stack =
-                        constraints.maxWidth < 340 ||
-                        MediaQuery.textScalerOf(context).scale(1) > 1.25;
-                    final skipButton = OutlinedButton(
-                      onPressed: () {
-                        Navigator.pop(ctx);
-                        _skip(id);
-                      },
-                      child: const Text(
-                        'Skip Job',
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                      ),
-                    );
-                    final openButton = OutlinedButton.icon(
-                      icon: const Icon(Icons.open_in_browser_rounded, size: 18),
-                      label: const Text(
-                        'Open Browser',
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                      ),
-                      onPressed: openUrl.isEmpty
-                          ? null
-                          : () {
-                              launchUrl(
-                                Uri.parse(openUrl),
-                                mode: LaunchMode.externalApplication,
-                              );
-                            },
-                    );
-                    if (stack) {
-                      return Column(
-                        crossAxisAlignment: CrossAxisAlignment.stretch,
-                        children: [
-                          openButton,
-                          const SizedBox(height: 10),
-                          skipButton,
-                        ],
-                      );
-                    }
-                    return Row(
-                      children: [
-                        Expanded(child: skipButton),
-                        const SizedBox(width: 10),
-                        Expanded(flex: 2, child: openButton),
-                      ],
-                    );
+                NrListRow(
+                  icon: 'ban',
+                  title: 'Skip this job',
+                  trailing: const SizedBox.shrink(),
+                  onTap: () {
+                    Navigator.pop(ctx);
+                    _skip(id);
                   },
-                ),
-                const SizedBox(height: 10),
-                SizedBox(
-                  width: double.infinity,
-                  child: FilledButton.tonalIcon(
-                    icon: const Icon(
-                      Icons.check_circle_outline_rounded,
-                      size: 18,
-                    ),
-                    label: const Text("I've Logged In, Continue Application"),
-                    onPressed: () {
-                      Navigator.pop(ctx);
-                      _confirmResolved(id);
-                    },
-                  ),
                 ),
               ],
             ),
-          ),
+          ],
         ),
-      ),
-    );
-  }
-
-  Widget _buildStep(String num, String text) {
-    return Padding(
-      padding: const EdgeInsets.only(bottom: 6),
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Container(
-            width: 18,
-            height: 18,
-            alignment: Alignment.center,
-            decoration: BoxDecoration(
-              color: AppTheme.primarySoftOf(context),
-              shape: BoxShape.circle,
-              border: Border.all(color: AppTheme.primaryOf(context), width: 1),
-            ),
-            child: Text(
-              num,
-              style: TextStyle(
-                fontSize: 10,
-                fontWeight: FontWeight.bold,
-                color: AppTheme.primaryOf(context),
-              ),
-            ),
-          ),
-          const SizedBox(width: 8),
-          Expanded(
-            child: Text(
-              text,
-              style: TextStyle(
-                fontSize: 12.5,
-                color: AppTheme.textSecondaryOf(context),
-              ),
-            ),
-          ),
-        ],
       ),
     );
   }
@@ -510,18 +335,19 @@ class _AttentionBannerState extends ConsumerState<AttentionBanner>
   static bool _isMulti(Map<String, dynamic> r) => _expectMap(r)['multi'] == true;
 
   static String _title(Map<String, dynamic> r) {
-    final site = '${r['site']}';
-    switch (r['kind']) {
-      case 'login':
-        return 'Account / Login Required: $site';
-      case 'otp':
-        return 'Code needed: $site';
-      case 'question':
-        return 'Question from $site';
-      default:
-        return 'Human Verification: $site';
-    }
+    final site = '${r['site'] ?? ''}'.trim();
+    final on = site.isEmpty ? 'the site' : site;
+    return switch (r['kind']) {
+      'login' => 'Sign in to $on',
+      'otp' => 'Enter the code from $on',
+      'question' => 'Question from $on',
+      _ => 'Security check on $on',
+    };
   }
+
+  static String _timeLeft(Object? minutes) => minutes == null
+      ? 'Waiting for you'
+      : '$minutes min left';
 
   @override
   Widget build(BuildContext context) {
@@ -531,6 +357,7 @@ class _AttentionBannerState extends ConsumerState<AttentionBanner>
     if (items.isEmpty) return const SizedBox.shrink();
 
     return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         for (final r in items)
           if (r['id'] is int && _sendingSkips.contains(r['id']))
@@ -538,228 +365,252 @@ class _AttentionBannerState extends ConsumerState<AttentionBanner>
           else if (r['id'] is int && _pendingSkips.containsKey(r['id']))
             Padding(
               padding: const EdgeInsets.only(bottom: 12),
-              child: Container(
+              child: NrGroup(
                 key: ValueKey('skipped-undo-${r['id']}'),
-                padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
-                decoration: BoxDecoration(
-                  color: AppTheme.surfaceOf(context),
-                  borderRadius: BorderRadius.circular(12),
-                  border: Border.all(color: AppTheme.borderOf(context)),
-                ),
-                child: Row(
-                  children: [
-                    Icon(
-                      Icons.skip_next_rounded,
-                      size: 18,
-                      color: AppTheme.textMutedOf(context),
-                    ),
-                    const SizedBox(width: 8),
-                    Text(
-                      'Skipped -',
-                      style: TextStyle(
-                        fontSize: 13,
-                        color: AppTheme.textSecondaryOf(context),
-                        fontWeight: FontWeight.w600,
-                      ),
-                    ),
-                    TextButton(
+                children: [
+                  NrListRow(
+                    title: 'Skipped',
+                    padding: const EdgeInsets.fromLTRB(16, 4, 8, 4),
+                    trailing: TextButton(
                       onPressed: () => _undoSkip(r['id'] as int),
                       child: const Text('Undo'),
                     ),
-                  ],
-                ),
+                  ),
+                ],
               ),
             )
           else
             Padding(
-            // Keyed by request id: the server lists newest first, so a new
-            // request above must not hand this card's answer box to another.
-            key: ValueKey('attention-card-${r['id']}'),
-            padding: const EdgeInsets.only(bottom: 12),
-            child: Container(
-              padding: const EdgeInsets.all(14),
-              decoration: BoxDecoration(
-                color: AppTheme.surfaceOf(context),
-                borderRadius: BorderRadius.circular(16),
-                border: Border.all(
-                  color: AppTheme.warnOf(context).withValues(alpha: 0.45),
-                  width: 1.2,
-                ),
-              ),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Row(
-                    children: [
-                      Container(
-                        padding: const EdgeInsets.all(6),
-                        decoration: BoxDecoration(
-                          color: AppTheme.warnSoftOf(context),
-                          borderRadius: BorderRadius.circular(8),
-                        ),
-                        child: Icon(
-                          Icons.front_hand_rounded,
-                          color: AppTheme.warnOf(context),
-                          size: 18,
-                        ),
-                      ),
-                      const SizedBox(width: 10),
-                      Expanded(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Text(
-                              _title(r),
-                              style: TextStyle(
-                                fontWeight: FontWeight.w700,
-                                fontSize: 13.5,
-                                color: AppTheme.textOf(context),
-                              ),
-                            ),
-                            if ('${r['job'] ?? ''}'.isNotEmpty)
-                              Text(
-                                '${r['job']}',
-                                style: TextStyle(
-                                  color: AppTheme.textSecondaryOf(context),
-                                  fontSize: 12,
-                                ),
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                              ),
-                          ],
-                        ),
-                      ),
-                      Container(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 7,
-                          vertical: 3,
-                        ),
-                        decoration: BoxDecoration(
-                          color: AppTheme.warnSoftOf(context),
-                          borderRadius: BorderRadius.circular(8),
-                        ),
-                        child: Text(
-                          r['minutes_left'] == null
-                              ? 'Awaiting input'
-                              : '${r['minutes_left']}m left',
-                          style: TextStyle(
-                            color: AppTheme.warnOf(context),
-                            fontSize: 11,
-                            fontWeight: FontWeight.w700,
-                          ),
-                        ),
-                      ),
-                    ],
-                  ),
-                  if ('${r['location'] ?? ''}'.trim().isNotEmpty) ...[
-                    const SizedBox(height: 6),
-                    Row(
-                      children: [
-                        Icon(
-                          Icons.location_on_outlined,
-                          size: 14,
-                          color: AppTheme.textSecondaryOf(context),
-                        ),
-                        const SizedBox(width: 4),
-                        Expanded(
-                          child: Text(
-                            '${r['location']}'.trim(),
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: TextStyle(
-                              color: AppTheme.textSecondaryOf(context),
-                              fontSize: 12,
-                            ),
-                          ),
-                        ),
-                      ],
-                    ),
-                  ],
-                  if (_validPostingUrl('${r['url'] ?? ''}'))
-                    Align(
-                      alignment: Alignment.centerLeft,
-                      child: TextButton.icon(
-                        icon: const Icon(Icons.open_in_new_rounded, size: 16),
-                        label: Text(
-                          r['kind'] == 'question' ? 'Open posting' : 'Open page',
-                        ),
-                        onPressed: () =>
-                            openJobPosting(context, '${r['url']}'.trim()),
-                      ),
-                    ),
-                  const SizedBox(height: 12),
-                  if (r['has_image'] == true) ...[
-                    _CaptchaImage(
-                      key: ValueKey('captcha-img-${r['id']}'),
-                      attentionId: r['id'] as int,
-                    ),
-                    const SizedBox(height: 10),
-                  ],
-                  if (r['needs_value'] == true)
-                    _AnswerBox(
-                      key: ValueKey('answer-${r['id']}'),
-                      choices: _choices(r),
-                      multi: _isMulti(r),
-                      qtype: '${r['qtype'] ?? ''}',
-                      isCaptcha: r['qtype'] == 'captcha',
-                      reason: '${r['reason'] ?? ''}',
-                      numeric: r['kind'] == 'otp',
-                      onSend: (v) => _sendValue(r['id'] as int, v),
-                      onSkip: () => _skip(r['id'] as int),
-                    )
-                  else
-                    Wrap(
-                      spacing: 8,
-                      runSpacing: 8,
-                      alignment: WrapAlignment.end,
-                      children: [
-                        TextButton(
-                          onPressed: () => _skip(r['id'] as int),
-                          child: Text(
-                            'Skip',
-                            style: TextStyle(color: AppTheme.textMutedOf(context)),
-                          ),
-                        ),
-                        const SizedBox(width: 8),
-                        OutlinedButton.icon(
-                          icon: const Icon(
-                            Icons.info_outline_rounded,
-                            size: 16,
-                          ),
-                          label: const Text('Help & Steps'),
-                          onPressed: () => _showGuidanceModal(r),
-                        ),
-                        OutlinedButton.icon(
-                          icon: const Icon(
-                            Icons.open_in_browser_rounded,
-                            size: 16,
-                          ),
-                          label: const Text('Sign In / Register'),
-                          onPressed: '${r['open_url'] ?? ''}'.isEmpty
-                              ? null
-                              : () => launchUrl(
-                                  Uri.parse('${r['open_url']}'),
-                                  mode: LaunchMode.externalApplication,
-                                ),
-                        ),
-                        FilledButton.icon(
-                          key: ValueKey('open-in-app-${r['id']}'),
-                          icon: const Icon(
-                            Icons.touch_app_rounded,
-                            size: 16,
-                          ),
-                          label: const Text('Open in app'),
-                          onPressed: () => _openInApp(r),
-                        ),
-                      ],
-                    ),
-                ],
-              ),
+              // Keyed by request id: the server lists newest first, so a new
+              // request above must not hand this card's answer box to another.
+              key: ValueKey('attention-card-${r['id']}'),
+              padding: const EdgeInsets.only(bottom: 12),
+              child: _request(context, r),
             ),
-          ),
       ],
     );
   }
+
+  Widget _request(BuildContext context, Map<String, dynamic> r) {
+    final job = '${r['job'] ?? ''}'.trim();
+    final location = '${r['location'] ?? ''}'.trim();
+    final openUrl = '${r['open_url'] ?? ''}';
+    final ink = AppTheme.warnOf(context);
+    final quiet = AppTheme.textSecondaryOf(context);
+    return Container(
+      padding: const EdgeInsets.all(20),
+      decoration: BoxDecoration(
+        color: AppTheme.warnSoftOf(context),
+        borderRadius: BorderRadius.circular(AppTheme.radiusField),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
+            children: [
+              LucideIcon('clock', size: 16, color: ink),
+              const SizedBox(width: 6),
+              Expanded(
+                child: Text(
+                  _timeLeft(r['minutes_left']),
+                  style: nrText(
+                    context,
+                    size: 13,
+                    weight: FontWeight.w700,
+                    color: ink,
+                  ),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 6),
+          Text(
+            _title(r),
+            style: nrText(
+              context,
+              size: 20,
+              weight: FontWeight.w800,
+              height: 1.25,
+            ),
+          ),
+          if (job.isNotEmpty) ...[
+            const SizedBox(height: 4),
+            Text(
+              job,
+              maxLines: 3,
+              overflow: TextOverflow.ellipsis,
+              style: nrText(context, size: 15, color: quiet),
+            ),
+          ],
+          if (location.isNotEmpty) ...[
+            const SizedBox(height: 4),
+            Row(
+              children: [
+                LucideIcon('map-pin', size: 15, color: quiet),
+                const SizedBox(width: 6),
+                Expanded(
+                  child: Text(
+                    location,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: nrText(context, size: 14, color: quiet),
+                  ),
+                ),
+              ],
+            ),
+          ],
+          if (_validPostingUrl('${r['url'] ?? ''}'))
+            Align(
+              alignment: Alignment.centerLeft,
+              child: _QuietAction(
+                label: r['kind'] == 'question' ? 'Open posting' : 'Open page',
+                icon: 'external-link',
+                flush: true,
+                onPressed: () => openJobPosting(context, '${r['url']}'.trim()),
+              ),
+            ),
+          const SizedBox(height: 14),
+          if (r['has_image'] == true) ...[
+            _CaptchaImage(
+              key: ValueKey('captcha-img-${r['id']}'),
+              attentionId: r['id'] as int,
+            ),
+            const SizedBox(height: 12),
+          ],
+          if (r['needs_value'] == true)
+            _AnswerBox(
+              key: ValueKey('answer-${r['id']}'),
+              choices: _choices(r),
+              multi: _isMulti(r),
+              qtype: '${r['qtype'] ?? ''}',
+              isCaptcha: r['qtype'] == 'captcha',
+              reason: '${r['reason'] ?? ''}',
+              numeric: r['kind'] == 'otp',
+              onSend: (v) => _sendValue(r['id'] as int, v),
+              onSkip: () => _skip(r['id'] as int),
+            )
+          else ...[
+            NrButton(
+              key: ValueKey('open-in-app-${r['id']}'),
+              kind: NrButtonKind.needsYou,
+              icon: 'smartphone',
+              label: r['kind'] == 'login' ? 'Sign in here' : 'Open the check',
+              onPressed: () => _openInApp(r),
+            ),
+            const SizedBox(height: 4),
+            Wrap(
+              alignment: WrapAlignment.center,
+              children: [
+                _QuietAction(
+                  label: 'Use my browser',
+                  onPressed: openUrl.isEmpty
+                      ? null
+                      : () => launchUrl(
+                          Uri.parse(openUrl),
+                          mode: LaunchMode.externalApplication,
+                        ),
+                ),
+                _QuietAction(
+                  label: 'How it works',
+                  onPressed: () => _showGuidanceModal(r),
+                ),
+                _QuietAction(
+                  label: 'Skip',
+                  onPressed: () => _skip(r['id'] as int),
+                ),
+              ],
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+}
+
+/// Text action inside an apricot block, at least 48 high.
+class _QuietAction extends StatelessWidget {
+  const _QuietAction({
+    required this.label,
+    required this.onPressed,
+    this.icon,
+    this.flush = false,
+  });
+  final String label;
+  final VoidCallback? onPressed;
+  final String? icon;
+
+  /// No side padding, to line up with the text above.
+  final bool flush;
+
+  @override
+  Widget build(BuildContext context) {
+    final ink = onPressed == null
+        ? AppTheme.textMutedOf(context)
+        : AppTheme.textOf(context);
+    return TextButton(
+      onPressed: onPressed,
+      style: TextButton.styleFrom(
+        foregroundColor: ink,
+        minimumSize: const Size(48, 48),
+        padding: EdgeInsets.symmetric(horizontal: flush ? 0 : 12),
+        textStyle: nrText(context, size: 14, weight: FontWeight.w700),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          if (icon != null) ...[
+            LucideIcon(icon!, size: 16, color: ink),
+            const SizedBox(width: 6),
+          ],
+          Flexible(child: Text(label)),
+        ],
+      ),
+    );
+  }
+}
+
+/// Numbered instruction.
+class _Step extends StatelessWidget {
+  const _Step(this.number, this.text);
+  final String number;
+  final String text;
+
+  @override
+  Widget build(BuildContext context) => Padding(
+    padding: const EdgeInsets.only(bottom: 14),
+    child: Row(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Container(
+          width: 28,
+          height: 28,
+          alignment: Alignment.center,
+          decoration: BoxDecoration(
+            color: AppTheme.primarySoftOf(context),
+            shape: BoxShape.circle,
+          ),
+          child: Text(
+            number,
+            textScaler: TextScaler.noScaling,
+            style: nrText(
+              context,
+              size: 14,
+              weight: FontWeight.w800,
+              height: 1,
+              color: AppTheme.primaryTextOf(context),
+            ),
+          ),
+        ),
+        const SizedBox(width: 12),
+        Expanded(
+          child: Padding(
+            padding: const EdgeInsets.only(top: 3),
+            child: Text(text, style: nrText(context, size: 15)),
+          ),
+        ),
+      ],
+    ),
+  );
 }
 
 /// Fetches a captcha crop PNG with the Bearer API token (never an unauthenticated Image.network).
@@ -790,31 +641,19 @@ class _CaptchaImageState extends ConsumerState<_CaptchaImage> {
       future: _future,
       builder: (context, snap) {
         if (snap.connectionState == ConnectionState.waiting) {
-          return Container(
-            height: 72,
-            alignment: Alignment.center,
-            decoration: BoxDecoration(
-              border: Border.all(color: AppTheme.borderOf(context)),
-              borderRadius: BorderRadius.circular(10),
-            ),
-            child: const SizedBox(
-              width: 20,
-              height: 20,
-              child: CircularProgressIndicator(strokeWidth: 2),
-            ),
+          return const NrSkeleton(
+            height: 88,
+            radius: AppTheme.radiusObject,
           );
         }
         final bytes = snap.data;
         if (snap.hasError || bytes == null || bytes.isEmpty) {
-          return Container(
-            padding: const EdgeInsets.all(10),
-            decoration: BoxDecoration(
-              border: Border.all(color: AppTheme.borderOf(context)),
-              borderRadius: BorderRadius.circular(10),
-            ),
-            child: Text(
-              'Captcha image could not be loaded (it may have expired).',
-              style: TextStyle(fontSize: 12, color: AppTheme.textMutedOf(context)),
+          return Text(
+            'The picture could not be loaded. It may have expired.',
+            style: nrText(
+              context,
+              size: 14,
+              color: AppTheme.textSecondaryOf(context),
             ),
           );
         }
@@ -822,9 +661,9 @@ class _CaptchaImageState extends ConsumerState<_CaptchaImage> {
           width: double.infinity,
           padding: const EdgeInsets.all(8),
           decoration: BoxDecoration(
+            // The picture is dark text on white in both themes.
             color: Colors.white,
-            border: Border.all(color: AppTheme.borderOf(context)),
-            borderRadius: BorderRadius.circular(10),
+            borderRadius: BorderRadius.circular(AppTheme.radiusObject),
           ),
           child: ConstrainedBox(
             constraints: const BoxConstraints(maxHeight: 220),
@@ -920,29 +759,27 @@ class _AnswerBoxState extends State<_AnswerBox> {
         if (widget.reason.isNotEmpty) ...[
           Text(
             widget.reason,
-            style: TextStyle(
-              fontSize: 12.5,
-              color: AppTheme.textSecondaryOf(context),
-            ),
+            style: nrText(context, size: 15, weight: FontWeight.w600),
           ),
-          const SizedBox(height: 8),
+          const SizedBox(height: 10),
         ],
         if (isMulti) ...[
           Text(
             'Select one or more',
-            style: TextStyle(
-              fontSize: 11.5,
-              fontWeight: FontWeight.w600,
-              color: AppTheme.textMutedOf(context),
+            style: nrText(
+              context,
+              size: 13,
+              color: AppTheme.textSecondaryOf(context),
             ),
           ),
           const SizedBox(height: 6),
           Wrap(
             spacing: 8,
-            runSpacing: 4,
+            runSpacing: 2,
             children: [
               for (final c in widget.choices)
                 FilterChip(
+                  backgroundColor: AppTheme.surfaceOf(context),
                   label: Text(c, overflow: TextOverflow.ellipsis),
                   selected: _selected.contains(c),
                   onSelected: (on) => setState(() {
@@ -968,10 +805,11 @@ class _AnswerBoxState extends State<_AnswerBox> {
           if (widget.choices.isNotEmpty) ...[
             Wrap(
               spacing: 8,
-              runSpacing: 4,
+              runSpacing: 2,
               children: [
                 for (final c in widget.choices)
                   ChoiceChip(
+                    backgroundColor: AppTheme.surfaceOf(context),
                     label: Text(c, overflow: TextOverflow.ellipsis),
                     selected: _c.text == c,
                     onSelected: (_) => setState(() {
@@ -1000,31 +838,33 @@ class _AnswerBoxState extends State<_AnswerBox> {
                 : null,
             decoration: InputDecoration(
               labelText: widget.isCaptcha
-                  ? 'Enter captcha text'
+                  ? 'Type what the picture shows'
                   : widget.numeric
                       ? 'Verification code'
                       : 'Your answer',
-              border: const OutlineInputBorder(),
+              filled: true,
+              fillColor: AppTheme.surfaceOf(context),
+              border: OutlineInputBorder(
+                borderRadius: BorderRadius.circular(AppTheme.radiusObject),
+              ),
             ),
             onSubmitted: (_) => _send(),
           ),
           const SizedBox(height: 8),
         ],
+        const SizedBox(height: 4),
         Row(
-          mainAxisAlignment: MainAxisAlignment.end,
           children: [
-            TextButton(
-              onPressed: widget.onSkip,
-              child: Text(
-                'Skip',
-                style: TextStyle(color: AppTheme.textMutedOf(context)),
-              ),
-            ),
+            _QuietAction(label: 'Skip', onPressed: widget.onSkip),
             const SizedBox(width: 8),
-            FilledButton.icon(
-              icon: const Icon(Icons.send_rounded, size: 16),
-              label: const Text('Send'),
-              onPressed: _busy ? null : _send,
+            Expanded(
+              child: NrButton(
+                label: 'Send',
+                icon: 'send',
+                kind: NrButtonKind.needsYou,
+                busy: _busy,
+                onPressed: _send,
+              ),
             ),
           ],
         ),

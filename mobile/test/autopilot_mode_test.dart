@@ -4,6 +4,7 @@ import 'package:agentic_job_seeker/state/providers.dart';
 import 'package:agentic_job_seeker/ui/app.dart';
 import 'package:agentic_job_seeker/ui/widgets/nextrole_nav.dart';
 import 'package:agentic_job_seeker/ui/screens/tool_run_screen.dart';
+import 'package:agentic_job_seeker/ui/widgets/nextrole.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -85,11 +86,11 @@ void main() {
         ),
       );
       await tester.pumpAndSettle();
-      await tester.tap(find.text('Dry Run'));
+      await tester.tap(find.text('Practice mode'));
       await tester.pumpAndSettle();
       await tester.enterText(find.byType(TextFormField), '37');
-      await tester.ensureVisible(find.text('Run'));
-      await tester.tap(find.text('Run'));
+      await tester.ensureVisible(find.text('Start for real'));
+      await tester.tap(find.text('Start for real'));
       await tester.pumpAndSettle();
       await tester.tap(find.text('Run live'));
       await tester.pumpAndSettle();
@@ -109,7 +110,7 @@ void main() {
       expect(find.text('Full Autopilot'), findsOneWidget);
       expect(find.textContaining('Live request blocked.'), findsOneWidget);
       expect(
-        tester.widget<SwitchListTile>(find.byType(SwitchListTile)).value,
+        tester.widget<NrSwitchRow>(find.byType(NrSwitchRow)).value,
         isFalse,
       );
       expect(
@@ -177,17 +178,18 @@ void main() {
       );
       await tester.pumpAndSettle();
       expect(
-        tester.widget<SwitchListTile>(find.byType(SwitchListTile)).value,
+        tester.widget<NrSwitchRow>(find.byType(NrSwitchRow)).value,
         isTrue,
       );
-      await tester.tap(find.text('Dry Run'));
+      await tester.tap(find.text('Practice mode'));
       await tester.pumpAndSettle();
-      await tester.tap(find.text('Run'));
+      expect(find.text('Start practice run'), findsNothing);
+      await tester.tap(find.text('Start for real'));
       await tester.pumpAndSettle();
       await tester.tap(find.text('Cancel'));
       await tester.pumpAndSettle();
       expect(requests, isEmpty);
-      await tester.tap(find.text('Run'));
+      await tester.tap(find.text('Start for real'));
       await tester.pumpAndSettle();
       await tester.tap(find.text('Run live'));
       await tester.pumpAndSettle();
@@ -195,7 +197,7 @@ void main() {
         {'dry_run': false},
       ]);
       expect(find.textContaining('Live request blocked.'), findsOneWidget);
-      expect(find.text('Follow live log'), findsNothing);
+      expect(find.text('See progress'), findsNothing);
     });
   }
 }

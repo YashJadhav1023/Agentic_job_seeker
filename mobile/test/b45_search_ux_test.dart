@@ -7,7 +7,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 
-import 'screen_regressions_test.dart' show phoneSize, reveal;
+import 'screen_regressions_test.dart' show openBoards, phoneSize, reveal;
 import 'ui_regression_test.dart' show testApp, testClient;
 
 http.Response _toolResponse(
@@ -66,34 +66,32 @@ void main() {
 
       // Switch is visible on the form without opening any collapsed panel.
       expect(find.text('Application preferences'), findsNothing);
-      final autoTitle = find.text('Apply to matching jobs automatically');
+      final autoTitle = find.text('Apply automatically');
       await reveal(tester, autoTitle);
       expect(autoTitle, findsOneWidget);
       expect(
-        find.text('Off: you pick the jobs, then tap Review selected.'),
+        find.text('Off. You pick the jobs.'),
         findsOneWidget,
       );
-      expect(find.text('Preview only'), findsNothing);
-      expect(find.text('Find matching jobs'), findsOneWidget);
+      expect(find.text('Practice mode'), findsNothing);
+      expect(find.text('Find jobs'), findsOneWidget);
 
-      // Turning auto-apply on reveals Preview only, defaulting to on.
+      // Turning auto-apply on reveals Practice mode, defaulting to on.
       await tester.tap(autoTitle);
       await tester.pumpAndSettle();
-      final previewTitle = find.text('Preview only');
+      final previewTitle = find.text('Practice mode');
       await reveal(tester, previewTitle);
       expect(previewTitle, findsOneWidget);
       final previewSwitch = tester.widget<NrSwitch>(
-        find.byWidgetPredicate(
-          (w) => w is NrSwitch && w.semanticLabel == 'Preview only',
-        ),
+        find.byKey(const ValueKey('search-practice')),
       );
       expect(previewSwitch.value, isTrue);
-      expect(find.text('Search and prepare previews'), findsOneWidget);
+      expect(find.text('Find jobs and practice applying'), findsOneWidget);
 
-      // Turning Preview only off changes CTA and keeps live confirmation dialog.
+      // Turning Practice mode off changes CTA and keeps live confirmation dialog.
       await tester.tap(previewTitle);
       await tester.pumpAndSettle();
-      final liveCta = find.text('Search and apply live');
+      final liveCta = find.text('Find jobs and apply for real');
       await reveal(tester, liveCta);
       expect(liveCta, findsOneWidget);
       await tester.tap(liveCta);
@@ -142,6 +140,7 @@ void main() {
       );
       await tester.pumpAndSettle();
 
+      await openBoards(tester);
       for (final name in ['LinkedIn', 'Indeed', 'Naukri']) {
         final chip = find.widgetWithText(FilterChip, name);
         await reveal(tester, chip);
@@ -153,7 +152,7 @@ void main() {
         expect(tester.widget<FilterChip>(chip).selected, isFalse);
       }
       expect(
-        find.text('Free Feeds need no key. Google Jobs & Glassdoor use OpenWeb Ninja with SerpApi fallback.'),
+        find.text('Google Jobs and Glassdoor need an OpenWeb Ninja or SerpApi key, which you add in Settings. Free Feeds need no key.'),
         findsOneWidget,
       );
 
@@ -165,7 +164,7 @@ void main() {
         await tester.pumpAndSettle();
         expect(tester.widget<FilterChip>(chip).selected, isTrue);
       }
-      final start = find.text('Find matching jobs');
+      final start = find.text('Find jobs');
       await reveal(tester, start);
       await tester.tap(start);
       await tester.pumpAndSettle();
@@ -207,12 +206,12 @@ void main() {
         ),
       );
       await tester.pumpAndSettle();
-      final start = find.text('Find matching jobs');
+      final start = find.text('Find jobs');
       await reveal(tester, start);
       await tester.tap(start);
       await tester.pumpAndSettle();
 
-      const hint = 'Tick jobs, then tap Review selected to apply.';
+      const hint = 'Tick jobs, then tap Review selected to apply. Tap a job to check the posting and your match first.';
       expect(find.text(hint), findsOneWidget);
       final hintTop = tester.getTopLeft(find.text(hint)).dy;
       final firstCardTop = tester.getTopLeft(find.byType(JobCard).first).dy;

@@ -104,16 +104,7 @@ class AsyncBody<T> extends StatelessWidget {
     return value.when(
       skipLoadingOnRefresh: true,
       data: data,
-      loading: () => Center(
-        child: SizedBox(
-          width: 32,
-          height: 32,
-          child: CircularProgressIndicator(
-            strokeWidth: 2.5,
-            color: AppTheme.primaryOf(context),
-          ),
-        ),
-      ),
+      loading: () => const NrSkeletonList(),
       error: (e, _) => ErrorPanel(error: e, onRetry: onRetry),
     );
   }
@@ -180,19 +171,8 @@ class ErrorPanel extends ConsumerWidget {
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            Container(
-              padding: const EdgeInsets.all(16),
-              decoration: BoxDecoration(
-                color: AppTheme.errorSoftOf(context),
-                shape: BoxShape.circle,
-              ),
-              child: Icon(
-                notConfigured ? Icons.settings_ethernet : Icons.cloud_off,
-                size: 40,
-                color: AppTheme.errorOf(context),
-              ),
-            ),
-            const SizedBox(height: 16),
+            const NrIllustration(NrIllustrationKind.disconnected, width: 190),
+            const SizedBox(height: 20),
             Text(
               notConfigured
                   ? 'Connect to your server first'
@@ -204,10 +184,7 @@ class ErrorPanel extends ConsumerWidget {
                   ? 'Server error'
                   : 'Connection error',
               textAlign: TextAlign.center,
-              style: Theme.of(context).textTheme.titleMedium?.copyWith(
-                fontWeight: FontWeight.w700,
-                color: AppTheme.textOf(context),
-              ),
+              style: nrText(context, size: 20, weight: FontWeight.w800),
             ),
             const SizedBox(height: 8),
             Text(
@@ -215,8 +192,8 @@ class ErrorPanel extends ConsumerWidget {
               textAlign: TextAlign.center,
               style: TextStyle(
                 color: AppTheme.textSecondaryOf(context),
-                fontSize: 13.5,
-                height: 1.4,
+                fontSize: 15,
+                height: 1.45,
               ),
             ),
             if (unreachable && host.isNotEmpty) ...[
@@ -360,31 +337,30 @@ class StatusChip extends StatelessWidget {
 
     return Container(
       padding: EdgeInsets.symmetric(
-        horizontal: isMini ? 6 : 8,
-        vertical: isMini ? 2 : 3,
+        horizontal: isMini ? 8 : 10,
+        vertical: isMini ? 2 : 4,
       ),
       decoration: BoxDecoration(
         color: bg,
-        borderRadius: BorderRadius.circular(12),
-        border: Border.all(color: fg.withValues(alpha: 0.2), width: 0.8),
+        borderRadius: BorderRadius.circular(999),
       ),
       child: Row(
         mainAxisSize: MainAxisSize.min,
         children: [
           Container(
-            width: isMini ? 4 : 5,
-            height: isMini ? 4 : 5,
+            width: 6,
+            height: 6,
             decoration: BoxDecoration(color: dot, shape: BoxShape.circle),
           ),
-          SizedBox(width: isMini ? 4 : 5),
+          const SizedBox(width: 6),
           Flexible(
             child: Text(
               statusLabel(label),
               style: TextStyle(
                 color: fg,
-                fontSize: isMini ? 11 : 12,
-                fontWeight: FontWeight.w600,
-                letterSpacing: -0.1,
+                fontSize: isMini ? 12 : 12.5,
+                height: 1.35,
+                fontWeight: FontWeight.w700,
               ),
             ),
           ),
@@ -394,14 +370,14 @@ class StatusChip extends StatelessWidget {
   }
 }
 
-/// Clean Section Header with an icon and optional trailing action.
+/// Section heading with an optional quiet icon and trailing action.
 class SectionHeader extends StatelessWidget {
   const SectionHeader({
     super.key,
     required this.title,
     this.icon,
     this.trailing,
-    this.padding = const EdgeInsets.symmetric(horizontal: 4, vertical: 8),
+    this.padding = const EdgeInsets.symmetric(vertical: 8),
   });
 
   final String title;
@@ -416,21 +392,18 @@ class SectionHeader extends StatelessWidget {
       child: Row(
         children: [
           if (icon != null) ...[
-            DecoratedBox(
-              decoration: BoxDecoration(color: AppTheme.primarySoftOf(context), borderRadius: BorderRadius.circular(10)),
-              child: Padding(padding: const EdgeInsets.all(6),
-                child: Icon(icon, size: 18, color: AppTheme.primaryOf(context))),
-            ),
+            Icon(icon, size: 20, color: AppTheme.textMutedOf(context)),
             const SizedBox(width: 8),
           ],
           Expanded(
             child: Text(
               title,
               style: TextStyle(
-                fontSize: 15.5,
-                fontWeight: FontWeight.w800,
+                fontSize: 18,
+                height: 1.3,
+                fontWeight: FontWeight.w700,
                 color: AppTheme.textOf(context),
-                letterSpacing: -0.3,
+                letterSpacing: -0.2,
               ),
             ),
           ),
@@ -476,7 +449,7 @@ String statusLabel(String status) => switch (status.toLowerCase()) {
   'send_uncertain' => 'Send needs verification',
   'sending' => 'Sending',
   'login_required' || 'sign_in' => 'Sign in needed',
-  'dry_run' || 'dry-run' => 'Preview',
+  'dry_run' || 'dry-run' => 'Practice',
   'no_contact' => 'Contact unavailable',
   'skip' || 'skipped' => 'Skipped',
   'ok' || 'done' => 'Done',
@@ -573,23 +546,14 @@ class NrContextPanel extends StatelessWidget {
       return Container(
         decoration: BoxDecoration(
           color: AppTheme.primarySoftOf(context),
-          borderRadius: BorderRadius.circular(18),
+          borderRadius: BorderRadius.circular(AppTheme.radiusObject),
         ),
-        padding: const EdgeInsets.all(14),
+        padding: const EdgeInsets.all(16),
         child: Row(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             if (roomForIcon) ...[
-              DecoratedBox(
-                decoration: BoxDecoration(
-                  color: AppTheme.surfaceOf(context),
-                  borderRadius: BorderRadius.circular(12),
-                ),
-                child: Padding(
-                  padding: const EdgeInsets.all(8),
-                  child: Icon(icon, size: 20, color: AppTheme.primaryOf(context)),
-                ),
-              ),
+              Icon(icon, size: 22, color: AppTheme.primaryOf(context)),
               const SizedBox(width: 12),
             ],
             Expanded(
@@ -622,6 +586,8 @@ class NotConnectedCard extends StatelessWidget {
   final String title;
   final String message;
   final String buttonLabel;
+
+  /// Kept for callers; the shared illustration is drawn instead.
   final String icon;
   final bool focusServer;
   final VoidCallback? onConnect;
@@ -636,47 +602,44 @@ class NotConnectedCard extends StatelessWidget {
             : () => router.push(
                 focusServer ? '/settings?focus=server' : '/settings',
               ));
-    return NrCard(
-      padding: const EdgeInsets.all(20),
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          Center(
-            child: NrIconTile(
-              icon,
-              size: 52,
-              iconSize: 24,
-              radius: 16,
-              background: AppTheme.primarySoftOf(context),
-              foreground: AppTheme.primaryDeepOf(context),
-            ),
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 32),
+      child: Center(
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 420),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              const Center(
+                child: NrIllustration(NrIllustrationKind.disconnected),
+              ),
+              const SizedBox(height: 28),
+              Text(
+                title,
+                textAlign: TextAlign.center,
+                style: nrText(context, size: 22, weight: FontWeight.w800),
+              ),
+              const SizedBox(height: 8),
+              Text(
+                message,
+                textAlign: TextAlign.center,
+                style: nrText(
+                  context,
+                  size: 15,
+                  color: AppTheme.textSecondaryOf(context),
+                ),
+              ),
+              const SizedBox(height: 24),
+              NrGradientButton(
+                key: const ValueKey('not-connected-connect'),
+                label: buttonLabel,
+                icon: 'link',
+                onPressed: handleConnect,
+              ),
+            ],
           ),
-          const SizedBox(height: 14),
-          Text(
-            title,
-            textAlign: TextAlign.center,
-            style: nrText(context, size: 16, weight: FontWeight.w800),
-          ),
-          const SizedBox(height: 6),
-          Text(
-            message,
-            textAlign: TextAlign.center,
-            style: nrText(
-              context,
-              size: 12.5,
-              color: AppTheme.textSecondaryOf(context),
-              height: 1.45,
-            ),
-          ),
-          const SizedBox(height: 16),
-          NrGradientButton(
-            key: const ValueKey('not-connected-connect'),
-            label: buttonLabel,
-            icon: 'link',
-            onPressed: handleConnect,
-          ),
-        ],
+        ),
       ),
     );
   }
@@ -705,10 +668,10 @@ class EmptyState extends StatelessWidget {
           mainAxisSize: MainAxisSize.min,
           children: [
             Container(
-              padding: const EdgeInsets.all(18),
+              padding: const EdgeInsets.all(20),
               decoration: BoxDecoration(
                 color: AppTheme.primarySoftOf(context),
-                borderRadius: BorderRadius.circular(22),
+                shape: BoxShape.circle,
               ),
               child: Icon(icon, size: 32, color: AppTheme.primaryOf(context)),
             ),
@@ -751,13 +714,8 @@ class InfoNotice extends StatelessWidget {
     decoration: BoxDecoration(
       color: attention
           ? AppTheme.warnSoftOf(context)
-          : AppTheme.surfaceOf(context),
-      borderRadius: BorderRadius.circular(18),
-      border: Border.all(
-        color: attention
-            ? AppTheme.warnOf(context).withValues(alpha: 0.35)
-            : AppTheme.borderOf(context),
-      ),
+          : AppTheme.softOf(context),
+      borderRadius: BorderRadius.circular(AppTheme.radiusObject),
     ),
     child: Column(
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -792,7 +750,7 @@ class InfoNotice extends StatelessWidget {
   );
 }
 
-/// Modern KPI / Metric card for stats with progress indicators.
+/// Daily count against its limit.
 class MetricCard extends StatelessWidget {
   const MetricCard({
     super.key,
@@ -816,27 +774,23 @@ class MetricCard extends StatelessWidget {
     return Expanded(
       child: Container(
         padding: const EdgeInsets.all(16),
-        decoration: AppTheme.cardDecoration(context, radius: 20),
+        decoration: BoxDecoration(
+          color: AppTheme.softOf(context),
+          borderRadius: BorderRadius.circular(AppTheme.radiusObject),
+        ),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             Row(
               children: [
-                Container(
-                  padding: const EdgeInsets.all(6),
-                  decoration: BoxDecoration(
-                    color: accentColor.withValues(alpha: 0.12),
-                    borderRadius: BorderRadius.circular(8),
-                  ),
-                  child: Icon(icon, size: 16, color: accentColor),
-                ),
+                Icon(icon, size: 18, color: accentColor),
                 const SizedBox(width: 8),
                 Expanded(
                   child: Text(
                     title,
                     style: TextStyle(
                       color: AppTheme.textSecondaryOf(context),
-                      fontSize: 12.5,
+                      fontSize: 13,
                       fontWeight: FontWeight.w600,
                     ),
                     maxLines: 1,
@@ -846,28 +800,28 @@ class MetricCard extends StatelessWidget {
               ],
             ),
             const SizedBox(height: 12),
-            Row(
-              crossAxisAlignment: CrossAxisAlignment.baseline,
-              textBaseline: TextBaseline.alphabetic,
-              children: [
-                Text(
-                  '$value',
-                  style: TextStyle(
-                    fontSize: 22,
-                    fontWeight: FontWeight.w800,
-                    color: AppTheme.textOf(context),
-                    letterSpacing: -0.5,
+            FittedBox(
+              fit: BoxFit.scaleDown,
+              alignment: Alignment.centerLeft,
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.baseline,
+                textBaseline: TextBaseline.alphabetic,
+                children: [
+                  Text(
+                    '$value',
+                    style: nrText(context, size: 34, weight: FontWeight.w800),
                   ),
-                ),
-                Text(
-                  ' / $cap',
-                  style: TextStyle(
-                    fontSize: 14,
-                    fontWeight: FontWeight.w600,
-                    color: AppTheme.textMutedOf(context),
+                  Text(
+                    ' / $cap',
+                    style: nrText(
+                      context,
+                      size: 14,
+                      weight: FontWeight.w600,
+                      color: AppTheme.textMutedOf(context),
+                    ),
                   ),
-                ),
-              ],
+                ],
+              ),
             ),
             const SizedBox(height: 10),
             ClipRRect(
@@ -875,7 +829,7 @@ class MetricCard extends StatelessWidget {
               child: LinearProgressIndicator(
                 value: progress,
                 minHeight: 6,
-                backgroundColor: AppTheme.softOf(context),
+                backgroundColor: AppTheme.borderOf(context),
                 valueColor: AlwaysStoppedAnimation<Color>(accentColor),
               ),
             ),

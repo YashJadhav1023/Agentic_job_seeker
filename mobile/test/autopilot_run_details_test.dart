@@ -139,7 +139,7 @@ void main() {
       tester,
       _run({'emails_sent': 0, 'details': _zeroDetails}),
     );
-    expect(find.text('Run breakdown'), findsOneWidget);
+    expect(find.text('What happened'), findsOneWidget);
     expect(
       find.text('LinkedIn: No ranked postings are ready for this platform (30 held).'),
       findsOneWidget,
@@ -150,7 +150,7 @@ void main() {
     await tester.tap(find.text('Held jobs (30)'));
     await tester.pumpAndSettle();
     expect(find.text('Held role 0'), findsOneWidget);
-    expect(find.text('resume upload refused'), findsWidgets);
+    expect(find.textContaining('resume upload refused'), findsWidgets);
   });
 
   testWidgets('run with emails, discovered jobs and applications shows each', (
@@ -168,7 +168,20 @@ void main() {
     expect(find.text('score 10 < 60'), findsOneWidget);
     expect(find.text('Applications (1)'), findsOneWidget);
     expect(find.text('Backend Dev'), findsOneWidget);
-    expect(find.text('Open job'), findsOneWidget);
+    // The whole row opens the job.
+    expect(
+      tester
+          .widget<InkWell>(
+            find
+                .ancestor(
+                  of: find.text('Backend Dev'),
+                  matching: find.byType(InkWell),
+                )
+                .first,
+          )
+          .onTap,
+      isNotNull,
+    );
     expect(find.text('Recipient details are not available for this run.'), findsNothing);
     expect(find.textContaining('Held jobs'), findsNothing);
   });
@@ -176,7 +189,7 @@ void main() {
   testWidgets('legacy run without details keeps the existing screen', (tester) async {
     await _pump(tester, _run({'emails_sent': 1}));
     expect(tester.takeException(), isNull);
-    expect(find.text('Run breakdown'), findsNothing);
+    expect(find.text('What happened'), findsNothing);
     expect(find.textContaining('Held jobs'), findsNothing);
     expect(find.text('Technical details'), findsOneWidget);
     expect(
@@ -261,7 +274,7 @@ void main() {
       await tester.tap(find.text('Held jobs (30)'));
       await tester.pumpAndSettle();
       expect(tester.takeException(), isNull);
-      expect(find.text('Run breakdown'), findsOneWidget);
+      expect(find.text('What happened'), findsOneWidget);
     });
   }
 }

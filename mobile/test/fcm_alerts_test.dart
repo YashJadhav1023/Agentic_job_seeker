@@ -6,6 +6,7 @@ import 'package:agentic_job_seeker/notifications/fcm_service.dart';
 import 'package:agentic_job_seeker/state/providers.dart';
 import 'package:agentic_job_seeker/ui/app.dart';
 import 'package:agentic_job_seeker/ui/screens/settings_screen.dart';
+import 'package:agentic_job_seeker/ui/widgets/nextrole.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -162,11 +163,11 @@ void main() {
       await tester.tap(find.text('Try again'));
       await tester.pumpAndSettle();
       expect(find.text('Opening NextRole…'), findsOneWidget);
-      expect(find.text('Your next chapter starts here.'), findsNothing);
+      expect(find.text('Let your job search run itself'), findsNothing);
       expect(fcm.initializeCalls, 0);
       store.ready.complete(const ServerSettings());
       await tester.pumpAndSettle();
-      expect(find.text('Your next chapter starts here.'), findsOneWidget);
+      expect(find.text('Let your job search run itself'), findsOneWidget);
       expect(fcm.initializeCalls, 1);
       expect(fcm.getTokenCalls, 0);
       await tester.pumpWidget(const SizedBox());
@@ -544,7 +545,7 @@ void main() {
       fcm.emitRefresh('fcm-token-2');
       await tester.pumpAndSettle();
 
-      expect(find.text('NextRole'), findsOneWidget);
+      expect(find.byKey(const ValueKey('home-bell')), findsOneWidget);
       expect(find.byType(SnackBar), findsNothing);
       expect(find.textContaining('server boom'), findsNothing);
 
@@ -674,18 +675,10 @@ void main() {
       router.routerDelegate.currentConfiguration.uri.queryParameters['stage'],
       'review',
     );
-    expect(find.text('Jobs Pipeline'), findsOneWidget);
+    expect(find.widgetWithText(NrScreenHeader, 'Jobs'), findsOneWidget);
     expect(
       tester
-          .widget<Semantics>(
-            find
-                .ancestor(
-                  of: find.byKey(const ValueKey('jobs-stage:review')),
-                  matching: find.byType(Semantics),
-                )
-                .first,
-          )
-          .properties
+          .widget<NrChip>(find.byKey(const ValueKey('jobs-stage:review')))
           .selected,
       isTrue,
     );
@@ -776,17 +769,17 @@ void main() {
         router.routerDelegate.currentConfiguration.uri.queryParameters['stage'],
         'review',
       );
-      expect(find.text("What's needed"), findsOneWidget);
+      expect(find.text('One question to answer'), findsOneWidget);
       expect(
         find.descendant(
-          of: find.byType(DraggableScrollableSheet),
+          of: find.byType(NrSheet),
           matching: find.text('Notice period (days)'),
         ),
         findsOneWidget,
       );
       expect(
         find.descendant(
-          of: find.byType(DraggableScrollableSheet),
+          of: find.byType(NrSheet),
           matching: find.text('Network timeout.'),
         ),
         findsNothing,
@@ -872,26 +865,26 @@ void main() {
       fcm.emitOpened({'kind': 'question', 'job_id': '10'});
       await tester.pumpAndSettle();
 
-      expect(find.text("What's needed"), findsOneWidget);
+      expect(find.text('One question to answer'), findsOneWidget);
       expect(
         find.descendant(
-          of: find.byType(DraggableScrollableSheet),
+          of: find.byType(NrSheet),
           matching: find.text('Job Ten Title'),
         ),
         findsOneWidget,
       );
 
-      Navigator.of(tester.element(find.byType(DraggableScrollableSheet))).pop();
+      Navigator.of(tester.element(find.byType(NrSheet))).pop();
       await tester.pumpAndSettle();
-      expect(find.text("What's needed"), findsNothing);
+      expect(find.text('One question to answer'), findsNothing);
 
       fcm.emitOpened({'kind': 'question', 'job_id': '20'});
       await tester.pumpAndSettle();
 
-      expect(find.text("What's needed"), findsOneWidget);
+      expect(find.text('One question to answer'), findsOneWidget);
       expect(
         find.descendant(
-          of: find.byType(DraggableScrollableSheet),
+          of: find.byType(NrSheet),
           matching: find.text('Job Twenty Title'),
         ),
         findsOneWidget,

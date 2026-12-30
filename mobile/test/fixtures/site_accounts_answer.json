@@ -1,0 +1,121 @@
+{
+ "accounts": [
+  {
+   "host": "linkedin.com",
+   "status": "confirmed",
+   "created": "",
+   "label": "LinkedIn",
+   "kind": "board",
+   "source": "signed_in_by_you",
+   "state": "signed_in",
+   "last_signed_in": "",
+   "last_checked": "2026-12-30T17:50:40+05:30",
+   "detail": "LinkedIn accepted this sign-in the last time it was used.",
+   "can_sign_in": true
+  },
+  {
+   "host": "naukri.com",
+   "status": "confirmed",
+   "created": "",
+   "label": "Naukri",
+   "kind": "board",
+   "source": "signed_in_by_you",
+   "state": "saved",
+   "last_signed_in": "",
+   "last_checked": "2026-12-26T18:50:40+05:30",
+   "detail": "A sign-in is saved. It last worked on 26 Dec 2026.",
+   "can_sign_in": true
+  },
+  {
+   "host": "indeed.com",
+   "status": "pending",
+   "created": "",
+   "label": "Indeed",
+   "kind": "board",
+   "source": "signed_in_by_you",
+   "state": "needs_sign_in",
+   "last_signed_in": "",
+   "last_checked": "",
+   "detail": "You have not signed in to Indeed yet.",
+   "can_sign_in": true
+  },
+  {
+   "host": "acme.avature.net",
+   "status": "confirmed",
+   "created": "2026-12-30T18:50:40+05:30",
+   "label": "Acme Robotics (Avature)",
+   "kind": "employer",
+   "source": "signed_in_by_you",
+   "state": "signed_in",
+   "last_signed_in": "2026-12-30T18:50:40+05:30",
+   "last_checked": "2026-12-30T18:50:40+05:30",
+   "detail": "The last application got past the sign-in here. The site can end the session at any time.",
+   "can_sign_in": false
+  },
+  {
+   "host": "koch.avature.net",
+   "status": "confirmed",
+   "created": "2026-12-28T13:20:39+00:00",
+   "label": "Koch (Avature)",
+   "kind": "employer",
+   "source": "signed_in_by_you",
+   "state": "saved",
+   "last_signed_in": "",
+   "last_checked": "",
+   "detail": "You finished a sign-in request here on 28 Dec 2026. The session has not been checked since. If the site asks again, only you can sign in.",
+   "can_sign_in": false
+  },
+  {
+   "host": "lbg.wd3.myworkdayjobs.com",
+   "status": "confirmed",
+   "created": "2026-12-26T13:20:39+00:00",
+   "label": "LBG (Workday)",
+   "kind": "employer",
+   "source": "created_by_app",
+   "state": "saved",
+   "last_signed_in": "",
+   "last_checked": "",
+   "detail": "You have an account here, but the session was not checked recently. The app signs in with it when an application needs it.",
+   "can_sign_in": false
+  },
+  {
+   "host": "nextracker.wd5.myworkdayjobs.com",
+   "status": "confirmed",
+   "created": "2026-12-26T13:20:39+00:00",
+   "label": "Nextracker (Workday)",
+   "kind": "employer",
+   "source": "created_by_app",
+   "state": "saved",
+   "last_signed_in": "2026-12-29T07:20:39+00:00",
+   "last_checked": "2026-12-29T08:20:39+00:00",
+   "detail": "You finished a sign-in request here on 29 Dec 2026 and an application went through. The session has not been checked since. The app tries its saved login once. If the site refuses it, only you can sign in.",
+   "can_sign_in": false
+  },
+  {
+   "host": "nttlimited.wd3.myworkdayjobs.com",
+   "status": "confirmed",
+   "created": "2026-12-26T13:20:39+00:00",
+   "label": "NTT DATA (Workday)",
+   "kind": "employer",
+   "source": "created_by_app",
+   "state": "saved",
+   "last_signed_in": "",
+   "last_checked": "",
+   "detail": "You finished a sign-in request here on 30 Dec 2026. The session has not been checked since. The app tries its saved login once. If the site refuses it, only you can sign in.",
+   "can_sign_in": false
+  },
+  {
+   "host": "dice.com",
+   "status": "pending",
+   "created": "2026-12-26T13:20:39+00:00",
+   "label": "Dice",
+   "kind": "employer",
+   "source": "created_by_app",
+   "state": "unfinished",
+   "last_signed_in": "",
+   "last_checked": "",
+   "detail": "The sign-up was started but never finished. The app will ask you to finish it when an application needs this site.",
+   "can_sign_in": false
+  }
+ ]
+}

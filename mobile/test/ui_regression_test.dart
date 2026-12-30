@@ -128,7 +128,7 @@ void main() {
       },
     };
     expect(runNeedsReview(run), isFalse);
-    expect(runOutcomeText(run), contains('1 retry later'));
+    expect(runOutcomeText(run), contains('1 to retry later'));
     expect(runOutcomeText(run), contains('1 closed'));
     expect(
       runNeedsReview({
@@ -203,7 +203,9 @@ void main() {
         ),
       );
       await tester.pumpAndSettle();
-      await tester.ensureVisible(find.text('Apply'));
+      await tester.ensureVisible(find.byType(JobCard));
+      await tester.tap(find.byType(JobCard));
+      await tester.pumpAndSettle();
       await tester.tap(find.text('Apply'));
       await tester.pumpAndSettle();
       expect(requests, isEmpty);
@@ -244,7 +246,9 @@ void main() {
         ),
       );
       await tester.pumpAndSettle();
-      await tester.ensureVisible(find.text('Apply'));
+      await tester.ensureVisible(find.byType(JobCard));
+      await tester.tap(find.byType(JobCard));
+      await tester.pumpAndSettle();
       await tester.tap(find.text('Apply'));
       await tester.pumpAndSettle();
       expect(find.byType(SwitchListTile), findsNothing);
@@ -260,14 +264,19 @@ void main() {
         'job_ids': [17],
         'dry_run': false,
       });
-      final button = tester.widget<FilledButton>(
-        find.widgetWithText(FilledButton, 'Apply'),
-      );
+      // While the request is pending the job offers no second Apply and
+      // cannot be ticked.
+      expect(tester.widget<Checkbox>(find.byType(Checkbox)).onChanged, isNull);
+      await tester.tap(find.byType(JobCard));
+      await tester.pump(const Duration(milliseconds: 500));
+      expect(find.byTooltip('Close'), findsOneWidget);
       expect(
-        button.onPressed,
-        isNull,
+        find.text('Apply'),
+        findsNothing,
         reason: 'a pending request cannot be duplicated',
       );
+      await tester.tap(find.byTooltip('Close'));
+      await tester.pump(const Duration(milliseconds: 500));
       response.complete(
         http.Response(
           jsonEncode({

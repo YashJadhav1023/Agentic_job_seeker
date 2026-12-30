@@ -84,8 +84,8 @@ void main() {
       expect(find.text(contact['email']!), findsOneWidget);
       await tester.enterText(find.byType(TextField), 'unmatched');
       await tester.pumpAndSettle();
-      expect(find.text('No recruiters match your search'), findsOneWidget);
-      await tester.tap(find.byIcon(Icons.clear_rounded));
+      expect(find.text('No contacts match'), findsOneWidget);
+      await tester.tap(find.byTooltip('Clear contact search'));
       await tester.pumpAndSettle();
       expect(find.text(contact['email']!), findsOneWidget);
       expect(find.text('unmatched'), findsNothing);
@@ -118,9 +118,12 @@ void main() {
       ),
     );
     await tester.pumpAndSettle();
-    await tester.tap(find.byIcon(Icons.more_vert).first);
+    final runAll = find.byKey(const ValueKey('schedule:run-all'));
+    await tester.ensureVisible(runAll);
     await tester.pumpAndSettle();
-    await tester.tap(find.text('Preview (dry run)'));
+    await tester.tap(runAll);
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('run-all:practice')));
     await tester.pumpAndSettle();
     expect(requests.single['dry_run'], true);
     expect(find.textContaining('Started 1 task(s)'), findsOneWidget);
@@ -212,7 +215,7 @@ void main() {
         ),
       );
       await tester.pumpAndSettle();
-      final search = find.text('Find matching jobs');
+      final search = find.text('Find jobs');
       await tester.scrollUntilVisible(
         search,
         250,
@@ -222,7 +225,7 @@ void main() {
       await tester.pumpAndSettle();
       await tester.tap(search);
       await tester.pumpAndSettle();
-      expect(find.textContaining('1 opportunities'), findsOneWidget);
+      expect(find.text('1 job found'), findsOneWidget);
       expect(find.textContaining('Partial search results'), findsOneWidget);
       expect(find.textContaining('Naukri'), findsWidgets);
       await tester.pumpWidget(const SizedBox());

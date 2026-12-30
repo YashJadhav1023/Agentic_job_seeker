@@ -1,5 +1,6 @@
 import 'package:agentic_job_seeker/ui/widgets/job_widgets.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
@@ -25,8 +26,10 @@ void main() {
     };
 
     await tester.pumpWidget(
-      MaterialApp(
-        home: Scaffold(body: JobCard(job: job)),
+      ProviderScope(
+        child: MaterialApp(
+          home: Scaffold(body: JobCard(job: job)),
+        ),
       ),
     );
     expect(find.text('Asks 3+ years - you have 1'), findsOneWidget);
@@ -58,8 +61,10 @@ void main() {
     };
 
     await tester.pumpWidget(
-      MaterialApp(
-        home: Scaffold(body: JobCard(job: job)),
+      ProviderScope(
+        child: MaterialApp(
+          home: Scaffold(body: JobCard(job: job)),
+        ),
       ),
     );
     expect(find.textContaining('Asks '), findsNothing);

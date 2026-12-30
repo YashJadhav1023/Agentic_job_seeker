@@ -56,8 +56,8 @@ void main() {
       expect(
         find.text(
           saved
-              ? 'Bot moved on, but your answer was saved for next time.'
-              : 'This request has expired; the bot moved on.',
+              ? 'Too late for this form, but your answer was saved for next time.'
+              : 'This request has expired, so NextRole moved on.',
         ),
         findsOneWidget,
       );

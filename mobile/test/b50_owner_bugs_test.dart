@@ -249,7 +249,7 @@ void main() {
       );
       await tester.pumpAndSettle();
 
-      await tester.tap(find.text('Open job'));
+      await tester.tap(find.text('Platform SRE'));
       await tester.pumpAndSettle();
       // Sheet stays open showing the job; must not offer broken Open in Review push.
       expect(find.text('Platform SRE'), findsWidgets);
@@ -270,7 +270,7 @@ void main() {
       expect(find.text('Cloud DevOps Engineer'), findsOneWidget);
       await tester.tap(find.text('Cloud DevOps Engineer'));
       await tester.pumpAndSettle();
-      expect(find.text('Application path'), findsOneWidget);
+      expect(find.text('How it applies'), findsOneWidget);
       await tester.pumpWidget(const SizedBox());
     },
   );
@@ -311,7 +311,6 @@ void main() {
 
       // Card assertions
       expect(find.text('Apply on company site'), findsOneWidget);
-      expect(find.text('Open company site'), findsOneWidget);
       expect(find.text('Needs your answers'), findsNothing);
       expect(find.text('Retry'), findsNothing);
 

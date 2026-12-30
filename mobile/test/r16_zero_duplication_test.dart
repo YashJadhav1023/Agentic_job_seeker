@@ -86,7 +86,7 @@ void main() {
 
       await tester.tap(find.byKey(const ValueKey('apply-board:all')));
       await tester.pumpAndSettle();
-      await tester.tap(find.text('Run'));
+      await tester.tap(find.text('Start practice run'));
       await tester.pumpAndSettle();
 
       // Preview mode: no live confirmation, one request per board.
@@ -127,7 +127,7 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.byKey(const ValueKey('apply-board:linkedin')));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('Run'));
+    await tester.tap(find.text('Start practice run'));
     await tester.pumpAndSettle();
     expect(find.text('Choose at least one job board.'), findsOneWidget);
     expect(posts, 0);
@@ -161,9 +161,9 @@ void main() {
     );
     await tester.pumpAndSettle();
     expect(router.routerDelegate.currentConfiguration.uri.path, '/runs');
-    expect(find.text('Runs & Schedule'), findsOneWidget);
-    expect(find.text('New Alarm'), findsOneWidget);
-    // Only one New Alarm action exists: no floating duplicate.
+    expect(find.text('Alarms'), findsOneWidget);
+    expect(find.text('New alarm'), findsOneWidget);
+    // Only one New alarm action exists: no floating duplicate.
     expect(find.byType(FloatingActionButton), findsNothing);
   });
 
@@ -201,7 +201,7 @@ void main() {
       ),
     );
     await tester.pumpAndSettle();
-    expect(find.text('Settings & Linked Accounts'), findsWidgets);
+    expect(find.widgetWithText(AppBar, 'Settings'), findsOneWidget);
     await tester.binding.handlePopRoute();
     await tester.pumpAndSettle();
     expect(router.routerDelegate.currentConfiguration.uri.path, '/menu');

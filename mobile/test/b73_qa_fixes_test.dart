@@ -36,10 +36,10 @@ void main() {
     final rail = find.byType(NavigationRail);
     expect(rail, findsOneWidget);
     expect(find.byType(SingleChildScrollView), findsWidgets);
-    await tester.ensureVisible(find.descendant(of: rail, matching: find.text('Menu')));
+    await tester.ensureVisible(find.descendant(of: rail, matching: find.text('More')));
     await tester.pumpAndSettle();
     expect(
-      tester.getBottomRight(find.descendant(of: rail, matching: find.text('Menu'))).dy,
+      tester.getBottomRight(find.descendant(of: rail, matching: find.text('More'))).dy,
       lessThanOrEqualTo(412),
     );
     await tester.pumpWidget(const SizedBox());
@@ -97,8 +97,8 @@ void main() {
     final findNode = tester.getSemantics(find.byKey(const ValueKey('search-hr:find')));
     final sendNode = tester.getSemantics(find.byKey(const ValueKey('search-hr:send')));
     expect(findNode.id, isNot(sendNode.id));
-    expect(findNode.label, contains('Find HR Emails'));
-    expect(sendNode.label, contains('Send HR Emails'));
+    expect(findNode.label, contains('Find HR emails'));
+    expect(sendNode.label, contains('Send HR emails'));
     Rect globalRect(dynamic node) {
       var r = node.rect as Rect;
       dynamic cur = node;
@@ -177,8 +177,8 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    // Only one "Live sends on" in the header line (not repeated on the Next line).
-    expect(find.textContaining('Live sends on'), findsOneWidget);
+    // The mode is said once, in the header field.
+    expect(find.textContaining('Sends for real'), findsOneWidget);
     final sw = tester.getSemantics(find.byType(Switch).first);
     expect(sw.label, contains('Morning run'));
       expect(sw.label, contains('9:00 AM'));

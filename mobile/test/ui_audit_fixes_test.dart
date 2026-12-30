@@ -88,7 +88,7 @@ void main() {
 
       final btn = find.widgetWithText(
         OutlinedButton,
-        'Open in browser (noVNC)',
+        'Open in browser',
       );
       expect(btn, findsOneWidget);
       final style = tester.widget<OutlinedButton>(btn).style;
@@ -164,9 +164,9 @@ void main() {
       expect(find.textContaining('null'), findsNothing);
       expect(find.text('synthetic'), findsOneWidget);
       expect(find.textContaining('(max'), findsNothing);
-      expect(find.text('Running now'), findsOneWidget);
-      // "cap 15" must stay on one line: a narrow column wrapped it apart.
-      expect(find.text('Applications (cap\u00a015)'), findsOneWidget);
+      expect(find.text('running now'), findsOneWidget);
+      expect(find.text('applied today'), findsOneWidget);
+      expect(find.textContaining('of 15'), findsOneWidget);
 
       await tester.pumpWidget(const SizedBox());
     },
@@ -264,7 +264,7 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(tester.takeException(), isNull);
-      expect(find.text('Scheduled alarms'), findsOneWidget);
+      expect(find.text('Alarms'), findsOneWidget);
 
       await tester.pumpWidget(const SizedBox());
     },

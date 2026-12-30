@@ -10,6 +10,8 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 
+import 'screen_regressions_test.dart' show openBoards;
+
 class _MemStore extends SettingsStore {
   @override
   Future<ServerSettings> load() async => ServerSettings(
@@ -43,6 +45,7 @@ void main() {
       child: const MaterialApp(home: GlobalSearchScreen()),
     ));
     await tester.pumpAndSettle();
+    await openBoards(tester);
     expect(find.text('Free Feeds'), findsOneWidget);
     expect(find.textContaining('often block the server'), findsNothing);
     expect(find.textContaining('OpenWeb Ninja'), findsOneWidget);
@@ -86,7 +89,7 @@ void main() {
     expect(find.byKey(const ValueKey('settings-serpapi-key')), findsOneWidget);
     expect(find.text('OpenWeb Ninja API key'), findsOneWidget);
     expect(find.text('SerpApi API key'), findsOneWidget);
-    expect(find.text('Smart assistant: GEMINI'), findsOneWidget);
+    expect(find.text('Smart assistant: Gemini'), findsOneWidget);
     expect(find.textContaining('openwebninja credits exhausted'), findsOneWidget);
     await tester.pumpWidget(const SizedBox());
   });

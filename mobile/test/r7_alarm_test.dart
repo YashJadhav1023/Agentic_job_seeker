@@ -45,7 +45,7 @@ Future<void> openEditor(WidgetTester tester) async {
   await tester.pumpAndSettle();
   await tester.tap(find.text('New alarm'));
   await tester.pumpAndSettle();
-  await tester.tap(find.widgetWithText(FilterChip, 'Thu'));
+  await tester.tap(find.byKey(const ValueKey('alarm-day:thu')));
   await tester.pumpAndSettle();
   await tester.ensureVisible(find.text('Save alarm'));
   await tester.pumpAndSettle();
@@ -110,7 +110,7 @@ void main() {
       );
       await tester.scrollUntilVisible(original, 200);
       expect(
-        find.descendant(of: original, matching: find.text('Alarm disabled')),
+        find.descendant(of: original, matching: find.text('Turned off')),
         findsOneWidget,
       );
       await tester.pumpWidget(const SizedBox());

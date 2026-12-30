@@ -36,8 +36,9 @@ void main() {
       'id': 7, 'kind': 'otp', 'site': 'acme.wd5.myworkdayjobs.com', 'job': 'SRE @ Acme', 'needs_value': true,
       'reason': 'Enter the code acme.wd5.myworkdayjobs.com sent to your email or phone', 'open_url': '', 'minutes_left': 14,
     });
-    expect(find.text('Code needed: acme.wd5.myworkdayjobs.com'), findsOneWidget);
-    expect(find.text('Sign In / Register'), findsNothing);
+    expect(find.text('Enter the code from acme.wd5.myworkdayjobs.com'), findsOneWidget);
+    expect(find.text('Sign in here'), findsNothing);
+    expect(find.text('Use my browser'), findsNothing);
     await tester.enterText(find.byType(TextField), ' 482913 ');
     await tester.tap(find.text('Send'));
     await tester.pump();
@@ -69,7 +70,8 @@ void main() {
       'id': 3, 'kind': 'login', 'site': 'Workday', 'job': '', 'needs_value': false, 'reason': 'needs an account',
       'open_url': 'https://jobs.example.com/api/v1/attention/open?id=3&k=z', 'minutes_left': 15,
     });
-    expect(find.text('Sign In / Register'), findsOneWidget);
+    expect(find.text('Sign in here'), findsOneWidget);
+    expect(find.text('Use my browser'), findsOneWidget);
     expect(find.byType(TextField), findsNothing);
     await tester.pumpWidget(const SizedBox());
   });

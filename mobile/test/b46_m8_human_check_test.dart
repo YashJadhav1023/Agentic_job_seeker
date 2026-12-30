@@ -74,7 +74,7 @@ void main() {
     await tester.pumpWidget(const SizedBox());
   });
 
-  testWidgets('Career search result shows Solve human check for a captcha job', (
+  testWidgets('Career search result sends a captcha job to the company site', (
     tester,
   ) async {
     phoneSize(tester);
@@ -143,13 +143,17 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    final search = find.text('Find matching jobs');
+    final search = find.text('Find jobs');
     await reveal(tester, search);
     await tester.tap(search);
     await tester.pumpAndSettle();
 
-    await reveal(tester, find.text('Solve human check'));
-    expect(find.text('Human check on site'), findsOneWidget);
+    // The row says what is wrong; opening it offers the way to fix it.
+    await reveal(tester, find.text('Human check on site'));
+    await tester.tap(find.text('Human check on site'));
+    await tester.pumpAndSettle();
+    expect(find.text('Open company site'), findsOneWidget);
+    expect(find.text('Apply'), findsNothing);
     await tester.pumpWidget(const SizedBox());
   });
 }

@@ -63,8 +63,15 @@ void main() {
       await tester.pumpAndSettle();
       await tester.tap(find.byKey(const ValueKey('home-bell')));
       await tester.pumpAndSettle();
-      expect(find.text(count == 1 ? 'Answer 1 question' : 'Answer 2 questions'),
-          findsOneWidget);
+      expect(
+        find.descendant(
+          of: find.byKey(const ValueKey('alert-questions')),
+          matching: find.text(
+            count == 1 ? 'Answer 1 question' : 'Answer 2 questions',
+          ),
+        ),
+        findsOneWidget,
+      );
       expect(find.textContaining('Answer once'), findsOneWidget);
     });
   }
@@ -72,9 +79,15 @@ void main() {
   testWidgets('Home omits the matching mode from Next', (tester) async {
     await tester.pumpWidget(app(const HomeScreen()));
     await tester.pumpAndSettle();
-    final line = tester.widget<Text>(find.textContaining('Autopilot interval'));
-    final subtitle = line.data!.replaceAll('\u00a0', ' ');
-    expect('Live sends on'.allMatches(subtitle), hasLength(1));
+    // The mode is said once, in its own row, not again on the next run.
+    await tester.scrollUntilVisible(
+      find.text('Real sending is on'),
+      200,
+      scrollable: find.byType(Scrollable).first,
+    );
+    expect(find.textContaining('Full run, every'), findsOneWidget);
+    expect(find.text('Real sending is on'), findsOneWidget);
+    expect(find.textContaining('Real applications and emails'), findsNothing);
     expect(AutomationStatus(status).next, endsWith('Live sends on'));
   });
 

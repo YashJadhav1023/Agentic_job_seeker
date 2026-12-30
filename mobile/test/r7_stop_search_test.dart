@@ -3,12 +3,13 @@ import 'dart:convert';
 import 'package:agentic_job_seeker/ui/screens/global_search_screen.dart';
 import 'package:agentic_job_seeker/ui/screens/jobs_screen.dart';
 import 'package:agentic_job_seeker/ui/screens/tool_run_screen.dart';
+import 'package:agentic_job_seeker/ui/widgets/job_widgets.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 
 import 'application_flow_test.dart' show confirmPreview;
-import 'screen_regressions_test.dart' show phoneSize, reveal;
+import 'screen_regressions_test.dart' show openBoards, phoneSize, reveal;
 import 'ui_regression_test.dart' show testApp, testClient;
 
 http.Response response(
@@ -43,9 +44,11 @@ void main() {
       ),
     );
     await tester.pumpAndSettle();
-    final review = find.text('Apply');
-    await reveal(tester, review);
-    await tester.tap(review);
+    final job = find.byType(JobCard);
+    await reveal(tester, job);
+    await tester.tap(job);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Apply'));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 400));
     final confirm = find.byKey(const ValueKey('test-first-button'));
@@ -63,7 +66,7 @@ void main() {
     await tester.pumpWidget(const SizedBox());
   });
 
-  testWidgets('Autopilot displays STOP refusal at the Run button', (
+  testWidgets('Autopilot displays STOP refusal at the start button', (
     tester,
   ) async {
     phoneSize(tester);
@@ -99,8 +102,8 @@ void main() {
       ),
     );
     await tester.pumpAndSettle();
-    await reveal(tester, find.text('Run'));
-    await tester.tap(find.text('Run'));
+    await reveal(tester, find.text('Start practice run'));
+    await tester.tap(find.text('Start practice run'));
     await tester.pumpAndSettle();
     expect(find.textContaining('STOP is on').hitTestable(), findsOneWidget);
     await tester.pumpWidget(const SizedBox());
@@ -134,11 +137,11 @@ void main() {
       ),
     );
     await tester.pumpAndSettle();
-    final auto = find.text('Apply to matching jobs automatically');
+    final auto = find.text('Apply automatically');
     await reveal(tester, auto);
     await tester.tap(auto);
     await tester.pumpAndSettle();
-    final start = find.text('Search and prepare previews');
+    final start = find.text('Find jobs and practice applying');
     await reveal(tester, start);
     await tester.tap(start);
     await tester.pumpAndSettle();
@@ -174,11 +177,11 @@ void main() {
       ),
     );
     await tester.pumpAndSettle();
-    final auto = find.text('Apply to matching jobs automatically');
+    final auto = find.text('Apply automatically');
     await reveal(tester, auto);
     await tester.tap(auto);
     await tester.pumpAndSettle();
-    final start = find.text('Search and prepare previews');
+    final start = find.text('Find jobs and practice applying');
     await reveal(tester, start);
     await tester.tap(start);
     await tester.pumpAndSettle();
@@ -223,11 +226,11 @@ void main() {
       ),
     );
     await tester.pumpAndSettle();
-    final auto = find.text('Apply to matching jobs automatically');
+    final auto = find.text('Apply automatically');
     await reveal(tester, auto);
     await tester.tap(auto);
     await tester.pumpAndSettle();
-    final start = find.text('Search and prepare previews');
+    final start = find.text('Find jobs and practice applying');
     await reveal(tester, start);
     await tester.tap(start);
     await tester.pumpAndSettle();
@@ -261,13 +264,14 @@ void main() {
       ),
     );
     await tester.pumpAndSettle();
+    await openBoards(tester);
     for (final name in ['LinkedIn', 'Indeed', 'Naukri', 'Free Feeds']) {
       final chip = find.widgetWithText(FilterChip, name);
       await reveal(tester, chip);
       await tester.tap(chip);
       await tester.pumpAndSettle();
     }
-    final start = find.text('Find matching jobs');
+    final start = find.text('Find jobs');
     await reveal(tester, start);
     await tester.tap(start);
     await tester.pumpAndSettle();
@@ -331,6 +335,7 @@ void main() {
     await tester.pumpAndSettle();
 
     Future<void> toggleBoard(String name) async {
+      await openBoards(tester);
       final chip = find.widgetWithText(FilterChip, name);
       await reveal(tester, chip);
       await tester.tap(chip);
@@ -338,7 +343,7 @@ void main() {
     }
 
     Future<void> startSearch() async {
-      final start = find.text('Find matching jobs');
+      final start = find.text('Find jobs');
       await reveal(tester, start);
       await tester.tap(start);
       await tester.pumpAndSettle();
@@ -427,7 +432,7 @@ void main() {
         await tester.pumpAndSettle();
 
         if (hasTimestamp) await tester.pump(const Duration(seconds: 20));
-        final start = find.text('Find matching jobs');
+        final start = find.text('Find jobs');
         await reveal(tester, start);
         await tester.tap(start);
         await tester.pumpAndSettle();
@@ -442,6 +447,7 @@ void main() {
 
         await tester.tap(find.text('New search'));
         await tester.pumpAndSettle();
+        await openBoards(tester);
         for (final board in ['Indeed', 'Naukri', 'Free Feeds']) {
           final chip = find.widgetWithText(FilterChip, board);
           await reveal(tester, chip);
@@ -491,7 +497,7 @@ void main() {
       ),
     );
     await tester.pumpAndSettle();
-    final start = find.text('Find matching jobs');
+    final start = find.text('Find jobs');
     await reveal(tester, start);
     await tester.tap(start);
     await tester.pump();
@@ -558,7 +564,7 @@ void main() {
         ),
       );
       await tester.pumpAndSettle();
-      final start = find.text('Find matching jobs');
+      final start = find.text('Find jobs');
       await reveal(tester, start);
       await tester.tap(start);
       await tester.pumpAndSettle();

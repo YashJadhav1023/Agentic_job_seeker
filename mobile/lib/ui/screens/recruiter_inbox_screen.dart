@@ -3,7 +3,10 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../api/client.dart';
 import '../../state/providers.dart';
+import '../theme.dart';
 import '../widgets/common.dart';
+import '../widgets/lucide_icon.dart';
+import '../widgets/nextrole.dart';
 import 'tool_run_screen.dart' show requireClientFrom;
 
 final recruiterInboxProvider = FutureProvider.autoDispose
@@ -30,6 +33,8 @@ class RecruiterInboxScreen extends ConsumerStatefulWidget {
 }
 
 class _RecruiterInboxScreenState extends ConsumerState<RecruiterInboxScreen> {
+  static const _everything = 'all';
+
   String? _status;
   bool _scanning = false;
   bool _dismissing = false;
@@ -51,7 +56,7 @@ class _RecruiterInboxScreenState extends ConsumerState<RecruiterInboxScreen> {
       ref.invalidate(recruiterInboxProvider);
       setState(() {
         _error = false;
-        _notice = 'Inbox scan finished. Review any new replies below.';
+        _notice = 'Inbox checked. Any new replies are below.';
       });
     } catch (error) {
       if (mounted) {
@@ -114,217 +119,258 @@ class _RecruiterInboxScreenState extends ConsumerState<RecruiterInboxScreen> {
   }
 
   Future<void> _open(Map<String, dynamic> reply) async {
-    await showModalBottomSheet<void>(
-      context: context,
-      useRootNavigator: true,
-      isScrollControlled: true,
-      useSafeArea: true,
-      showDragHandle: true,
+    await showNrSheet<void>(
+      context,
       builder: (_) => RecruiterReplySheet(reply: reply),
     );
     if (mounted) ref.invalidate(recruiterInboxProvider);
   }
 
   @override
-  Widget build(BuildContext context) => Scaffold(
-    appBar: AppBar(
-      title: const Text('Recruiter inbox'),
-      actions: [
-        IconButton(
-          tooltip: 'Refresh replies',
-          icon: const Icon(Icons.refresh_rounded),
-          onPressed: () => ref.invalidate(recruiterInboxProvider),
+  Widget build(BuildContext context) {
+    final status = ref.watch(statusProvider).value;
+    final creds = status?['credentials'] is Map
+        ? status!['credentials'] as Map
+        : const {};
+    final gmailLinked =
+        creds['gmail_app_password'] == true &&
+        '${creds['gmail_user'] ?? ''}'.trim().isNotEmpty;
+    final gmailKnownMissing = status != null && !gmailLinked;
+    return Scaffold(
+      appBar: AppBar(
+        title: const FittedBox(
+          fit: BoxFit.scaleDown,
+          child: Text('Recruiter inbox'),
         ),
-      ],
-    ),
-    body: ContentFrame(
-      maxWidth: 960,
-      child: Column(
-        children: [
-          Padding(
-            padding: const EdgeInsets.fromLTRB(20, 8, 20, 12),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Row(
-                  children: [
-                    Icon(Icons.forum_outlined, size: 21, color: Theme.of(context).colorScheme.primary),
-                    const SizedBox(width: 10),
-                    Expanded(
-                      child: Text(
-                        'Keep the conversation moving.',
-                        style: Theme.of(context).textTheme.titleMedium,
-                      ),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 6),
-                Builder(
-                  builder: (context) {
-                    final status = ref.watch(statusProvider).value;
-                    final creds = status?['credentials'] is Map
-                        ? status!['credentials'] as Map
-                        : const {};
-                    final gmailLinked = creds['gmail_app_password'] == true &&
-                        '${creds['gmail_user'] ?? ''}'.trim().isNotEmpty;
-                    final gmailKnownMissing = status != null && !gmailLinked;
-                    return Text(
-                      gmailKnownMissing
-                          ? 'Read replies and check every draft before sending. Connect Gmail in Settings to scan your inbox.'
-                          : 'Read replies and review every draft before sending.',
-                    );
-                  },
-                ),
-                const SizedBox(height: 12),
-                Wrap(
-                  spacing: 8,
-                  runSpacing: 8,
-                  crossAxisAlignment: WrapCrossAlignment.center,
-                  children: [
-                    FilledButton.icon(
-                      onPressed: _scanning ? null : _scan,
-                      icon: _scanning
-                          ? const SizedBox(
-                              width: 18,
-                              height: 18,
-                              child: CircularProgressIndicator(strokeWidth: 2),
-                            )
-                          : const Icon(Icons.sync_rounded),
-                      label: Text(
-                        _scanning ? 'Scanning inbox…' : 'Check inbox',
-                      ),
-                    ),
-                    ChoiceChip(
-                      label: const Text('All'),
-                      selected: _status == null,
-                      onSelected: (_) => setState(() => _status = null),
-                    ),
-                    ChoiceChip(
-                      label: const Text('To review'),
-                      selected: _status == 'pending_review',
-                      onSelected: (_) =>
-                          setState(() => _status = 'pending_review'),
-                    ),
-                    ChoiceChip(
-                      label: const Text('Sent'),
-                      selected: _status == 'sent',
-                      onSelected: (_) => setState(() => _status = 'sent'),
-                    ),
-                  ],
-                ),
-                if (_notice != null) ...[
-                  const SizedBox(height: 12),
-                  InfoNotice(message: _notice!, attention: _error),
-                ],
-              ],
-            ),
+        actions: [
+          IconButton(
+            tooltip: 'Refresh replies',
+            icon: const LucideIcon('refresh-cw', size: 20),
+            onPressed: () => ref.invalidate(recruiterInboxProvider),
           ),
-          Expanded(
-            child: AsyncBody<List<Map<String, dynamic>>>(
-              value: ref.watch(recruiterInboxProvider(_status)),
-              onRetry: () => ref.invalidate(recruiterInboxProvider(_status)),
-              data: (replies) => RefreshIndicator(
-                onRefresh: () => ref
-                    .refresh(recruiterInboxProvider(_status).future)
-                    .then<void>((_) {}),
-                child: ListView(
-                  physics: const AlwaysScrollableScrollPhysics(),
-                  padding: const EdgeInsets.fromLTRB(20, 8, 20, 32),
-                  children: [
-                    if (replies.isEmpty)
-                      const EmptyState(
-                        icon: Icons.mark_email_read_outlined,
-                        title: 'No replies in this view',
-                        message: 'Check your linked inbox to find recruiter messages. You decide which drafts to send.',
-                      ),
-                    if (replies.isNotEmpty)
-                      Padding(
-                        padding: const EdgeInsets.only(bottom: 12),
-                        child: Text(
-                          'Latest ${replies.length} replies · up to 50 per view',
-                          style: Theme.of(context).textTheme.bodySmall,
+          const SizedBox(width: 8),
+        ],
+      ),
+      bottomNavigationBar: NrActionBar(
+        child: NrButton(
+          label: _scanning ? 'Checking your inbox…' : 'Check inbox',
+          icon: 'mail',
+          busy: _scanning,
+          onPressed: _scan,
+        ),
+      ),
+      body: ContentFrame(
+        maxWidth: 720,
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            NrChipBar<String>(
+              items: const [
+                NrChipItem(_everything, 'All'),
+                NrChipItem('pending_review', 'To review'),
+                NrChipItem('sent', 'Sent'),
+              ],
+              selected: _status ?? _everything,
+              onSelected: (v) =>
+                  setState(() => _status = v == _everything ? null : v),
+            ),
+            Expanded(
+              child: AsyncBody<List<Map<String, dynamic>>>(
+                value: ref.watch(recruiterInboxProvider(_status)),
+                onRetry: () => ref.invalidate(recruiterInboxProvider(_status)),
+                data: (replies) => RefreshIndicator(
+                  onRefresh: () => ref
+                      .refresh(recruiterInboxProvider(_status).future)
+                      .then<void>((_) {}),
+                  child: ListView(
+                    physics: const AlwaysScrollableScrollPhysics(),
+                    padding: const EdgeInsets.only(top: 8, bottom: 24),
+                    children: [
+                      if (_notice != null)
+                        Padding(
+                          padding: const EdgeInsets.fromLTRB(
+                            nrGutter,
+                            0,
+                            nrGutter,
+                            8,
+                          ),
+                          child: InfoNotice(
+                            message: _notice!,
+                            attention: _error,
+                          ),
                         ),
-                      ),
-                    for (final reply in replies)
-                      Padding(
-                        padding: const EdgeInsets.only(bottom: 12),
-                        child: Card(
-                          child: InkWell(
-                            borderRadius: BorderRadius.circular(20),
-                            onTap: () => _open(reply),
-                            child: Padding(
-                              padding: const EdgeInsets.all(20),
-                              child: Column(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                children: [
-                                  Text(
-                                    '${reply['subject'] ?? 'No subject'}',
-                                    style: Theme.of(context)
-                                        .textTheme
-                                        .titleMedium,
-                                  ),
-                                  const SizedBox(height: 6),
-                                  Text(
-                                    '${reply['from_name'] ?? reply['from_email'] ?? 'Sender not provided'}',
-                                  ),
-                                  const SizedBox(height: 12),
-                                  Wrap(
-                                    spacing: 8,
-                                    runSpacing: 8,
-                                    children: [
-                                      StatusChip(
-                                        '${reply['status'] ?? 'pending_review'}',
-                                      ),
-                                      if ('${reply['classification'] ?? ''}'.trim().isNotEmpty &&
-                                          '${reply['classification']}'.trim().toLowerCase() !=
-                                              '${reply['status'] ?? 'pending_review'}'.trim().toLowerCase())
-                                        StatusChip(
-                                          '${reply['classification']}',
-                                        ),
-                                    ],
-                                  ),
-                                  const SizedBox(height: 8),
-                                  Wrap(
-                                    spacing: 8,
-                                    children: [
-                                      TextButton.icon(
-                                        onPressed: () => _open(reply),
-                                        icon: const Icon(
-                                          Icons.edit_note_rounded,
-                                        ),
-                                        label: Text(
-                                          reply['status'] == 'sent'
-                                              ? 'View conversation'
-                                              : 'Review reply',
-                                        ),
-                                      ),
-                                      if (canDismissReply(reply))
-                                        TextButton.icon(
-                                          onPressed: _dismissing
-                                              ? null
-                                              : () => _dismiss(reply),
-                                          icon: const Icon(
-                                            Icons.visibility_off_outlined,
-                                          ),
-                                          label: const Text('Dismiss'),
-                                        ),
-                                    ],
-                                  ),
-                                ],
-                              ),
+                      if (gmailKnownMissing)
+                        const Padding(
+                          padding: EdgeInsets.fromLTRB(
+                            nrGutter,
+                            0,
+                            nrGutter,
+                            8,
+                          ),
+                          child: InfoNotice(
+                            attention: true,
+                            message: 'Connect Gmail in Settings to scan your inbox.',
+                          ),
+                        ),
+                      if (replies.isEmpty)
+                        const Padding(
+                          padding: EdgeInsets.symmetric(horizontal: nrGutter),
+                          child: NrEmpty(
+                            kind: NrIllustrationKind.quiet,
+                            title: 'No replies here',
+                            message: 'Tap Check inbox to look for recruiter messages. You decide what is sent.',
+                          ),
+                        ),
+                      for (final (i, reply) in replies.indexed)
+                        _ReplyRow(
+                          reply: reply,
+                          showDivider: i < replies.length - 1,
+                          onOpen: () => _open(reply),
+                          canDismiss: canDismissReply(reply),
+                          onDismiss: _dismissing ? null : () => _dismiss(reply),
+                        ),
+                      if (replies.length >= 50)
+                        Padding(
+                          padding: const EdgeInsets.fromLTRB(
+                            nrGutter,
+                            16,
+                            nrGutter,
+                            0,
+                          ),
+                          child: Text(
+                            'Only the latest 50 replies are shown.',
+                            textAlign: TextAlign.center,
+                            style: nrText(
+                              context,
+                              size: 13,
+                              color: AppTheme.textMutedOf(context),
                             ),
                           ),
                         ),
-                      ),
-                  ],
+                    ],
+                  ),
                 ),
               ),
             ),
-          ),
-        ],
+          ],
+        ),
       ),
-    ),
-  );
+    );
+  }
+}
+
+/// Sender, subject and what the message is about. Tapping it opens the reply.
+class _ReplyRow extends StatelessWidget {
+  const _ReplyRow({
+    required this.reply,
+    required this.showDivider,
+    required this.onOpen,
+    required this.canDismiss,
+    required this.onDismiss,
+  });
+
+  final Map<String, dynamic> reply;
+  final bool showDivider;
+  final VoidCallback onOpen;
+
+  final bool canDismiss;
+
+  /// Null while another dismissal is being saved.
+  final VoidCallback? onDismiss;
+
+  @override
+  Widget build(BuildContext context) {
+    String text(String key) => '${reply[key] ?? ''}'.trim();
+    final sender = [
+      text('from_name'),
+      text('from_email'),
+    ].firstWhere((s) => s.isNotEmpty, orElse: () => 'Sender not provided');
+    final status = text('status').isEmpty ? 'pending_review' : text('status');
+    final topic = text('classification');
+    // The server stamps a reply when it reads it, not when it was written.
+    final found = nrDay(text('created_at'));
+    return InkWell(
+      onTap: onOpen,
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: nrGutter),
+        child: DecoratedBox(
+          decoration: BoxDecoration(
+            border: !showDivider
+                ? null
+                : Border(bottom: BorderSide(color: AppTheme.borderOf(context))),
+          ),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(vertical: 14),
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                NrMonogram(sender),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        text('subject').isEmpty
+                            ? 'No subject'
+                            : text('subject'),
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                        style: nrText(
+                          context,
+                          size: 15,
+                          weight: status == 'pending_review'
+                              ? FontWeight.w700
+                              : FontWeight.w500,
+                          height: 1.35,
+                        ),
+                      ),
+                      const SizedBox(height: 2),
+                      Text(
+                        found.isEmpty ? sender : '$sender · found $found',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: nrText(
+                          context,
+                          size: 13,
+                          color: AppTheme.textMutedOf(context),
+                        ),
+                      ),
+                      const SizedBox(height: 8),
+                      Wrap(
+                        spacing: 6,
+                        runSpacing: 6,
+                        children: [
+                          StatusChip(status, isMini: true),
+                          if (topic.isNotEmpty &&
+                              topic.toLowerCase() != status.toLowerCase())
+                            StatusChip(
+                              '${topic[0].toUpperCase()}${topic.substring(1)}',
+                              isMini: true,
+                            ),
+                        ],
+                      ),
+                    ],
+                  ),
+                ),
+                if (canDismiss)
+                  IconButton(
+                    tooltip: 'Dismiss',
+                    onPressed: onDismiss,
+                    alignment: Alignment.topRight,
+                    icon: LucideIcon(
+                      'x',
+                      size: 19,
+                      color: AppTheme.textMutedOf(context),
+                    ),
+                  ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
 }
 
 class RecruiterReplySheet extends ConsumerStatefulWidget {
@@ -340,6 +386,7 @@ class _RecruiterReplySheetState extends ConsumerState<RecruiterReplySheet> {
     text: '${widget.reply['draft_reply'] ?? ''}',
   );
   bool _attachResume = true;
+  bool _fullMessage = false;
   bool _busy = false;
   bool _checkBeforeRetry = false;
   String? _error;
@@ -461,109 +508,141 @@ class _RecruiterReplySheetState extends ConsumerState<RecruiterReplySheet> {
   }
 
   @override
-  Widget build(BuildContext context) => DraggableScrollableSheet(
-    expand: false,
-    initialChildSize: 0.9,
-    minChildSize: 0.5,
-    maxChildSize: 0.97,
-    builder: (_, controller) => ListView(
-      controller: controller,
-      padding: EdgeInsets.fromLTRB(
-        24,
-        4,
-        24,
-        MediaQuery.viewInsetsOf(context).bottom + 32,
+  Widget build(BuildContext context) {
+    final body = '${widget.reply['body'] ?? ''}'.trim();
+    final long = body.length > 320 || '\n'.allMatches(body).length > 7;
+    final locked = _busy || _blocked;
+    final status = '${widget.reply['status'] ?? 'pending_review'}';
+    return NrSheet(
+      title: '${widget.reply['subject'] ?? 'Recruiter message'}',
+      subtitle: 'From $_recipient',
+      footer: LayoutBuilder(
+        builder: (context, box) {
+          final save = NrButton(
+            label: 'Save draft',
+            kind: NrButtonKind.tonal,
+            onPressed: locked ? null : _save,
+          );
+          final send = NrButton(
+            label: 'Review and send',
+            busy: _busy,
+            onPressed: locked ? null : _send,
+          );
+          return MediaQuery.textScalerOf(context).scale(15) * 21 > box.maxWidth
+              ? Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [send, const SizedBox(height: 8), save],
+                )
+              : Row(
+                  children: [
+                    Expanded(flex: 2, child: save),
+                    const SizedBox(width: 8),
+                    Expanded(flex: 3, child: send),
+                  ],
+                );
+        },
       ),
-      children: [
-        Text(
-          '${widget.reply['subject'] ?? 'Recruiter message'}',
-          style: Theme.of(context).textTheme.headlineSmall,
-        ),
-        const SizedBox(height: 10),
-        SelectableText('From: $_recipient'),
-        const SizedBox(height: 12),
-        Wrap(
-          spacing: 8,
-          children: [
-            StatusChip('${widget.reply['status'] ?? 'pending_review'}'),
-          ],
-        ),
-        const SizedBox(height: 12),
-        ExpansionTile(
-          tilePadding: EdgeInsets.zero,
-          title: const Text('Original message'),
-          children: [
-            Align(
-              alignment: Alignment.centerLeft,
-              child: SelectableText(
-                '${widget.reply['body'] ?? 'Message body not provided.'}',
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Align(
+            alignment: Alignment.centerLeft,
+            child: StatusChip(status, isMini: true),
+          ),
+          const SizedBox(height: 12),
+          Container(
+            padding: const EdgeInsets.all(16),
+            decoration: BoxDecoration(
+              color: AppTheme.softOf(context),
+              borderRadius: BorderRadius.circular(AppTheme.radiusObject),
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                if (long && !_fullMessage)
+                  Text(
+                    body,
+                    maxLines: 7,
+                    overflow: TextOverflow.ellipsis,
+                    style: nrText(context, size: 15),
+                  )
+                else
+                  SelectableText(
+                    body.isEmpty ? 'The message text is not available.' : body,
+                    style: nrText(context, size: 15),
+                  ),
+                if (long)
+                  Align(
+                    alignment: Alignment.centerLeft,
+                    child: TextButton(
+                      style: TextButton.styleFrom(padding: EdgeInsets.zero),
+                      onPressed: () =>
+                          setState(() => _fullMessage = !_fullMessage),
+                      child: Text(
+                        _fullMessage ? 'Show less' : 'Read the whole message',
+                      ),
+                    ),
+                  ),
+              ],
+            ),
+          ),
+          const SizedBox(height: 24),
+          const NrSectionTitle('Your reply'),
+          const SizedBox(height: 10),
+          TextField(
+            controller: _draft,
+            enabled: !locked,
+            minLines: 6,
+            maxLines: 18,
+            style: nrText(context, size: 15),
+            decoration: nrInputDecoration(
+              context,
+              hintText: 'Write your reply',
+            ),
+          ),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(4, 8, 4, 12),
+            child: Text(
+              'Check names, salary, availability and other facts before sending.',
+              style: nrText(
+                context,
+                size: 13,
+                color: AppTheme.textMutedOf(context),
               ),
             ),
-          ],
-        ),
-        const SizedBox(height: 16),
-        Text('Your reply', style: Theme.of(context).textTheme.titleMedium),
-        const SizedBox(height: 8),
-        TextField(
-          controller: _draft,
-          enabled: !_busy && !_blocked,
-          minLines: 7,
-          maxLines: 18,
-          decoration: const InputDecoration(
-            labelText: 'Review and edit draft',
-            alignLabelWithHint: true,
-            helperText: 'Check names, salary, availability and other facts before sending.',
-            helperMaxLines: 3,
           ),
-        ),
-        const SizedBox(height: 12),
-        CheckboxListTile(
-          contentPadding: EdgeInsets.zero,
-          title: const Text('Attach my current resume'),
-          value: _attachResume,
-          onChanged: _busy || _blocked
-              ? null
-              : (value) => setState(() => _attachResume = value ?? false),
-        ),
-        if (_blocked)
-          InfoNotice(
-            attention: widget.reply['status'] != 'sent',
-            message: widget.reply['status'] == 'sent'
-                ? 'This reply has already been sent.'
-                : 'Sending is in progress or the result needs verification. Refresh the inbox before trying again.',
+          NrGroup(
+            children: [
+              NrSwitchRow(
+                icon: 'file-text',
+                title: 'Attach my current resume',
+                value: _attachResume,
+                onChanged: locked
+                    ? null
+                    : (value) => setState(() => _attachResume = value),
+              ),
+            ],
           ),
-        if (_error != null) ...[
-          const SizedBox(height: 12),
-          InfoNotice(message: _error!, attention: true),
-        ],
-        if (_saved != null) ...[
-          const SizedBox(height: 12),
-          InfoNotice(message: _saved!),
-        ],
-        const SizedBox(height: 20),
-        Wrap(
-          spacing: 10,
-          runSpacing: 10,
-          children: [
-            OutlinedButton.icon(
-              onPressed: _busy || _blocked ? null : _save,
-              icon: const Icon(Icons.save_outlined),
-              label: const Text('Save draft'),
-            ),
-            FilledButton.icon(
-              onPressed: _busy || _blocked ? null : _send,
-              icon: _busy
-                  ? const SizedBox(
-                      width: 18,
-                      height: 18,
-                      child: CircularProgressIndicator(strokeWidth: 2),
-                    )
-                  : const Icon(Icons.send_outlined),
-              label: const Text('Review and send'),
+          if (_blocked) ...[
+            const SizedBox(height: 12),
+            InfoNotice(
+              attention: widget.reply['status'] != 'sent',
+              message: widget.reply['status'] == 'sent'
+                  ? 'This reply has already been sent.'
+                  : 'This reply is being sent, or we could not confirm that it was. Refresh the inbox before you try again.',
             ),
           ],
-        ),
-      ],
-    ),
-  );
+          if (_error != null) ...[
+            const SizedBox(height: 12),
+            InfoNotice(message: _error!, attention: true),
+          ],
+          if (_saved != null) ...[
+            const SizedBox(height: 12),
+            InfoNotice(message: _saved!),
+          ],
+        ],
+      ),
+    );
+  }
 }

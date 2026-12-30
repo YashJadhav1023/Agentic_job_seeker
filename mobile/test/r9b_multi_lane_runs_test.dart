@@ -76,12 +76,17 @@ Future<void> _tapCardProgress(WidgetTester tester, int id) async {
   final card = find.byWidgetPredicate(
     (widget) => widget is JobCard && jobId(widget.job) == id,
   );
-  final progress = find.descendant(
-    of: card,
-    matching: find.text('View progress'),
+  // The row opens the job; its progress is one tap away in that sheet.
+  await tester.ensureVisible(card);
+  await tester.tap(card);
+  await tester.pump();
+  await tester.pump(const Duration(milliseconds: 400));
+  await tester.tap(
+    find.descendant(
+      of: find.byType(BottomSheet),
+      matching: find.text('View progress'),
+    ),
   );
-  await tester.ensureVisible(progress);
-  await tester.tap(progress);
   await tester.pump();
   await tester.pump(const Duration(milliseconds: 400));
 }
@@ -392,8 +397,8 @@ void main() {
       );
       await tester.pumpAndSettle();
 
-      await tester.ensureVisible(find.text('Find matching jobs'));
-      await tester.tap(find.text('Find matching jobs'));
+      await tester.ensureVisible(find.text('Find jobs'));
+      await tester.tap(find.text('Find jobs'));
       await tester.pumpAndSettle();
 
       await tester.tap(find.text('Select available'));
@@ -426,8 +431,8 @@ void main() {
       includeJobRunIds = false;
       await tester.tap(find.text('New search'));
       await tester.pumpAndSettle();
-      await tester.ensureVisible(find.text('Find matching jobs'));
-      await tester.tap(find.text('Find matching jobs'));
+      await tester.ensureVisible(find.text('Find jobs'));
+      await tester.tap(find.text('Find jobs'));
       await tester.pumpAndSettle();
       await tester.tap(find.byType(Checkbox).first);
       await tester.pumpAndSettle();

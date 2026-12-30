@@ -12,7 +12,9 @@ import '../theme.dart';
 import 'common.dart';
 import 'conversion.dart';
 import 'job_widgets.dart';
+import 'lucide_icon.dart';
 import 'multi_item_input.dart';
+import 'nextrole.dart';
 
 final reviewProvider = FutureProvider.autoDispose<Map<String, dynamic>>(
   (ref) => requireClient(ref).review(),
@@ -155,7 +157,7 @@ String reviewNeedLabel(String need) => switch (need) {
   'company_site' => 'Apply on company site',
   'human_check' => 'Human check',
   'sign_in' => 'Sign in',
-  'error' => 'Errors',
+  'error' => 'Something went wrong',
   _ => need.replaceAll('_', ' '),
 };
 
@@ -203,10 +205,7 @@ bool canRetryReviewSelection(Iterable<Map<String, dynamic>> jobs) =>
 bool canMarkNotSentSelection(Iterable<Map<String, dynamic>> jobs) =>
     jobs.isNotEmpty && jobs.every((j) => j['need'] == 'check_sent');
 
-String formatReviewActionResult(
-  Map<String, dynamic> result, {
-  String? action,
-}) {
+String formatReviewActionResult(Map<String, dynamic> result, {String? action}) {
   final done = (result['done'] as List? ?? const []).length;
   final skipped = (result['skipped'] as List? ?? const [])
       .whereType<Map>()
@@ -558,63 +557,67 @@ class _ReviewWhatsNeededSectionState
 
   Widget _phoneActions(BuildContext context, String url, String platform) {
     return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        Text(
+        NrSectionTitle(
           _confirmingNaukri
               ? 'Did you submit this application?'
               : 'Apply on your phone',
-          style: Theme.of(context).textTheme.titleMedium,
         ),
-        const SizedBox(height: 8),
+        const SizedBox(height: 6),
         Text(
           _confirmingNaukri
               ? 'Only mark it applied if $platform or the employer confirmed it.'
               : 'Nothing was sent. Open this posting in the $platform app or your browser, then come back to record the result.',
+          style: _body(context),
         ),
-        const SizedBox(height: 14),
-        Wrap(
-          spacing: 8,
-          runSpacing: 8,
-          children: [
-            if (_confirmingNaukri) ...[
-              FilledButton(
-                onPressed: _busy ? null : () => _runAction('mark_applied'),
-                child: const Text('Yes, mark applied'),
-              ),
-              OutlinedButton(
-                onPressed: _busy
-                    ? null
-                    : () => setState(() => _confirmingNaukri = false),
-                child: const Text('Not yet'),
-              ),
-            ] else ...[
-              FilledButton.icon(
-                onPressed: _busy ? null : () => _openNaukri(url),
-                icon: const Icon(Icons.open_in_new_rounded, size: 18),
-                label: Text('Open in $platform'),
-              ),
-              OutlinedButton.icon(
+        const SizedBox(height: 16),
+        if (_confirmingNaukri) ...[
+          FilledButton(
+            onPressed: _busy ? null : () => _runAction('mark_applied'),
+            child: const Text('Yes, mark applied'),
+          ),
+          const SizedBox(height: 8),
+          OutlinedButton(
+            onPressed: _busy
+                ? null
+                : () => setState(() => _confirmingNaukri = false),
+            child: const Text('Not yet'),
+          ),
+        ] else ...[
+          FilledButton.icon(
+            onPressed: _busy ? null : () => _openNaukri(url),
+            icon: const LucideIcon('external-link'),
+            label: Text('Open in $platform'),
+          ),
+          const SizedBox(height: 8),
+          OutlinedButton(
+            onPressed: _busy
+                ? null
+                : () => setState(() => _confirmingNaukri = true),
+            child: const Text('I already applied'),
+          ),
+          Wrap(
+            alignment: WrapAlignment.center,
+            children: [
+              TextButton.icon(
                 onPressed: _busy ? null : () => _copyLink(url, platform),
-                icon: const Icon(Icons.copy_rounded, size: 18),
+                icon: const LucideIcon('copy', size: 17),
                 label: const Text('Copy link'),
-              ),
-              TextButton(
-                onPressed: _busy
-                    ? null
-                    : () => setState(() => _confirmingNaukri = true),
-                child: const Text('I already applied'),
               ),
               TextButton(
                 onPressed: _busy ? null : () => _runAction('skip'),
                 child: const Text('Skip job'),
               ),
             ],
-          ],
-        ),
+          ),
+        ],
       ],
     );
   }
+
+  TextStyle _body(BuildContext context) =>
+      nrText(context, size: 15, color: AppTheme.textSecondaryOf(context));
 
   Future<void> _checkEmails() async {
     if (_busy) return;
@@ -674,11 +677,9 @@ class _ReviewWhatsNeededSectionState
       if (client == null) {
         throw Exception('Server not configured - open Settings');
       }
-      final notSentRes = await client.reviewAction(
-        'not_applied',
-        [id],
-        taskIds: attempts,
-      );
+      final notSentRes = await client.reviewAction('not_applied', [
+        id,
+      ], taskIds: attempts);
       if (!mounted) return;
       final cleared = (notSentRes['done'] as List? ?? const []).contains(id);
       if (!cleared) {
@@ -777,6 +778,102 @@ class _ReviewWhatsNeededSectionState
     ),
   );
 
+  /// What the owner can do next, the main action first.
+  List<Widget> _actions(
+    BuildContext context, {
+    required String need,
+    required bool isCompanySite,
+    required bool canRetry,
+    required bool hasApplyUrl,
+    required String applyUrl,
+    required bool mainTaken,
+  }) {
+    final skip = TextButton(
+      onPressed: _busy ? null : () => _runAction('skip'),
+      child: const Text('Skip job'),
+    );
+    if (isCompanySite) {
+      if (_confirmingCompanySite) {
+        return [
+          Text(
+            'Did you send this application?',
+            style: nrText(context, size: 16, weight: FontWeight.w700),
+          ),
+          FilledButton(
+            onPressed: _busy ? null : () => _runAction('mark_applied'),
+            child: const Text('I applied'),
+          ),
+          OutlinedButton(
+            onPressed: _busy
+                ? null
+                : () => setState(() => _confirmingCompanySite = false),
+            child: const Text('Not yet'),
+          ),
+        ];
+      }
+      return [
+        if (hasApplyUrl && jobId(widget.job) != null)
+          FilledButton.icon(
+            key: ValueKey('review-copilot-${jobId(widget.job)}'),
+            onPressed: _busy
+                ? null
+                : () => context.push(
+                    '/copilot',
+                    extra: {
+                      'job_id': jobId(widget.job),
+                      'task_id': (widget.job['task_id'] as num?)?.toInt(),
+                      'url': applyUrl,
+                      'title': jobText(widget.job, 'title'),
+                      'company': jobText(widget.job, 'company'),
+                    },
+                  ),
+            icon: const LucideIcon('square-pen'),
+            label: const Text('Open & Autofill'),
+          ),
+        OutlinedButton.icon(
+          onPressed: _busy ? null : () => _openCompanySite(applyUrl),
+          icon: const LucideIcon('external-link'),
+          label: const Text('Open company site'),
+        ),
+        if (canRetryCompanySite(widget.job))
+          OutlinedButton.icon(
+            onPressed: _busy ? null : () => _runAction('retry'),
+            icon: const LucideIcon('refresh-cw'),
+            label: const Text('Retry'),
+          ),
+        skip,
+      ];
+    }
+    if (need == 'check_sent') {
+      return [
+        FilledButton.icon(
+          onPressed: _busy ? null : _checkEmails,
+          icon: const LucideIcon('mail'),
+          label: const Text('Check email'),
+        ),
+        if (_emailNotFound)
+          OutlinedButton.icon(
+            onPressed: _busy ? null : _retryAfterEmailNotFound,
+            icon: const LucideIcon('refresh-cw'),
+            label: const Text('Retry applying'),
+          ),
+        OutlinedButton(
+          onPressed: _busy ? null : () => _runAction('not_applied'),
+          child: const Text('Not sent'),
+        ),
+      ];
+    }
+    return [
+      if (!mainTaken && canRetry)
+        FilledButton.icon(
+          onPressed: _busy ? null : () => _runAction('retry'),
+          icon: const LucideIcon('refresh-cw'),
+          label: const Text('Retry'),
+        ),
+      skip,
+    ];
+  }
+
   @override
   Widget build(BuildContext context) {
     final phoneUrl = phoneHandoffUrl(widget.job);
@@ -816,21 +913,31 @@ class _ReviewWhatsNeededSectionState
         parsedApplyUri.host.isNotEmpty;
     final screenshotWidget = _buildScreenshot(screenshot);
 
+    final answering = need == 'answer' && questions.isNotEmpty;
     return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        Text("What's needed", style: Theme.of(context).textTheme.titleMedium),
-        const SizedBox(height: 8),
+        NrSectionTitle(
+          answering
+              ? questions.length == 1
+                    ? 'One question to answer'
+                    : '${questions.length} questions to answer'
+              : "What's needed",
+        ),
+        const SizedBox(height: 6),
         if (need == 'answer') ...[
           Row(
-            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Icon(
-                Icons.location_on_outlined,
-                size: 16,
-                color: location.isEmpty
-                    ? Theme.of(context).colorScheme.error
-                    : null,
+              Padding(
+                padding: const EdgeInsets.only(top: 2),
+                child: LucideIcon(
+                  'map-pin',
+                  size: 16,
+                  color: location.isEmpty
+                      ? AppTheme.warnOf(context)
+                      : AppTheme.textMutedOf(context),
+                ),
               ),
               const SizedBox(width: 6),
               Flexible(
@@ -840,10 +947,12 @@ class _ReviewWhatsNeededSectionState
                       : (hasApplyUrl
                             ? 'Location not listed — open company site to confirm'
                             : 'Location not listed — verify before answering'),
-                  style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+                  style: nrText(
+                    context,
+                    size: 14,
                     color: location.isEmpty
-                        ? Theme.of(context).colorScheme.error
-                        : null,
+                        ? AppTheme.warnOf(context)
+                        : AppTheme.textMutedOf(context),
                   ),
                 ),
               ),
@@ -851,44 +960,12 @@ class _ReviewWhatsNeededSectionState
           ),
           const SizedBox(height: 12),
         ],
-        if (widget.job['score'] is num) ...[
-          Builder(
-            builder: (context) {
-              final score = (widget.job['score'] as num).round();
-              final band = '${widget.job['fit_band'] ?? (score >= 70 ? 'strong' : score >= 50 ? 'maybe' : 'low')}';
-              final label = band == 'strong'
-                  ? 'Strong fit · $score'
-                  : band == 'maybe'
-                  ? 'Maybe · $score'
-                  : 'Low fit · $score';
-              final color = band == 'strong'
-                  ? AppTheme.successOf(context)
-                  : band == 'maybe'
-                  ? AppTheme.warnOf(context)
-                  : AppTheme.errorOf(context);
-              return Padding(
-                padding: const EdgeInsets.only(bottom: 8),
-                child: Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-                  decoration: BoxDecoration(
-                    color: color.withValues(alpha: 0.12),
-                    borderRadius: BorderRadius.circular(14),
-                  ),
-                  child: Text(
-                    label,
-                    style: TextStyle(
-                      fontSize: 12,
-                      fontWeight: FontWeight.w700,
-                      color: color,
-                    ),
-                  ),
-                ),
-              );
-            },
-          ),
-        ],
         if (reason.isNotEmpty) ...[
-          InfoNotice(message: reason, attention: true),
+          // The questions below are the point; why they came up is context.
+          if (answering)
+            Text(reason, style: _body(context))
+          else
+            InfoNotice(message: reason, attention: true),
           const SizedBox(height: 16),
         ],
         if (manualEmployer) ...[
@@ -912,11 +989,13 @@ class _ReviewWhatsNeededSectionState
             const InfoNotice(
               message: 'The form timed out before submission. Reopen it to review the question again.',
             ),
+            const SizedBox(height: 8),
             OutlinedButton.icon(
               onPressed: _busy ? null : () => _runAction('retry'),
-              icon: const Icon(Icons.refresh),
+              icon: const LucideIcon('refresh-cw'),
               label: const Text('Reopen form'),
             ),
+            const SizedBox(height: 12),
           ],
           if (widget.job['can_reopen_form'] != true &&
               !reason.toLowerCase().contains('waited for your answer')) ...[
@@ -941,13 +1020,18 @@ class _ReviewWhatsNeededSectionState
                 final options = _optionsFor(q);
                 final items = _multiAnswers[qId];
                 return Padding(
-                  padding: const EdgeInsets.only(bottom: 14),
+                  padding: const EdgeInsets.only(bottom: 20),
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       Text(
                         questionText,
-                        style: Theme.of(context).textTheme.titleSmall,
+                        style: nrText(
+                          context,
+                          size: 16,
+                          weight: FontWeight.w700,
+                          height: 1.35,
+                        ),
                       ),
                       const SizedBox(height: 8),
                       if (qId != null && items != null && options.isNotEmpty)
@@ -961,7 +1045,6 @@ class _ReviewWhatsNeededSectionState
                       else if (options.isNotEmpty && qId != null)
                         Wrap(
                           spacing: 8,
-                          runSpacing: 8,
                           children: [
                             for (final option in options)
                               ChoiceChip(
@@ -1014,128 +1097,52 @@ class _ReviewWhatsNeededSectionState
               onPressed: _busy
                   ? null
                   : () => _runAction('retry', saveAnswers: true),
-              icon: const Icon(Icons.save_outlined),
+              icon: const LucideIcon('check'),
               label: const Text('Save and apply'),
             )
           else
-            FilledButton.tonalIcon(
+            FilledButton.icon(
               onPressed: _busy ? null : _saveAnswersOnly,
-              icon: const Icon(Icons.save_outlined),
+              icon: const LucideIcon('check'),
               label: const Text('Save answers'),
             ),
-          const SizedBox(height: 12),
+          const SizedBox(height: 8),
         ],
-        Wrap(
-          spacing: 8,
-          runSpacing: 8,
-          children: [
-            if (isCompanySite) ...[
-              if (_confirmingCompanySite) ...[
-                FilledButton(
-                  onPressed: _busy ? null : () => _runAction('mark_applied'),
-                  child: const Text('I applied'),
-                ),
-                OutlinedButton(
-                  onPressed: _busy
-                      ? null
-                      : () => setState(() => _confirmingCompanySite = false),
-                  child: const Text('Not yet'),
-                ),
-              ] else ...[
-                if (hasApplyUrl && jobId(widget.job) != null)
-                  FilledButton.icon(
-                    key: ValueKey('review-copilot-${jobId(widget.job)}'),
-                    onPressed: _busy
-                        ? null
-                        : () => context.push(
-                            '/copilot',
-                            extra: {
-                              'job_id': jobId(widget.job),
-                              'task_id': (widget.job['task_id'] as num?)?.toInt(),
-                              'url': applyUrl,
-                              'title': jobText(widget.job, 'title'),
-                              'company': jobText(widget.job, 'company'),
-                            },
-                          ),
-                    icon: const Icon(Icons.auto_fix_high_rounded, size: 18),
-                    label: const Text('Open & Autofill'),
-                  ),
-                OutlinedButton.icon(
-                  onPressed: _busy ? null : () => _openCompanySite(applyUrl),
-                  icon: const Icon(Icons.open_in_new_rounded, size: 18),
-                  label: const Text('Open company site'),
-                ),
-                if (canRetryCompanySite(widget.job))
-                  OutlinedButton.icon(
-                    onPressed: _busy ? null : () => _runAction('retry'),
-                    icon: const Icon(Icons.refresh_rounded, size: 18),
-                    label: const Text('Retry'),
-                  ),
-                OutlinedButton(
-                  onPressed: _busy ? null : () => _runAction('skip'),
-                  child: const Text('Skip job'),
-                ),
-              ],
-            ] else if (need == 'check_sent') ...[
-              FilledButton.icon(
-                onPressed: _busy ? null : _checkEmails,
-                icon: const Icon(Icons.mark_email_read_outlined, size: 18),
-                label: const Text('Check email'),
-              ),
-              if (_emailNotFound)
-                OutlinedButton.icon(
-                  onPressed: _busy ? null : _retryAfterEmailNotFound,
-                  icon: const Icon(Icons.refresh_rounded, size: 18),
-                  label: const Text('Retry applying'),
-                ),
-              OutlinedButton(
-                onPressed: _busy ? null : () => _runAction('not_applied'),
-                child: const Text('Not sent'),
-              ),
-            ] else if (need == 'answer' && questions.isNotEmpty) ...[
-              OutlinedButton(
-                onPressed: _busy ? null : () => _runAction('skip'),
-                child: const Text('Skip job'),
-              ),
-            ] else if (canRetry) ...[
-              FilledButton.icon(
-                onPressed: _busy ? null : () => _runAction('retry'),
-                icon: const Icon(Icons.refresh_rounded, size: 18),
-                label: const Text('Retry'),
-              ),
-              OutlinedButton(
-                onPressed: _busy ? null : () => _runAction('skip'),
-                child: const Text('Skip job'),
-              ),
-            ] else ...[
-              OutlinedButton(
-                onPressed: _busy ? null : () => _runAction('skip'),
-                child: const Text('Skip job'),
-              ),
-            ],
-          ],
-        ),
+        for (final (i, button) in _actions(
+          context,
+          need: need,
+          isCompanySite: isCompanySite,
+          canRetry: canRetry,
+          hasApplyUrl: hasApplyUrl,
+          applyUrl: applyUrl,
+          mainTaken: answering,
+        ).indexed) ...[if (i > 0) const SizedBox(height: 8), button],
         if ((detail.isNotEmpty && !(need == 'answer' && questions.isEmpty)) ||
             screenshotWidget != null) ...[
-          const SizedBox(height: 12),
-          ExpansionTile(
-            tilePadding: EdgeInsets.zero,
-            title: const Text('Details'),
-            childrenPadding: const EdgeInsets.only(bottom: 12),
+          const SizedBox(height: 16),
+          NrGroup(
             children: [
-              if (detail.isNotEmpty && !(need == 'answer' && questions.isEmpty))
-                Align(
-                  alignment: Alignment.centerLeft,
-                  child: Text(
-                    detail,
-                    style: Theme.of(context).textTheme.bodySmall,
-                  ),
-                ),
-              if (detail.isNotEmpty &&
-                  !(need == 'answer' && questions.isEmpty) &&
-                  screenshotWidget != null)
-                const SizedBox(height: 12),
-              ?screenshotWidget,
+              NrDisclosure(
+                title: 'Details',
+                icon: 'file-text',
+                childrenPadding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
+                children: [
+                  if (detail.isNotEmpty &&
+                      !(need == 'answer' && questions.isEmpty))
+                    Align(
+                      alignment: Alignment.centerLeft,
+                      child: Text(
+                        detail,
+                        style: Theme.of(context).textTheme.bodySmall,
+                      ),
+                    ),
+                  if (detail.isNotEmpty &&
+                      !(need == 'answer' && questions.isEmpty) &&
+                      screenshotWidget != null)
+                    const SizedBox(height: 12),
+                  ?screenshotWidget,
+                ],
+              ),
             ],
           ),
         ],

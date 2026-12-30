@@ -45,7 +45,7 @@ void main() {
       ),
     );
 
-    expect(find.text('Application funnel'), findsOneWidget);
+    expect(find.text('From found to reply'), findsOneWidget);
     expect(find.text('Jobs found'), findsOneWidget);
     expect(find.text('SmartRecruiters'), findsOneWidget);
     expect(find.text('Use Copilot'), findsOneWidget);

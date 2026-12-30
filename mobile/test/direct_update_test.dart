@@ -126,7 +126,7 @@ void main() {
       release['code'] = code;
       await show(t);
       expect(find.text('Download update'), findsNothing);
-      expect(find.byType(Card), findsNothing);
+      expect(find.byKey(const ValueKey('direct-update')), findsNothing);
       expect(calls, ['check']);
     });
   }

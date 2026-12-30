@@ -2,6 +2,7 @@ import 'dart:math' as math;
 
 import 'package:agentic_job_seeker/ui/theme.dart';
 import 'package:agentic_job_seeker/ui/widgets/common.dart';
+import 'package:agentic_job_seeker/ui/widgets/nextrole.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -52,6 +53,60 @@ void main() {
     expect(
       contrast(AppTheme.errorLight, AppTheme.errorContainer),
       greaterThanOrEqualTo(4.5),
+    );
+  });
+
+  testWidgets('text and needs-you colours stay readable in both themes', (
+    tester,
+  ) async {
+    for (final theme in [AppTheme.lightTheme, AppTheme.darkTheme]) {
+      late BuildContext c;
+      await tester.pumpWidget(
+        Theme(
+          data: theme,
+          child: Builder(
+            builder: (context) {
+              c = context;
+              return const SizedBox();
+            },
+          ),
+        ),
+      );
+      final grounds = [
+        AppTheme.bgOf(c),
+        AppTheme.surfaceOf(c),
+        AppTheme.softOf(c),
+      ];
+      for (final ground in grounds) {
+        for (final ink in [
+          AppTheme.textOf(c),
+          AppTheme.textSecondaryOf(c),
+          AppTheme.textMutedOf(c),
+          AppTheme.primaryTextOf(c),
+          AppTheme.successOf(c),
+          AppTheme.warnOf(c),
+          AppTheme.errorOf(c),
+        ]) {
+          expect(contrast(ink, ground), greaterThanOrEqualTo(4.5));
+        }
+        expect(
+          contrast(AppTheme.fieldBorderOf(c), ground),
+          greaterThanOrEqualTo(3),
+        );
+      }
+      for (final tone in NrTone.values) {
+        final (fill, ink) = nrToneColors(c, tone);
+        expect(contrast(ink, fill), greaterThanOrEqualTo(4.5));
+        // Body text also sits on these fills.
+        expect(
+          contrast(AppTheme.textSecondaryOf(c), fill),
+          greaterThanOrEqualTo(4.5),
+        );
+      }
+    }
+    expect(
+      contrast(AppTheme.onNeedsYou, AppTheme.needsYou),
+      greaterThanOrEqualTo(7),
     );
   });
 

@@ -60,8 +60,15 @@ void main() {
       expect(find.byKey(const ValueKey('runs-queued-card')), findsNothing);
       expect(find.text('LinkedIn applications'), findsOneWidget);
       expect(find.text('Company job discovery'), findsOneWidget);
-      expect(find.text('Running'), findsOneWidget);
-      expect(find.text('Waiting'), findsOneWidget);
+      for (final (id, phase) in [('r-1', 'Running'), ('q-1', 'Waiting')]) {
+        expect(
+          find.descendant(
+            of: find.byKey(ValueKey('run-row:$id')),
+            matching: find.text(phase),
+          ),
+          findsOneWidget,
+        );
+      }
 
       await tester.pumpWidget(const SizedBox());
     },

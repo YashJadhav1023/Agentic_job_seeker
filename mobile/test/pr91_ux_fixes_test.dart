@@ -4,6 +4,7 @@ import 'package:agentic_job_seeker/api/client.dart';
 import 'package:agentic_job_seeker/state/providers.dart';
 import 'package:agentic_job_seeker/ui/screens/jobs_screen.dart';
 import 'package:agentic_job_seeker/ui/widgets/attention_banner.dart';
+import 'package:agentic_job_seeker/ui/widgets/lucide_icon.dart';
 import 'package:agentic_job_seeker/ui/widgets/job_widgets.dart'
     show groupedSkipReasons;
 import 'package:flutter/material.dart';
@@ -63,6 +64,10 @@ Map<String, dynamic> _row({Map<String, dynamic> extra = const {}}) => {
   ...extra,
 };
 
+final _mapPin = find.byWidgetPredicate(
+  (w) => w is LucideIcon && w.name == 'map-pin',
+);
+
 void main() {
   testWidgets('attention row shows location, posting link and choices at 320px', (
     tester,
@@ -80,7 +85,7 @@ void main() {
       ),
     );
     expect(find.text('San Jose, Costa Rica'), findsOneWidget);
-    expect(find.byIcon(Icons.location_on_outlined), findsOneWidget);
+    expect(_mapPin, findsOneWidget);
     expect(find.text('Open posting'), findsOneWidget);
     expect(find.byType(ChoiceChip), findsNWidgets(2));
     await tester.tap(find.widgetWithText(ChoiceChip, 'No'));
@@ -99,7 +104,7 @@ void main() {
     await _pump(tester, _row(extra: {'url': 'not a url'}));
     expect(find.text('Open posting'), findsNothing);
     expect(find.byType(ChoiceChip), findsNothing);
-    expect(find.byIcon(Icons.location_on_outlined), findsNothing);
+    expect(_mapPin, findsNothing);
     await tester.pumpWidget(const SizedBox());
   });
 

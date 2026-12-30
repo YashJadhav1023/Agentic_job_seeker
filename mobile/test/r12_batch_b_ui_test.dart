@@ -6,6 +6,7 @@ import 'package:agentic_job_seeker/api/client.dart';
 import 'package:agentic_job_seeker/state/providers.dart';
 import 'package:agentic_job_seeker/ui/screens/runs_screen.dart';
 import 'package:agentic_job_seeker/ui/widgets/job_widgets.dart';
+import 'package:agentic_job_seeker/ui/widgets/nextrole.dart';
 
 class _FakeRunClient extends ApiClient {
   _FakeRunClient() : super(baseUrl: 'http://localhost:8000', token: 't');
@@ -66,7 +67,20 @@ void main() {
 
     expect(client.runCalls, greaterThanOrEqualTo(1));
     expect(find.byType(RefreshIndicator), findsOneWidget);
-    expect(find.text('Open job'), findsWidgets);
+    // Each application row opens its job.
+    expect(
+      tester
+          .widget<InkWell>(
+            find
+                .ancestor(
+                  of: find.text('Canonical', findRichText: true),
+                  matching: find.byType(InkWell),
+                )
+                .first,
+          )
+          .onTap,
+      isNotNull,
+    );
     expect(find.text('unresolved'), findsNothing);
     expect(find.text('Canonical'), findsOneWidget);
     await tester.scrollUntilVisible(find.text('Acme'), 200);
@@ -99,10 +113,13 @@ void main() {
     );
 
     // There is no editable question in this payload.
-    expect(find.text('Answer Once & Remember'), findsNothing);
-    await tester.tap(find.text('Open company site'));
+    expect(find.text('Needs your answer'), findsNothing);
+    await tester.tap(find.text('DevOps Engineer'));
     await tester.pumpAndSettle();
     expect(applyTapped, isFalse);
     expect(find.text('DevOps Engineer'), findsAtLeastNWidgets(2));
+    expect(find.byType(NrSheet), findsOneWidget);
+    expect(find.byKey(const ValueKey('apply-now-button')), findsNothing);
+    expect(find.text('Save and apply'), findsNothing);
   });
 }

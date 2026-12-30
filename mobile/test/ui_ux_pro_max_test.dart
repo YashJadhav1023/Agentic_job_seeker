@@ -12,6 +12,7 @@ import 'package:agentic_job_seeker/ui/screens/tools_screen.dart';
 import 'package:agentic_job_seeker/ui/screens/whatsapp_screen.dart';
 import 'package:agentic_job_seeker/ui/theme.dart';
 import 'package:agentic_job_seeker/ui/widgets/attention_banner.dart';
+import 'package:agentic_job_seeker/ui/widgets/lucide_icon.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -88,8 +89,19 @@ void main() {
       ),
     );
     await tester.pumpAndSettle();
-    expect(find.text('Draft Email'), findsOneWidget);
-    expect(find.byTooltip('More contact actions'), findsOneWidget);
+    expect(find.byTooltip('Draft email'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+    // Every other action opens from the row itself.
+    await tester.tap(find.text('recruiter.verylongname@example-company.invalid'));
+    await tester.pumpAndSettle();
+    for (final action in [
+      'Draft email',
+      'Copy email address',
+      'Check the address works',
+      'Never email again',
+    ]) {
+      expect(find.text(action), findsOneWidget, reason: action);
+    }
     expect(tester.takeException(), isNull);
     await tester.pumpWidget(const SizedBox());
   });
@@ -131,7 +143,7 @@ void main() {
 
     await tester.enterText(find.byType(TextField), 'search');
     await tester.pumpAndSettle();
-    expect(find.text('All Tools'), findsOneWidget);
+    expect(find.text('All tools'), findsOneWidget);
     expect(find.byTooltip('Clear search'), findsOneWidget);
 
     await tester.tap(find.byTooltip('Clear search'));
@@ -194,7 +206,9 @@ void main() {
     expect(find.textContaining('🛡️'), findsNothing);
     expect(find.textContaining('⚡'), findsNothing);
     expect(find.textContaining('⚙️'), findsNothing);
-    expect(find.byIcon(Icons.shield_outlined), findsOneWidget);
+    expect(find.byWidgetPredicate(
+        (w) => w is LucideIcon && w.name == 'shield',
+      ), findsOneWidget);
     expect(tester.takeException(), isNull);
 
     await tester.ensureVisible(find.byType(Switch));
@@ -234,7 +248,7 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    await tester.tap(find.text('Help & Steps'));
+    await tester.tap(find.text('How it works'));
     await tester.pumpAndSettle();
     expect(find.byTooltip('Close'), findsOneWidget);
     expect(find.textContaining('solve the captcha'), findsNothing);
@@ -285,6 +299,10 @@ void main() {
     );
     await tester.pumpAndSettle();
 
+    // A working connection keeps its form folded away.
+    expect(find.byTooltip('Show API token'), findsNothing);
+    await tester.tap(find.byKey(const ValueKey('settings-server')));
+    await tester.pumpAndSettle();
     expect(find.byTooltip('Show API token'), findsOneWidget);
     await tester.tap(find.byTooltip('Show API token'));
     await tester.pump();
@@ -366,14 +384,14 @@ void main() {
     await tester.pumpAndSettle();
     // NextRole Home: the bell and the pending card both open the review inbox.
     expect(find.byTooltip('Review pending actions'), findsOneWidget);
-    expect(find.text('Run Cycle'), findsOneWidget);
+    expect(find.text('Start a run'), findsOneWidget);
     await tester.dragUntilVisible(
-      find.text('One-time setup'),
+      find.byKey(const ValueKey('home-setup')),
       find.byType(ListView).first,
       const Offset(0, -300),
     );
     await tester.pumpAndSettle();
-    expect(find.text('One-time setup'), findsOneWidget);
+    expect(find.byKey(const ValueKey('home-setup')), findsOneWidget);
     expect(tester.takeException(), isNull);
     await tester.pumpWidget(const SizedBox());
   });

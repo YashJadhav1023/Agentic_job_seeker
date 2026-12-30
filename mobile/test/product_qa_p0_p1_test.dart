@@ -28,7 +28,7 @@ void main() {
     final text = runOutcomeText({
       'outcome_summary': {'applications_retryable': 2},
     });
-    expect(text, '2 retry later');
+    expect(text, '2 to retry later');
   });
 
   testWidgets('Retryable job card shows actual failure reason instead of skills', (
@@ -129,7 +129,7 @@ void main() {
     expect(find.text('View applications'), findsNothing);
   });
 
-  testWidgets('Profile initialSection answers mounts and expands on narrow screen', (
+  testWidgets('Profile initialSection answers opens the answers on a narrow screen', (
     tester,
   ) async {
     tester.view.physicalSize = const Size(360, 640);
@@ -159,13 +159,10 @@ void main() {
       ),
     );
     await tester.pumpAndSettle();
-    expect(find.text('Profile'), findsOneWidget);
-    expect(find.text('Save Profile'), findsOneWidget);
-    expect(find.text('Saved form answers'), findsOneWidget);
-    expect(
-      find.text('Questions encountered on previous forms that the AI remembers'),
-      findsOneWidget,
-    );
+    expect(find.widgetWithText(AppBar, 'Saved form answers'), findsOneWidget);
+    expect(find.text('No saved answers yet'), findsOneWidget);
+    expect(find.text('Add an answer'), findsOneWidget);
+    expect(tester.takeException(), isNull);
   });
 
   testWidgets('RecruiterInbox does not prompt to connect Gmail while status loads', (

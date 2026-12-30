@@ -7,7 +7,6 @@ import 'package:agentic_job_seeker/ui/screens/runs_screen.dart';
 import 'package:agentic_job_seeker/ui/theme.dart';
 import 'package:agentic_job_seeker/ui/widgets/job_widgets.dart';
 import 'package:agentic_job_seeker/ui/widgets/lucide_icon.dart';
-import 'package:agentic_job_seeker/ui/widgets/nextrole.dart';
 import 'package:agentic_job_seeker/ui/widgets/review_widgets.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -69,6 +68,9 @@ void _phone(WidgetTester tester) {
   addTearDown(tester.view.resetDevicePixelRatio);
 }
 
+Finder _icon(String name) =>
+    find.byWidgetPredicate((w) => w is LucideIcon && w.name == name);
+
 void main() {
   group('Fix 1: Home setup readiness requires all platforms linked', () {
     testWidgets(
@@ -86,35 +88,32 @@ void main() {
         );
         await tester.pumpAndSettle();
 
-        expect(find.text('2 / 3 Ready'), findsOneWidget);
-        expect(find.text('3 / 3 Ready'), findsNothing);
+        await tester.scrollUntilVisible(
+          find.byKey(const ValueKey('home-setup:answers')),
+          200,
+          scrollable: find.byType(Scrollable).first,
+        );
+        expect(find.text('2 of 3 done'), findsOneWidget);
+        expect(find.text('Setup complete'), findsNothing);
+        final sites = find.byKey(const ValueKey('home-setup:sites'));
+        Finder inSites(Finder f) => find.descendant(of: sites, matching: f);
+        expect(inSites(find.text('Link LinkedIn')), findsOneWidget);
         expect(
-          find.text('2. Naukri & Indeed linked · add LinkedIn'),
+          inSites(find.textContaining('Naukri and Indeed linked already.')),
           findsOneWidget,
         );
-        expect(find.text('Naukri · Phone apply'), findsOneWidget);
-
-        final readyBadge = tester.widget<NrBadge>(
-          find.widgetWithText(NrBadge, '2 / 3 Ready'),
+        expect(
+          inSites(find.textContaining('finished on your phone')),
+          findsOneWidget,
         );
-        final ctx = tester.element(find.byKey(const ValueKey('home-setup')));
-        expect(readyBadge.background, AppTheme.warnSoftOf(ctx));
-        expect(readyBadge.foreground, AppTheme.warnOf(ctx));
-
-        final platformRow = find.ancestor(
-          of: find.text('2. Naukri & Indeed linked · add LinkedIn'),
-          matching: find.byType(NrSoftRow),
-        );
-        final icon = tester.widget<LucideIcon>(
-          find.descendant(of: platformRow, matching: find.byType(LucideIcon)),
-        );
-        expect(icon.name, 'circle-alert');
-        expect(icon.color, AppTheme.warnAccentOf(ctx));
+        // A step number, not the done check.
+        expect(inSites(find.text('2')), findsOneWidget);
+        expect(inSites(_icon('check')), findsNothing);
       },
     );
 
     testWidgets(
-      'all three platforms linked shows 3 / 3 Ready with check icon',
+      'all three platforms linked shows setup complete with check icon',
       (tester) async {
         _phone(tester);
         await tester.pumpWidget(
@@ -128,27 +127,28 @@ void main() {
         );
         await tester.pumpAndSettle();
 
-        expect(find.text('3 / 3 Ready'), findsOneWidget);
+        await tester.scrollUntilVisible(
+          find.text('Setup complete'),
+          200,
+          scrollable: find.byType(Scrollable).first,
+        );
+        await tester.ensureVisible(find.text('Setup complete'));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('Setup complete'));
+        await tester.pumpAndSettle();
+        final platformRow = find.byKey(const ValueKey('home-setup:sites'));
+        final ctx = tester.element(platformRow);
         expect(
-          find.text('2. LinkedIn, Naukri & Indeed linked'),
+          find.descendant(
+            of: platformRow,
+            matching: find.text('LinkedIn, Naukri and Indeed linked'),
+          ),
           findsOneWidget,
         );
-
-        final readyBadge = tester.widget<NrBadge>(
-          find.widgetWithText(NrBadge, '3 / 3 Ready'),
-        );
-        final ctx = tester.element(find.byKey(const ValueKey('home-setup')));
-        expect(readyBadge.background, AppTheme.successSoftOf(ctx));
-        expect(readyBadge.foreground, AppTheme.successOf(ctx));
-
-        final platformRow = find.ancestor(
-          of: find.text('2. LinkedIn, Naukri & Indeed linked'),
-          matching: find.byType(NrSoftRow),
-        );
         final icon = tester.widget<LucideIcon>(
-          find.descendant(of: platformRow, matching: find.byType(LucideIcon)),
+          find.descendant(of: platformRow, matching: _icon('check')),
         );
-        expect(icon.name, 'circle-check');
+        expect(icon.color, AppTheme.successOf(ctx));
       },
     );
   });
@@ -225,16 +225,16 @@ void main() {
 
         expect(find.text('Send HR Emails'), findsOneWidget);
         expect(find.text('Sign-in saved on your server.'), findsNWidgets(2));
-        // Only the autopilot dry-run keeps the Preview badge and preview copy.
-        expect(find.text('Preview'), findsOneWidget);
+        // Only the autopilot dry-run keeps the Practice badge and practice copy.
+        expect(find.text('Practice'), findsOneWidget);
         expect(
-          find.text('Preview finished. No emails or applications submitted.'),
+          find.text('Practice finished. No emails or applications were sent.'),
           findsOneWidget,
         );
         // Failed login run does not claim sign-in was saved.
         expect(
           find.text(
-            'This task could not finish. Open details to see what happened.',
+            'This task could not finish. Open it to see what happened.',
           ),
           findsOneWidget,
         );
@@ -283,13 +283,13 @@ void main() {
 
         expect(find.text('LinkedIn sign-in'), findsOneWidget);
         expect(find.text('Sign-in saved on your server.'), findsOneWidget);
-        expect(find.text('Preview'), findsNothing);
+        expect(find.text('Practice'), findsNothing);
         expect(
-          find.text('Preview only. Nothing was sent to employers.'),
+          find.text('Practice mode: nothing was sent to employers.'),
           findsNothing,
         );
         expect(
-          find.text('Preview finished. No emails or applications submitted.'),
+          find.text('Practice finished. No emails or applications were sent.'),
           findsNothing,
         );
       },

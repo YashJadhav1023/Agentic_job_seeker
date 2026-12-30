@@ -1,18 +1,23 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 import '../theme.dart';
 import 'lucide_icon.dart';
+import 'nr_kit.dart';
 
-/// Shared primitives for the workspace and detail screens.
-const nrGutter = 16.0;
+export 'nr_kit.dart';
 
-/// Screen padding used by every tab body (`px-4 pt-3`), leaving room below
-/// for the bottom navigation.
-const nrScreenPadding = EdgeInsets.fromLTRB(nrGutter, 12, nrGutter, 24);
+/// Side margin of every screen.
+const nrGutter = 20.0;
 
-/// Vertical rhythm between top-level blocks (`space-y-4`).
-const nrBlockGap = 16.0;
+/// Screen padding for a tab body, leaving room below for the floating
+/// navigation. [nrPagePadding] is the exact version for new code.
+const nrScreenPadding = EdgeInsets.fromLTRB(nrGutter, 12, nrGutter, 124);
 
+/// Vertical rhythm between top-level blocks.
+const nrBlockGap = 20.0;
+
+/// Text style on the app typeface. Nothing renders below 12.
 TextStyle nrText(
   BuildContext context, {
   required double size,
@@ -20,17 +25,20 @@ TextStyle nrText(
   Color? color,
   double? height,
   double? letterSpacing,
-}) => TextStyle(
-  fontFamily: AppTheme.fontFamily,
-  fontSize: size,
-  fontWeight: weight,
-  color: color ?? AppTheme.textOf(context),
-  // Chrome lays Plus Jakarta Sans out at ~1.5x for line-height: normal.
-  height: height ?? 1.5,
-  letterSpacing: letterSpacing ?? (size >= 14 ? -size * .024 : 0),
-);
+}) {
+  final s = size < 12 ? 12.0 : size;
+  return TextStyle(
+    fontFamily: AppTheme.fontFamily,
+    fontSize: s,
+    fontWeight: weight,
+    color: color ?? AppTheme.textOf(context),
+    height: height ?? (s >= 20 ? 1.2 : 1.42),
+    letterSpacing: letterSpacing ?? (s >= 20 ? -s * .022 : 0),
+  );
+}
 
-/// `.app-card`: surface, 1px border, radius 22 and the soft shadow.
+/// One object you can act on: flat surface, hairline outline, radius 16.
+/// Do not nest one inside another; use [NrSection] or [NrGroup] for the rest.
 class NrCard extends StatelessWidget {
   const NrCard({
     super.key,
@@ -40,7 +48,7 @@ class NrCard extends StatelessWidget {
     this.color,
     this.borderColor,
     this.leftAccent,
-    this.radius = 20,
+    this.radius = AppTheme.radiusObject,
     this.semanticLabel,
   });
 
@@ -50,37 +58,44 @@ class NrCard extends StatelessWidget {
   final Color? color;
   final Color? borderColor;
 
-  /// Optional 4px left border (`border-l-4`).
+  /// Marks the card as emphasised. Drawn as a tonal fill, not a side bar.
   final Color? leftAccent;
   final double radius;
   final String? semanticLabel;
 
   @override
   Widget build(BuildContext context) {
-    final border = borderColor ?? AppTheme.borderOf(context);
     final shape = BorderRadius.circular(radius);
-    Widget content = Padding(padding: padding, child: child);
-    if (leftAccent != null) {
-      content = DecoratedBox(
-        decoration: BoxDecoration(
-          border: Border(left: BorderSide(color: leftAccent!, width: 4)),
-        ),
-        child: content,
-      );
-    }
+    final accent = leftAccent;
+    final fill =
+        color ??
+        (accent == null
+            ? AppTheme.surfaceOf(context)
+            : Color.alphaBlend(
+                accent.withValues(alpha: .1),
+                AppTheme.surfaceOf(context),
+              ));
     final card = Container(
       decoration: BoxDecoration(
-        color: color ?? AppTheme.surfaceOf(context),
+        color: fill,
         borderRadius: shape,
-        border: Border.all(color: border),
-        boxShadow: AppTheme.cardShadowOf(context),
+        border: Border.all(
+          color:
+              borderColor ??
+              (color == null && accent == null
+                  ? AppTheme.borderOf(context)
+                  : fill),
+        ),
       ),
       child: Material(
         type: MaterialType.transparency,
         child: InkWell(
           borderRadius: shape,
           onTap: onTap,
-          child: ClipRRect(borderRadius: shape, child: content),
+          child: ClipRRect(
+            borderRadius: shape,
+            child: Padding(padding: padding, child: child),
+          ),
         ),
       ),
     );
@@ -89,13 +104,13 @@ class NrCard extends StatelessWidget {
   }
 }
 
-/// `.hero-grad` card with the radial highlight.
+/// Confident cobalt field with white content.
 class NrHeroCard extends StatelessWidget {
   const NrHeroCard({
     super.key,
     required this.child,
-    this.padding = const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
-    this.radius = 20,
+    this.padding = const EdgeInsets.all(20),
+    this.radius = AppTheme.radiusField,
   });
 
   final Widget child;
@@ -116,7 +131,8 @@ class NrHeroCard extends StatelessWidget {
   );
 }
 
-/// `.btn-primary`: sky to blue gradient with the blue glow.
+/// The single primary action of a screen: solid cobalt pill, 52 high.
+/// [NrButton] is the same button with the other roles.
 class NrGradientButton extends StatelessWidget {
   const NrGradientButton({
     super.key,
@@ -124,7 +140,7 @@ class NrGradientButton extends StatelessWidget {
     required this.onPressed,
     this.icon,
     this.busy = false,
-    this.height = 48,
+    this.height = 52,
   });
 
   final String label;
@@ -134,77 +150,23 @@ class NrGradientButton extends StatelessWidget {
   final double height;
 
   @override
-  Widget build(BuildContext context) {
-    final enabled = onPressed != null && !busy;
-    return Semantics(
-      container: true,
-      button: true,
-      enabled: enabled,
-      label: label,
-      onTap: enabled ? onPressed : null,
-      child: ExcludeSemantics(
-        child: Opacity(
-          opacity: enabled ? 1 : 0.6,
-          child: Container(
-            height: height,
-            decoration: BoxDecoration(
-              gradient: AppTheme.buttonGradient,
-              borderRadius: BorderRadius.circular(12),
-            ),
-            child: Material(
-              type: MaterialType.transparency,
-              child: InkWell(
-                borderRadius: BorderRadius.circular(12),
-                onTap: enabled ? onPressed : null,
-                child: Center(
-                  child: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      if (busy)
-                        const SizedBox(
-                          width: 14,
-                          height: 14,
-                          child: CircularProgressIndicator(
-                            strokeWidth: 2,
-                            color: Colors.white,
-                          ),
-                        )
-                      else if (icon != null)
-                        LucideIcon(icon!, size: 16, color: Colors.white),
-                      if (busy || icon != null) const SizedBox(width: 6),
-                      Flexible(
-                        child: Text(
-                          label,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: nrText(
-                            context,
-                            size: 13,
-                            weight: FontWeight.w800,
-                            color: Colors.white,
-                          ),
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-              ),
-            ),
-          ),
-        ),
-      ),
-    );
-  }
+  Widget build(BuildContext context) => NrButton(
+    label: label,
+    onPressed: onPressed,
+    icon: icon,
+    busy: busy,
+    height: height,
+  );
 }
 
-/// `.btn-soft`: primary-soft background with primary text.
+/// Quiet inline action on a cobalt tint.
 class NrSoftButton extends StatelessWidget {
   const NrSoftButton({
     super.key,
     required this.label,
     required this.onPressed,
-    this.fontSize = 12,
-    this.padding = const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+    this.fontSize = 13.5,
+    this.padding = const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
   });
 
   final String label;
@@ -214,25 +176,29 @@ class NrSoftButton extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => Material(
-    color: AppTheme.primarySoftOf(context),
-    borderRadius: BorderRadius.circular(12),
+    color: onPressed == null
+        ? AppTheme.softOf(context)
+        : AppTheme.primarySoftOf(context),
+    shape: const StadiumBorder(),
     child: InkWell(
-      borderRadius: BorderRadius.circular(12),
+      customBorder: const StadiumBorder(),
       onTap: onPressed,
       child: ConstrainedBox(
-        // 44dp minimum touch target for reliable thumb taps.
-        constraints: const BoxConstraints(minHeight: 44),
+        constraints: const BoxConstraints(minHeight: 48),
         child: Padding(
           padding: padding,
           child: Center(
             widthFactor: 1,
             child: Text(
               label,
+              textAlign: TextAlign.center,
               style: nrText(
                 context,
-                size: fontSize,
+                size: fontSize < 13 ? 13 : fontSize,
                 weight: FontWeight.w700,
-                color: AppTheme.primaryTextOf(context),
+                color: onPressed == null
+                    ? AppTheme.textMutedOf(context)
+                    : AppTheme.primaryTextOf(context),
               ),
             ),
           ),
@@ -242,7 +208,7 @@ class NrSoftButton extends StatelessWidget {
   );
 }
 
-/// `.switch`: 44 x 25 track, 19px knob, gradient when on.
+/// Switch: 50 x 30 track inside a 48 high touch target.
 class NrSwitch extends StatelessWidget {
   const NrSwitch({
     super.key,
@@ -257,7 +223,7 @@ class NrSwitch extends StatelessWidget {
   final bool value;
   final ValueChanged<bool>? onChanged;
 
-  /// Overrides for tracks drawn on the hero gradient.
+  /// Overrides for tracks drawn on a cobalt field.
   final Color? onTrack;
   final Color? offTrack;
   final double scale;
@@ -268,12 +234,12 @@ class NrSwitch extends StatelessWidget {
     final off =
         offTrack ??
         (AppTheme.isDark(context)
-            ? const Color(0xFF334155)
-            : const Color(0xFFCBD5E1));
+            ? const Color(0xFF4A4F5A)
+            : const Color(0xFFB9BEC8));
     final disabled = onChanged == null;
     final motion = MediaQuery.disableAnimationsOf(context)
         ? Duration.zero
-        : const Duration(milliseconds: 140);
+        : const Duration(milliseconds: 180);
     return Semantics(
       toggled: value,
       enabled: !disabled,
@@ -283,22 +249,24 @@ class NrSwitch extends StatelessWidget {
         opacity: disabled ? 0.55 : 1,
         child: GestureDetector(
           behavior: HitTestBehavior.opaque,
-          onTap: disabled ? null : () => onChanged!(!value),
+          onTap: disabled
+              ? null
+              : () {
+                  HapticFeedback.selectionClick();
+                  onChanged!(!value);
+                },
           child: Padding(
-            padding: const EdgeInsets.symmetric(vertical: 10),
+            padding: const EdgeInsets.symmetric(vertical: 9),
             child: Transform.scale(
               scale: scale,
               child: AnimatedContainer(
                 duration: motion,
-                width: 44,
-                height: 25,
+                width: 50,
+                height: 30,
                 padding: const EdgeInsets.all(3),
                 decoration: BoxDecoration(
                   borderRadius: BorderRadius.circular(999),
-                  color: value ? onTrack : off,
-                  gradient: value && onTrack == null
-                      ? AppTheme.buttonGradient
-                      : null,
+                  color: value ? onTrack ?? AppTheme.primary : off,
                 ),
                 child: AnimatedAlign(
                   duration: motion,
@@ -307,8 +275,8 @@ class NrSwitch extends StatelessWidget {
                       ? Alignment.centerRight
                       : Alignment.centerLeft,
                   child: Container(
-                    width: 19,
-                    height: 19,
+                    width: 24,
+                    height: 24,
                     decoration: const BoxDecoration(
                       color: Colors.white,
                       shape: BoxShape.circle,
@@ -324,15 +292,15 @@ class NrSwitch extends StatelessWidget {
   }
 }
 
-/// Small rounded label (`px-2 py-0.5 rounded-full text-[11px] font-bold`).
+/// Small pill label. Prefer [NrStatusPill], which picks its own colours.
 class NrBadge extends StatelessWidget {
   const NrBadge(
     this.text, {
     super.key,
     required this.background,
     required this.foreground,
-    this.fontSize = 11,
-    this.padding = const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+    this.fontSize = 12,
+    this.padding = const EdgeInsets.symmetric(horizontal: 10, vertical: 3),
     this.radius = 999,
   });
 
@@ -353,6 +321,7 @@ class NrBadge extends StatelessWidget {
     child: Text(
       text,
       maxLines: 1,
+      overflow: TextOverflow.ellipsis,
       style: nrText(
         context,
         size: fontSize,
@@ -363,7 +332,8 @@ class NrBadge extends StatelessWidget {
   );
 }
 
-/// Screen title block: optional overline, 21px/800 title, 12px subtitle.
+/// Large screen title, 28 bold. Leave [subtitle] out unless it says something
+/// useful. [overline] switches to the compact Home lockup with the app mark.
 class NrScreenHeader extends StatelessWidget {
   const NrScreenHeader({
     super.key,
@@ -397,10 +367,8 @@ class NrScreenHeader extends StatelessWidget {
                   title,
                   style: nrText(
                     context,
-                    size: home ? 22 : 25,
+                    size: home ? 22 : 28,
                     weight: FontWeight.w800,
-                    height: 1.22,
-                    letterSpacing: -.95,
                   ),
                 ),
               ),
@@ -410,9 +378,7 @@ class NrScreenHeader extends StatelessWidget {
                   (overline ?? subtitle)!,
                   style: nrText(
                     context,
-                    size: 12,
-                    height: 1.42,
-                    weight: FontWeight.w500,
+                    size: 14,
                     color: AppTheme.textMutedOf(context),
                   ),
                 ),
@@ -426,9 +392,9 @@ class NrScreenHeader extends StatelessWidget {
   }
 }
 
-/// Card / section heading (`text-[14px] font-extrabold`).
+/// Section heading.
 class NrSectionTitle extends StatelessWidget {
-  const NrSectionTitle(this.title, {super.key, this.trailing, this.size = 15});
+  const NrSectionTitle(this.title, {super.key, this.trailing, this.size = 18});
   final String title;
   final Widget? trailing;
   final double size;
@@ -437,9 +403,18 @@ class NrSectionTitle extends StatelessWidget {
   Widget build(BuildContext context) => Row(
     children: [
       Expanded(
-        child: Text(
-          title,
-          style: nrText(context, size: size, weight: FontWeight.w800),
+        child: Semantics(
+          header: true,
+          child: Text(
+            title,
+            style: nrText(
+              context,
+              size: size,
+              weight: FontWeight.w700,
+              height: 1.3,
+              letterSpacing: -.2,
+            ),
+          ),
         ),
       ),
       ?trailing,
@@ -447,7 +422,7 @@ class NrSectionTitle extends StatelessWidget {
   );
 }
 
-/// Row on the soft surface (`p-2.5 rounded-xl`, surface-soft background).
+/// Row on a tonal fill. For stacked rows use [NrGroup] with [NrListRow].
 class NrSoftRow extends StatelessWidget {
   const NrSoftRow({
     super.key,
@@ -455,7 +430,7 @@ class NrSoftRow extends StatelessWidget {
     this.trailing,
     this.color,
     this.onTap,
-    this.padding = const EdgeInsets.all(10),
+    this.padding = const EdgeInsets.all(14),
   });
 
   final Widget child;
@@ -467,9 +442,9 @@ class NrSoftRow extends StatelessWidget {
   @override
   Widget build(BuildContext context) => Material(
     color: color ?? AppTheme.softOf(context),
-    borderRadius: BorderRadius.circular(12),
+    borderRadius: BorderRadius.circular(AppTheme.radiusObject),
     child: InkWell(
-      borderRadius: BorderRadius.circular(12),
+      borderRadius: BorderRadius.circular(AppTheme.radiusObject),
       onTap: onTap,
       child: Padding(
         padding: padding,
@@ -484,7 +459,7 @@ class NrSoftRow extends StatelessWidget {
   );
 }
 
-/// Rounded square holding an icon (`w-8 h-8 rounded-xl` and friends).
+/// Rounded square holding an icon.
 class NrIconTile extends StatelessWidget {
   const NrIconTile(
     this.icon, {
@@ -516,7 +491,7 @@ class NrIconTile extends StatelessWidget {
   );
 }
 
-/// 6px rounded progress track with a gradient fill.
+/// Rounded progress track filled with the last of [colors].
 class NrProgressBar extends StatelessWidget {
   const NrProgressBar({super.key, required this.value, required this.colors});
   final double value;
@@ -535,7 +510,7 @@ class NrProgressBar extends StatelessWidget {
         child: DecoratedBox(
           decoration: BoxDecoration(
             borderRadius: BorderRadius.circular(999),
-            gradient: LinearGradient(colors: colors),
+            color: colors.isEmpty ? AppTheme.primaryOf(context) : colors.last,
           ),
         ),
       ),
@@ -551,8 +526,8 @@ class NrSegment<T> {
   final Key? key;
 }
 
-/// Segmented control (`flex p-1 rounded-2xl gap-1`, soft background, the
-/// selected segment on the surface colour).
+/// Two or three exclusive views of one screen. The selected one is raised onto
+/// the surface colour so cobalt stays free for the primary action.
 class NrSegmented<T> extends StatelessWidget {
   const NrSegmented({
     super.key,
@@ -570,7 +545,7 @@ class NrSegmented<T> extends StatelessWidget {
     padding: const EdgeInsets.all(4),
     decoration: BoxDecoration(
       color: AppTheme.softOf(context),
-      borderRadius: BorderRadius.circular(16),
+      borderRadius: BorderRadius.circular(999),
     ),
     child: Row(
       children: [
@@ -584,33 +559,35 @@ class NrSegmented<T> extends StatelessWidget {
 
   Widget _segment(BuildContext context, NrSegment<T> s) {
     final on = s.value == selected;
-    final fg = on ? Colors.white : AppTheme.textMutedOf(context);
+    final fg = on ? AppTheme.textOf(context) : AppTheme.textMutedOf(context);
     return Semantics(
       selected: on,
       button: true,
       child: Material(
         key: s.key,
-        color: on ? AppTheme.nextRoleBlue : Colors.transparent,
-        elevation: 0,
-        shadowColor: Colors.transparent,
-        borderRadius: BorderRadius.circular(12),
+        color: !on
+            ? Colors.transparent
+            : AppTheme.isDark(context)
+            ? const Color(0xFF3A3E47)
+            : AppTheme.surfaceOf(context),
+        elevation: on ? 1 : 0,
+        shadowColor: const Color(0x40000000),
+        shape: const StadiumBorder(),
         child: InkWell(
-          borderRadius: BorderRadius.circular(12),
+          customBorder: const StadiumBorder(),
           onTap: () => onChanged(s.value),
           child: Container(
-            constraints: const BoxConstraints(minHeight: 44),
-            padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 8),
-            decoration: on
-                ? BoxDecoration(
-                    borderRadius: BorderRadius.circular(12),
-                    border: Border.all(color: AppTheme.borderOf(context)),
-                  )
-                : null,
+            constraints: const BoxConstraints(minHeight: 48),
+            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 8),
             child: Row(
               mainAxisAlignment: MainAxisAlignment.center,
               children: [
                 if (s.icon != null) ...[
-                  LucideIcon(s.icon!, size: 14, color: fg),
+                  LucideIcon(
+                    s.icon!,
+                    size: 16,
+                    color: on ? AppTheme.primaryOf(context) : fg,
+                  ),
                   const SizedBox(width: 6),
                 ],
                 Flexible(
@@ -620,8 +597,8 @@ class NrSegmented<T> extends StatelessWidget {
                     overflow: TextOverflow.ellipsis,
                     style: nrText(
                       context,
-                      size: 12.5,
-                      weight: FontWeight.w700,
+                      size: 13.5,
+                      weight: on ? FontWeight.w700 : FontWeight.w600,
                       color: fg,
                     ),
                   ),
@@ -635,7 +612,7 @@ class NrSegmented<T> extends StatelessWidget {
   }
 }
 
-/// `.input-field` decoration (radius 14, 1px border, 13px text).
+/// Outlined form field. For search use [NrSearchField].
 InputDecoration nrInputDecoration(
   BuildContext context, {
   String? hintText,
@@ -644,22 +621,26 @@ InputDecoration nrInputDecoration(
   Color? fillColor,
 }) {
   final border = OutlineInputBorder(
-    borderRadius: BorderRadius.circular(14),
+    borderRadius: BorderRadius.circular(AppTheme.radiusObject),
     borderSide: BorderSide(color: AppTheme.fieldBorderOf(context)),
   );
   return InputDecoration(
     isDense: true,
     hintText: hintText,
-    hintStyle: nrText(context, size: 13, color: AppTheme.textMutedOf(context)),
+    hintStyle: nrText(
+      context,
+      size: 14.5,
+      color: AppTheme.textMutedOf(context),
+    ),
     filled: true,
-    fillColor: fillColor ?? AppTheme.softOf(context),
-    contentPadding: const EdgeInsets.symmetric(horizontal: 13, vertical: 12),
+    fillColor: fillColor ?? AppTheme.surfaceOf(context),
+    contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
     prefixIcon: prefixIcon,
     suffixIcon: suffixIcon,
     border: border,
     enabledBorder: border,
     focusedBorder: border.copyWith(
-      borderSide: BorderSide(color: AppTheme.primarySkyOf(context), width: 1.8),
+      borderSide: BorderSide(color: AppTheme.primaryOf(context), width: 2),
     ),
   );
 }
@@ -673,7 +654,7 @@ class _BrandMark extends CustomPainter {
     final bounds = Offset.zero & size;
     canvas.drawRRect(
       RRect.fromRectAndRadius(bounds, const Radius.circular(10)),
-      Paint()..shader = AppTheme.buttonGradient.createShader(bounds),
+      Paint()..color = AppTheme.primary,
     );
     final stroke = Paint()
       ..color = Colors.white

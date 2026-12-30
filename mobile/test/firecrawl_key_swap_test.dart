@@ -126,6 +126,7 @@ void main() {
       const Offset(0, -300),
     );
     expect(find.text('Action needed: swap API key'), findsOneWidget);
+    await tester.pumpAndSettle();
     await tester.tap(find.byKey(const ValueKey('settings-advanced-ai')));
     await tester.pumpAndSettle();
 
@@ -138,6 +139,7 @@ void main() {
     expect(find.text('Swap'), findsOneWidget);
     expect(tester.takeException(), isNull);
 
+    await tester.pumpAndSettle();
     await tester.tap(find.byKey(const ValueKey('settings-firecrawl-key')));
     await tester.pumpAndSettle();
     final dialogField = find.byType(TextField).last;
@@ -195,6 +197,7 @@ void main() {
       find.byType(ListView).first,
       const Offset(0, -300),
     );
+    await tester.pumpAndSettle();
     await tester.tap(find.byKey(const ValueKey('settings-advanced-ai')));
     await tester.pumpAndSettle();
     await tester.dragUntilVisible(
@@ -202,6 +205,7 @@ void main() {
       find.byType(ListView).first,
       const Offset(0, -300),
     );
+    await tester.pumpAndSettle();
 
     await tester.tap(find.byKey(const ValueKey('settings-jina-key')));
     await tester.pumpAndSettle();
@@ -254,6 +258,7 @@ void main() {
       find.byType(ListView).first,
       const Offset(0, -300),
     );
+    await tester.pumpAndSettle();
     await tester.tap(find.byKey(const ValueKey('settings-advanced-ai')));
     await tester.pumpAndSettle();
     await tester.dragUntilVisible(
@@ -263,6 +268,7 @@ void main() {
     );
     expect(find.textContaining('update .env to replace'), findsOneWidget);
 
+    await tester.pumpAndSettle();
     await tester.tap(find.byKey(const ValueKey('settings-firecrawl-key')));
     await tester.pumpAndSettle();
     expect(find.textContaining('Server .env currently overrides this key'), findsOneWidget);

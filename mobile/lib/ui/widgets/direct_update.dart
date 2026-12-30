@@ -4,6 +4,9 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../theme.dart';
+import 'nextrole.dart';
+
 enum _Stage {
   idle,
   checking,
@@ -167,93 +170,84 @@ class _DirectUpdatePanelState extends ConsumerState<DirectUpdatePanel> {
     if (!widget.settings && release == null && status.stage != _Stage.failed) {
       return const SizedBox.shrink();
     }
-    final theme = Theme.of(context);
     final stage = status.stage;
-    return Card(
-      margin: const EdgeInsets.only(top: 12),
-      color: theme.colorScheme.primaryContainer,
-      child: Padding(
-        padding: const EdgeInsets.all(16),
-        child: DefaultTextStyle(
-          style: theme.textTheme.bodyMedium!.copyWith(
-            color: theme.colorScheme.onPrimaryContainer,
+    final body = nrText(
+      context,
+      size: 14,
+      color: AppTheme.textSecondaryOf(context),
+    );
+    final hint = switch (stage) {
+      _Stage.checking => 'Checking for updates…',
+      _Stage.downloading => 'Downloading and verifying the update…',
+      _Stage.opening => 'Opening Android…',
+      _Stage.permission =>
+        'Select Job Seeker and turn on “Allow from this source”. Return here and tap Install update. You can turn the permission off again afterward.',
+      _Stage.ready => 'Verified. Android will ask you to confirm installation.',
+      _Stage.opened =>
+        'If you closed the installer, tap Install update to try again.',
+      _ => null,
+    };
+    return Container(
+      key: const ValueKey('direct-update'),
+      margin: const EdgeInsets.only(top: 16),
+      padding: const EdgeInsets.all(20),
+      decoration: BoxDecoration(
+        color: AppTheme.primarySoftOf(context),
+        borderRadius: BorderRadius.circular(AppTheme.radiusField),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Text(
+            release == null ? 'App updates' : 'A new version is ready',
+            style: nrText(context, size: 18, weight: FontWeight.w700),
           ),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(
-                release == null
-                    ? 'App updates'
-                    : 'NextRole ${release.name} · Build ${release.code}',
-                style: const TextStyle(
-                  fontWeight: FontWeight.w800,
-                  fontSize: 16,
+          if (release != null) ...[
+            const SizedBox(height: 4),
+            Text(release.notes, style: body),
+            const SizedBox(height: 4),
+            Text(
+              'NextRole ${release.name}, Build ${release.code}, '
+              '${(release.bytes / 1000000).toStringAsFixed(1)} MB, signed',
+              style: body.copyWith(fontSize: 13),
+            ),
+          ],
+          if (status.message != null) ...[
+            const SizedBox(height: 6),
+            Text(status.message!, style: body),
+          ],
+          if (hint != null) ...[
+            const SizedBox(height: 6),
+            Text(hint, style: body),
+          ],
+          if (status.busy) ...[
+            const SizedBox(height: 12),
+            const LinearProgressIndicator(),
+          ] else ...[
+            if (stage == _Stage.offered)
+              _action('Download update', 'download', controller),
+            if (stage == _Stage.permission)
+              _action('Open Android settings', 'permission', controller),
+            if (stage == _Stage.ready ||
+                stage == _Stage.permission ||
+                stage == _Stage.opened)
+              _action('Install update', 'install', controller),
+            if (widget.settings || stage == _Stage.failed)
+              Align(
+                alignment: Alignment.centerLeft,
+                child: TextButton(
+                  onPressed: controller.check,
+                  child: const Text('Check for updates'),
                 ),
               ),
-              const SizedBox(height: 6),
-              if (release != null) ...[
-                Text(release.notes),
-                const SizedBox(height: 6),
-                Text(
-                  'Signed APK · ${(release.bytes / 1000000).toStringAsFixed(1)} MB',
-                ),
-              ],
-              if (status.message != null) Text(status.message!),
-              if (status.busy) ...[
-                Text(switch (stage) {
-                  _Stage.checking => 'Checking for updates…',
-                  _Stage.downloading => 'Downloading and verifying the update…',
-                  _ => 'Opening Android…',
-                }),
-                const SizedBox(height: 8),
-                const LinearProgressIndicator(),
-              ] else ...[
-                if (stage == _Stage.permission)
-                  const Text(
-                    'Select Job Seeker and turn on “Allow from this source”. Return here and tap Install update. You can turn the permission off again afterward.',
-                  ),
-                if (stage == _Stage.ready)
-                  const Text(
-                    'Verified. Android will ask you to confirm installation.',
-                  ),
-                if (stage == _Stage.opened)
-                  const Text(
-                    'If you closed the installer, tap Install update to try again.',
-                  ),
-                const SizedBox(height: 8),
-                Wrap(
-                  spacing: 8,
-                  runSpacing: 6,
-                  children: [
-                    if (stage == _Stage.offered)
-                      FilledButton(
-                        onPressed: () => controller.run('download'),
-                        child: const Text('Download update'),
-                      ),
-                    if (stage == _Stage.permission)
-                      FilledButton(
-                        onPressed: () => controller.run('permission'),
-                        child: const Text('Open Android settings'),
-                      ),
-                    if (stage == _Stage.ready ||
-                        stage == _Stage.permission ||
-                        stage == _Stage.opened)
-                      FilledButton(
-                        onPressed: () => controller.run('install'),
-                        child: const Text('Install update'),
-                      ),
-                    if (widget.settings || stage == _Stage.failed)
-                      TextButton(
-                        onPressed: controller.check,
-                        child: const Text('Check for updates'),
-                      ),
-                  ],
-                ),
-              ],
-            ],
-          ),
-        ),
+          ],
+        ],
       ),
     );
   }
+
+  Widget _action(String label, String action, _Updates controller) => Padding(
+    padding: const EdgeInsets.only(top: 14),
+    child: NrButton(label: label, onPressed: () => controller.run(action)),
+  );
 }

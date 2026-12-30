@@ -3,7 +3,10 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
 import '../../state/providers.dart';
+import '../screens/runs_screen.dart' show runTitle;
 import '../theme.dart';
+import 'lucide_icon.dart';
+import 'nextrole.dart';
 import 'polling_helper.dart';
 
 /// Shows the server's actual queue while this screen is visible.
@@ -54,52 +57,64 @@ class _QueueBannerState extends ConsumerState<QueueBanner>
     if (queue == null) return const SizedBox.shrink();
     if (running.isEmpty && waiting.isEmpty) return const SizedBox.shrink();
     final capacity = queue['max_parallel'] as num?;
+    // Older servers list plain run ids here, which say nothing to a reader.
+    final kinds = {
+      for (final run in running)
+        if (run is Map && '${run['kind'] ?? ''}'.isNotEmpty)
+          runTitle('${run['kind']}'),
+    };
+    final waitingLabel = '${waiting.length} waiting';
+    final ink = AppTheme.primaryTextOf(context);
     return Padding(
-      padding: const EdgeInsets.only(bottom: 16),
-      child: Card(
+      padding: const EdgeInsets.only(bottom: 12),
+      child: Material(
+        color: AppTheme.primarySoftOf(context),
+        borderRadius: BorderRadius.circular(AppTheme.radiusObject),
+        clipBehavior: Clip.antiAlias,
         child: InkWell(
-          borderRadius: BorderRadius.circular(20),
           onTap: widget.onTap ?? () => context.go('/runs'),
           child: Padding(
-            padding: const EdgeInsets.all(18),
+            padding: const EdgeInsets.fromLTRB(16, 14, 16, 14),
             child: Row(
-              crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Icon(
-                  Icons.timelapse_rounded,
-                  color: AppTheme.primaryOf(context),
-                  size: 24,
-                ),
-                const SizedBox(width: 12),
+                LucideIcon('activity', size: 21, color: ink),
+                const SizedBox(width: 14),
                 Expanded(
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       Text(
-                        '${running.length} in progress · ${waiting.length} queued',
-                        style: Theme.of(context).textTheme.titleMedium,
+                        running.isEmpty
+                            ? waitingLabel
+                            : '${running.length} running now'
+                                  '${waiting.isEmpty ? '' : ', $waitingLabel'}',
+                        style: nrText(
+                          context,
+                          size: 15,
+                          weight: FontWeight.w700,
+                        ),
                       ),
-                      const SizedBox(height: 6),
-                      const Text('Open Runs to follow each task.'),
-                      if (capacity != null && capacity > 0) ...[
-                        const SizedBox(height: 12),
-                        LinearProgressIndicator(
-                          value: (running.length / capacity).clamp(0.0, 1.0),
+                      const SizedBox(height: 2),
+                      Text(
+                        [
+                          if (kinds.isNotEmpty) '${kinds.join(', ')}.',
+                          'Open Activity to follow along.',
+                          if (capacity != null &&
+                              capacity > 0 &&
+                              waiting.isNotEmpty)
+                            'Up to $capacity can run at once.',
+                        ].join(' '),
+                        style: nrText(
+                          context,
+                          size: 13,
+                          color: AppTheme.textSecondaryOf(context),
                         ),
-                        const SizedBox(height: 6),
-                        Text(
-                          '${running.length} of $capacity available task slots in use',
-                          style: Theme.of(context).textTheme.bodySmall,
-                        ),
-                      ],
+                      ),
                     ],
                   ),
                 ),
-                Icon(
-                  Icons.chevron_right_rounded,
-                  color: AppTheme.textMutedOf(context),
-                  size: 20,
-                ),
+                const SizedBox(width: 8),
+                LucideIcon('chevron-right', size: 18, color: ink),
               ],
             ),
           ),

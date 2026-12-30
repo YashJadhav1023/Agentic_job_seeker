@@ -8,6 +8,8 @@ import '../../models/tool_spec.dart';
 import '../../state/providers.dart';
 import '../theme.dart';
 import '../widgets/common.dart';
+import '../widgets/lucide_icon.dart';
+import '../widgets/nextrole.dart';
 import '../widgets/schema_form.dart';
 import 'resume_ats_screen.dart';
 
@@ -70,14 +72,17 @@ class _ToolRunScreenState extends ConsumerState<ToolRunScreen> {
   bool _isLive(ToolSpec t, Map<String, dynamic> args) =>
       (t.destructive || args['auto_apply'] == true) && args['dry_run'] != true;
 
-  Future<bool> _confirmLive(ToolSpec t, {List<String> unlinked = const []}) async {
+  Future<bool> _confirmLive(
+    ToolSpec t, {
+    List<String> unlinked = const [],
+  }) async {
     final warn = unlinked.isEmpty
         ? ''
         : '\n\nWarning: Not linked yet: ${unlinked.join(', ')}. Applications on unlinked platforms will be skipped until you sign in.';
     return await showDialog<bool>(
           context: context,
           builder: (c) => AlertDialog(
-            icon: const Icon(Icons.warning_amber_rounded),
+            icon: const LucideIcon('octagon-alert', size: 26),
             title: const Text('Run for real?'),
             content: Text(
               '${t.title} may submit applications or send emails from your account.\n\n'
@@ -96,6 +101,17 @@ class _ToolRunScreenState extends ConsumerState<ToolRunScreen> {
           ),
         ) ??
         false;
+  }
+
+  /// Null when the tool has no practice mode. Before the form reports its
+  /// first values this is the form's own starting value.
+  bool? _practice(ToolSpec t) {
+    final p = t.properties['dry_run'];
+    if (p == null) return null;
+    final value = _args.isEmpty
+        ? widget.initial['dry_run'] ?? p['default'] ?? true
+        : _args['dry_run'];
+    return value == true;
   }
 
   Future<void> _run(ToolSpec t) async {
@@ -159,9 +175,8 @@ class _ToolRunScreenState extends ConsumerState<ToolRunScreen> {
       }
       if (_multiBoard) {
         for (final board in _boardOptions(t).where(_boards.contains)) {
-          final r = await requireClientFrom(
-            ref,
-          ).call(t.name, {...args, 'platform': board});
+          final r = await requireClientFrom(ref)
+              .call(t.name, {...args, 'platform': board});
           if (!mounted) return;
           if (r.isError && stopRefusalMessage(r.error) != null) {
             throw ApiException(r.error!);
@@ -225,192 +240,206 @@ class _ToolRunScreenState extends ConsumerState<ToolRunScreen> {
         child: AsyncBody<List<ToolSpec>>(
           value: tools,
           onRetry: () => ref.invalidate(toolsProvider),
-        data: (list) {
-          final t = list.where((x) => x.name == widget.name).firstOrNull;
-          if (t == null) {
-            return Center(child: Text('Unknown tool ${widget.name}'));
-          }
-          final basic = <String, Map<String, dynamic>>{};
-          final advanced = <String, Map<String, dynamic>>{};
-          t.properties.forEach((name, p) {
-            if (_multiBoard && name == 'platform') return;
-            (_isAdvanced(name, p, t.required) ? advanced : basic)[name] = p;
-          });
-          final required = [
-            for (final r in t.required)
-              if (!(_multiBoard && r == 'platform')) r,
-          ];
-          final accountsAsync = widget.name == 'autopilot_run'
-              ? ref.watch(accountsProvider)
-              : null;
-          if (widget.name == 'autopilot_run' &&
-              !_platformsPreselected &&
-              !_platformsTouched &&
-              !_hasInitialPlatforms &&
-              accountsAsync != null &&
-              accountsAsync.asData != null) {
-            final platMap =
-                (accountsAsync.asData!.value['platforms'] as Map?) ?? const {};
-            final enumVals =
-                ((t.properties['platforms']?['items'] as Map?)?['enum']
-                        as List?)
-                    ?.map((e) => '$e')
-                    .toList();
-            if (enumVals != null && enumVals.isNotEmpty) {
-              final preselected = [
-                for (final id in orderedPlatformIds(platMap))
-                  if (platMap[id] == true && enumVals.contains(id)) id,
-              ];
-              _platformsPreselected = true;
-              if (preselected.isNotEmpty) {
-                if (_form.currentState == null) {
-                  _initialPlatformsOverride = preselected;
-                } else {
-                  WidgetsBinding.instance.addPostFrameCallback((_) {
-                    if (!mounted || _platformsTouched) return;
-                    _form.currentState?.setDefaultValue(
-                      'platforms',
-                      preselected,
-                    );
-                  });
+          data: (list) {
+            final t = list.where((x) => x.name == widget.name).firstOrNull;
+            if (t == null) {
+              return Center(
+                child: Text('This app does not know the tool ${widget.name}.'),
+              );
+            }
+            final basic = <String, Map<String, dynamic>>{};
+            final advanced = <String, Map<String, dynamic>>{};
+            t.properties.forEach((name, p) {
+              if (_multiBoard && name == 'platform') return;
+              (_isAdvanced(name, p, t.required) ? advanced : basic)[name] = p;
+            });
+            final required = [
+              for (final r in t.required)
+                if (!(_multiBoard && r == 'platform')) r,
+            ];
+            final accountsAsync = widget.name == 'autopilot_run'
+                ? ref.watch(accountsProvider)
+                : null;
+            if (widget.name == 'autopilot_run' &&
+                !_platformsPreselected &&
+                !_platformsTouched &&
+                !_hasInitialPlatforms &&
+                accountsAsync != null &&
+                accountsAsync.asData != null) {
+              final platMap =
+                  (accountsAsync.asData!.value['platforms'] as Map?) ??
+                  const {};
+              final enumVals =
+                  ((t.properties['platforms']?['items'] as Map?)?['enum']
+                          as List?)
+                      ?.map((e) => '$e')
+                      .toList();
+              if (enumVals != null && enumVals.isNotEmpty) {
+                final preselected = [
+                  for (final id in orderedPlatformIds(platMap))
+                    if (platMap[id] == true && enumVals.contains(id)) id,
+                ];
+                _platformsPreselected = true;
+                if (preselected.isNotEmpty) {
+                  if (_form.currentState == null) {
+                    _initialPlatformsOverride = preselected;
+                  } else {
+                    WidgetsBinding.instance.addPostFrameCallback((_) {
+                      if (!mounted || _platformsTouched) return;
+                      _form.currentState?.setDefaultValue(
+                        'platforms',
+                        preselected,
+                      );
+                    });
+                  }
                 }
               }
             }
-          }
-          return ListView(
-            padding: const EdgeInsets.all(16),
-            children: [
-              DecoratedBox(
-                decoration: BoxDecoration(
-                  border: BorderDirectional(
-                    start: BorderSide(color: AppTheme.primaryOf(context), width: 3),
+            final practice = _practice(t);
+            return ListView(
+              padding: nrPagePadding(context, top: 4),
+              children: [
+                Text(
+                  toolSummary(t),
+                  style: nrText(
+                    context,
+                    size: 15,
+                    color: AppTheme.textSecondaryOf(context),
                   ),
                 ),
-                child: Padding(
-                  padding: const EdgeInsetsDirectional.only(start: 10),
-                  child: Text(
-                    t.plainDescription,
-                    style: Theme.of(context).textTheme.bodyMedium,
+                if (t.readOnly || t.destructive) ...[
+                  const SizedBox(height: 12),
+                  Wrap(
+                    spacing: 8,
+                    runSpacing: 8,
+                    children: [
+                      if (t.readOnly)
+                        const NrStatusPill('Only looks things up', icon: 'eye'),
+                      if (t.destructive)
+                        const NrStatusPill(
+                          'Can act on your accounts',
+                          icon: 'zap',
+                        ),
+                    ],
                   ),
-                ),
-              ),
-              if (t.readOnly || t.destructive) ...[
-                const SizedBox(height: 4),
-                Wrap(
-                  spacing: 8,
-                  children: [
-                    if (t.readOnly)
-                      const Chip(
-                        avatar: Icon(Icons.visibility, size: 16),
-                        label: Text('Read-only'),
-                      ),
-                    if (t.destructive)
-                      const Chip(
-                        avatar: Icon(Icons.bolt, size: 16),
-                        label: Text('Can act on your accounts'),
-                      ),
-                  ],
-                ),
-              ],
-              const SizedBox(height: 10),
-              if (_multiBoard) ...[
-                BoardBar(
-                  boards: _boardOptions(t),
-                  selected: _boards,
-                  onChanged: (next) => setState(() {
-                    _boards
-                      ..clear()
-                      ..addAll(next);
-                    if (_error == 'Choose at least one job board.') {
-                      _error = null;
-                    }
-                  }),
-                ),
-                const SizedBox(height: 12),
-              ],
-              if (widget.name == 'autopilot_run')
-                const Padding(
-                  padding: EdgeInsets.only(bottom: 12),
-                  child: InfoNotice(
-                    message: 'Dry Run below controls this manual run only. Scheduled runs use their saved mode or the profile default. Review your profile and schedule separately.',
-                    icon: Icons.info_outline,
-                  ),
-                ),
-              SchemaForm(
-                key: _form,
-                properties: basic,
-                required: required,
-                initial: _initialPlatformsOverride == null
-                    ? widget.initial
-                    : {
-                        ...widget.initial,
-                        'platforms': _initialPlatformsOverride,
-                      },
-                optionLabel: widget.name == 'autopilot_run'
-                    ? (field, value) =>
-                          field == 'platforms' ? boardLabel(value) : value
-                    : null,
-                onUserChanged: widget.name == 'autopilot_run'
-                    ? (field) {
-                        if (field == 'platforms') _platformsTouched = true;
+                ],
+                const SizedBox(height: 24),
+                if (_multiBoard) ...[
+                  BoardBar(
+                    boards: _boardOptions(t),
+                    selected: _boards,
+                    onChanged: (next) => setState(() {
+                      _boards
+                        ..clear()
+                        ..addAll(next);
+                      if (_error == 'Choose at least one job board.') {
+                        _error = null;
                       }
-                    : null,
-                onChanged: (v) => _args = v,
-              ),
-              if (advanced.isNotEmpty)
-                ExpansionTile(
-                  key: const ValueKey('tool-advanced-options'),
-                  tilePadding: EdgeInsets.zero,
-                  title: const Text('Advanced options'),
-                  subtitle: const Text(
-                    'Technical settings. The defaults are safe.',
+                    }),
                   ),
-                  maintainState: true,
-                  children: [
-                    SchemaForm(
-                      key: _advancedForm,
-                      properties: advanced,
-                      required: const [],
-                      initial: widget.initial,
-                      onChanged: (v) => _advancedArgs = v,
+                  const SizedBox(height: 16),
+                ],
+                SchemaForm(
+                  key: _form,
+                  properties: basic,
+                  required: required,
+                  initial: _initialPlatformsOverride == null
+                      ? widget.initial
+                      : {
+                          ...widget.initial,
+                          'platforms': _initialPlatformsOverride,
+                        },
+                  optionLabel: widget.name == 'autopilot_run'
+                      ? (field, value) =>
+                            field == 'platforms' ? boardLabel(value) : value
+                      : null,
+                  onUserChanged: widget.name == 'autopilot_run'
+                      ? (field) {
+                          if (field == 'platforms') _platformsTouched = true;
+                        }
+                      : null,
+                  onChanged: (v) {
+                    final before = _practice(t);
+                    _args = v;
+                    // The button says whether this is practice or real.
+                    if (_practice(t) != before) setState(() {});
+                  },
+                ),
+                if (widget.name == 'autopilot_run')
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: 16),
+                    child: Text(
+                      'Practice mode here is only for this run. Scheduled runs keep their own setting.',
+                      style: nrText(
+                        context,
+                        size: 13,
+                        color: AppTheme.textMutedOf(context),
+                      ),
                     ),
-                  ],
-                ),
-              const SizedBox(height: 8),
-              FilledButton.icon(
-                onPressed: _busy ? null : () => _run(t),
-                icon: _busy
-                    ? const SizedBox(
-                        width: 18,
-                        height: 18,
-                        child: CircularProgressIndicator(strokeWidth: 2),
-                      )
-                    : const Icon(Icons.play_arrow),
-                label: Text(_busy ? 'Running…' : 'Run'),
-              ),
-              const SizedBox(height: 16),
-              if (_error != null)
-                Card(
-                  key: _errorCard,
-                  color: Theme.of(context).colorScheme.errorContainer,
-                  child: Padding(
-                    padding: const EdgeInsets.all(12),
-                    child: Text('$_error'),
                   ),
-                ),
-              if (_result != null) ..._resultWidgets(_result!),
-              for (final e in _boardResults.entries) ...[
-                Padding(
-                  padding: const EdgeInsets.only(top: 8, bottom: 4),
-                  child: Text(
-                    boardLabel(e.key),
-                    style: Theme.of(context).textTheme.titleSmall,
+                if (advanced.isNotEmpty)
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: 16),
+                    child: Material(
+                      color: AppTheme.softOf(context),
+                      borderRadius: BorderRadius.circular(
+                        AppTheme.radiusObject,
+                      ),
+                      clipBehavior: Clip.antiAlias,
+                      child: ExpansionTile(
+                        key: const ValueKey('tool-advanced-options'),
+                        shape: const Border(),
+                        collapsedShape: const Border(),
+                        title: const Text('Advanced'),
+                        subtitle: const Text(
+                          'Technical settings. The starting values are safe.',
+                        ),
+                        maintainState: true,
+                        children: [
+                          SchemaForm(
+                            key: _advancedForm,
+                            properties: advanced,
+                            required: const [],
+                            initial: widget.initial,
+                            onChanged: (v) => _advancedArgs = v,
+                          ),
+                        ],
+                      ),
+                    ),
                   ),
+                NrButton(
+                  key: const ValueKey('tool-run'),
+                  label: _busy
+                      ? 'Running…'
+                      : switch (practice) {
+                          true => 'Start practice run',
+                          false => 'Start for real',
+                          null => 'Start now',
+                        },
+                  icon: 'play',
+                  busy: _busy,
+                  onPressed: () => _run(t),
                 ),
-                ..._resultWidgets(e.value, platform: e.key),
-              ],
-              if (widget.name == 'autopilot_run')
-                _AutopilotAccountsCard(accountsAsync: accountsAsync!),
+                if (_error != null)
+                  Padding(
+                    key: _errorCard,
+                    padding: const EdgeInsets.only(top: 16),
+                    child: _ResultBlock(
+                      tone: NrTone.danger,
+                      icon: 'circle-alert',
+                      title: '$_error',
+                    ),
+                  ),
+                if (_result != null) ..._resultWidgets(_result!),
+                for (final e in _boardResults.entries) ...[
+                  Padding(
+                    padding: const EdgeInsets.only(top: 24),
+                    child: NrSectionTitle(boardLabel(e.key)),
+                  ),
+                  ..._resultWidgets(e.value, platform: e.key),
+                ],
+                if (widget.name == 'autopilot_run')
+                  _AutopilotAccountsCard(accountsAsync: accountsAsync!),
               ],
             );
           },
@@ -431,77 +460,69 @@ class _ToolRunScreenState extends ConsumerState<ToolRunScreen> {
       'catch_all' => 'Risky: catch-all domain',
       _ => 'Unknown: mailbox could not be verified',
     };
-    final rejected = r.isError ||
+    final rejected =
+        r.isError ||
         const {'bad_syntax', 'no_mx', 'invalid'}.contains(emailResult);
     final uncertain = emailCheck && !rejected && emailResult != 'valid';
     final remote = res is Map ? res['remote_browser_url'] as String? : null;
     final needsProfile =
         (r.error ?? '').contains('confirmed_by_user') ||
         (r.error ?? '').contains('profile.yaml is missing');
+    final title = needsProfile
+        ? 'Live request blocked. No practice run was started instead. Review and confirm your profile before retrying.'
+        : r.isError
+        ? (r.error ?? 'The task reported an error')
+        : emailCheck
+        ? emailVerdict
+        : r.runId != null
+        ? (r.tool == 'find_hr_emails'
+              ? 'Contact search accepted'
+              : res is Map && res['dry_run'] is bool
+              ? (res['dry_run'] == true
+                    ? 'Practice run accepted'
+                    : 'Real run accepted')
+              : 'Task accepted')
+        : 'Finished';
     return [
-      Row(
-        children: [
-          Icon(
-            rejected
-                ? Icons.error_outline
-                : uncertain
-                ? Icons.info_outline
-                : Icons.check_circle_outline,
-            color: rejected
-                ? Theme.of(context).colorScheme.error
-                : uncertain
-                ? AppTheme.warnOf(context)
-                : AppTheme.primaryOf(context),
-          ),
-          const SizedBox(width: 8),
-          Expanded(
-            child: Text(
-              needsProfile
-                  ? 'Live request blocked. No preview was started instead. Review and confirm your profile before retrying.'
-                  : r.isError
-                  ? (r.error ?? 'Tool reported an error')
-                  : emailCheck
-                  ? emailVerdict
-                  : r.runId != null
-                  ? (r.tool == 'find_hr_emails'
-                        ? 'Contact discovery accepted'
-                        : res is Map && res['dry_run'] is bool
-                        ? (res['dry_run'] == true
-                              ? 'Preview task accepted'
-                              : 'Live task accepted')
-                        : 'Task accepted')
-                  : 'Finished',
-            ),
-          ),
+      const SizedBox(height: 16),
+      _ResultBlock(
+        tone: rejected
+            ? NrTone.danger
+            : emailResult == 'valid'
+            ? NrTone.success
+            : uncertain
+            ? NrTone.neutral
+            : NrTone.info,
+        icon: rejected
+            ? 'circle-alert'
+            : uncertain
+            ? 'info'
+            : 'circle-check',
+        title: title,
+        notes: [
+          if (emailCheck && res is Map && res['suppressed'] == true)
+            'This address is on your do-not-email list.',
+          if (res is Map && res['note'] != null) '${res['note']}',
         ],
       ),
-      if (emailCheck && res is Map && res['suppressed'] == true)
-        const Padding(
-          padding: EdgeInsets.symmetric(vertical: 8),
-          child: Text('This address is on your do-not-email list.'),
-        ),
+      const SizedBox(height: 12),
       if (needsProfile)
-        Padding(
-          padding: const EdgeInsets.symmetric(vertical: 12),
-          child: FilledButton.icon(
+        _next(
+          NrButton(
+            label: 'Review profile & enable live actions',
+            icon: 'user',
             onPressed: () async {
               await context.push('/settings/profile');
               if (!mounted) return;
               ref.invalidate(statusProvider);
             },
-            icon: const Icon(Icons.manage_accounts_outlined),
-            label: const Text('Review profile & enable live actions'),
           ),
         ),
-      if (res is Map && res['note'] != null)
-        Padding(
-          padding: const EdgeInsets.symmetric(vertical: 8),
-          child: Text('${res['note']}'),
-        ),
       if (r.isError && '${r.error}'.contains('login'))
-        Padding(
-          padding: const EdgeInsets.only(bottom: 8),
-          child: FilledButton.icon(
+        _next(
+          NrButton(
+            label: 'Link the account now',
+            icon: 'link',
             onPressed: () => context.push(
               '/tools/login_platform',
               extra: {
@@ -509,37 +530,115 @@ class _ToolRunScreenState extends ConsumerState<ToolRunScreen> {
                   'platform': platform ?? _args['platform'],
               },
             ),
-            icon: const Icon(Icons.link_rounded),
-            label: const Text('Link the account now'),
           ),
         ),
       if (r.runId != null)
-        FilledButton.tonalIcon(
-          onPressed: () =>
-              context.push('/runs/${Uri.encodeComponent(r.runId!)}'),
-          icon: const Icon(Icons.terminal),
-          label: const Text('Follow live log'),
+        _next(
+          NrButton(
+            label: 'See progress',
+            icon: 'activity',
+            kind: NrButtonKind.tonal,
+            onPressed: () =>
+                context.push('/runs/${Uri.encodeComponent(r.runId!)}'),
+          ),
         ),
       if (remote != null)
-        Padding(
-          padding: const EdgeInsets.only(top: 8),
-          child: OutlinedButton.icon(
+        _next(
+          NrButton(
+            label: 'Open remote browser to log in',
+            icon: 'external-link',
+            kind: NrButtonKind.tonal,
             onPressed: () => launchUrl(
               Uri.parse(remote),
               mode: LaunchMode.externalApplication,
             ),
-            icon: const Icon(Icons.open_in_browser),
-            label: const Text('Open remote browser to log in'),
           ),
         ),
-      const SizedBox(height: 8),
-      ExpansionTile(
-        title: const Text('Technical response'),
-        children: [JsonView(res)],
+      NrGroup(
+        children: [
+          NrDisclosure(
+            title: 'Technical response',
+            childrenPadding: const EdgeInsets.fromLTRB(8, 0, 8, 8),
+            children: [JsonView(res)],
+          ),
+        ],
       ),
     ];
   }
+
+  static Widget _next(Widget button) =>
+      Padding(padding: const EdgeInsets.only(bottom: 12), child: button);
 }
+
+/// What came back, on a fill that says how it went.
+class _ResultBlock extends StatelessWidget {
+  const _ResultBlock({
+    required this.tone,
+    required this.icon,
+    required this.title,
+    this.notes = const [],
+  });
+  final NrTone tone;
+  final String icon;
+  final String title;
+  final List<String> notes;
+
+  @override
+  Widget build(BuildContext context) {
+    final (fill, ink) = nrToneColors(context, tone);
+    return Semantics(
+      liveRegion: true,
+      child: Container(
+        padding: const EdgeInsets.all(16),
+        decoration: BoxDecoration(
+          color: fill,
+          borderRadius: BorderRadius.circular(AppTheme.radiusObject),
+        ),
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            LucideIcon(icon, size: 21, color: ink),
+            const SizedBox(width: 12),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    title,
+                    style: nrText(
+                      context,
+                      size: 15,
+                      weight: FontWeight.w600,
+                      color: ink,
+                    ),
+                  ),
+                  for (final note in notes)
+                    Padding(
+                      padding: const EdgeInsets.only(top: 6),
+                      child: Text(
+                        note,
+                        style: nrText(
+                          context,
+                          size: 14,
+                          color: AppTheme.textSecondaryOf(context),
+                        ),
+                      ),
+                    ),
+                ],
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// The tool's plain description in the words the switch below it uses.
+String toolSummary(ToolSpec t) => t.plainDescription.replaceAll(
+  'Preview only is on by default',
+  'Practice mode is on by default',
+);
 
 /// Boards offered by the server's apply_jobs schema, in its order.
 List<String> _boardOptions(ToolSpec t) {
@@ -591,8 +690,8 @@ class BoardBar extends StatelessWidget {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Text('Job boards', style: Theme.of(context).textTheme.titleSmall),
-        const SizedBox(height: 6),
+        const NrSectionTitle('Where to apply', size: 16),
+        const SizedBox(height: 4),
         SingleChildScrollView(
           key: const ValueKey('apply-board-bar'),
           scrollDirection: Axis.horizontal,
@@ -602,8 +701,7 @@ class BoardBar extends StatelessWidget {
                 key: const ValueKey('apply-board:all'),
                 label: const Text('All'),
                 selected: all,
-                onSelected: (on) =>
-                    onChanged(on ? boards.toSet() : <String>{}),
+                onSelected: (on) => onChanged(on ? boards.toSet() : <String>{}),
               ),
               for (final b in boards) ...[
                 const SizedBox(width: 8),
@@ -626,53 +724,70 @@ class BoardBar extends StatelessWidget {
   }
 }
 
+/// "Linked", or "Not linked" with a chevron because the row opens sign-in.
+class LinkState extends StatelessWidget {
+  const LinkState(this.linked, {super.key});
+  final bool linked;
+
+  @override
+  Widget build(BuildContext context) {
+    final color = linked
+        ? AppTheme.textMutedOf(context)
+        : AppTheme.warnOf(context);
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Text(
+          linked ? 'Linked' : 'Not linked',
+          style: nrText(
+            context,
+            size: 14,
+            weight: linked ? FontWeight.w400 : FontWeight.w600,
+            color: color,
+          ),
+        ),
+        if (!linked) ...[
+          const SizedBox(width: 4),
+          LucideIcon('chevron-right', size: 18, color: color),
+        ],
+      ],
+    );
+  }
+}
+
 class _AutopilotAccountsCard extends StatelessWidget {
   const _AutopilotAccountsCard({required this.accountsAsync});
   final AsyncValue<Map<String, dynamic>> accountsAsync;
 
   @override
   Widget build(BuildContext context) {
-    final platforms = (accountsAsync.asData?.value['platforms'] as Map?) ?? const {};
+    final platforms =
+        (accountsAsync.asData?.value['platforms'] as Map?) ?? const {};
     final ids = orderedPlatformIds(platforms);
-    return Padding(
-      padding: const EdgeInsets.symmetric(vertical: 6),
-      child: Wrap(
-        spacing: 8,
-        runSpacing: 6,
-        crossAxisAlignment: WrapCrossAlignment.center,
+    if (ids.isEmpty) return const SizedBox.shrink();
+    return NrSection(
+      title: 'Linked accounts',
+      child: NrGroup(
         children: [
-          Text(
-            'Linked accounts',
-            style: Theme.of(context).textTheme.labelMedium,
-          ),
-          for (final id in ids) ...[
-            Builder(
-              builder: (context) {
-                final linked = platforms[id] == true;
-                return ActionChip(
-                  avatar: Icon(
-                    linked
-                        ? Icons.check_circle_outline_rounded
-                        : Icons.error_outline_rounded,
-                    size: 16,
-                    color: linked
-                        ? AppTheme.successOf(context)
-                        : AppTheme.warnOf(context),
-                  ),
-                  label: Text(
-                    '${boardLabel(id)}: ${linked ? 'Linked' : 'Not linked'}',
-                  ),
-                  visualDensity: VisualDensity.compact,
-                  onPressed: linked
-                      ? null
-                      : () => context.push(
-                          '/tools/login_platform',
-                          extra: {'platform': id},
-                        ),
-                );
-              },
+          for (final id in ids)
+            NrListRow(
+              key: ValueKey('autopilot-account:$id'),
+              title: boardLabel(id),
+              leading: LucideIcon(
+                platforms[id] == true ? 'circle-check' : 'circle-alert',
+                size: 21,
+                color: platforms[id] == true
+                    ? AppTheme.successOf(context)
+                    : AppTheme.warnOf(context),
+              ),
+              trailing: LinkState(platforms[id] == true),
+              onTap: platforms[id] == true
+                  ? null
+                  : () => context.push(
+                      '/tools/login_platform',
+                      extra: {'platform': id},
+                    ),
             ),
-          ],
         ],
       ),
     );

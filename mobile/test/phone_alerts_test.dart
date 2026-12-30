@@ -86,6 +86,11 @@ class _PermissionFcm extends NoopFcmClient
       permission;
 }
 
+Finder _channel(String id, String text) => find.descendant(
+  of: find.byKey(ValueKey('alert-channel:$id')),
+  matching: find.text(text),
+);
+
 void main() {
   testWidgets('disabled notice follows the device permission on resume', (
     t,
@@ -118,11 +123,11 @@ void main() {
       await t.pumpWidget(_app(_Fake(ntfy: ntfy, telegram: telegram)));
       await t.pumpAndSettle();
       expect(
-        find.text(ntfy ? 'ntfy app alerts: on' : 'ntfy app alerts: off'),
+        _channel('ntfy', ntfy ? 'On' : 'Off'),
         findsOneWidget,
       );
       expect(
-        find.text(telegram ? 'Telegram alerts: on' : 'Telegram alerts: off'),
+        _channel('telegram', telegram ? 'On' : 'Off'),
         findsOneWidget,
       );
       expect(find.text('Set up alerts on this phone'), findsOneWidget);
@@ -143,11 +148,13 @@ void main() {
       ),
     );
     await t.pumpAndSettle();
+    await t.ensureVisible(find.text('Set up alerts on this phone'));
+    await t.pumpAndSettle();
     await t.tap(find.text('Set up alerts on this phone'));
     await t.pumpAndSettle();
     expect(fake.calls, contains('POST /api/v1/notifications/ntfy/setup'));
     expect(opened.single.toString(), 'ntfy://ntfy.sh/$_topic');
-    expect(find.text('ntfy app alerts: on'), findsOneWidget);
+    expect(_channel('ntfy', 'On'), findsOneWidget);
     expect(
       find.textContaining('Install the free open-source app'),
       findsNothing,
@@ -169,6 +176,8 @@ void main() {
       ),
     );
     await t.pumpAndSettle();
+    await t.ensureVisible(find.text('Set up alerts on this phone'));
+    await t.pumpAndSettle();
     await t.tap(find.text('Set up alerts on this phone'));
     await t.pumpAndSettle();
     expect(
@@ -189,13 +198,16 @@ void main() {
       },
     );
     await t.ensureVisible(find.text('Copy'));
+    await t.pumpAndSettle();
     await t.tap(find.text('Copy'));
     await t.pumpAndSettle();
     expect(copied, _topic);
 
     await t.ensureVisible(find.text('Google Play'));
+    await t.pumpAndSettle();
     await t.tap(find.text('Google Play'));
     await t.ensureVisible(find.text('F-Droid'));
+    await t.pumpAndSettle();
     await t.tap(find.text('F-Droid'));
     await t.pumpAndSettle();
     expect(opened.map((u) => u.host), [
@@ -216,6 +228,7 @@ void main() {
     await t.pumpWidget(_app(fake));
     await t.pumpAndSettle();
     await t.ensureVisible(find.text('Send test alert'));
+    await t.pumpAndSettle();
     await t.tap(find.text('Send test alert'));
     await t.pumpAndSettle();
     expect(fake.calls, contains('POST /api/v1/notifications/test'));
@@ -234,6 +247,7 @@ void main() {
     await t.pumpWidget(_app(fake));
     await t.pumpAndSettle();
     await t.ensureVisible(find.text('Send test alert'));
+    await t.pumpAndSettle();
     await t.tap(find.text('Send test alert'));
     await t.pumpAndSettle();
     expect(
@@ -258,6 +272,7 @@ void main() {
     await t.pumpWidget(_app(fake));
     await t.pumpAndSettle();
     await t.ensureVisible(find.text('Send test alert'));
+    await t.pumpAndSettle();
     await t.tap(find.text('Send test alert'));
     await t.pumpAndSettle();
     expect(find.text('ntfy: failed, Telegram: sent'), findsOneWidget);

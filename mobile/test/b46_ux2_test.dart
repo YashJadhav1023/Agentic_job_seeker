@@ -172,10 +172,10 @@ void main() {
       await tester.pumpAndSettle();
 
       // Exactly 4 tabs.
-      expect(find.text('To apply (1)'), findsOneWidget);
-      expect(find.text('Needs review (2)'), findsOneWidget);
-      expect(find.text('Applied (1)'), findsOneWidget);
-      expect(find.text('Skipped (1)'), findsOneWidget);
+      expect(find.bySemanticsLabel('To apply, 1'), findsOneWidget);
+      expect(find.bySemanticsLabel('Needs review, 2'), findsOneWidget);
+      expect(find.bySemanticsLabel('Applied, 1'), findsOneWidget);
+      expect(find.bySemanticsLabel('Skipped, 1'), findsOneWidget);
       expect(find.byKey(const ValueKey('jobs-stage:all')), findsNothing);
       expect(find.byKey(const ValueKey('jobs-stage:previewed')), findsNothing);
       expect(find.byKey(const ValueKey('jobs-stage:emailed')), findsNothing);
@@ -192,11 +192,15 @@ void main() {
       expect(find.byType(TextField), findsOneWidget);
 
       // Applied includes emailed jobs.
+      await tester.ensureVisible(find.byKey(const ValueKey('jobs-stage:applied')));
+      await tester.pumpAndSettle();
       await tester.tap(find.byKey(const ValueKey('jobs-stage:applied')));
       await tester.pumpAndSettle();
       expect(find.text('Emailed Role'), findsOneWidget);
 
       // Skipped tab shows skipped jobs.
+      await tester.ensureVisible(find.byKey(const ValueKey('jobs-stage:skipped')));
+      await tester.pumpAndSettle();
       await tester.tap(find.byKey(const ValueKey('jobs-stage:skipped')));
       await tester.pumpAndSettle();
       expect(find.text('Skipped Role'), findsOneWidget);
@@ -257,7 +261,7 @@ void main() {
       );
       await tester.pumpAndSettle();
 
-      expect(find.text('Open company site'), findsOneWidget);
+      expect(find.text('Apply on company site'), findsOneWidget);
       expect(find.text('Retry'), findsNothing);
       expect(find.text('Apply myself'), findsNothing);
 
@@ -369,7 +373,7 @@ void main() {
         {'run_id': 'run-q', 'kind': 'career', 'state': 'queued', 'queued': true},
       ];
       expect(runPhase(runs.first), 'finished');
-      expect(runOutcomeText(runs.first), '1 applied - 2 need review');
+      expect(runOutcomeText(runs.first), '1 applied, 2 need review');
 
       await tester.pumpWidget(
         ProviderScope(
@@ -383,9 +387,12 @@ void main() {
         ),
       );
       await tester.pumpAndSettle();
-      expect(find.text('Done'), findsOneWidget);
+      expect(
+        find.bySemanticsLabel(RegExp('Done')),
+        findsOneWidget,
+      );
       expect(find.text('Needs review'), findsNothing);
-      expect(find.text('1 applied - 2 need review'), findsOneWidget);
+      expect(find.text('1 applied, 2 need review'), findsOneWidget);
       expect(find.text('1 waiting to start'), findsOneWidget);
       await tester.pumpWidget(const SizedBox());
 
@@ -434,14 +441,27 @@ void main() {
       expect(find.text('Answer now'), findsNothing);
       expect(find.text('Review application'), findsNothing);
       expect(find.text('Review pending actions'), findsNothing);
-      expect(find.text('Open job'), findsWidgets);
+
+      // The application row itself opens the job.
+      await tester.ensureVisible(find.text('Rackspace Role'));
+      await tester.tap(find.text('Rackspace Role'));
+      await tester.pumpAndSettle();
+      expect(
+        find.descendant(
+          of: find.byType(BottomSheet),
+          matching: find.text('Rackspace Role'),
+        ),
+        findsOneWidget,
+      );
+      await tester.tap(find.byTooltip('Close'));
+      await tester.pumpAndSettle();
 
       // Tap discovered row -> opens job details bottom sheet.
       await tester.ensureVisible(find.text('Discovered Role'));
       await tester.tap(find.text('Discovered Role'));
       await tester.pumpAndSettle();
-      expect(find.text('Application path'), findsOneWidget);
-      Navigator.of(tester.element(find.text('Application path'))).pop();
+      expect(find.text('How it applies'), findsOneWidget);
+      Navigator.of(tester.element(find.text('How it applies'))).pop();
       await tester.pumpAndSettle();
 
       // Tap held job row -> opens job details bottom sheet.
@@ -451,7 +471,7 @@ void main() {
       await tester.ensureVisible(find.text('Held Role'));
       await tester.tap(find.text('Held Role'));
       await tester.pumpAndSettle();
-      expect(find.text('Application path'), findsOneWidget);
+      expect(find.text('How it applies'), findsOneWidget);
       await tester.pumpWidget(const SizedBox());
     },
   );
@@ -493,13 +513,15 @@ void main() {
     );
     await tester.pumpWidget(testApp(const ScheduleScreen(), client: client));
     await tester.pumpAndSettle();
+    expect(find.text('Run all daily tasks now'), findsOneWidget);
+    await tester.tap(find.byKey(const ValueKey('alarm-menu:al-1')));
+    await tester.pumpAndSettle();
     expect(find.text('Edit'), findsOneWidget);
     expect(find.text('Edit Features'), findsNothing);
-    expect(find.text('Run all daily tasks now'), findsOneWidget);
     await tester.pumpWidget(const SizedBox());
   });
 
-  testWidgets('QueueBanner says Open Runs, not Open Progress', (tester) async {
+  testWidgets('QueueBanner says Open Activity, not Open Progress', (tester) async {
     await tester.pumpWidget(
       ProviderScope(
         overrides: [
@@ -517,7 +539,7 @@ void main() {
       ),
     );
     await tester.pumpAndSettle();
-    expect(find.textContaining('Open Runs'), findsOneWidget);
+    expect(find.textContaining('Open Activity'), findsOneWidget);
     expect(find.textContaining('Open Progress'), findsNothing);
   });
 
@@ -601,14 +623,14 @@ void main() {
       expect(nav.badgeIndexes, contains(2));
       // Timed bot question banner stays above the review card.
       final attnY = tester
-          .getTopLeft(find.text('Human Verification: LinkedIn'))
+          .getTopLeft(find.text('Security check on LinkedIn'))
           .dy;
       final cardY = tester.getTopLeft(find.text('3 jobs need review')).dy;
       expect(attnY, lessThan(cardY));
       // Tapping the card opens Jobs -> Needs review.
       await tester.tap(find.text('3 jobs need review'));
       await tester.pumpAndSettle();
-      expect(find.text('Needs review (3)'), findsOneWidget);
+      expect(find.bySemanticsLabel('Needs review, 3'), findsOneWidget);
       await tester.pumpWidget(const SizedBox());
     },
   );

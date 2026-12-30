@@ -1,7 +1,8 @@
 import 'dart:async';
-import 'dart:typed_data';
+import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:url_launcher/url_launcher.dart';
 
@@ -9,12 +10,16 @@ import '../../api/client.dart';
 import '../../state/providers.dart';
 import '../screens/tool_run_screen.dart' show requireClientFrom;
 import '../theme.dart';
+import '../widgets/lucide_icon.dart';
+import '../widgets/nextrole.dart';
+import '../widgets/remote_controls.dart';
+import '../widgets/remote_frame_loop.dart';
 
 /// Full-screen in-app remote browser for login and security-check attention waits.
 ///
-/// Streams JPEG frames over the authenticated API (`GET /api/v1/attention/:id/view/frame`)
-/// and forwards allowlisted touch, scroll, key, text, and navigation commands without
-/// exposing VNC/CDP ports or requiring pinch-zoom in an external browser.
+/// Frames come over the authenticated API (`GET /api/v1/attention/:id/view/frame`) through a [RemoteFrameLoop];
+/// allowlisted touch, scroll, key, text and navigation commands go out through a [RemoteInputQueue]. The two run
+/// side by side, so a waiting frame never holds back a tap and a travelling tap never blocks the next one.
 class RemoteViewScreen extends ConsumerStatefulWidget {
   const RemoteViewScreen({
     super.key,
@@ -42,34 +47,39 @@ class RemoteViewScreen extends ConsumerStatefulWidget {
 class _RemoteViewScreenState extends ConsumerState<RemoteViewScreen>
     with WidgetsBindingObserver {
   final _textController = TextEditingController();
-  final _transformController = TransformationController();
+  final _canvasKey = GlobalKey();
+  final _typeBoxKey = GlobalKey();
+  final _meter = RemoteLinkMeter();
 
-  Timer? _timer;
-  Timer? _tapClearTimer;
+  late final RemoteFrameLoop _loop;
+  late final RemoteInputQueue _queue;
   Timer? _slowTimer;
+  Timer? _noteTimer;
+  Timer? _warmTimer;
   bool _foreground = true;
-  bool _pollInFlight = false;
-  int _pollGen = 0;
-  bool _sending = false;
   bool _resolving = false;
   bool _obscureText = true;
   bool _ended = false;
+  bool _fullScreen = false;
+  bool _controlsInFullScreen = false;
+  RemoteTouch _touch = RemoteTouch.tap;
+  RemoteLink _link = RemoteLink.connecting;
+  String? _note;
+  IconData? _noteIcon;
+  Object? _lastSendError;
 
   Uint8List? _frameBytes;
-  String? _etag;
   int _pageWidth = 1280;
   int _pageHeight = 780;
   String _pageUrl = '';
   String _pageTitle = '';
   String? _errorText;
-  Offset? _lastTapNormalized;
   bool _connectSlow = false;
   bool _captureFailed = false;
   String _sessionState = '';
 
   bool get _canNav =>
       !_ended &&
-      !_sending &&
       (_frameBytes != null ||
           _sessionState == 'active' ||
           _sessionState == 'starting');
@@ -110,22 +120,77 @@ class _RemoteViewScreenState extends ConsumerState<RemoteViewScreen>
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
+    _loop = RemoteFrameLoop(
+      pollInterval: widget.pollInterval,
+      fetch: _fetchFrame,
+      onFrame: _onFrame,
+      onError: _onFrameError,
+    );
+    _queue = RemoteInputQueue(
+      canBatch: () => _loop.features.batch,
+      canResend: () => _loop.features.resend,
+      onRetry: () {
+        _meter.failed();
+        _updateLink();
+      },
+      send: _sendCommands,
+      onRoundTrip: (time) {
+        _meter
+          ..recovered()
+          ..add(time);
+        _updateLink();
+      },
+    );
     _startSlowTimer();
-    _schedulePoll(Duration.zero);
+    _connect();
   }
 
-  void _cancelPoll() {
-    _pollGen++;
-    _pollInFlight = false;
-    _timer?.cancel();
-    _timer = null;
+  void _connect() {
+    if (ref.read(clientProvider) == null) {
+      scheduleMicrotask(
+        () => _endSession('Connect your server in Settings first.'),
+      );
+      return;
+    }
+    _loop.start();
+    unawaited(_warmUp());
+    // Inside the client's one-minute idle limit, so a tap after a long read is as quick as the others.
+    _warmTimer?.cancel();
+    _warmTimer = Timer.periodic(
+      const Duration(seconds: 45),
+      (_) => unawaited(_timeRoundTrip()),
+    );
+  }
+
+  /// Opens the connection the first tap will use, then times one plain round trip on it for the connection label.
+  Future<void> _warmUp() async {
+    if (await ref.read(clientProvider)?.warmUp() ?? false) {
+      await _timeRoundTrip();
+    }
+  }
+
+  Future<void> _timeRoundTrip() async {
+    if (!mounted || !_loop.running) return;
+    final watch = Stopwatch()..start();
+    if (!(await ref.read(clientProvider)?.warmUp() ?? false)) return;
+    if (!mounted) return;
+    _meter.add(watch.elapsed);
+    _updateLink();
+  }
+
+  void _updateLink() {
+    final next = _meter.link;
+    if (mounted && !_ended && next != _link) setState(() => _link = next);
   }
 
   void _endSession(String message) {
     _slowTimer?.cancel();
-    _cancelPoll();
+    _warmTimer?.cancel();
+    _loop.stop();
+    _queue.close();
     _textController.clear();
     if (!mounted) return;
+    _setFullScreen(false);
     setState(() {
       _ended = true;
       _resolving = false;
@@ -135,163 +200,318 @@ class _RemoteViewScreenState extends ConsumerState<RemoteViewScreen>
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
+    // `inactive` is only a covered screen, such as the notification shade the owner opens to read a code.
+    if (state == AppLifecycleState.inactive) return;
     final active = state == AppLifecycleState.resumed;
     if (_foreground == active) return;
     _foreground = active;
-    _cancelPoll();
-    if (active && !_ended && !_resolving) {
-      _schedulePoll(Duration.zero);
-    } else if (!active) {
+    if (!active) {
+      _loop.stop();
+      _warmTimer?.cancel();
+      _queue.clear();
       _textController.clear();
+    } else if (!_ended && !_resolving) {
+      _connect();
     }
   }
 
   @override
   void dispose() {
-    _timer?.cancel();
-    _tapClearTimer?.cancel();
+    _loop.stop();
+    _queue.close();
     _slowTimer?.cancel();
+    _noteTimer?.cancel();
+    _warmTimer?.cancel();
+    if (_fullScreen) _showSystemBars(true);
     _textController.clear();
     _textController.dispose();
-    _transformController.dispose();
     WidgetsBinding.instance.removeObserver(this);
     super.dispose();
   }
 
-  void _schedulePoll(Duration delay) {
-    _timer?.cancel();
-    if (!mounted || !_foreground || _ended) return;
-    _timer = Timer(delay, () {
-      if (mounted && _foreground && !_ended) {
-        unawaited(_fetchFrame());
+  Future<RemoteViewFrame> _fetchFrame({
+    String? etag,
+    required int waitMs,
+    String? quality,
+    int? maxWidth,
+    required Future<void> abort,
+  }) {
+    final client = ref.read(clientProvider);
+    if (client == null) {
+      throw ApiException('Connect your server in Settings first.', status: 401);
+    }
+    return client.attentionViewFrame(
+      widget.attentionId,
+      etag: etag,
+      waitMs: waitMs,
+      quality: quality,
+      maxWidth: maxWidth,
+      abort: abort,
+    );
+  }
+
+  void _onFrame(RemoteViewFrame frame) {
+    if (!mounted || _ended) return;
+    _meter.recovered();
+    setState(() {
+      _link = _meter.link;
+      _errorText = null;
+      if (frame.statusCode == 204) {
+        final isCaptureFailure = frame.captureError == 'capture_failed';
+        // A short capture failure keeps the typed text; any other loss of the page clears it.
+        if (!isCaptureFailure) {
+          _textController.clear();
+        }
+        if (_frameBytes != null) {
+          // Never aim at a picture that is no longer the page.
+          _frameBytes = null;
+          _pageTitle = _pageUrl = '';
+          _startSlowTimer();
+        }
+        _sessionState = frame.sessionState;
+        _captureFailed = isCaptureFailure;
+        return;
       }
+      if (frame.statusCode == 200 && frame.bytes != null) {
+        _slowTimer?.cancel();
+        _captureFailed = _connectSlow = false;
+        _frameBytes = frame.bytes;
+      }
+      _pageWidth = frame.width;
+      _pageHeight = frame.height;
+      _pageUrl = frame.url;
+      _pageTitle = frame.title;
     });
   }
 
-  Future<void> _fetchFrame() async {
-    if (_pollInFlight || _ended || !_foreground || !mounted) return;
-    final client = ref.read(clientProvider);
-    if (client == null) {
-      _endSession('Connect your server in Settings first.');
-      return;
+  bool _onFrameError(Object error) {
+    if (!mounted || _ended) return false;
+    if (error is ApiException && (error.status == 404 || error.status == 401)) {
+      _endSession(_endedMessageFrom(error));
+      return false;
     }
-    final gen = _pollGen;
-    _pollInFlight = true;
-    var nextDelay = widget.pollInterval;
-    try {
-      final frame = await client.attentionViewFrame(
-        widget.attentionId,
-        etag: _etag,
-      );
-      if (!mounted || _ended || _resolving || !_foreground || gen != _pollGen) {
-        return;
-      }
-      setState(() {
-        _errorText = null;
-        if (frame.statusCode == 204) {
-          final isCaptureFailure = frame.captureError == 'capture_failed';
-          // A short capture failure keeps the typed text; any other loss of the page clears it.
-          if (!isCaptureFailure) {
-            _textController.clear();
-          }
-          if (_frameBytes != null) {
-            // Reconnect without sending the old ETag or targeting stale pixels.
-            _frameBytes = null;
-            _etag = null;
-            _pageTitle = _pageUrl = '';
-            _startSlowTimer();
-          }
-          _sessionState = frame.sessionState;
-          _captureFailed = isCaptureFailure;
-        } else if (frame.statusCode == 200 && frame.bytes != null) {
-          _slowTimer?.cancel();
-          _captureFailed = _connectSlow = false;
-          _frameBytes = frame.bytes;
-          _etag = frame.etag;
-          _pageWidth = frame.width;
-          _pageHeight = frame.height;
-          _pageUrl = frame.url;
-          _pageTitle = frame.title;
-        } else if (frame.statusCode == 304) {
-          _pageWidth = frame.width;
-          _pageHeight = frame.height;
-          _pageUrl = frame.url;
-          _pageTitle = frame.title;
-        }
-      });
-    } on ApiException catch (e) {
-      if (!mounted || _ended || _resolving || !_foreground || gen != _pollGen) {
-        return;
-      }
-      if (e.status == 404 || e.status == 401) {
-        _endSession(_endedMessageFrom(e));
-        return;
-      }
-      setState(() => _errorText = e.message);
-      nextDelay = const Duration(seconds: 2);
-    } catch (e) {
-      if (!mounted || _ended || _resolving || !_foreground || gen != _pollGen) {
-        return;
-      }
-      setState(() => _errorText = 'Connection interrupted. Retrying...');
-      nextDelay = const Duration(seconds: 2);
-    } finally {
-      if (gen == _pollGen) {
-        _pollInFlight = false;
-        if (mounted && _foreground && !_ended && !_resolving) {
-          _schedulePoll(nextDelay);
-        }
-      }
+    // The last picture stays; the loop asks again with the same session and tag.
+    _meter.failed();
+    setState(() {
+      _link = _meter.link;
+      _errorText = error is ApiException && error.status != null
+          ? error.message
+          : 'Connection interrupted. Retrying...';
+    });
+    return true;
+  }
+
+  Future<void> _sendCommands(
+    List<Map<String, dynamic>> commands,
+    int seq,
+  ) async {
+    final client = ref.read(clientProvider);
+    if (client == null) throw const RemoteInputDropped();
+    if (_loop.features.batch) {
+      await client.attentionViewInputBatch(widget.attentionId, commands, seq);
+    } else {
+      await client.attentionViewInput(widget.attentionId, commands.single);
     }
   }
 
-  Future<void> _sendInput(
+  /// Queues one command. True once the server accepted it.
+  Future<bool> _sendInput(
     Map<String, dynamic> cmd, {
-    bool clearText = false,
     bool allowWithoutFrame = false,
   }) async {
-    if (_ended || _sending || (!allowWithoutFrame && _frameBytes == null)) return;
-    final client = ref.read(clientProvider);
-    if (client == null) return;
-    setState(() => _sending = true);
-    try {
-      await client.attentionViewInput(widget.attentionId, cmd);
-      if (!mounted || _ended) return;
-      if (clearText) {
-        _textController.clear();
-      }
-      if (_errorText != null) {
-        setState(() => _errorText = null);
-      }
-      _schedulePoll(const Duration(milliseconds: 120));
-    } on ApiException catch (e) {
-      if (!mounted || _ended) return;
-      if (e.status == 404 || e.status == 401) {
-        _endSession(_endedMessageFrom(e));
-      } else {
-        ScaffoldMessenger.of(context)
-            .showSnackBar(SnackBar(content: Text(e.message)));
-      }
-    } finally {
-      if (mounted) setState(() => _sending = false);
+    if (_ended || _resolving || (!allowWithoutFrame && _frameBytes == null)) {
+      return false;
     }
+    final error = await _queue.add(cmd);
+    if (!mounted || _ended) return error == null;
+    if (error == null) {
+      _loop.nudge();
+      return true;
+    }
+    if (error is RemoteInputDropped || identical(error, _lastSendError)) {
+      return false; // Already reported for the command that failed first.
+    }
+    _lastSendError = error;
+    if (error is ApiException && (error.status == 404 || error.status == 401)) {
+      _endSession(_endedMessageFrom(error));
+    } else if (error is ApiException && error.status != null) {
+      ScaffoldMessenger.of(context)
+        ..hideCurrentSnackBar()
+        ..showSnackBar(SnackBar(content: Text(error.message)));
+    } else {
+      _meter.failed();
+      _updateLink();
+      _showNote(
+        'No reply. Look at the page before you try again.',
+        Icons.wifi_off_rounded,
+      );
+    }
+    return false;
+  }
+
+  void _showNote(String text, IconData icon, {bool stay = false}) {
+    _noteTimer?.cancel();
+    if (!mounted) return;
+    setState(() {
+      _note = text;
+      _noteIcon = icon;
+    });
+    if (stay) return;
+    _noteTimer = Timer(const Duration(milliseconds: 1600), () {
+      if (mounted) setState(() => _note = null);
+    });
+  }
+
+  /// Sends with a note that says when the server has it.
+  Future<bool> _sendNoted(
+    List<Map<String, dynamic>> commands, {
+    required String sending,
+    required String sent,
+  }) async {
+    if (_frameBytes == null || _ended) return false;
+    _showNote(sending, Icons.schedule_rounded, stay: true);
+    final results = await Future.wait([
+      for (final c in commands) _sendInput(c),
+    ]);
+    if (!mounted || _ended) return false;
+    final ok = !results.contains(false);
+    if (ok) {
+      _showNote(sent, Icons.check_rounded);
+    } else if (_note == sending) {
+      setState(() => _note = null);
+    }
+    return ok;
   }
 
   Future<void> _sendText() async {
     final text = _textController.text;
-    if (text.isEmpty) return;
-    await _sendInput({'type': 'text', 'text': text}, clearText: true);
+    if (text.isEmpty || _frameBytes == null) return;
+    _textController.clear();
+    final ok = await _sendNoted(
+      [
+        for (final part in splitRemoteText(text))
+          {'type': 'text', 'text': part},
+      ],
+      sending: 'Sending your text',
+      sent: 'Text sent',
+    );
+    // Give the text back for another try, unless the owner moved on or left.
+    if (!ok &&
+        mounted &&
+        !_ended &&
+        _foreground &&
+        _frameBytes != null &&
+        _textController.text.isEmpty) {
+      _textController.text = text;
+    }
+  }
+
+  Future<void> _paste() async {
+    final data = await Clipboard.getData(Clipboard.kTextPlain);
+    final text = data?.text ?? '';
+    if (!mounted) return;
+    if (text.isEmpty) {
+      _showNote(
+        'Nothing to paste. Copy some text first.',
+        Icons.info_outline_rounded,
+      );
+      return;
+    }
+    if (text.length > 5000) {
+      _showNote('That text is too long to paste.', Icons.info_outline_rounded);
+      return;
+    }
+    final type = _loop.features.paste ? 'paste' : 'text';
+    await _sendNoted(
+      [
+        for (final part in splitRemoteText(text)) {'type': type, 'text': part},
+      ],
+      sending: 'Pasting',
+      sent: 'Pasted',
+    );
+  }
+
+  void _sendKey(String key, String label) {
+    HapticFeedback.selectionClick();
+    unawaited(
+      _sendNoted(
+        [
+          {'type': 'key', 'key': key},
+        ],
+        sending: 'Sending $label',
+        sent: '$label sent',
+      ),
+    );
+  }
+
+  Future<void> _onTouch(RemoteTouch touch, Offset at) async {
+    if (_touch == RemoteTouch.doubleTap || _touch == RemoteTouch.hold) {
+      setState(() => _touch = RemoteTouch.tap); // These two are for one touch.
+    }
+    await _sendInput({
+      'type': switch (touch) {
+        RemoteTouch.doubleTap => 'dblclick',
+        RemoteTouch.hold => 'longpress',
+        _ => 'click',
+      },
+      'x': at.dx,
+      'y': at.dy,
+    });
+  }
+
+  Future<void> _onDrag(Offset from, Offset to) => _sendInput({
+    'type': 'drag',
+    'x': from.dx,
+    'y': from.dy,
+    'x2': to.dx,
+    'y2': to.dy,
+  });
+
+  void _onScroll(Offset at, Offset pixels) {
+    double cap(double v) => v.clamp(-2000.0, 2000.0).roundToDouble();
+    unawaited(
+      _sendInput({
+        if (_loop.features.scroll) ...{
+          'type': 'scroll',
+          'x': at.dx,
+          'y': at.dy,
+        } else
+          'type': 'wheel',
+        'dx': cap(pixels.dx),
+        'dy': cap(pixels.dy),
+      }),
+    );
+  }
+
+  void _showSystemBars(bool show) => unawaited(
+    SystemChrome.setEnabledSystemUIMode(
+      show ? SystemUiMode.edgeToEdge : SystemUiMode.immersiveSticky,
+    ),
+  );
+
+  void _setFullScreen(bool value) {
+    if (value == _fullScreen) return;
+    _showSystemBars(!value);
+    setState(() {
+      _fullScreen = value;
+      _controlsInFullScreen = false;
+    });
   }
 
   Future<void> _resolve(String status) async {
     if (_resolving) return;
+    // Whatever was typed or tapped just before "I'm done" must arrive first.
+    if (status == 'done' && _queue.busy) {
+      setState(() => _resolving = true);
+      await _queue.idle.timeout(const Duration(seconds: 5), onTimeout: () {});
+      if (!mounted || _ended) return;
+    }
     setState(() => _resolving = true);
-    _cancelPoll();
+    _loop.stop();
     try {
-      final result = await requireClientFrom(ref).call(
-        'attention_resolve',
-        {'id': widget.attentionId, 'status': status},
-      );
+      final result = await requireClientFrom(
+        ref,
+      ).call('attention_resolve', {'id': widget.attentionId, 'status': status});
       if (result.isError) {
         throw ApiException(result.error ?? 'Could not update request.');
       }
@@ -310,7 +530,7 @@ class _RemoteViewScreenState extends ConsumerState<RemoteViewScreen>
     } catch (e) {
       if (mounted) {
         setState(() => _resolving = false);
-        _schedulePoll(widget.pollInterval);
+        if (_foreground && !_ended) _loop.start();
         ScaffoldMessenger.of(context)
             .showSnackBar(SnackBar(content: Text('$e')));
       }
@@ -358,46 +578,6 @@ class _RemoteViewScreenState extends ConsumerState<RemoteViewScreen>
     }
   }
 
-  /// Compute the rendered `BoxFit.contain` rectangle for the remote page image.
-  Rect _containRect(Size boxSize) {
-    if (boxSize.width <= 0 ||
-        boxSize.height <= 0 ||
-        _pageWidth <= 0 ||
-        _pageHeight <= 0) {
-      return Rect.zero;
-    }
-    final pageAspect = _pageWidth / _pageHeight;
-    final boxAspect = boxSize.width / boxSize.height;
-    double rw;
-    double rh;
-    if (boxAspect > pageAspect) {
-      rh = boxSize.height;
-      rw = rh * pageAspect;
-    } else {
-      rw = boxSize.width;
-      rh = rw / pageAspect;
-    }
-    final dx = (boxSize.width - rw) / 2;
-    final dy = (boxSize.height - rh) / 2;
-    return Rect.fromLTWH(dx, dy, rw, rh);
-  }
-
-  void _handleTap(TapUpDetails details, Size boxSize) {
-    if (_frameBytes == null || _ended) return;
-    final rect = _containRect(boxSize);
-    if (rect.isEmpty || !rect.contains(details.localPosition)) return;
-    final nx = ((details.localPosition.dx - rect.left) / rect.width)
-        .clamp(0.0, 1.0);
-    final ny = ((details.localPosition.dy - rect.top) / rect.height)
-        .clamp(0.0, 1.0);
-    _tapClearTimer?.cancel();
-    setState(() => _lastTapNormalized = Offset(nx, ny));
-    _tapClearTimer = Timer(const Duration(milliseconds: 450), () {
-      if (mounted) setState(() => _lastTapNormalized = null);
-    });
-    unawaited(_sendInput({'type': 'click', 'x': nx, 'y': ny}));
-  }
-
   String _headerTitle() {
     final direct = (widget.site ?? '').trim();
     if (direct.isNotEmpty) return direct;
@@ -411,410 +591,343 @@ class _RemoteViewScreenState extends ConsumerState<RemoteViewScreen>
     return _pageTitle.isNotEmpty ? _pageTitle : 'Remote Browser';
   }
 
+  /// One line on what to do here. A problem takes its place.
+  Widget _hint(BuildContext context) {
+    final error = _errorText;
+    final (fill, ink) = nrToneColors(
+      context,
+      error != null ? NrTone.needsYou : NrTone.info,
+    );
+    return Semantics(
+      liveRegion: true,
+      container: true,
+      child: Container(
+        width: double.infinity,
+        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 9),
+        color: fill,
+        child: Text(
+          error ??
+              _touch.hint ??
+              (widget.kind == 'login'
+                  ? "Sign in below, then tap I'm done. Slide to scroll, pinch to zoom."
+                  : "Finish what the page asks, then tap I'm done. Slide to scroll, pinch to zoom."),
+          maxLines: 2,
+          overflow: TextOverflow.ellipsis,
+          style: nrText(
+            context,
+            size: 13,
+            weight: FontWeight.w600,
+            height: 1.35,
+            color: ink,
+          ),
+        ),
+      ),
+    );
+  }
+
+  /// The page before its first picture: quiet, white on near-black.
+  Widget _connecting(bool hasFallback) => Center(
+    child: SingleChildScrollView(
+      padding: const EdgeInsets.all(24),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          if (!_captureFailed) ...[
+            const SizedBox.square(
+              dimension: 32,
+              child: CircularProgressIndicator(
+                strokeWidth: 3,
+                color: Colors.white,
+                backgroundColor: AppTheme.border,
+              ),
+            ),
+            const SizedBox(height: 16),
+          ],
+          Text(
+            _connectionMessage,
+            style: nrText(context, size: 15, color: AppTheme.textSecondary),
+            textAlign: TextAlign.center,
+          ),
+          if ((_captureFailed || _connectSlow) && hasFallback) ...[
+            const SizedBox(height: 20),
+            OutlinedButton.icon(
+              onPressed: _openFallback,
+              icon: const LucideIcon(
+                'external-link',
+                size: 18,
+                color: Colors.white,
+              ),
+              label: const Text('Open in browser'),
+              style: OutlinedButton.styleFrom(
+                foregroundColor: Colors.white,
+                backgroundColor: Colors.transparent,
+                side: const BorderSide(color: AppTheme.borderSubtle),
+              ),
+            ),
+          ],
+        ],
+      ),
+    ),
+  );
+
+  Widget _picture(String fallbackUrl) {
+    final bytes = _frameBytes;
+    final features = _loop.features;
+    return ColoredBox(
+      color: AppTheme.background,
+      child: _ended
+          ? _EndedView(
+              message:
+                  _errorText ?? 'This browser session has ended or expired.',
+              onBack: () {
+                if (Navigator.of(context).canPop()) {
+                  Navigator.of(context).pop();
+                }
+              },
+            )
+          : Stack(
+              fit: StackFit.expand,
+              children: [
+                if (bytes == null)
+                  _connecting(fallbackUrl.isNotEmpty)
+                else
+                  RemoteCanvas(
+                    key: _canvasKey,
+                    bytes: bytes,
+                    page: Size(_pageWidth.toDouble(), _pageHeight.toDouble()),
+                    touch: _touch,
+                    allowHold: features.longPress,
+                    onTouch: _onTouch,
+                    onDrag: features.drag ? _onDrag : null,
+                    onScroll: _onScroll,
+                  ),
+                if (_note != null)
+                  Positioned(
+                    top: 8,
+                    left: 8,
+                    right: _fullScreen ? 116 : 8,
+                    child: IgnorePointer(
+                      child: Align(
+                        alignment: Alignment.topCenter,
+                        child: RemoteBubble(text: _note!, icon: _noteIcon),
+                      ),
+                    ),
+                  ),
+                if (_fullScreen)
+                  Positioned(
+                    top: 8,
+                    right: 8,
+                    child: RemoteFullScreenButtons(
+                      controlsShown: _controlsInFullScreen,
+                      onControls: () => setState(
+                        () => _controlsInFullScreen = !_controlsInFullScreen,
+                      ),
+                      onExit: () => _setFullScreen(false),
+                    ),
+                  ),
+              ],
+            ),
+    );
+  }
+
+  Widget _browserBar() => RemoteBrowserBar(
+    link: _link,
+    features: _loop.features,
+    quality: _loop.quality,
+    onQuality: (q) => setState(() => _loop.quality = q),
+    onNav: !_canNav
+        ? null
+        : (action) => _sendInput({
+            'type': 'nav',
+            'action': action,
+          }, allowWithoutFrame: true),
+    onFullScreen: _frameBytes == null ? null : () => _setFullScreen(true),
+  );
+
+  /// [side] is the landscape panel, where typing comes first because the keys do not all fit. [tight] leaves only what
+  /// typing needs, for an open phone keyboard.
+  Widget _controls({required bool side, required bool tight}) {
+    final keys = RemoteKeyPanel(
+      enabled: _frameBytes != null && !_resolving,
+      features: _loop.features,
+      touch: _touch,
+      showTouch: !tight,
+      wrap: side,
+      onTouchMode: (mode) => setState(() => _touch = mode),
+      onKey: _sendKey,
+      onPaste: () => unawaited(_paste()),
+      onClear: () => unawaited(
+        _sendNoted(
+          [
+            {'type': 'clear'},
+          ],
+          sending: 'Clearing the field',
+          sent: 'Field cleared',
+        ),
+      ),
+      onScroll: (direction) => _onScroll(
+        const Offset(.5, .5),
+        Offset(0, direction * _pageHeight * .6),
+      ),
+    );
+    final typeBox = RemoteTypeBox(
+      key: _typeBoxKey,
+      controller: _textController,
+      enabled: _frameBytes != null && !_resolving,
+      obscure: _obscureText,
+      onObscure: (value) => setState(() => _obscureText = value),
+      onSend: () => unawaited(_sendText()),
+    );
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        if (!side) keys,
+        const SizedBox(height: 6),
+        typeBox,
+        if (!tight) ...[
+          const SizedBox(height: 8),
+          RemoteFinishRow(
+            busy: _resolving,
+            onDone: () => unawaited(_resolve('done')),
+            onSkip: () => unawaited(_resolve('skipped')),
+          ),
+        ],
+        if (side) ...[const SizedBox(height: 8), keys],
+      ],
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final fallbackUrl = _resolvedFallbackUrl();
     final title = _headerTitle();
     final sub = _pageUrl.isNotEmpty ? _pageUrl : (widget.job ?? '').trim();
+    final screen = MediaQuery.sizeOf(context);
+    final typing = MediaQuery.viewInsetsOf(context).bottom > 0;
+    final side = !_ended && screen.width > screen.height && screen.height < 520;
+    final showControls = !_ended && (!_fullScreen || _controlsInFullScreen);
+    final edge = BorderSide(color: AppTheme.borderOf(context));
 
-    return Scaffold(
-      appBar: AppBar(
-        titleSpacing: 4,
-        title: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text(
-              title,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w700),
-            ),
-            if (sub.isNotEmpty)
-              Text(
-                sub,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: TextStyle(
-                  fontSize: 11.5,
-                  color: AppTheme.textSecondaryOf(context),
-                ),
+    final picture = Expanded(child: _picture(fallbackUrl));
+    final Widget body;
+    if (side) {
+      body = Row(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          picture,
+          if (showControls)
+            Container(
+              width: math.min(320, screen.width * .44),
+              decoration: BoxDecoration(
+                color: AppTheme.bgOf(context),
+                border: Border(left: edge),
               ),
-          ],
-        ),
-        actions: [
-          IconButton(
-            tooltip: 'Page back',
-            icon: const Icon(Icons.arrow_back_ios_new_rounded, size: 18),
-            onPressed: !_canNav
-                ? null
-                : () => _sendInput(
-                    {'type': 'nav', 'action': 'back'},
-                    allowWithoutFrame: true,
-                  ),
-          ),
-          IconButton(
-            tooltip: 'Reload page',
-            icon: const Icon(Icons.refresh_rounded, size: 20),
-            onPressed: !_canNav
-                ? null
-                : () => _sendInput(
-                    {'type': 'nav', 'action': 'reload'},
-                    allowWithoutFrame: true,
-                  ),
-          ),
-          if (fallbackUrl.isNotEmpty)
-            IconButton(
-              tooltip: 'Open in browser (noVNC)',
-              icon: const Icon(Icons.open_in_browser_rounded, size: 20),
-              onPressed: _openFallback,
-            ),
-        ],
-      ),
-      body: SafeArea(
-        child: Column(
-          children: [
-            if (_errorText != null && !_ended)
-              Container(
-                width: double.infinity,
-                padding: const EdgeInsets.symmetric(
-                  horizontal: 12,
-                  vertical: 6,
-                ),
-                color: AppTheme.warning.withValues(alpha: 0.16),
-                child: Text(
-                  _errorText!,
-                  maxLines: 2,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(
-                    fontSize: 12,
-                    color: AppTheme.warnOf(context),
-                    fontWeight: FontWeight.w600,
-                  ),
-                ),
-              ),
-            Expanded(
-              child: ColoredBox(
-                color: const Color(0xFF0A1328),
-                child: _ended
-                    ? _EndedView(
-                        message:
-                            _errorText ??
-                            'This browser session has ended or expired.',
-                        onBack: () {
-                          if (Navigator.of(context).canPop()) {
-                            Navigator.of(context).pop();
-                          }
-                        },
-                      )
-                    : _frameBytes == null
-                    ? Center(
-                        child: SingleChildScrollView(
-                          padding: const EdgeInsets.all(24),
-                          child: Column(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              if (!_captureFailed) ...[
-                                const SizedBox.square(
-                                  dimension: 32,
-                                  child: CircularProgressIndicator(
-                                    strokeWidth: 3,
-                                    color: Colors.white,
-                                    backgroundColor: Color(0xFF233859),
-                                  ),
-                                ),
-                                const SizedBox(height: 12),
-                              ],
-                              Text(
-                                _connectionMessage,
-                                style: const TextStyle(color: Colors.white70),
-                                textAlign: TextAlign.center,
-                              ),
-                              if ((_captureFailed || _connectSlow) && fallbackUrl.isNotEmpty) ...[
-                                const SizedBox(height: 16),
-                                OutlinedButton.icon(
-                                  onPressed: _openFallback,
-                                  icon: const Icon(Icons.open_in_browser_rounded, size: 18),
-                                  label: const Text('Open in browser (noVNC)'),
-                                  style: OutlinedButton.styleFrom(
-                                    foregroundColor: Colors.white,
-                                    backgroundColor: Colors.transparent,
-                                    side: const BorderSide(color: Colors.white38),
-                                  ),
-                                ),
-                              ],
-                            ],
-                          ),
-                        ),
-                      )
-                    : LayoutBuilder(
-                        builder: (context, constraints) {
-                          final boxSize = Size(
-                            constraints.maxWidth,
-                            constraints.maxHeight,
-                          );
-                          final rect = _containRect(boxSize);
-                          return InteractiveViewer(
-                            transformationController: _transformController,
-                            minScale: 1.0,
-                            maxScale: 4.0,
-                            child: GestureDetector(
-                              key: const ValueKey('remote-view-canvas'),
-                              behavior: HitTestBehavior.opaque,
-                              onTapUp: (d) => _handleTap(d, boxSize),
-                              child: SizedBox(
-                                width: boxSize.width,
-                                height: boxSize.height,
-                                child: Stack(
-                                  children: [
-                                    Positioned.fromRect(
-                                      rect: rect,
-                                      child: Image.memory(
-                                        _frameBytes!,
-                                        fit: BoxFit.fill,
-                                        gaplessPlayback: true,
-                                        filterQuality: FilterQuality.medium,
-                                      ),
-                                    ),
-                                    if (_lastTapNormalized != null)
-                                      Positioned(
-                                        left:
-                                            rect.left +
-                                            _lastTapNormalized!.dx * rect.width -
-                                            14,
-                                        top:
-                                            rect.top +
-                                            _lastTapNormalized!.dy *
-                                                rect.height -
-                                            14,
-                                        child: IgnorePointer(
-                                          child: Container(
-                                            width: 28,
-                                            height: 28,
-                                            decoration: BoxDecoration(
-                                              shape: BoxShape.circle,
-                                              color: AppTheme.primary
-                                                  .withValues(alpha: 0.28),
-                                              border: Border.all(
-                                                color: Colors.white,
-                                                width: 2,
-                                              ),
-                                            ),
-                                          ),
-                                        ),
-                                      ),
-                                  ],
-                                ),
-                              ),
-                            ),
-                          );
-                        },
-                      ),
-              ),
-            ),
-            if (!_ended)
-              Container(
-                decoration: BoxDecoration(
-                  color: AppTheme.surfaceOf(context),
-                  border: Border(
-                    top: BorderSide(color: AppTheme.borderOf(context)),
-                  ),
-                ),
-                padding: const EdgeInsets.fromLTRB(10, 8, 10, 10),
+              child: SingleChildScrollView(
+                padding: const EdgeInsets.fromLTRB(10, 4, 10, 10),
                 child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
-                    SingleChildScrollView(
-                      scrollDirection: Axis.horizontal,
-                      child: Row(
-                        children: [
-                          _KeyChip(
-                            label: 'Scroll Up',
-                            icon: Icons.keyboard_arrow_up_rounded,
-                            onTap: _frameBytes == null
-                                ? null
-                                : () => _sendInput({
-                                    'type': 'wheel',
-                                    'dx': 0,
-                                    'dy': -360,
-                                  }),
-                          ),
-                          _KeyChip(
-                            label: 'Scroll Down',
-                            icon: Icons.keyboard_arrow_down_rounded,
-                            onTap: _frameBytes == null
-                                ? null
-                                : () => _sendInput({
-                                    'type': 'wheel',
-                                    'dx': 0,
-                                    'dy': 360,
-                                  }),
-                          ),
-                          _KeyChip(
-                            label: 'Tab',
-                            onTap: _frameBytes == null
-                                ? null
-                                : () =>
-                                    _sendInput({'type': 'key', 'key': 'Tab'}),
-                          ),
-                          _KeyChip(
-                            label: 'Enter',
-                            onTap: _frameBytes == null
-                                ? null
-                                : () =>
-                                    _sendInput({'type': 'key', 'key': 'Enter'}),
-                          ),
-                          _KeyChip(
-                            label: 'Backspace',
-                            icon: Icons.backspace_outlined,
-                            onTap: _frameBytes == null
-                                ? null
-                                : () => _sendInput({
-                                    'type': 'key',
-                                    'key': 'Backspace',
-                                  }),
-                          ),
-                          _KeyChip(
-                            label: 'Esc',
-                            onTap: _frameBytes == null
-                                ? null
-                                : () => _sendInput({
-                                    'type': 'key',
-                                    'key': 'Escape',
-                                  }),
-                          ),
-                          if (fallbackUrl.isNotEmpty)
-                            _KeyChip(
-                              label: 'noVNC',
-                              icon: Icons.open_in_new_rounded,
-                              onTap: _openFallback,
-                            ),
-                        ],
-                      ),
-                    ),
-                    const SizedBox(height: 8),
-                    Row(
-                      children: [
-                        Expanded(
-                          child: TextField(
-                            key: const ValueKey('remote-view-text-input'),
-                            controller: _textController,
-                            enabled: _frameBytes != null,
-                            obscureText: _obscureText,
-                            autocorrect: false,
-                            enableSuggestions: false,
-                            enableIMEPersonalizedLearning: false,
-                            textInputAction: TextInputAction.send,
-                            onSubmitted: (_) => _sendText(),
-                            decoration: InputDecoration(
-                              isDense: true,
-                              hintText: 'Type into active field...',
-                              border: const OutlineInputBorder(),
-                              contentPadding: const EdgeInsets.symmetric(
-                                horizontal: 10,
-                                vertical: 10,
-                              ),
-                              suffixIcon: IconButton(
-                                tooltip: _obscureText
-                                    ? 'Show text'
-                                    : 'Hide text',
-                                icon: Icon(
-                                  _obscureText
-                                      ? Icons.visibility_outlined
-                                      : Icons.visibility_off_outlined,
-                                  size: 18,
-                                ),
-                                onPressed: () => setState(
-                                  () => _obscureText = !_obscureText,
-                                ),
-                              ),
-                            ),
-                          ),
-                        ),
-                        const SizedBox(width: 8),
-                        FilledButton(
-                          key: const ValueKey('remote-view-send'),
-                          onPressed: (_sending || _frameBytes == null)
-                              ? null
-                              : _sendText,
-                          child: const Text('Send'),
-                        ),
-                      ],
-                    ),
-                    const SizedBox(height: 8),
-                    LayoutBuilder(
-                      builder: (context, constraints) {
-                        final stack =
-                            constraints.maxWidth < 310 ||
-                            MediaQuery.textScalerOf(context).scale(1) > 1.3;
-                        final skipBtn = OutlinedButton(
-                          onPressed: _resolving
-                              ? null
-                              : () => _resolve('skipped'),
-                          child: const Text(
-                            'Skip Job',
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                          ),
-                        );
-                        final doneBtn = FilledButton.icon(
-                          key: const ValueKey('remote-view-done'),
-                          icon: const Icon(
-                            Icons.check_circle_outline_rounded,
-                            size: 18,
-                          ),
-                          label: const Text(
-                            'Done, continue',
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                          ),
-                          onPressed: _resolving ? null : () => _resolve('done'),
-                        );
-                        if (stack) {
-                          return Column(
-                            crossAxisAlignment: CrossAxisAlignment.stretch,
-                            children: [
-                              doneBtn,
-                              const SizedBox(height: 6),
-                              skipBtn,
-                            ],
-                          );
-                        }
-                        return Row(
-                          children: [
-                            Expanded(child: skipBtn),
-                            const SizedBox(width: 8),
-                            Expanded(flex: 2, child: doneBtn),
-                          ],
-                        );
-                      },
-                    ),
+                    if (!_fullScreen) _browserBar(),
+                    _controls(side: true, tight: typing),
                   ],
                 ),
               ),
-          ],
+            ),
+        ],
+      );
+    } else {
+      body = Column(
+        children: [
+          if (showControls && !_fullScreen && !typing)
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 4),
+              child: _browserBar(),
+            ),
+          picture,
+          if (showControls)
+            Container(
+              decoration: BoxDecoration(
+                color: AppTheme.bgOf(context),
+                border: Border(top: edge),
+              ),
+              padding: const EdgeInsets.fromLTRB(10, 6, 10, 10),
+              child: _controls(
+                side: false,
+                tight: typing || (_fullScreen && _controlsInFullScreen),
+              ),
+            ),
+        ],
+      );
+    }
+
+    return PopScope(
+      canPop: !_fullScreen,
+      onPopInvokedWithResult: (popped, _) {
+        if (!popped) _setFullScreen(false);
+      },
+      child: Scaffold(
+        appBar: _fullScreen
+            ? null
+            : AppBar(
+                titleSpacing: 4,
+                toolbarHeight: side ? 48 : 64,
+                title: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      title,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: nrText(
+                        context,
+                        size: 17,
+                        weight: FontWeight.w700,
+                        height: 1.25,
+                      ),
+                    ),
+                    if (sub.isNotEmpty)
+                      Text(
+                        sub,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: nrText(
+                          context,
+                          size: 12.5,
+                          height: 1.3,
+                          color: AppTheme.textMutedOf(context),
+                        ),
+                      ),
+                  ],
+                ),
+                actions: [
+                  if (fallbackUrl.isNotEmpty)
+                    IconButton(
+                      tooltip: 'Open in browser',
+                      icon: LucideIcon(
+                        'external-link',
+                        size: 21,
+                        color: AppTheme.textOf(context),
+                      ),
+                      onPressed: _openFallback,
+                    ),
+                  const SizedBox(width: 8),
+                ],
+              ),
+        body: SafeArea(
+          child: Column(
+            children: [
+              // While typing, or on a low screen, only a problem is worth the space.
+              if (!_ended &&
+                  (_errorText != null ||
+                      (_frameBytes != null &&
+                          !typing &&
+                          !_fullScreen &&
+                          (!side || _touch.hint != null))))
+                _hint(context),
+              Expanded(child: body),
+            ],
+          ),
         ),
-      ),
-    );
-  }
-}
-
-class _KeyChip extends StatelessWidget {
-  const _KeyChip({required this.label, required this.onTap, this.icon});
-
-  final String label;
-  final VoidCallback? onTap;
-  final IconData? icon;
-
-  @override
-  Widget build(BuildContext context) {
-    return Padding(
-      padding: const EdgeInsets.only(right: 6),
-      child: ActionChip(
-        avatar: icon == null ? null : Icon(icon, size: 15),
-        label: Text(label, style: const TextStyle(fontSize: 12)),
-        visualDensity: VisualDensity.compact,
-        onPressed: onTap,
       ),
     );
   }
@@ -827,29 +940,28 @@ class _EndedView extends StatelessWidget {
   final VoidCallback onBack;
 
   @override
-  Widget build(BuildContext context) {
-    return Center(
-      child: Padding(
-        padding: const EdgeInsets.all(24),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            const Icon(
-              Icons.browser_not_supported_rounded,
-              color: Colors.white70,
-              size: 40,
+  Widget build(BuildContext context) => Center(
+    child: SingleChildScrollView(
+      padding: const EdgeInsets.all(24),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          const LucideIcon('circle-x', color: AppTheme.textSecondary, size: 40),
+          const SizedBox(height: 16),
+          Text(
+            message,
+            style: nrText(
+              context,
+              size: 16,
+              weight: FontWeight.w600,
+              color: Colors.white,
             ),
-            const SizedBox(height: 12),
-            Text(
-              message,
-              style: const TextStyle(color: Colors.white, fontSize: 14),
-              textAlign: TextAlign.center,
-            ),
-            const SizedBox(height: 16),
-            FilledButton(onPressed: onBack, child: const Text('Back')),
-          ],
-        ),
+            textAlign: TextAlign.center,
+          ),
+          const SizedBox(height: 20),
+          NrButton(label: 'Back', expand: false, onPressed: onBack),
+        ],
       ),
-    );
-  }
+    ),
+  );
 }

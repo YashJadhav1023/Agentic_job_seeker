@@ -148,7 +148,7 @@ void main() {
       expect(find.text('Needs your answers'), findsNothing);
       expect(find.text('Cancelled'), findsNothing);
 
-      await tester.tap(find.text('View details'));
+      await tester.tap(find.text('Skipped'));
       await tester.pumpAndSettle();
       expect(find.widgetWithText(StatusChip, 'Skipped'), findsOneWidget);
       expect(find.widgetWithText(StatusChip, 'Cancelled'), findsNothing);
@@ -209,11 +209,11 @@ void main() {
 
       await tester.pumpWidget(testApp(const GlobalSearchScreen(), client: client));
       await tester.pumpAndSettle();
-      await reveal(tester, find.text('Find matching jobs'));
-      await tester.tap(find.text('Find matching jobs'));
+      await reveal(tester, find.text('Find jobs'));
+      await tester.tap(find.text('Find jobs'));
       await tester.pumpAndSettle();
 
-      expect(find.text('15 opportunities to explore'), findsOneWidget);
+      expect(find.text('15 jobs found'), findsOneWidget);
       final foundIds = <int>{};
       final scrollable = find.byType(Scrollable).first;
       for (var step = 0; step < 30; step++) {

@@ -209,7 +209,7 @@ void main() {
     expect(find.descendant(of: headers, matching: find.textContaining('Apply on company site')), findsOneWidget);
     expect(find.descendant(of: headers, matching: find.textContaining('Human check')), findsOneWidget);
     expect(find.descendant(of: headers, matching: find.textContaining('Sign in')), findsOneWidget);
-    expect(find.descendant(of: headers, matching: find.textContaining('Errors')), findsOneWidget);
+    expect(find.descendant(of: headers, matching: find.textContaining('Something went wrong')), findsOneWidget);
 
     expect(find.text('Site Reliability Engineer'), findsOneWidget);
     expect(find.text('Platform Engineer'), findsOneWidget);
@@ -337,7 +337,7 @@ void main() {
   );
 
   testWidgets(
-    'job sheet shows What\'s needed, questions, actions, and Save and retry saves answers then retries',
+    'job sheet shows what is needed, questions, actions, and Save and retry saves answers then retries',
     (tester) async {
       tester.view.physicalSize = const Size(900, 1600);
       tester.view.devicePixelRatio = 1;
@@ -395,7 +395,7 @@ void main() {
       await tester.tap(find.text('Site Reliability Engineer'));
       await tester.pumpAndSettle();
 
-      expect(find.text("What's needed"), findsOneWidget);
+      expect(find.textContaining(RegExp(r'^(One|\d+) questions? to answer$')), findsOneWidget);
       expect(
         find.descendant(
           of: find.byType(BottomSheet),
@@ -562,7 +562,7 @@ void main() {
         (w) =>
             w is TextField &&
             w.decoration?.hintText ==
-                'Filter this page by role, company or location',
+                'Filter this page',
       );
       await tester.enterText(filterField, 'Acme');
       await tester.pumpAndSettle();
@@ -666,7 +666,11 @@ void main() {
       expect(find.text('Apply on company site (1)'), findsOneWidget);
       await tester.tap(find.text('Cloud Engineer'));
       await tester.pumpAndSettle();
-      expect(find.text(longQ), findsOneWidget);
+      // The row behind shows the same question on one line; this is the sheet's.
+      expect(
+        find.descendant(of: find.byType(BottomSheet), matching: find.text(longQ)),
+        findsOneWidget,
+      );
       final tf = tester.widget<TextField>(
         find.byKey(const ValueKey('review-question-answer-5')),
       );
@@ -786,8 +790,12 @@ void main() {
       await tester.tap(find.text('Devops Engineer (Azure)'));
       await tester.pumpAndSettle();
 
-      expect(find.text("What's needed"), findsOneWidget);
-      expect(find.text(qText), findsOneWidget);
+      expect(find.textContaining(RegExp(r'^(One|\d+) questions? to answer$')), findsOneWidget);
+      // The row behind shows the same question on one line; this is the sheet's.
+      expect(
+        find.descendant(of: find.byType(BottomSheet), matching: find.text(qText)),
+        findsOneWidget,
+      );
       expect(find.text('15 days notice period'), findsOneWidget);
       expect(find.text('Save and apply'), findsOneWidget);
     },

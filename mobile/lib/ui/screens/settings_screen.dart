@@ -6,8 +6,10 @@ import 'package:go_router/go_router.dart';
 import '../../api/client.dart';
 import '../../state/providers.dart';
 import '../theme.dart';
+import '../widgets/account_widgets.dart';
 import '../widgets/common.dart';
 import '../widgets/direct_update.dart';
+import '../widgets/lucide_icon.dart';
 import '../widgets/nextrole.dart';
 import 'phone_alerts_screen.dart';
 import 'resume_ats_screen.dart';
@@ -25,7 +27,14 @@ const _appBuildSha = String.fromEnvironment(
   defaultValue: 'local',
 );
 
-/// Modern Settings Screen: Server connection, candidate profile, resume upload, and credentials.
+const _siteLabels = {
+  'linkedin': 'LinkedIn',
+  'naukri': 'Naukri',
+  'indeed': 'Indeed',
+};
+
+/// Server connection, linked accounts, alerts, safety rules and API keys.
+/// With [resumeOnly] it is the Resume screen instead.
 class SettingsScreen extends ConsumerStatefulWidget {
   const SettingsScreen({
     super.key,
@@ -59,6 +68,11 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
   bool _loaded = false;
   bool _uploadingResume = false;
   bool _mutating = false;
+  bool _keysOpen = false;
+  bool _serverOpen = false;
+
+  /// The connection form opened because it is needed, so it cannot be closed.
+  bool _serverPinned = false;
   int _resumeRevision = 0;
   ApiClient? _healthClient;
   Future<Map<String, dynamic>>? _healthFuture;
@@ -244,11 +258,11 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                 onChanged: (v) => setD(() => reviewProfile = v ?? false),
                 title: const Text(
                   'Review profile suggestions after upload',
-                  style: TextStyle(fontSize: 13.5),
+                  style: TextStyle(fontSize: 15),
                 ),
                 subtitle: const Text(
                   'Open your profile to review extracted facts before saving changes.',
-                  style: TextStyle(fontSize: 11.5),
+                  style: TextStyle(fontSize: 13),
                 ),
               ),
               CheckboxListTile(
@@ -259,13 +273,13 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                     : null,
                 title: const Text(
                   'Also replace my Naukri profile resume',
-                  style: TextStyle(fontSize: 13.5),
+                  style: TextStyle(fontSize: 15),
                 ),
                 subtitle: Text(
                   naukriLinked
                       ? 'Naukri applies with the resume on your Naukri profile.'
                       : 'Link Naukri first.',
-                  style: const TextStyle(fontSize: 11.5),
+                  style: const TextStyle(fontSize: 13),
                 ),
               ),
             ],
@@ -356,14 +370,14 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
         builder: (c) => StatefulBuilder(
           builder: (c, setLocal) => AlertDialog(
             scrollable: true,
-            title: const Text('AI provider (BYOK)'),
+            title: const Text('AI provider'),
             content: Column(
               mainAxisSize: MainAxisSize.min,
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 const Text(
                   'Pick your provider and model, then save your API key in the row below.',
-                  style: TextStyle(fontSize: 12),
+                  style: TextStyle(fontSize: 14),
                 ),
                 const SizedBox(height: 12),
                 DropdownButtonFormField<String>(
@@ -468,6 +482,38 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
     }
   }
 
+  void _signIn(String platform) =>
+      context.push('/tools/login_platform', extra: {'platform': platform});
+
+  Future<void> _manageSite(String platform) async {
+    final again = await showNrSheet<bool>(
+      context,
+      builder: (c) => NrSheet(
+        title: _siteLabels[platform]!,
+        subtitle: 'Your sign-in is saved on your server.',
+        child: NrGroup(
+          children: [
+            NrListRow(
+              icon: 'log-in',
+              title: 'Sign in again',
+              subtitle: 'Use this if the site signed you out.',
+              onTap: () => Navigator.pop(c, true),
+            ),
+            NrListRow(
+              icon: 'log-out',
+              title: 'Disconnect',
+              subtitle: 'Deletes the saved sign-in from your server.',
+              danger: true,
+              onTap: () => Navigator.pop(c, false),
+            ),
+          ],
+        ),
+      ),
+    );
+    if (again == null || !mounted) return;
+    again ? _signIn(platform) : await _unlink(platform);
+  }
+
   Future<void> _unlink(String platform) async {
     if (_mutating) return;
     setState(() => _mutating = true);
@@ -475,7 +521,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
       final ok = await showDialog<bool>(
         context: context,
         builder: (c) => AlertDialog(
-          title: Text('Disconnect $platform?'),
+          title: Text('Disconnect ${_siteLabels[platform] ?? platform}?'),
           content: const Text(
             'The saved login session is deleted from your server. You can link it again any time.',
           ),
@@ -495,7 +541,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
       final r = await requireClientFrom(ref)
           .call('unlink_platform', {'platform': platform});
       if (!mounted) return;
-      _snack(r.isError ? (r.error ?? 'failed') : '$platform disconnected');
+      _snack(r.isError ? (r.error ?? 'failed') : '${_siteLabels[platform] ?? platform} disconnected');
       ref.invalidate(statusProvider);
     } catch (e) {
       _snack('$e');
@@ -541,73 +587,13 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
     final client = ref.watch(clientProvider);
     if (!identical(client, _healthClient)) {
       _healthClient = client;
-      _healthFuture = client?.health();
+      // Shown at the end of the page, so nobody may be listening when it fails.
+      _healthFuture = client?.health()?..ignore();
     }
     final connected = client != null;
     final statusSnapshot = ref.watch(statusProvider);
     final status = statusSnapshot.value;
     final verified = statusSnapshot.hasValue && !statusSnapshot.hasError;
-    final creds = ((status?['credentials'] as Map?) ?? const {})
-        .cast<String, dynamic>();
-    final keyCooldowns = ((status?['key_cooldowns'] as Map?) ?? const {})
-        .cast<String, dynamic>();
-    final keyEnvOverrides = ((status?['key_env_overrides'] as Map?) ?? const {})
-        .cast<String, dynamic>();
-    final firecrawlEnv = keyEnvOverrides['firecrawl'] == true;
-    final telegramReady =
-        creds['telegram_ready'] == true ||
-        (creds['telegram_ready'] == null && creds['telegram_bot_token'] == true);
-    final telegramTokenOnly =
-        creds['telegram_ready'] == false && creds['telegram_bot_token'] == true;
-    final jinaEnv = keyEnvOverrides['jina'] == true;
-    final openwebninjaEnv = keyEnvOverrides['openwebninja'] == true;
-    final serpapiEnv = keyEnvOverrides['serpapi'] == true;
-    final firecrawlCooldown = '${keyCooldowns['firecrawl'] ?? ''}'.trim();
-    final jinaCooldown = '${keyCooldowns['jina'] ?? ''}'.trim();
-    final openwebninjaCooldown = '${keyCooldowns['openwebninja'] ?? ''}'.trim();
-    final serpapiCooldown = '${keyCooldowns['serpapi'] ?? ''}'.trim();
-    final anyScraperCooldown =
-        firecrawlCooldown.isNotEmpty ||
-        jinaCooldown.isNotEmpty ||
-        openwebninjaCooldown.isNotEmpty ||
-        serpapiCooldown.isNotEmpty;
-    final sessions = ((status?['login_sessions_saved'] as Map?) ?? const {})
-        .cast<String, dynamic>();
-    final res = ((status?['resume'] as Map?) ?? const {})
-        .cast<String, dynamic>();
-    final llm = ((status?['llm'] as Map?) ?? const {}).cast<String, dynamic>();
-    final byok = (llm['byok_provider'] ?? '').toString();
-    final preset = _byokPresets[byok];
-    final keyName = preset == null ? 'llm_api_key' : '${byok}_api_key';
-    final keySaved = preset == null ? creds['llm_api_key'] == true : llm['byok_saved'] == true;
-    final runs = ((status?['runs'] as Map?) ?? const {})
-        .cast<String, dynamic>();
-    final gmailUser = '${creds['gmail_user'] ?? ''}';
-    final waLinked = connected &&
-        !widget.resumeOnly &&
-        (ref.watch(whatsappProvider).asData?.value['linked'] == true);
-    final uploadedAtRaw = res['uploaded_at'] != null ? '${res['uploaded_at']}' : '';
-    final uploadedAtShort = (uploadedAtRaw.length >= 16
-            ? uploadedAtRaw.substring(0, 16)
-            : uploadedAtRaw)
-        .replaceFirst('T', ' ');
-    final resumeText = !verified || res['exists'] is! bool
-        ? statusSnapshot.isLoading
-            ? 'Checking your saved resume…'
-            : 'Could not verify your saved resume. Check the server connection.'
-        : res['exists'] == true
-        ? '${res['original_filename'] ?? res['attachment_name']} · ${(((res['bytes'] as num?) ?? 0) / 1024).toStringAsFixed(0)} KB'
-              '${uploadedAtShort.isNotEmpty ? ' · uploaded $uploadedAtShort' : ''}'
-              '\nUsed for job search, scoring, emails and applications'
-        : 'No resume on the server yet. Upload one to start.';
-
-    final savedHost =
-        Uri.tryParse(s.value?.baseUrl ?? '')?.host.trim() ?? '';
-    final savedFailed =
-        connected && !verified && statusSnapshot.hasError && savedHost.isNotEmpty;
-    // A rejected token means the server answered, so it is not unreachable.
-    final statusError = statusSnapshot.error;
-    final tokenRejected = statusError is ApiException && statusError.unauthorized;
     final router = GoRouter.maybeOf(context);
     final canPop = widget.resumeOnly || router == null || router.canPop();
     return PopScope(
@@ -618,1212 +604,841 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
         }
       },
       child: Scaffold(
-      appBar: AppBar(
-        leading: BackButton(
-          onPressed: () {
-            if (router != null) {
-              router.canPop() ? router.pop() : router.go('/menu');
-            } else {
-              Navigator.maybeOf(context)?.maybePop();
-            }
-          },
+        appBar: AppBar(
+          leading: BackButton(
+            onPressed: () {
+              if (router != null) {
+                router.canPop() ? router.pop() : router.go('/menu');
+              } else {
+                Navigator.maybeOf(context)?.maybePop();
+              }
+            },
+          ),
+          title: Text(widget.resumeOnly ? 'Resume' : 'Settings'),
         ),
-        title: Text(
-          widget.resumeOnly ? 'Resume ATS score' : 'Settings & Linked Accounts',
+        body: ContentFrame(
+          maxWidth: 720,
+          child: ListView(
+            padding: nrPagePadding(context, top: 8),
+            children: widget.resumeOnly
+                ? _resumeChildren(statusSnapshot, status, connected, verified)
+                : _settingsChildren(
+                    s.value,
+                    statusSnapshot,
+                    status,
+                    connected,
+                    verified,
+                  ),
+          ),
         ),
       ),
-      body: ContentFrame(
-        maxWidth: 960,
-        child: ListView(
-          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
-          children: [
-          if (!widget.resumeOnly) ...[
-            // Connection status is distinct from the credential controls below.
-            Container(
-              decoration: BoxDecoration(
-                color: verified ? AppTheme.successSoftOf(context) : AppTheme.surfaceOf(context),
-                borderRadius: BorderRadius.circular(20),
-                border: Border.all(
-                  color: verified
-                      ? AppTheme.successOf(context).withValues(alpha: 0.35)
-                      : AppTheme.borderOf(context),
-                ),
-              ),
-              padding: const EdgeInsets.all(16),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Row(
-                    children: [
-                      Container(
-                        padding: const EdgeInsets.all(8),
-                        decoration: BoxDecoration(
-                          color: verified
-                              ? AppTheme.successSoftOf(context)
-                              : AppTheme.softOf(context),
-                          borderRadius: BorderRadius.circular(10),
-                        ),
-                        child: Icon(
-                          verified
-                              ? Icons.cloud_done_rounded
-                              : Icons.cloud_off_rounded,
-                          size: 20,
-                          color: verified
-                              ? AppTheme.successOf(context)
-                              : AppTheme.textMutedOf(context),
-                        ),
-                      ),
-                      const SizedBox(width: 12),
-                      Expanded(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Text(
-                              verified
-                                  ? 'Server check succeeded'
-                                  : connected
-                                  ? 'Connection saved'
-                                  : 'Connect your server',
-                              style: TextStyle(
-                                fontSize: 15,
-                                fontWeight: FontWeight.w700,
-                                color: AppTheme.textOf(context),
-                              ),
-                            ),
-                            Text(
-                              verified
-                                  ? 'Last status check succeeded'
-                                  : connected
-                                  ? 'Tap Test & Connect to verify access'
-                                  : 'Enter your server URL and access token below',
-                              style: TextStyle(
-                                fontSize: 12,
-                                color: verified
-                                    ? AppTheme.successOf(context)
-                                    : AppTheme.textSecondaryOf(context),
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
-                      StatusChip(
-                        verified
-                            ? 'Connected'
-                            : connected
-                            ? 'Configured'
-                            : 'Not connected',
-                        isMini: true,
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 16),
-                  TextField(
-                    key: const ValueKey('server-url-field'),
-                    controller: _url,
-                    focusNode: _urlFocus,
-                    keyboardType: TextInputType.url,
-                    autocorrect: false,
-                    onChanged: (_) {
-                      if (_urlError != null) setState(() => _urlError = null);
-                    },
-                    decoration: InputDecoration(
-                      labelText: 'Server URL',
-                      hintText: 'https://your-server.example.com',
-                      helperText: 'Web address of your Job Seeker server.',
-                      helperMaxLines: 2,
-                      errorText: _urlError,
-                      prefixIcon: const Icon(Icons.dns_rounded),
-                    ),
-                  ),
-                  const SizedBox(height: 12),
-                  TextField(
-                    controller: _token,
-                    focusNode: _tokenFocus,
-                    obscureText: _obscure,
-                    autocorrect: false,
-                    enableSuggestions: false,
-                    onChanged: (_) {
-                      if (_tokenError != null) {
-                        setState(() => _tokenError = null);
-                      }
-                    },
-                    decoration: InputDecoration(
-                      labelText: 'API Token',
-                      helperText:
-                          'Private access code from server setup (32+ chars).',
-                      helperMaxLines: 2,
-                      errorText: _tokenError,
-                      prefixIcon: const Icon(Icons.key_rounded),
-                      suffixIcon: IconButton(
-                        tooltip: _obscure ? 'Show API token' : 'Hide API token',
-                        icon: Icon(
-                          _obscure
-                              ? Icons.visibility_rounded
-                              : Icons.visibility_off_rounded,
-                        ),
-                        onPressed: () => setState(() => _obscure = !_obscure),
-                      ),
-                    ),
-                  ),
-                  const SizedBox(height: 14),
-                  SizedBox(
-                    width: double.infinity,
-                    child: FilledButton.icon(
-                      onPressed: _testing ? null : _saveAndTest,
-                      icon: _testing
-                          ? const SizedBox(
-                              width: 16,
-                              height: 16,
-                              child: CircularProgressIndicator(
-                                strokeWidth: 2,
-                                color: Colors.white,
-                              ),
-                            )
-                          : const Icon(Icons.link_rounded, size: 18),
-                      label: Text(
-                        _testing ? 'Connecting...' : 'Test & Connect',
-                      ),
-                    ),
-                  ),
-                  if (savedFailed && _testMsg == null) ...[
-                    const SizedBox(height: 10),
-                    Container(
-                      key: const ValueKey('settings-host-hint'),
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 12,
-                        vertical: 8,
-                      ),
-                      decoration: BoxDecoration(
-                        color: AppTheme.warnSoftOf(context),
-                        borderRadius: BorderRadius.circular(8),
-                        border: Border.all(
-                          color: AppTheme.warnOf(context).withValues(alpha: 0.3),
-                        ),
-                      ),
-                      child: Text(
-                        tokenRejected
-                            ? '$savedHost did not accept this API token. Enter the current token and tap Test & Connect.'
-                            : 'Could not connect to $savedHost. If your server moved, enter the new Server URL and tap Test & Connect. Your API token is only sent to a host you confirm.',
-                        style: TextStyle(
-                          fontSize: 12,
-                          color: AppTheme.warnOf(context),
-                          fontWeight: FontWeight.w500,
-                          height: 1.35,
-                        ),
-                      ),
-                    ),
-                  ],
-                  if (_testMsg != null) ...[
-                    const SizedBox(height: 10),
-                    Container(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 12,
-                        vertical: 8,
-                      ),
-                      decoration: BoxDecoration(
-                        color: _testSuccess
-                            ? AppTheme.successSoftOf(context)
-                            : AppTheme.errorSoftOf(context),
-                        borderRadius: BorderRadius.circular(8),
-                        border: Border.all(
-                          color: _testSuccess
-                              ? AppTheme.successOf(context).withValues(alpha: 0.35)
-                              : AppTheme.errorOf(context).withValues(alpha: 0.35),
-                        ),
-                      ),
-                      child: Row(
-                        children: [
-                          Icon(
-                            _testSuccess
-                                ? Icons.check_circle_rounded
-                                : Icons.error_outline_rounded,
-                            size: 16,
-                            color: _testSuccess
-                                ? AppTheme.successOf(context)
-                                : AppTheme.errorOf(context),
-                          ),
-                          const SizedBox(width: 8),
-                          Expanded(
-                            child: Text(
-                              _testMsg!,
-                              style: TextStyle(
-                                fontSize: 12,
-                                color: _testSuccess
-                                    ? AppTheme.successOf(context)
-                                    : AppTheme.errorOf(context),
-                                fontWeight: FontWeight.w500,
-                              ),
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                  ],
-                  const SizedBox(height: 12),
-                  Text(
-                    'App build: ${_appBuildNumber.isEmpty ? 'local' : _appBuildNumber} '
-                    '(${_appBuildSha.isEmpty ? 'local' : _appBuildSha})',
-                    style: TextStyle(
-                      fontSize: 12,
-                      color: AppTheme.textMutedOf(context),
-                    ),
-                  ),
-                  const SizedBox(height: 2),
-                  FutureBuilder<Map<String, dynamic>>(
-                    future: _healthFuture,
-                    builder: (context, snapshot) {
-                      final String commitText;
-                      if (client == null) {
-                        commitText = 'not connected';
-                      } else if (snapshot.connectionState ==
-                              ConnectionState.waiting &&
-                          !snapshot.hasData) {
-                        commitText = 'checking...';
-                      } else if (snapshot.hasError) {
-                        commitText = 'unknown';
-                      } else {
-                        final raw = '${snapshot.data?['commit'] ?? ''}'.trim();
-                        commitText = raw.isEmpty ? 'unknown' : raw;
-                      }
-                      return Text(
-                        'Server commit: $commitText',
-                        style: TextStyle(
-                          fontSize: 12,
-                          color: AppTheme.textMutedOf(context),
-                        ),
-                      );
-                    },
-                  ),
-                ],
-              ),
+    );
+  }
+
+  static Map<String, dynamic> _map(Object? value) =>
+      ((value as Map?) ?? const {}).cast<String, dynamic>();
+
+  /// Resume & ATS owns resume upload and the keyword check.
+  List<Widget> _resumeChildren(
+    AsyncValue<Map<String, dynamic>> snapshot,
+    Map<String, dynamic>? status,
+    bool connected,
+    bool verified,
+  ) {
+    if (!connected) {
+      return const [
+        NotConnectedCard(
+          message:
+              'Connect your server to upload a resume or check its ATS score.',
+        ),
+      ];
+    }
+    final res = _map(status?['resume']);
+    final sessions = _map(status?['login_sessions_saved']);
+    final known = verified && res['exists'] is bool;
+    final saved = known && res['exists'] == true;
+    final uploaded = nrDay(res['uploaded_at']);
+    final details = !known
+        ? snapshot.isLoading && !snapshot.hasError
+              ? 'Checking your saved resume…'
+              : 'Could not verify your saved resume. Check the server connection.'
+        : saved
+        ? '${(((res['bytes'] as num?) ?? 0) / 1024).toStringAsFixed(0)} KB'
+              '${uploaded.isEmpty ? '' : ' · Uploaded $uploaded'}'
+              '\nUsed for job search, scoring, emails and applications'
+        : 'No resume on the server yet. Upload one to start.';
+    return [
+      NrGroup(
+        children: [
+          StatusRow(
+            leading: LucideIcon(
+              'file-text',
+              size: 22,
+              color: AppTheme.textMutedOf(context),
             ),
-            const DirectUpdatePanel(settings: true),
-            const SizedBox(height: 18),
-          ],
-          // Resume & ATS owns resume upload and the keyword check.
-          if (widget.resumeOnly && !connected)
-            const NotConnectedCard(
-              message: 'Connect your server to upload a resume or check its ATS score.',
-            )
-          else if (widget.resumeOnly) ...[
-          SectionHeader(
-            title: widget.resumeOnly
-                ? 'Resume management'
-                : 'Candidate Profile & Resume',
-            icon: Icons.person_outline_rounded,
+            title: _uploadingResume
+                ? 'Uploading resume…'
+                : saved
+                ? '${res['original_filename'] ?? res['attachment_name'] ?? 'Your resume'}'
+                : 'Upload your resume (PDF)',
+            subtitle: details,
+            trailing: _uploadingResume
+                ? const SizedBox.square(
+                    dimension: 20,
+                    child: CircularProgressIndicator(strokeWidth: 2.2),
+                  )
+                : _ActionCue(saved ? 'Replace' : 'Upload'),
+            onTap: _uploadingResume
+                ? null
+                : () => _uploadResume(naukriLinked: sessions['naukri'] == true),
           ),
-          Container(
-            decoration: BoxDecoration(
-              color: AppTheme.surfaceOf(context),
-              borderRadius: BorderRadius.circular(16),
-              border: Border.all(color: AppTheme.borderOf(context)),
-            ),
-            child: Column(
-              children: [
-                _SettingsTile(
-                  enabled: connected && !_uploadingResume,
-                  leading: Container(
-                    padding: const EdgeInsets.all(8),
-                    decoration: BoxDecoration(
-                      color: AppTheme.primary.withValues(alpha: 0.12),
-                      borderRadius: BorderRadius.circular(10),
-                    ),
-                    child: Icon(
-                      Icons.picture_as_pdf_rounded,
-                      size: 20,
-                      color: AppTheme.primaryOf(context),
-                    ),
-                  ),
-                  title: Text(
-                    _uploadingResume
-                        ? 'Uploading resume…'
-                        : res['exists'] == true
-                        ? 'Resume (replace)'
-                        : 'Upload Resume (PDF)',
-                    style: const TextStyle(
-                      fontWeight: FontWeight.w700,
-                      fontSize: 14,
-                    ),
-                  ),
-                  subtitle: Text(
-                    resumeText,
-                    style: TextStyle(
-                      fontSize: 12,
-                      color: AppTheme.textSecondaryOf(context),
-                    ),
-                  ),
-                  isThreeLine: res['exists'] == true,
-                  trailing: Icon(
-                    Icons.upload_file_rounded,
-                    color: AppTheme.textSecondaryOf(context),
-                    size: 20,
-                  ),
-                  onTap: () =>
-                      _uploadResume(naukriLinked: sessions['naukri'] == true),
+        ],
+      ),
+      const SizedBox(height: nrBlockGap),
+      ResumeAtsPanel(
+        enabled: !_uploadingResume,
+        savedResumeAvailable: known ? saved : null,
+        savedResumeVersion: (
+          _resumeRevision,
+          res['sha256'],
+          res['uploaded_at'],
+        ),
+        showDetails: false,
+      ),
+    ];
+  }
+
+  List<Widget> _settingsChildren(
+    ServerSettings? settings,
+    AsyncValue<Map<String, dynamic>> snapshot,
+    Map<String, dynamic>? status,
+    bool connected,
+    bool verified,
+  ) {
+    final creds = _map(status?['credentials']);
+    final sessions = _map(status?['login_sessions_saved']);
+    final telegramReady =
+        creds['telegram_ready'] == true ||
+        (creds['telegram_ready'] == null &&
+            creds['telegram_bot_token'] == true);
+    final telegramTokenOnly =
+        creds['telegram_ready'] == false && creds['telegram_bot_token'] == true;
+    final gmailUser = '${creds['gmail_user'] ?? ''}';
+    final gmailLinked = creds['gmail_app_password'] == true;
+    final wa = connected ? ref.watch(whatsappProvider).asData?.value : null;
+    final waLinked = wa?['linked'] == true;
+
+    // Without a good status check the app does not know what is linked.
+    _LinkState stateOf(bool linked, {bool? known}) => !connected
+        ? _LinkState.offline
+        : linked
+        ? _LinkState.linked
+        : known ?? verified
+        ? _LinkState.notLinked
+        : snapshot.isLoading && !snapshot.hasError
+        ? _LinkState.checking
+        : _LinkState.unknown;
+
+    Widget jobSite(String id, String short, Color color, String subtitle) {
+      final linked = sessions[id] == true;
+      return _AccountRow(
+        key: ValueKey('settings-$id'),
+        mark: short,
+        color: color,
+        title: _siteLabels[id]!,
+        subtitle: subtitle,
+        state: stateOf(linked),
+        onTap: () => linked ? _manageSite(id) : _signIn(id),
+      );
+    }
+
+    void linkTelegram() => _setSecret(
+      'telegram_bot_token',
+      'Telegram bot token',
+      'Create a bot with @BotFather and paste its token. Add your chat ID in your server profile under notifications.',
+    );
+
+    return [
+      _serverBlock(settings, snapshot, connected, verified),
+      NrSection(
+        title: 'Job sites',
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            if (!connected) ...[
+              Text(
+                'Connect your server first, then link your accounts here.',
+                style: nrText(
+                  context,
+                  size: 14,
+                  color: AppTheme.textSecondaryOf(context),
                 ),
-                const Divider(height: 1),
-                Padding(
-                  padding: const EdgeInsets.all(16),
-                  child: ResumeAtsPanel(
-                    enabled: connected && !_uploadingResume,
-                    savedResumeAvailable: verified && res['exists'] is bool
-                        ? res['exists'] as bool
-                        : null,
-                    savedResumeVersion: (
-                      _resumeRevision,
-                      res['sha256'],
-                      res['uploaded_at'],
-                    ),
-                    showDetails: false,
-                  ),
+              ),
+              const SizedBox(height: 12),
+            ],
+            NrGroup(
+              dividerIndent: 70,
+              children: [
+                jobSite(
+                  'linkedin',
+                  'In',
+                  const Color(0xFF0A66C2),
+                  'Easy Apply and hiring posts',
+                ),
+                jobSite(
+                  'naukri',
+                  'N',
+                  const Color(0xFF2563EB),
+                  'You finish applying on your phone',
+                ),
+                jobSite(
+                  'indeed',
+                  'Id',
+                  const Color(0xFF475569),
+                  'Optional job board',
+                ),
+                const _AccountRow(
+                  key: ValueKey('settings-glassdoor'),
+                  mark: 'G',
+                  color: Color(0xFF047857),
+                  title: 'Glassdoor',
+                  subtitle: 'Search only. No sign-in supported',
+                  state: _LinkState.searchOnly,
                 ),
               ],
             ),
-          ),
           ],
-          if (!widget.resumeOnly) ...[
-            const SectionHeader(
-              title: 'Linked Accounts & Alerts',
-              icon: Icons.link_rounded,
+        ),
+      ),
+      NrSection(
+        title: 'Email and alerts',
+        child: NrGroup(
+          dividerIndent: 70,
+          children: [
+            _AccountRow(
+              key: const ValueKey('settings-gmail'),
+              mark: 'M',
+              color: const Color(0xFFC5221F),
+              title: 'Gmail',
+              subtitle: gmailLinked && gmailUser.isNotEmpty
+                  ? gmailUser
+                  : 'Sends your emails and reads recruiter replies',
+              state: stateOf(gmailLinked),
+              onTap: () => _setGmail(gmailUser),
             ),
-            Container(
-              decoration: BoxDecoration(
-                color: AppTheme.surfaceOf(context),
-                borderRadius: BorderRadius.circular(18),
-                border: Border.all(color: AppTheme.borderOf(context)),
-              ),
-              padding: const EdgeInsets.all(10),
-              child: Column(
-                children: [
-                  _LinkedAccountRow(
-                    key: const ValueKey('settings-linkedin'),
-                    shortLabel: 'In',
-                    brandColor: const Color(0xFF0A66C2),
-                    title: 'LinkedIn',
-                    subtitle: 'Easy Apply & Hiring Posts session',
-                    linked: sessions['linkedin'] == true,
-                    enabled: connected,
-                    onTap: () => sessions['linkedin'] == true
-                        ? _unlink('linkedin')
-                        : context.push(
-                            '/tools/login_platform',
-                            extra: {'platform': 'linkedin'},
-                          ),
-                    onToggle: (v) => v
-                        ? context.push(
-                            '/tools/login_platform',
-                            extra: {'platform': 'linkedin'},
-                          )
-                        : _unlink('linkedin'),
-                  ),
-                  const SizedBox(height: 8),
-                  _LinkedAccountRow(
-                    key: const ValueKey('settings-naukri'),
-                    shortLabel: 'N',
-                    brandColor: const Color(0xFF2563EB),
-                    title: 'Naukri',
-                    extraBadge: 'Phone apply',
-                    subtitle: 'Phone apply · finish on your phone',
-                    linked: sessions['naukri'] == true,
-                    enabled: connected,
-                    onTap: () => sessions['naukri'] == true
-                        ? _unlink('naukri')
-                        : context.push(
-                            '/tools/login_platform',
-                            extra: {'platform': 'naukri'},
-                          ),
-                    onToggle: (v) => v
-                        ? context.push(
-                            '/tools/login_platform',
-                            extra: {'platform': 'naukri'},
-                          )
-                        : _unlink('naukri'),
-                  ),
-                  const SizedBox(height: 8),
-                  _LinkedAccountRow(
-                    key: const ValueKey('settings-indeed'),
-                    shortLabel: 'Id',
-                    brandColor: const Color(0xFF475569),
-                    title: 'Indeed',
-                    subtitle: 'Optional job-board auto-apply',
-                    linked: sessions['indeed'] == true,
-                    enabled: connected,
-                    onTap: () => sessions['indeed'] == true
-                        ? _unlink('indeed')
-                        : context.push(
-                            '/tools/login_platform',
-                            extra: {'platform': 'indeed'},
-                          ),
-                    onToggle: (v) => v
-                        ? context.push(
-                            '/tools/login_platform',
-                            extra: {'platform': 'indeed'},
-                          )
-                        : _unlink('indeed'),
-                  ),
-                  const SizedBox(height: 8),
-                  _LinkedAccountRow(
-                    key: const ValueKey('settings-glassdoor'),
-                    shortLabel: 'G',
-                    brandColor: const Color(0xFF047857),
-                    title: 'Glassdoor',
-                    subtitle: 'Search only · No sign-in supported',
-                    linked: false,
-                    enabled: false,
-                    onTap: null,
-                    onToggle: null,
-                  ),
-                  const SizedBox(height: 8),
-                  _LinkedAccountRow(
-                    key: const ValueKey('settings-gmail'),
-                    shortLabel: 'M',
-                    brandColor: const Color(0xFFC5221F),
-                    title: 'Gmail',
-                    subtitle: creds['gmail_app_password'] == true &&
-                            gmailUser.isNotEmpty
-                        ? '$gmailUser · Send & scan replies'
-                        : 'Send & scan recruiter replies',
-                    linked: creds['gmail_app_password'] == true,
-                    enabled: connected,
-                    onTap: () => _setGmail(gmailUser),
-                    onToggle: (_) => _setGmail(gmailUser),
-                  ),
-                  const SizedBox(height: 8),
-                  _LinkedAccountRow(
-                    key: const ValueKey('settings-whatsapp'),
-                    shortLabel: 'W',
-                    brandColor: const Color(0xFF15803D),
-                    title: 'WhatsApp',
-                    subtitle: waLinked
-                        ? 'Linked · Instant alerts & outreach'
-                        : 'Optional · Instant alerts & quick reply',
-                    linked: waLinked,
-                    enabled: connected,
-                    onTap: () => context.push('/whatsapp'),
-                    onToggle: (_) => context.push('/whatsapp'),
-                  ),
-                  const SizedBox(height: 8),
-                  _LinkedAccountRow(
-                    key: const ValueKey('settings-telegram'),
-                    shortLabel: 'T',
-                    brandColor: const Color(0xFF0369A1),
-                    title: 'Telegram',
-                    subtitle: telegramTokenOnly
-                        ? 'Token saved \u00B7 add chat ID in profile'
-                        : 'Optional \u00B7 Bot run notifications',
-                    linked: telegramReady,
-                    enabled: connected,
-                    onTap: () => _setSecret(
-                      'telegram_bot_token',
-                      'Telegram bot token',
-                      'Create a bot with @BotFather and paste its token. Add your chat ID in your server profile under notifications.',
-                    ),
-                    onToggle: (_) => _setSecret(
-                      'telegram_bot_token',
-                      'Telegram bot token',
-                      'Create a bot with @BotFather and paste its token. Add your chat ID in your server profile under notifications.',
-                    ),
-                  ),
-                ],
-              ),
+            _AccountRow(
+              key: const ValueKey('settings-whatsapp'),
+              mark: 'W',
+              color: const Color(0xFF15803D),
+              title: 'WhatsApp',
+              subtitle: waLinked
+                  ? 'Instant alerts and outreach'
+                  : 'Optional. Instant alerts and quick replies',
+              state: stateOf(waLinked, known: wa != null),
+              onTap: () => context.push('/whatsapp'),
             ),
-            const SizedBox(height: 14),
-            Container(
-              decoration: BoxDecoration(
-                color: AppTheme.surfaceOf(context),
-                borderRadius: BorderRadius.circular(16),
-                border: Border.all(color: AppTheme.borderOf(context)),
+            _AccountRow(
+              key: const ValueKey('settings-telegram'),
+              mark: 'T',
+              color: const Color(0xFF0369A1),
+              title: 'Telegram',
+              subtitle: telegramTokenOnly
+                  ? 'Token saved \u00B7 add chat ID in profile'
+                  : telegramReady
+                  ? 'Run updates in a chat'
+                  : 'Optional. Run updates in a chat',
+              state: connected && telegramTokenOnly
+                  ? _LinkState.unfinished
+                  : stateOf(telegramReady),
+              onTap: linkTelegram,
+            ),
+            NrListRow(
+              leading: SizedBox.square(
+                dimension: 40,
+                child: Center(
+                  child: LucideIcon(
+                    'bell-ring',
+                    size: 22,
+                    color: AppTheme.textMutedOf(context),
+                  ),
+                ),
               ),
-              child: Column(
-                children: [
-                  Material(
-                    type: MaterialType.transparency,
-                    child: ExpansionTile(
-                    key: const ValueKey('settings-advanced-ai'),
-                    title: const Text(
-                      'AI Settings (Advanced)',
-                      style: TextStyle(
-                        fontWeight: FontWeight.w700,
-                        fontSize: 14,
-                      ),
-                    ),
-                    subtitle: Text(
-                      anyScraperCooldown
-                          ? 'Action needed: swap API key'
-                          : 'Smart assistant provider and API keys',
-                      style: TextStyle(
-                        fontSize: 12,
-                        color: anyScraperCooldown
-                            ? AppTheme.warnOf(context)
-                            : AppTheme.textSecondaryOf(context),
-                        fontWeight: anyScraperCooldown
-                            ? FontWeight.w600
-                            : FontWeight.normal,
-                      ),
-                    ),
-                    children: [
-                  _SettingsTile(
-                    enabled: connected,
-                    leading: Icon(
-                      Icons.psychology_rounded,
-                      color: llm['ready'] == true
-                          ? AppTheme.successOf(context)
-                          : AppTheme.textMutedOf(context),
-                    ),
-                    title: Text(
-                      'Smart assistant: ${(llm['display_provider'] ?? llm['provider'] ?? 'none').toString().toUpperCase()}',
-                      style: const TextStyle(
-                        fontWeight: FontWeight.w700,
-                        fontSize: 14,
-                      ),
-                    ),
-                    subtitle: Text(
-                      llm['ready'] == true
-                          ? 'Ready. Helps read job posts, forms, and resumes.'
-                          : '${llm['reason'] ?? 'Not set up'} · Configured in your server profile',
-                      style: TextStyle(
-                        fontSize: 12,
-                        color: AppTheme.textSecondaryOf(context),
-                      ),
-                    ),
-                  ),
-                  const Divider(height: 1),
-                  if ((llm['provider'] ?? '').toString().toLowerCase() ==
-                      'ollama') ...[
-                    _SettingsTile(
-                      enabled: connected,
-                      leading: Icon(
-                        Icons.memory_rounded,
-                        color: AppTheme.successOf(context),
-                      ),
-                      title: const Text(
-                        'Local AI on server (Ollama)',
-                        style: TextStyle(
-                          fontWeight: FontWeight.w700,
-                          fontSize: 14,
-                        ),
-                      ),
-                      subtitle: Text(
-                        'Model: ${llm['model'] ?? 'qwen2.5:0.5b'} · Runs on your server with no API fee',
-                        style: TextStyle(
-                          fontSize: 12,
-                          color: AppTheme.textSecondaryOf(context),
-                        ),
-                      ),
-                    ),
-                    const Divider(height: 1),
-                    _SettingsTile(
-                      enabled: connected,
-                      leading: Icon(
-                        Icons.bolt_rounded,
-                        color: AppTheme.primaryOf(context),
-                      ),
-                      title: const Text(
-                        'Cloud backup key (Groq)',
-                        style: TextStyle(
-                          fontWeight: FontWeight.w700,
-                          fontSize: 14,
-                        ),
-                      ),
-                      subtitle: Text(
-                        creds['llm_api_key'] == true
-                            ? 'Key saved on server'
-                            : 'Optional cloud backup key',
-                        style: TextStyle(
-                          fontSize: 12,
-                          color: AppTheme.textSecondaryOf(context),
-                        ),
-                      ),
-                      onTap: () => _setSecret(
-                        'llm_api_key',
-                        'Groq API Key',
-                        'Optional key for fast cloud backup when needed.',
-                      ),
-                    ),
-                  ] else if ((llm['provider'] ?? '').toString().toLowerCase() ==
-                      'kiro') ...[
-                    _SettingsTile(
-                      enabled: connected,
-                      leading: Icon(
-                        Icons.vpn_key_rounded,
-                        color: AppTheme.primaryOf(context),
-                      ),
-                      title: const Text(
-                        'Kiro API key',
-                        style: TextStyle(
-                          fontWeight: FontWeight.w700,
-                          fontSize: 14,
-                        ),
-                      ),
-                      subtitle: Text(
-                        creds['kiro_api_key'] == true
-                            ? 'Saved on server'
-                            : 'Used when your server profile selects Kiro (Kiro Pro and above)',
-                        style: TextStyle(
-                          fontSize: 12,
-                          color: AppTheme.textSecondaryOf(context),
-                        ),
-                      ),
-                      onTap: () => _setSecret(
-                        'kiro_api_key',
-                        'Kiro API key',
-                        'Generate an API key in your Kiro account settings. Used only to analyse posts and forms.',
-                      ),
-                    ),
-                  ] else ...[
-                    if (llm.containsKey('byok_provider')) ...[
-                      _SettingsTile(
-                        key: const ValueKey('settings-ai-provider'),
-                        enabled: connected,
-                        leading: Icon(
-                          Icons.tune_rounded,
-                          color: AppTheme.primaryOf(context),
-                        ),
-                        title: const Text(
-                          'AI provider & model (BYOK)',
-                          style: TextStyle(
-                            fontWeight: FontWeight.w700,
-                            fontSize: 14,
-                          ),
-                        ),
-                        subtitle: Text(
-                          '${(llm['display_provider'] ?? llm['provider'] ?? 'openai').toString().toUpperCase()} · ${llm['model'] ?? 'default'} (OpenAI / Gemini / Grok / Groq)',
-                          style: TextStyle(
-                            fontSize: 12,
-                            color: AppTheme.textSecondaryOf(context),
-                          ),
-                        ),
-                        onTap: () => _selectAiProvider(
-                          (llm['display_provider'] ?? '').toString(),
-                          (llm['model'] ?? '').toString(),
-                        ),
-                      ),
-                      const Divider(height: 1),
-                    ],
-                    _SettingsTile(
-                      enabled: connected,
-                      leading: Icon(
-                        Icons.bolt_rounded,
-                        color: AppTheme.primaryOf(context),
-                      ),
-                      title: const Text(
-                        'AI API key (BYOK)',
-                        style: TextStyle(
-                          fontWeight: FontWeight.w700,
-                          fontSize: 14,
-                        ),
-                      ),
-                      subtitle: Text(
-                        keySaved
-                            ? 'Saved on server'
-                            : 'Enter the key for ${preset?.label ?? "your selected provider"}',
-                        style: TextStyle(
-                          fontSize: 12,
-                          color: AppTheme.textSecondaryOf(context),
-                        ),
-                      ),
-                      onTap: () => _setSecret(
-                        keyName,
-                        '${preset?.label ?? "AI"} API key',
-                        'Used only for the selected AI provider.',
-                      ),
-                    ),
-                  ],
-                  const Divider(height: 1),
-                  _SettingsTile(
-                    key: const ValueKey('settings-firecrawl-key'),
-                    enabled: connected,
-                    leading: Icon(
-                      firecrawlCooldown.isNotEmpty
-                          ? Icons.warning_amber_rounded
-                          : Icons.travel_explore_rounded,
-                      color: firecrawlCooldown.isNotEmpty
-                          ? AppTheme.warnOf(context)
-                          : creds['firecrawl_api_key'] == true
-                          ? AppTheme.successOf(context)
-                          : AppTheme.primaryOf(context),
-                    ),
-                    title: const Text(
-                      'Firecrawl API key',
-                      style: TextStyle(
-                        fontWeight: FontWeight.w700,
-                        fontSize: 14,
-                      ),
-                    ),
-                    subtitle: Text(
-                      firecrawlEnv
-                          ? (firecrawlCooldown.isNotEmpty
-                                ? '$firecrawlCooldown · set in server .env (update .env to replace)'
-                                : 'Set in server .env. Update .env to replace.')
-                          : firecrawlCooldown.isNotEmpty
-                          ? '$firecrawlCooldown · tap to swap key'
-                          : creds['firecrawl_api_key'] == true
-                          ? 'Saved on server · tap to swap when out of credits'
-                          : 'Optional · reads public company career pages',
-                      style: TextStyle(
-                        fontSize: 12,
-                        color: firecrawlCooldown.isNotEmpty
-                            ? AppTheme.warnOf(context)
-                            : AppTheme.textSecondaryOf(context),
-                      ),
-                    ),
-                    trailing: Text(
-                      creds['firecrawl_api_key'] == true ||
-                              firecrawlCooldown.isNotEmpty
-                          ? 'Swap'
-                          : 'Add',
-                      style: TextStyle(
-                        fontSize: 12,
-                        fontWeight: FontWeight.w700,
-                        color: AppTheme.primaryTextOf(context),
-                      ),
-                    ),
-                    onTap: () => _setSecret(
-                      'firecrawl_api_key',
-                      'Firecrawl API key',
-                      firecrawlEnv
-                          ? 'Server .env currently overrides this key. Saving here only updates the secret file; update .env on the server to switch the active key.'
-                          : 'Paste a Firecrawl key (fc-...). When credits run out, swap it here to lift cooldown automatically.',
-                      envOverridden: firecrawlEnv,
-                    ),
-                  ),
-                  const Divider(height: 1),
-                  _SettingsTile(
-                    key: const ValueKey('settings-jina-key'),
-                    enabled: connected,
-                    leading: Icon(
-                      jinaCooldown.isNotEmpty
-                          ? Icons.warning_amber_rounded
-                          : Icons.menu_book_rounded,
-                      color: jinaCooldown.isNotEmpty
-                          ? AppTheme.warnOf(context)
-                          : creds['jina_api_key'] == true
-                          ? AppTheme.successOf(context)
-                          : AppTheme.primaryOf(context),
-                    ),
-                    title: const Text(
-                      'Jina Reader API key',
-                      style: TextStyle(
-                        fontWeight: FontWeight.w700,
-                        fontSize: 14,
-                      ),
-                    ),
-                    subtitle: Text(
-                      jinaEnv
-                          ? (jinaCooldown.isNotEmpty
-                                ? '$jinaCooldown · set in server .env (update .env to replace)'
-                                : 'Set in server .env. Update .env to replace.')
-                          : jinaCooldown.isNotEmpty
-                          ? '$jinaCooldown · tap to swap key'
-                          : creds['jina_api_key'] == true
-                          ? 'Saved on server · tap to swap when out of credits'
-                          : 'Optional \u00B7 page reader (used before Firecrawl if set)',
-                      style: TextStyle(
-                        fontSize: 12,
-                        color: jinaCooldown.isNotEmpty
-                            ? AppTheme.warnOf(context)
-                            : AppTheme.textSecondaryOf(context),
-                      ),
-                    ),
-                    trailing: Text(
-                      creds['jina_api_key'] == true || jinaCooldown.isNotEmpty
-                          ? 'Swap'
-                          : 'Add',
-                      style: TextStyle(
-                        fontSize: 12,
-                        fontWeight: FontWeight.w700,
-                        color: AppTheme.primaryTextOf(context),
-                      ),
-                    ),
-                    onTap: () => _setSecret(
-                      'jina_api_key',
-                      'Jina Reader API key',
-                      jinaEnv
-                          ? 'Server .env currently overrides this key. Saving here only updates the secret file; update .env on the server to switch the active key.'
-                          : 'Paste a Jina Reader key (jina_...). When credits run out, swap it here to lift cooldown automatically.',
-                      envOverridden: jinaEnv,
-                    ),
-                  ),
-                  const Divider(height: 1),
-                  _SettingsTile(
-                    key: const ValueKey('settings-openwebninja-key'),
-                    enabled: connected,
-                    leading: Icon(
-                      openwebninjaCooldown.isNotEmpty
-                          ? Icons.warning_amber_rounded
-                          : Icons.public_rounded,
-                      color: openwebninjaCooldown.isNotEmpty
-                          ? AppTheme.warnOf(context)
-                          : creds['openwebninja_api_key'] == true
-                          ? AppTheme.successOf(context)
-                          : AppTheme.primaryOf(context),
-                    ),
-                    title: const Text(
-                      'OpenWeb Ninja API key',
-                      style: TextStyle(
-                        fontWeight: FontWeight.w700,
-                        fontSize: 14,
-                      ),
-                    ),
-                    subtitle: Text(
-                      openwebninjaEnv
-                          ? (openwebninjaCooldown.isNotEmpty
-                                ? '$openwebninjaCooldown · set in server .env (update .env to replace)'
-                                : 'Set in server .env. Update .env to replace.')
-                          : openwebninjaCooldown.isNotEmpty
-                          ? '$openwebninjaCooldown · tap to swap key'
-                          : creds['openwebninja_api_key'] == true
-                          ? 'Saved on server · primary for Google Jobs & Glassdoor'
-                          : 'Optional · primary API for Google Jobs & Glassdoor',
-                      style: TextStyle(
-                        fontSize: 12,
-                        color: openwebninjaCooldown.isNotEmpty
-                            ? AppTheme.warnOf(context)
-                            : AppTheme.textSecondaryOf(context),
-                      ),
-                    ),
-                    trailing: Text(
-                      creds['openwebninja_api_key'] == true ||
-                              openwebninjaCooldown.isNotEmpty
-                          ? 'Swap'
-                          : 'Add',
-                      style: TextStyle(
-                        fontSize: 12,
-                        fontWeight: FontWeight.w700,
-                        color: AppTheme.primaryTextOf(context),
-                      ),
-                    ),
-                    onTap: () => _setSecret(
-                      'openwebninja_api_key',
-                      'OpenWeb Ninja API key',
-                      openwebninjaEnv
-                          ? 'Server .env currently overrides this key. Saving here only updates the secret file; update .env on the server to switch the active key.'
-                          : 'Paste your OpenWeb Ninja Real-Time Jobs Data X-API-Key. Used first for Google Jobs and Glassdoor.',
-                      envOverridden: openwebninjaEnv,
-                    ),
-                  ),
-                  const Divider(height: 1),
-                  _SettingsTile(
-                    key: const ValueKey('settings-serpapi-key'),
-                    enabled: connected,
-                    leading: Icon(
-                      serpapiCooldown.isNotEmpty
-                          ? Icons.warning_amber_rounded
-                          : Icons.saved_search_rounded,
-                      color: serpapiCooldown.isNotEmpty
-                          ? AppTheme.warnOf(context)
-                          : creds['serpapi_api_key'] == true
-                          ? AppTheme.successOf(context)
-                          : AppTheme.primaryOf(context),
-                    ),
-                    title: const Text(
-                      'SerpApi API key',
-                      style: TextStyle(
-                        fontWeight: FontWeight.w700,
-                        fontSize: 14,
-                      ),
-                    ),
-                    subtitle: Text(
-                      serpapiEnv
-                          ? (serpapiCooldown.isNotEmpty
-                                ? '$serpapiCooldown · set in server .env (update .env to replace)'
-                                : 'Set in server .env. Update .env to replace.')
-                          : serpapiCooldown.isNotEmpty
-                          ? '$serpapiCooldown · tap to swap key'
-                          : creds['serpapi_api_key'] == true
-                          ? 'Saved on server · fallback for Google Jobs'
-                          : 'Optional · automatic fallback if OpenWeb Ninja fails',
-                      style: TextStyle(
-                        fontSize: 12,
-                        color: serpapiCooldown.isNotEmpty
-                            ? AppTheme.warnOf(context)
-                            : AppTheme.textSecondaryOf(context),
-                      ),
-                    ),
-                    trailing: Text(
-                      creds['serpapi_api_key'] == true ||
-                              serpapiCooldown.isNotEmpty
-                          ? 'Swap'
-                          : 'Add',
-                      style: TextStyle(
-                        fontSize: 12,
-                        fontWeight: FontWeight.w700,
-                        color: AppTheme.primaryTextOf(context),
-                      ),
-                    ),
-                    onTap: () => _setSecret(
-                      'serpapi_api_key',
-                      'SerpApi API key',
-                      serpapiEnv
-                          ? 'Server .env currently overrides this key. Saving here only updates the secret file; update .env on the server to switch the active key.'
-                          : 'Paste your SerpApi private API key. Used automatically when OpenWeb Ninja is unset or out of quota.',
-                      envOverridden: serpapiEnv,
-                    ),
-                  ),
-                    ],
-                  ),
-                  ),
-                  const Divider(height: 1),
-                  _SettingsTile(
-                    enabled: connected,
-                    leading: Icon(
-                      Icons.notifications_active_rounded,
-                      color: AppTheme.primaryOf(context),
-                    ),
-                    title: const Text(
-                      'Phone alerts',
-                      style: TextStyle(
-                        fontWeight: FontWeight.w700,
-                        fontSize: 14,
-                      ),
-                    ),
-                    subtitle: Text(
-                      'Pop-ups on this phone when the bot has a question',
-                      style: TextStyle(
-                        fontSize: 12,
-                        color: AppTheme.textSecondaryOf(context),
-                      ),
-                    ),
-                    trailing: Icon(
-                      Icons.chevron_right_rounded,
-                      color: AppTheme.textMutedOf(context),
-                    ),
-                    onTap: () => Navigator.of(context).push(
+              title: 'Phone alerts',
+              subtitle: 'Pop-ups on this phone when you are needed',
+              onTap: !connected
+                  ? null
+                  : () => Navigator.of(context).push(
                       MaterialPageRoute<void>(
                         builder: (_) => const PhoneAlertsScreen(),
                       ),
                     ),
+            ),
+          ],
+        ),
+      ),
+      NrSection(
+        title: 'Safety and keys',
+        child: NrGroup(
+          children: [
+            _safetyRules(status),
+            _keysBlock(status, creds, connected),
+          ],
+        ),
+      ),
+      const SizedBox(height: 16),
+      const DirectUpdatePanel(settings: true),
+      const SizedBox(height: 20),
+      _buildInfo(connected),
+    ];
+  }
+
+  Widget _serverBlock(
+    ServerSettings? settings,
+    AsyncValue<Map<String, dynamic>> snapshot,
+    bool connected,
+    bool verified,
+  ) {
+    final host = Uri.tryParse(settings?.baseUrl ?? '')?.host.trim() ?? '';
+    // A rejected token means the server answered, so it is not unreachable.
+    final error = snapshot.error;
+    final failed = connected && !verified && snapshot.hasError;
+    final tokenRejected = error is ApiException && error.unauthorized;
+    // Opens by itself when something must be typed, and then stays open so it
+    // never closes under the owner's fingers when a later check succeeds.
+    if (!_serverOpen &&
+        (widget.focusServer ||
+            widget.focusToken ||
+            (settings != null && !connected) ||
+            failed)) {
+      _serverOpen = _serverPinned = true;
+    }
+    final title = verified && connected
+        ? 'Server connected'
+        : !connected
+        ? 'Connect your server'
+        : !failed
+        ? 'Checking your server…'
+        : tokenRejected
+        ? 'Access token not accepted'
+        : isUnreachableError(error!)
+        ? 'Server not reachable'
+        : 'Server check failed';
+    return NrGroup(
+      children: [
+        StatusRow(
+          key: const ValueKey('settings-server'),
+          leading: LucideIcon(
+            failed || !connected ? 'wifi-off' : 'server',
+            size: 22,
+            color: verified && connected
+                ? AppTheme.successOf(context)
+                : failed
+                ? AppTheme.errorOf(context)
+                : AppTheme.textMutedOf(context),
+          ),
+          title: title,
+          subtitle: connected && host.isNotEmpty
+              ? host
+              : 'Enter the address and access token from your server setup.',
+          onTap: _serverPinned
+              ? null
+              : () => setState(() => _serverOpen = !_serverOpen),
+          trailing: _serverPinned
+              ? null
+              : _ActionCue(_serverOpen ? 'Close' : 'Change'),
+        ),
+        if (_serverOpen)
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 18, 16, 16),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                TextField(
+                  key: const ValueKey('server-url-field'),
+                  controller: _url,
+                  focusNode: _urlFocus,
+                  keyboardType: TextInputType.url,
+                  autocorrect: false,
+                  onChanged: (_) {
+                    if (_urlError != null) setState(() => _urlError = null);
+                  },
+                  decoration: InputDecoration(
+                    labelText: 'Server URL',
+                    hintText: 'https://your-server.example.com',
+                    helperText: 'Web address of your Job Seeker server.',
+                    helperMaxLines: 4,
+                    errorMaxLines: 3,
+                    errorText: _urlError,
+                  ),
+                ),
+                const SizedBox(height: 16),
+                TextField(
+                  controller: _token,
+                  focusNode: _tokenFocus,
+                  obscureText: _obscure,
+                  autocorrect: false,
+                  enableSuggestions: false,
+                  onChanged: (_) {
+                    if (_tokenError != null) {
+                      setState(() => _tokenError = null);
+                    }
+                  },
+                  decoration: InputDecoration(
+                    labelText: 'API Token',
+                    helperText:
+                        'Private code from your server setup, 32+ characters.',
+                    helperMaxLines: 4,
+                    errorMaxLines: 3,
+                    errorText: _tokenError,
+                    suffixIcon: IconButton(
+                      tooltip: _obscure ? 'Show API token' : 'Hide API token',
+                      icon: Icon(
+                        _obscure
+                            ? Icons.visibility_outlined
+                            : Icons.visibility_off_outlined,
+                      ),
+                      onPressed: () => setState(() => _obscure = !_obscure),
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 16),
+                NrButton(
+                  label: _testing ? 'Connecting…' : 'Test & Connect',
+                  icon: 'link',
+                  busy: _testing,
+                  onPressed: _saveAndTest,
+                ),
+                if (failed && host.isNotEmpty && _testMsg == null) ...[
+                  const SizedBox(height: 12),
+                  NrNotice(
+                    key: const ValueKey('settings-host-hint'),
+                    tone: NrTone.needsYou,
+                    tokenRejected
+                        ? '$host did not accept this API token. Enter the current token and tap Test & Connect.'
+                        : 'Could not connect to $host. If your server moved, enter the new Server URL and tap Test & Connect. Your API token is only sent to a host you confirm.',
                   ),
                 ],
+                if (_testMsg != null) ...[
+                  const SizedBox(height: 12),
+                  NrNotice(
+                    _testMsg!,
+                    tone: _testSuccess ? NrTone.success : NrTone.danger,
+                  ),
+                ],
+              ],
+            ),
+          ),
+      ],
+    );
+  }
+
+  Widget _safetyRules(Map<String, dynamic>? status) {
+    final dryRun = status?['dry_run_default'];
+    final allowed = status?['real_actions_allowed'];
+    final mode = dryRun == true
+        ? 'practice mode, nothing is sent'
+        : dryRun != false || allowed == null
+        ? 'mode not known'
+        : allowed == true
+        ? 'real applications and emails are sent'
+        : 'real sends are blocked';
+    final window = status == null
+        ? 'Not known yet'
+        : '${status['send_window'] ?? 'any time, every day'}'.split(' (').first;
+    final tasks = status == null
+        ? 'Not known yet'
+        : 'Up to ${_map(status['runs'])['max_parallel'] ?? 4}';
+    return NrDisclosure(
+      key: const ValueKey('settings-safety'),
+      icon: 'shield-check',
+      title: 'Safety rules',
+      subtitle: 'Scheduled runs: $mode',
+      childrenPadding: const EdgeInsets.fromLTRB(35, 0, 0, 8),
+      children: [
+        const NrListRow(
+          title: 'Alarms can differ',
+          subtitle: 'Each alarm can use its own mode instead of the default.',
+        ),
+        const NrListRow(
+          title: 'Daily limits',
+          subtitle: 'On applications and emails. Set them in your profile.',
+        ),
+        const NrListRow(
+          title: 'One email per company',
+          subtitle: 'Every 60 days. Opt-outs and bounces are respected.',
+        ),
+        NrListRow(title: 'Email hours', subtitle: window),
+        NrListRow(title: 'Tasks at the same time', subtitle: tasks),
+        const NrListRow(
+          title: 'Pause everything',
+          subtitle: 'Use the Autopilot switch on Home.',
+        ),
+      ],
+    );
+  }
+
+  Widget _keysBlock(
+    Map<String, dynamic>? status,
+    Map<String, dynamic> creds,
+    bool connected,
+  ) {
+    final cooldowns = _map(status?['key_cooldowns']);
+    final overrides = _map(status?['key_env_overrides']);
+    String cooldown(String id) => '${cooldowns[id] ?? ''}'.trim();
+    final blocked = const [
+      'firecrawl',
+      'jina',
+      'openwebninja',
+      'serpapi',
+    ].any((id) => cooldown(id).isNotEmpty);
+    final llm = _map(status?['llm']);
+    final byok = (llm['byok_provider'] ?? '').toString();
+    final preset = _byokPresets[byok];
+    final keyName = preset == null ? 'llm_api_key' : '${byok}_api_key';
+    final keySaved = preset == null
+        ? creds['llm_api_key'] == true
+        : llm['byok_saved'] == true;
+    final engine = (llm['provider'] ?? '').toString().toLowerCase();
+    final provider = _providerName(llm['display_provider'] ?? llm['provider']);
+    VoidCallback? tap(VoidCallback action) => connected ? action : null;
+
+    Widget searchKey(
+      String id,
+      String title, {
+      required String saved,
+      required String empty,
+      required String help,
+    }) {
+      final wait = cooldown(id);
+      final env = overrides[id] == true;
+      final has = creds['${id}_api_key'] == true;
+      return StatusRow(
+        key: ValueKey('settings-$id-key'),
+        leading: LucideIcon(
+          wait.isNotEmpty
+              ? 'circle-alert'
+              : has
+              ? 'circle-check'
+              : 'key',
+          size: 21,
+          color: wait.isNotEmpty
+              ? AppTheme.warnOf(context)
+              : has
+              ? AppTheme.successOf(context)
+              : AppTheme.textMutedOf(context),
+        ),
+        title: title,
+        subtitle: env
+            ? (wait.isNotEmpty
+                  ? '$wait · set in server .env (update .env to replace)'
+                  : 'Set in server .env. Update .env to replace.')
+            : wait.isNotEmpty
+            ? '$wait · tap to swap key'
+            : has
+            ? saved
+            : empty,
+        trailing: _ActionCue(has || wait.isNotEmpty ? 'Swap' : 'Add'),
+        onTap: tap(
+          () => _setSecret(
+            '${id}_api_key',
+            title,
+            env
+                ? 'Server .env currently overrides this key. Saving here only updates the secret file; update .env on the server to switch the active key.'
+                : help,
+            envOverridden: env,
+          ),
+        ),
+      );
+    }
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Semantics(
+          button: true,
+          expanded: _keysOpen,
+          child: NrListRow(
+            key: const ValueKey('settings-advanced-ai'),
+            leading: LucideIcon(
+              blocked ? 'circle-alert' : 'key',
+              size: 21,
+              color: blocked
+                  ? AppTheme.warnOf(context)
+                  : AppTheme.textMutedOf(context),
+            ),
+            title: 'AI and search keys',
+            subtitle: blocked
+                ? 'Action needed: swap API key'
+                : 'Advanced. Your AI provider and API keys',
+            trailing: AnimatedRotation(
+              turns: _keysOpen ? .5 : 0,
+              duration: nrMotion(context),
+              child: LucideIcon(
+                'chevron-down',
+                size: 20,
+                color: AppTheme.textMutedOf(context),
               ),
             ),
-            const SizedBox(height: 18),
-            // Safety & Guardrails Card
-            Container(
-              decoration: BoxDecoration(
-                color: AppTheme.surfaceOf(context),
-                borderRadius: BorderRadius.circular(16),
-                border: Border.all(color: AppTheme.borderOf(context)),
-              ),
-              padding: const EdgeInsets.all(16),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Row(
-                    children: [
-                      Icon(
-                        Icons.shield_outlined,
-                        size: 18,
-                        color: AppTheme.primaryOf(context),
+            onTap: () => setState(() => _keysOpen = !_keysOpen),
+          ),
+        ),
+        AnimatedSize(
+          duration: nrMotion(context),
+          curve: Curves.easeOutCubic,
+          alignment: Alignment.topCenter,
+          child: !_keysOpen
+              ? const SizedBox(width: double.infinity)
+              : Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    NrListRow(
+                      leading: LucideIcon(
+                        'brain',
+                        size: 21,
+                        color: llm['ready'] == true
+                            ? AppTheme.successOf(context)
+                            : AppTheme.textMutedOf(context),
                       ),
-                      const SizedBox(width: 8),
-                      Expanded(
-                        child: Text(
-                          'Safety & Operational Policy',
-                          style: TextStyle(
-                            fontSize: 14,
-                            fontWeight: FontWeight.w700,
-                            color: AppTheme.textOf(context),
+                      title: 'Smart assistant: $provider',
+                      subtitle: llm['ready'] == true
+                          ? 'Ready. Helps read job posts, forms, and resumes.'
+                          : '${llm['reason'] ?? 'Not set up'} · Configured in your server profile',
+                      subtitleMaxLines: 5,
+                    ),
+                    if (engine == 'ollama') ...[
+                      NrListRow(
+                        icon: 'server',
+                        title: 'Local AI on server (Ollama)',
+                        subtitle:
+                            'Model: ${llm['model'] ?? 'qwen2.5:0.5b'} · Runs on your server with no API fee',
+                      ),
+                      NrListRow(
+                        icon: 'zap',
+                        title: 'Cloud backup key (Groq)',
+                        subtitle: creds['llm_api_key'] == true
+                            ? 'Key saved on server'
+                            : 'Optional cloud backup key',
+                        onTap: tap(
+                          () => _setSecret(
+                            'llm_api_key',
+                            'Groq API Key',
+                            'Optional key for fast cloud backup when needed.',
+                          ),
+                        ),
+                      ),
+                    ] else if (engine == 'kiro')
+                      NrListRow(
+                        icon: 'key',
+                        title: 'Kiro API key',
+                        subtitle: creds['kiro_api_key'] == true
+                            ? 'Saved on server'
+                            : 'Used when your server profile selects Kiro (Kiro Pro and above)',
+                        onTap: tap(
+                          () => _setSecret(
+                            'kiro_api_key',
+                            'Kiro API key',
+                            'Generate an API key in your Kiro account settings. Used only to analyse posts and forms.',
+                          ),
+                        ),
+                      )
+                    else ...[
+                      if (llm.containsKey('byok_provider'))
+                        NrListRow(
+                          key: const ValueKey('settings-ai-provider'),
+                          icon: 'sliders-horizontal',
+                          title: 'AI provider and model',
+                          subtitle: '$provider · ${llm['model'] ?? 'default'}',
+                          onTap: tap(
+                            () => _selectAiProvider(
+                              (llm['display_provider'] ?? '').toString(),
+                              (llm['model'] ?? '').toString(),
+                            ),
+                          ),
+                        ),
+                      NrListRow(
+                        icon: 'zap',
+                        title: 'AI API key',
+                        subtitle: keySaved
+                            ? 'Saved on server'
+                            : 'Enter the key for ${preset?.label ?? "your selected provider"}',
+                        onTap: tap(
+                          () => _setSecret(
+                            keyName,
+                            '${preset?.label ?? "AI"} API key',
+                            'Used only for the selected AI provider.',
                           ),
                         ),
                       ),
                     ],
-                  ),
-                  const SizedBox(height: 8),
-                  Text(
-                    '• Scheduled default · ${status?['dry_run_default'] == true ? 'Preview' : status?['dry_run_default'] != false || status?['real_actions_allowed'] == null ? 'Unknown' : status?['real_actions_allowed'] == true ? 'Live sends on' : 'Live sends blocked'}\n'
-                    '• Individual alarms can override the default mode\n'
-                    '• Daily limits on applications and emails (set in your profile)\n'
-                    '• One email per company per 60 days, opt-outs and bounces respected\n'
-                    '• Email send window: ${'${status?['send_window'] ?? 'any time, every day'}'.split(' (').first}\n'
-                    '• Up to ${runs['max_parallel'] ?? 4} tasks run at the same time\n'
-                    '• Instant pause switch in Autopilot controls on Home',
-                    style: TextStyle(
-                      fontSize: 12.5,
-                      color: AppTheme.textSecondaryOf(context),
-                      height: 1.5,
+                    searchKey(
+                      'firecrawl',
+                      'Firecrawl API key',
+                      saved: 'Saved on server · tap to swap when out of credits',
+                      empty: 'Optional · reads public company career pages',
+                      help: 'Paste a Firecrawl key (fc-...). When credits run out, swap it here to lift cooldown automatically.',
                     ),
-                  ),
-                ],
-              ),
-            ),
-          ],
-          const SizedBox(height: 24),
-        ],
+                    searchKey(
+                      'jina',
+                      'Jina Reader API key',
+                      saved: 'Saved on server · tap to swap when out of credits',
+                      empty: 'Optional \u00B7 page reader (used before Firecrawl if set)',
+                      help: 'Paste a Jina Reader key (jina_...). When credits run out, swap it here to lift cooldown automatically.',
+                    ),
+                    searchKey(
+                      'openwebninja',
+                      'OpenWeb Ninja API key',
+                      saved: 'Saved on server · primary for Google Jobs & Glassdoor',
+                      empty: 'Optional · primary API for Google Jobs & Glassdoor',
+                      help: 'Paste your OpenWeb Ninja Real-Time Jobs Data X-API-Key. Used first for Google Jobs and Glassdoor.',
+                    ),
+                    searchKey(
+                      'serpapi',
+                      'SerpApi API key',
+                      saved: 'Saved on server · fallback for Google Jobs',
+                      empty: 'Optional · automatic fallback if OpenWeb Ninja fails',
+                      help: 'Paste your SerpApi private API key. Used automatically when OpenWeb Ninja is unset or out of quota.',
+                    ),
+                    const SizedBox(height: 8),
+                  ],
+                ),
         ),
-      ),
-    ),
+      ],
+    );
+  }
+
+  static String _providerName(Object? raw) {
+    final name = '${raw ?? ''}'.trim();
+    if (name.isEmpty || name == 'none') return 'none';
+    return _byokPresets[name.toLowerCase()]?.label ??
+        name[0].toUpperCase() + name.substring(1);
+  }
+
+  Widget _buildInfo(bool connected) {
+    final style = nrText(
+      context,
+      size: 12.5,
+      color: AppTheme.textMutedOf(context),
+    );
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Text(
+          'App build: ${_appBuildNumber.isEmpty ? 'local' : _appBuildNumber} '
+          '(${_appBuildSha.isEmpty ? 'local' : _appBuildSha})',
+          style: style,
+        ),
+        const SizedBox(height: 2),
+        FutureBuilder<Map<String, dynamic>>(
+          future: _healthFuture,
+          builder: (context, snapshot) {
+            final String commit;
+            if (!connected) {
+              commit = 'not connected';
+            } else if (snapshot.connectionState == ConnectionState.waiting &&
+                !snapshot.hasData) {
+              commit = 'checking...';
+            } else if (snapshot.hasError) {
+              commit = 'unknown';
+            } else {
+              final raw = '${snapshot.data?['commit'] ?? ''}'.trim();
+              commit = raw.isEmpty ? 'unknown' : raw;
+            }
+            return Text('Server commit: $commit', style: style);
+          },
+        ),
+      ],
     );
   }
 }
 
-class _LinkedAccountRow extends StatelessWidget {
-  const _LinkedAccountRow({
+enum _LinkState {
+  offline,
+  checking,
+  unknown,
+  linked,
+  unfinished,
+  notLinked,
+  searchOnly,
+}
+
+/// One account: what it is for, whether it is linked, and a single tap to
+/// link or manage it.
+class _AccountRow extends StatelessWidget {
+  const _AccountRow({
     super.key,
-    required this.shortLabel,
-    required this.brandColor,
+    required this.mark,
+    required this.color,
     required this.title,
     required this.subtitle,
-    required this.linked,
-    required this.enabled,
-    this.extraBadge,
+    required this.state,
     this.onTap,
-    this.onToggle,
   });
 
-  final String shortLabel;
-  final Color brandColor;
+  final String mark;
+  final Color color;
   final String title;
   final String subtitle;
-  final bool linked;
-  final bool enabled;
-  final String? extraBadge;
+  final _LinkState state;
   final VoidCallback? onTap;
-  final ValueChanged<bool>? onToggle;
 
   @override
   Widget build(BuildContext context) {
-    final shape = BorderRadius.circular(14);
-    final mutedTile = const Color(0xFF475569);
-    return Material(
-      color: AppTheme.softOf(context),
-      borderRadius: shape,
-      child: InkWell(
-        borderRadius: shape,
-        onTap: enabled ? onTap : null,
-        child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-          child: Row(
-            children: [
-              Container(
-                width: 34,
-                height: 34,
-                alignment: Alignment.center,
-                decoration: BoxDecoration(
-                  color: linked ? brandColor : mutedTile,
-                  borderRadius: BorderRadius.circular(9),
-                ),
-                child: Text(
-                  shortLabel,
-                  style: const TextStyle(
-                    fontFamily: AppTheme.fontFamily,
-                    color: Colors.white,
-                    fontSize: 12,
-                    fontWeight: FontWeight.w800,
-                  ),
-                ),
-              ),
-              const SizedBox(width: 10),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Wrap(
-                      spacing: 6,
-                      runSpacing: 3,
-                      crossAxisAlignment: WrapCrossAlignment.center,
-                      children: [
-                        Text(
-                          title,
-                          style: nrText(
-                            context,
-                            size: 13.5,
-                            weight: FontWeight.w700,
-                            height: 1.25,
-                          ),
-                        ),
-                        NrBadge(
-                          linked ? 'Linked' : 'Optional',
-                          background: linked
-                              ? AppTheme.successSoftOf(context)
-                              : AppTheme.surfaceOf(context),
-                          foreground: linked
-                              ? AppTheme.successOf(context)
-                              : AppTheme.textMutedOf(context),
-                          fontSize: 10.5,
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 7,
-                            vertical: 2,
-                          ),
-                        ),
-                        if (extraBadge != null)
-                          NrBadge(
-                            extraBadge!,
-                            background: AppTheme.primarySoftOf(context),
-                            foreground: AppTheme.primaryTextOf(context),
-                            fontSize: 10.5,
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 7,
-                              vertical: 2,
-                            ),
-                          ),
-                      ],
-                    ),
-                    const SizedBox(height: 2),
-                    Text(
-                      subtitle,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: nrText(
-                        context,
-                        size: 11,
-                        color: AppTheme.textMutedOf(context),
-                        height: 1.25,
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-              const SizedBox(width: 10),
-              Opacity(
-                opacity: enabled && onToggle != null ? 1 : 0.55,
-                child: NrSwitch(
-                  value: linked,
-                  semanticLabel: 'Toggle $title',
-                  onChanged: enabled ? onToggle : null,
-                ),
-              ),
-            ],
+    final tap = state == _LinkState.offline ? null : onTap;
+    return MergeSemantics(
+      child: Semantics(
+        button: onTap != null,
+        enabled: onTap == null ? null : tap != null,
+        child: StatusRow(
+          leading: AccountMark(
+            mark,
+            color: color,
+            active: state == _LinkState.linked,
           ),
+          title: title,
+          subtitle: subtitle,
+          onTap: tap,
+          trailing: switch (state) {
+            _LinkState.offline || _LinkState.searchOnly => null,
+            _LinkState.checking => const NrStatusPill('Checking'),
+            _LinkState.unknown => const NrStatusPill('Not checked'),
+            _LinkState.linked => const NrStatusPill(
+              'Linked',
+              tone: NrTone.success,
+              icon: 'check',
+            ),
+            _LinkState.unfinished => const NrStatusPill(
+              'Not finished',
+              tone: NrTone.needsYou,
+            ),
+            _LinkState.notLinked => const _ActionCue('Link'),
+          },
         ),
       ),
     );
   }
 }
 
-class _SettingsTile extends StatelessWidget {
-  const _SettingsTile({
-    super.key,
-    this.enabled = true,
-    this.isThreeLine = false,
-    this.leading,
-    this.title,
-    this.subtitle,
-    this.trailing,
-    this.onTap,
-  });
-  final bool enabled;
-  final bool isThreeLine;
-  final Widget? leading;
-  final Widget? title;
-  final Widget? subtitle;
-  final Widget? trailing;
-  final VoidCallback? onTap;
+/// Names what a tap on the whole row does. Not a separate target.
+class _ActionCue extends StatelessWidget {
+  const _ActionCue(this.label);
+  final String label;
+
   @override
-  Widget build(BuildContext context) => Material(
-    type: MaterialType.transparency,
-    child: ListTile(
-      enabled: enabled,
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
-      titleTextStyle: Theme.of(context).textTheme.titleSmall?.copyWith(
-        fontWeight: FontWeight.w700, color: enabled ? AppTheme.textOf(context) : AppTheme.textMutedOf(context)),
-      subtitleTextStyle: Theme.of(context).textTheme.bodySmall?.copyWith(color: AppTheme.textMutedOf(context)),
-      isThreeLine: isThreeLine,
-      leading: leading,
-      title: title,
-      subtitle: subtitle,
-      trailing: trailing,
-      onTap: enabled ? onTap : null,
+  Widget build(BuildContext context) => Container(
+    padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 7),
+    decoration: ShapeDecoration(
+      color: AppTheme.primarySoftOf(context),
+      shape: const StadiumBorder(),
+    ),
+    child: Text(
+      label,
+      style: nrText(
+        context,
+        size: 13.5,
+        weight: FontWeight.w700,
+        height: 1.3,
+        color: AppTheme.primaryTextOf(context),
+      ),
     ),
   );
 }

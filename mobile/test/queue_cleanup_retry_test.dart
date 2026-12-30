@@ -216,8 +216,10 @@ void main() {
 
     expect(calls.any((b) => b['statuses'] is List && (b['statuses'] as List).contains('previewed')), isTrue);
     expect(find.byKey(const ValueKey('jobs-stage:skipped')), findsOneWidget);
-    expect(find.text('Skipped (519)'), findsOneWidget);
+    expect(find.bySemanticsLabel('Skipped, 519'), findsOneWidget);
 
+    await tester.ensureVisible(find.byKey(const ValueKey('jobs-stage:skipped')));
+    await tester.pumpAndSettle();
     await tester.tap(find.byKey(const ValueKey('jobs-stage:skipped')));
     await tester.pumpAndSettle();
     expect(

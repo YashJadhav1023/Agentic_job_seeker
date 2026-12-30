@@ -20,6 +20,8 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 
+import 'screen_regressions_test.dart' show openBoards;
+
 class _MemoryStore implements SettingsStore {
   _MemoryStore([this.current = const ServerSettings()]);
   ServerSettings current;
@@ -123,11 +125,11 @@ void main() {
         await tester.pumpAndSettle();
         final connect = find.byKey(const ValueKey('not-connected-connect'));
         expect(connect, findsOneWidget);
-        expect(find.text('Retry loading profile'), findsNothing);
+        expect(find.text('Try again'), findsNothing);
         expect(find.textContaining('No resume on the server'), findsNothing);
         await tester.tap(connect);
         await tester.pumpAndSettle();
-        expect(find.text('Settings & Linked Accounts'), findsOneWidget);
+        expect(find.widgetWithText(AppBar, 'Settings'), findsOneWidget);
         expect(
           router.routerDelegate.currentConfiguration.last.matchedLocation,
           '/settings',
@@ -181,7 +183,7 @@ void main() {
     );
 
     testWidgets(
-      'all 5 tabs show NotConnectedCard with no spinner, dead retry, New Alarm, or search form when disconnected',
+      'all 5 tabs show NotConnectedCard with no spinner, dead retry, New alarm, or search form when disconnected',
       (tester) async {
         _size(tester, const Size(390, 844));
         final router = buildRouter(initialLocation: '/');
@@ -223,7 +225,7 @@ void main() {
         expect(find.byKey(const ValueKey('not-connected-card')), findsOneWidget);
         expect(find.byType(CircularProgressIndicator), findsNothing);
         expect(find.text('Try again'), findsNothing);
-        expect(find.text('New Alarm'), findsNothing);
+        expect(find.text('New alarm'), findsNothing);
 
         // Push Settings from Runs and verify Back returns to Runs.
         await tester.tap(find.byKey(const ValueKey('not-connected-connect')));
@@ -299,12 +301,16 @@ void main() {
           ),
         );
         await tester.pumpAndSettle();
+        final naukriNote = find.descendant(
+          of: find.byKey(const ValueKey('settings-naukri')),
+          matching: find.text('You finish applying on your phone'),
+        );
         await tester.scrollUntilVisible(
-          find.text('Phone apply'),
+          naukriNote,
           200,
           scrollable: find.byType(Scrollable).first,
         );
-        expect(find.text('Phone apply'), findsOneWidget);
+        expect(naukriNote, findsOneWidget);
         expect(
           find.descendant(
             of: find.byKey(const ValueKey('settings-linkedin')),
@@ -315,18 +321,17 @@ void main() {
         expect(
           find.descendant(
             of: find.byKey(const ValueKey('settings-naukri')),
-            matching: find.text('Optional'),
+            matching: find.text('Link'),
           ),
           findsOneWidget,
         );
         expect(
           find.descendant(
             of: find.byKey(const ValueKey('settings-indeed')),
-            matching: find.text('Optional'),
+            matching: find.text('Link'),
           ),
           findsOneWidget,
         );
-        expect(find.textContaining('Phone apply · finish on your phone'), findsOneWidget);
         expect(tester.takeException(), isNull);
       },
     );
@@ -361,6 +366,8 @@ void main() {
           ),
         );
         await tester.pumpAndSettle();
+        await tester.tap(find.byKey(const ValueKey('settings-server')));
+        await tester.pumpAndSettle();
         await tester.enterText(
           find.byKey(const ValueKey('server-url-field')),
           'https://new.example.com',
@@ -377,7 +384,7 @@ void main() {
       },
     );
 
-    testWidgets('disconnected Linked Accounts toggles are disabled', (tester) async {
+    testWidgets('disconnected account rows are disabled', (tester) async {
       _size(tester, const Size(390, 900));
       await tester.pumpWidget(
         ProviderScope(
@@ -390,40 +397,49 @@ void main() {
       );
       await tester.pumpAndSettle();
       await tester.scrollUntilVisible(
-        find.text('Linked Accounts & Alerts'),
+        find.text('Job sites'),
         200,
         scrollable: find.byType(Scrollable).first,
       );
-      expect(find.text('Linked Accounts & Alerts'), findsOneWidget);
-      for (final short in ['In', 'N', 'Id', 'G', 'M', 'W', 'T']) {
+      expect(find.text('Job sites'), findsOneWidget);
+      for (final (id, short) in const [
+        ('linkedin', 'In'),
+        ('naukri', 'N'),
+        ('indeed', 'Id'),
+        ('glassdoor', 'G'),
+        ('gmail', 'M'),
+        ('whatsapp', 'W'),
+        ('telegram', 'T'),
+      ]) {
         await tester.scrollUntilVisible(
           find.text(short),
           150,
           scrollable: find.byType(Scrollable).first,
         );
         expect(find.text(short), findsOneWidget);
-      }
-      final toggles = tester.widgetList<Semantics>(
-        find.byWidgetPredicate(
-          (w) =>
-              w is Semantics &&
-              (w.properties.label?.startsWith('Toggle ') ?? false),
-        ),
-      );
-      expect(toggles.length, 7);
-      for (final t in toggles) {
-        expect(t.properties.enabled, isFalse);
+        final row = find.byKey(ValueKey('settings-$id'));
+        expect(
+          tester
+              .widget<InkWell>(find.descendant(of: row, matching: find.byType(InkWell)))
+              .onTap,
+          isNull,
+        );
+        // Nothing is claimed about an account the app cannot check.
+        expect(
+          find.descendant(of: row, matching: find.text('Linked')),
+          findsNothing,
+        );
       }
       await tester.scrollUntilVisible(
-        find.text('AI Settings (Advanced)'),
+        find.text('AI and search keys'),
         200,
         scrollable: find.byType(Scrollable).first,
       );
-      expect(find.text('AI Settings (Advanced)'), findsOneWidget);
+      expect(find.text('AI and search keys'), findsOneWidget);
       expect(tester.takeException(), isNull);
     });
 
-    testWidgets('Linked Accounts & Alerts matches toggle-card layout on 320px light and dark', (tester) async {
+    testWidgets('account rows fit 320px light and dark', (tester) async {
       _size(tester, const Size(320, 900));
       final store = _MemoryStore(
         ServerSettings(baseUrl: 'https://old.example.com', token: 't' * 40),
@@ -441,10 +457,10 @@ void main() {
           ),
         );
         await tester.pumpAndSettle();
-        expect(find.text('Linked Accounts & Alerts'), findsOneWidget);
+        expect(find.text('Job sites'), findsOneWidget);
         expect(find.text('LinkedIn'), findsOneWidget);
         expect(find.text('Naukri'), findsOneWidget);
-        expect(find.text('Phone apply'), findsOneWidget);
+        expect(find.text('You finish applying on your phone'), findsOneWidget);
         expect(find.text('Indeed'), findsOneWidget);
         expect(find.text('Glassdoor'), findsOneWidget);
         expect(find.text('Gmail'), findsOneWidget);
@@ -457,7 +473,7 @@ void main() {
 
   group('C: Home hero actions and Naukri note', () {
     testWidgets(
-      'Home hero shows Review N pending when pending > 0 and Search Jobs when 0, without Test Alert',
+      'Home header keeps Start a run and Find jobs with or without questions, without Test Alert',
       (tester) async {
         _size(tester, const Size(390, 844));
         Widget home(int qCount) => ProviderScope(
@@ -483,14 +499,20 @@ void main() {
         await tester.pumpWidget(home(2));
         await tester.pumpAndSettle();
         expect(find.text('Test Alert'), findsNothing);
-        expect(find.text('Run Cycle'), findsOneWidget);
-        expect(find.text('Search Jobs'), findsOneWidget);
-        expect(find.text('Naukri · Phone apply'), findsOneWidget);
+        expect(find.text('Start a run'), findsOneWidget);
+        expect(find.text('Find jobs'), findsOneWidget);
+        expect(find.text('2 questions to answer'), findsOneWidget);
+        await tester.scrollUntilVisible(
+          find.textContaining('finished on your phone'),
+          200,
+          scrollable: find.byType(Scrollable).first,
+        );
         expect(tester.takeException(), isNull);
 
         await tester.pumpWidget(home(0));
         await tester.pumpAndSettle();
-        expect(find.text('Search Jobs'), findsOneWidget);
+        expect(find.text('Find jobs'), findsOneWidget);
+        expect(find.text('All caught up'), findsOneWidget);
         expect(find.text('Test Alert'), findsNothing);
         expect(tester.takeException(), isNull);
       },
@@ -553,14 +575,20 @@ void main() {
           await tester.pumpAndSettle();
 
           expect(find.text('Boards'), findsOneWidget);
+          expect(find.text('Hiring posts'), findsOneWidget);
+          expect(find.text('HR emails'), findsOneWidget);
+          await openBoards(tester);
           expect(find.text('Career'), findsOneWidget);
-          expect(find.text('Hiring Posts'), findsOneWidget);
-          expect(find.text('HR Emails'), findsOneWidget);
           expect(find.text('Google Jobs'), findsOneWidget);
           expect(find.text('Glassdoor'), findsOneWidget);
           expect(find.byKey(const ValueKey('search-mode:career')), findsNothing);
           expect(tester.takeException(), isNull);
 
+          await tester.drag(
+            find.byKey(const ValueKey('search-form')),
+            const Offset(0, 2000),
+          );
+          await tester.pumpAndSettle();
           await tester.ensureVisible(find.byKey(const ValueKey('search-mode:posts')));
           await tester.tap(find.byKey(const ValueKey('search-mode:posts')));
           await tester.pumpAndSettle();
@@ -570,7 +598,7 @@ void main() {
           await tester.ensureVisible(find.byKey(const ValueKey('search-mode:hr')));
           await tester.tap(find.byKey(const ValueKey('search-mode:hr')));
           await tester.pumpAndSettle();
-          expect(find.text('Not configured'), findsOneWidget);
+          expect(find.text('Not set up'), findsOneWidget);
           final waTap = tester.widget<InkWell>(
             find.byKey(const ValueKey('search-hr:whatsapp')),
           );
@@ -599,7 +627,7 @@ void main() {
       await tester.pumpAndSettle();
       await tester.tap(find.byKey(const ValueKey('search-mode:hr')));
       await tester.pumpAndSettle();
-      expect(find.text('Unlinked'), findsOneWidget);
+      expect(find.text('Not linked'), findsOneWidget);
       expect(
         tester.widget<InkWell>(find.byKey(const ValueKey('search-hr:whatsapp'))).onTap,
         isNotNull,
@@ -619,7 +647,7 @@ void main() {
 
   group('E: Menu cleanup', () {
     testWidgets(
-      'Menu shows Features badge, hides duplicate raw entries, and collapses All Tools under Advanced',
+      'Menu shows every feature once and collapses All Tools under Advanced',
       (tester) async {
         _size(tester, const Size(390, 844));
         await tester.pumpWidget(
@@ -633,8 +661,6 @@ void main() {
         );
         await tester.pumpAndSettle();
 
-        expect(find.text('Features'), findsOneWidget);
-        expect(find.text('$featureCount Features'), findsOneWidget);
         expect(find.textContaining('17 tools'), findsNothing);
 
         final titles = [
@@ -648,15 +674,25 @@ void main() {
         expect(titles, isNot(contains('Hiring Posts')));
         expect(titles, isNot(contains('All Tools')));
 
-        // All Tools is under collapsed Advanced (Developer Tools).
-        await tester.scrollUntilVisible(
-          find.byKey(const ValueKey('menu-advanced-dev')),
-          300,
-          scrollable: find.byType(Scrollable).first,
-        );
-        expect(find.text('Advanced (Developer Tools)'), findsOneWidget);
+        // All Tools is under collapsed Advanced.
+        final rows = <String>{};
+        for (var i = 0; i < 30; i++) {
+          for (final title in titles) {
+            final row = find.byKey(ValueKey('feature:$title'));
+            expect(row.evaluate().length, lessThan(2), reason: title);
+            if (row.evaluate().isNotEmpty) rows.add(title);
+          }
+          await tester.drag(
+            find.byType(Scrollable).first,
+            const Offset(0, -200),
+          );
+          await tester.pumpAndSettle();
+        }
+        expect(rows, titles.toSet());
+        final advanced = find.byKey(const ValueKey('menu-advanced-dev'));
+        expect(advanced, findsOneWidget);
         expect(find.byKey(const ValueKey('feature:All Tools')), findsNothing);
-        await tester.tap(find.text('Advanced (Developer Tools)'));
+        await tester.tap(find.text('Advanced'));
         await tester.pumpAndSettle();
         expect(find.byKey(const ValueKey('feature:All Tools')), findsOneWidget);
 
@@ -670,7 +706,7 @@ void main() {
   });
 
   group('F & G: Jobs stage labels and unified review navigation', () {
-    testWidgets('Jobs Pipeline renders all 7 exact labels without clipping at 320px', (tester) async {
+    testWidgets('Jobs renders all 4 exact stage labels without clipping at 320px', (tester) async {
       _size(tester, const Size(320, 640));
       await tester.pumpWidget(
         ProviderScope(
@@ -691,22 +727,25 @@ void main() {
       );
       await tester.pumpAndSettle();
 
-      await tester.tap(find.byKey(const ValueKey('jobs-stage-selector')));
-      await tester.pumpAndSettle();
-      for (final label in const [
-        'To apply (3)',
-        'Needs review (0)',
-        'Applied (3)',
-        'Skipped (3)',
+      for (final (stage, label, count) in const [
+        ('to_apply', 'To apply', '3'),
+        ('review', 'Needs review', '0'),
+        ('applied', 'Applied', '3'),
+        ('skipped', 'Skipped', '3'),
       ]) {
-        final item = find.descendant(
-          of: find.byType(BottomSheet),
-          matching: find.text(label),
-        );
-        await tester.scrollUntilVisible(
-          item, 60, scrollable: find.byType(Scrollable).last,
-        );
-        expect(item, findsOneWidget);
+        final chip = find.byKey(ValueKey('jobs-stage:$stage'));
+        await tester.ensureVisible(chip);
+        await tester.pumpAndSettle();
+        for (final text in [label, count]) {
+          expect(
+            find.descendant(of: chip, matching: find.text(text)).hitTestable(),
+            findsOneWidget,
+            reason: '$stage $text',
+          );
+        }
+        final rect = tester.getRect(chip);
+        expect(rect.left, greaterThanOrEqualTo(0));
+        expect(rect.right, lessThanOrEqualTo(320));
       }
       expect(find.textContaining('Autofilled'), findsNothing);
       expect(find.textContaining('Auto-Applied'), findsNothing);
@@ -751,7 +790,7 @@ void main() {
       expect(uri.queryParameters['stage'], 'review');
       expect(uri.queryParameters['job_id'], '42');
       expect(uri.queryParameters['task_id'], '9');
-      expect(find.text('Needs review (0)'), findsOneWidget);
+      expect(find.bySemanticsLabel('Needs review, 0'), findsOneWidget);
       await tester.pumpWidget(const SizedBox());
     });
   });

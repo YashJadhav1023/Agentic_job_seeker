@@ -3,9 +3,44 @@ import 'dart:math' as math;
 import 'package:flutter/material.dart';
 
 import '../theme.dart';
+import 'nextrole.dart';
 
-/// Circular match score (the HTML `matchRing`): 44px, 4.2 stroke on the soft
-/// surface track, green from 95 and sky below, `NN%` in the text colour.
+/// Match score as a bare figure for a list row; heavier when it is worth
+/// opening first. A score is a guide, so it never borrows green or red.
+class MatchPercent extends StatelessWidget {
+  const MatchPercent({super.key, required this.score});
+  final num score;
+
+  @override
+  Widget build(BuildContext context) {
+    final value = score.clamp(0, 100).round();
+    return Semantics(
+      label: 'Match score $value percent',
+      excludeSemantics: true,
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(minWidth: 48),
+        child: Text(
+          '$value%',
+          maxLines: 1,
+          textAlign: TextAlign.center,
+          style: nrText(
+            context,
+            size: 15,
+            weight: value >= 50 ? FontWeight.w800 : FontWeight.w600,
+            height: 1.3,
+            color: value >= 70
+                ? AppTheme.primaryTextOf(context)
+                : value >= 50
+                ? AppTheme.textOf(context)
+                : AppTheme.textMutedOf(context),
+          ).copyWith(fontFeatures: const [FontFeature.tabularFigures()]),
+        ),
+      ),
+    );
+  }
+}
+
+/// Circular match score: cobalt from 50, quiet grey below, `NN%` inside.
 class MatchRing extends StatelessWidget {
   const MatchRing({super.key, required this.score, this.size = 44});
   final num score;
@@ -14,11 +49,9 @@ class MatchRing extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final clamped = score.clamp(0, 100).toDouble();
-    final ringColor = clamped >= 80
-        ? AppTheme.successOf(context)
-        : clamped >= 60
+    final ringColor = clamped >= 50
         ? AppTheme.primaryOf(context)
-        : AppTheme.warnOf(context);
+        : AppTheme.textMutedOf(context);
     return Semantics(
       label: 'Match score ${clamped.round()} percent',
       excludeSemantics: true,
@@ -39,7 +72,7 @@ class MatchRing extends StatelessWidget {
               textScaler: TextScaler.noScaling,
               style: TextStyle(
                 fontFamily: AppTheme.fontFamily,
-                fontSize: 10.5 * size / 44,
+                fontSize: 12 * size / 44,
                 fontWeight: FontWeight.w800,
                 color: AppTheme.textOf(context),
               ),

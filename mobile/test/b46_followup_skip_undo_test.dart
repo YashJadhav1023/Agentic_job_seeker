@@ -62,12 +62,12 @@ void main() {
     tester,
   ) async {
     final sent = await _pumpCard(tester, _captchaRow(id: 42));
-    expect(find.text('Enter captcha text'), findsOneWidget);
+    expect(find.text('Type what the picture shows'), findsOneWidget);
 
     await tester.tap(find.text('Skip'));
     await tester.pump();
 
-    expect(find.text('Enter captcha text'), findsNothing);
+    expect(find.text('Type what the picture shows'), findsNothing);
     expect(find.text('Type the characters shown in the captcha image'), findsNothing);
     expect(find.textContaining('Skipped'), findsOneWidget);
     expect(find.text('Undo'), findsOneWidget);
@@ -91,11 +91,11 @@ void main() {
     await tester.tap(find.text('Skip'));
     await tester.pump();
 
-    expect(find.text('Enter captcha text'), findsNothing);
+    expect(find.text('Type what the picture shows'), findsNothing);
     await tester.tap(find.text('Undo'));
     await tester.pump();
 
-    expect(find.text('Enter captcha text'), findsOneWidget);
+    expect(find.text('Type what the picture shows'), findsOneWidget);
     expect(find.text('Undo'), findsNothing);
 
     await tester.pump(const Duration(seconds: 6));

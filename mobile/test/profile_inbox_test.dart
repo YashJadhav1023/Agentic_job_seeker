@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'package:agentic_job_seeker/models/profile_patch.dart';
 import 'package:agentic_job_seeker/ui/screens/profile_screen.dart';
 import 'package:agentic_job_seeker/ui/screens/recruiter_inbox_screen.dart';
+import 'package:agentic_job_seeker/ui/widgets/nextrole.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
@@ -38,20 +39,15 @@ void main() {
       ),
     );
     await tester.pumpAndSettle();
-    expect(find.text('Retry loading profile'), findsOneWidget);
+    expect(find.text('Try again'), findsOneWidget);
     expect(find.text('Enable live emails and applications'), findsNothing);
-    expect(
-      tester
-          .widget<FilledButton>(
-            find.widgetWithText(FilledButton, 'Save Profile'),
-          )
-          .onPressed,
-      isNull,
-    );
-    await tester.tap(find.text('Retry loading profile'));
+    expect(find.text('Save profile'), findsNothing);
+    await tester.tap(find.text('Try again'));
     await tester.pumpAndSettle();
     expect(find.text('Enable live emails and applications'), findsOneWidget);
-    expect(find.text('Retry loading profile'), findsNothing);
+    expect(find.text('Try again'), findsNothing);
+    // Nothing to save until something is changed.
+    expect(find.text('Save profile'), findsNothing);
     expect(writes, 0);
     await tester.pumpWidget(const SizedBox());
   });
@@ -140,20 +136,18 @@ void main() {
       await tester.pumpAndSettle();
       await openProfileDetails(tester);
       final salary = find.widgetWithText(TextField, 'Current CTC (INR)');
-      final notice = find.widgetWithText(TextField, 'Notice Period (Days)');
+      final notice = find.widgetWithText(TextField, 'Notice period (days)');
       expect(tester.widget<TextField>(salary).controller!.text, isEmpty);
       expect(tester.widget<TextField>(notice).controller!.text, isEmpty);
       await tester.enterText(salary, 'not a salary');
-      await tester.tap(find.text('Save Profile'));
-      await tester.pumpAndSettle();
+      await saveProfile(tester);
       expect(writes, isEmpty);
       expect(
         find.textContaining('Current CTC must be a whole number'),
         findsWidgets,
       );
       await tester.enterText(salary, '600000');
-      await tester.tap(find.text('Save Profile'));
-      await tester.pumpAndSettle();
+      await saveProfile(tester);
       expect(writes.single, {
         'compensation': {'current_ctc_inr': 600000},
       });
@@ -207,16 +201,18 @@ void main() {
       ),
     );
     await tester.pumpAndSettle();
-    await openProfileDetails(tester);
+    await tester.ensureVisible(find.text('Review suggestions from resume'));
+    await tester.pumpAndSettle();
     await tester.tap(find.text('Review suggestions from resume'));
     await tester.pump(const Duration(milliseconds: 400));
+    expect(find.text('Mobile developer'), findsOneWidget);
+    expect(find.text('Dart'), findsOneWidget);
     expect(tools.single['apply'], isFalse);
     expect(writes, isEmpty);
     await tester.tap(find.text('Use in empty fields'));
     await tester.pumpAndSettle();
     expect(writes, isEmpty);
-    await tester.tap(find.text('Save Profile'));
-    await tester.pumpAndSettle();
+    await saveProfile(tester);
     expect(writes.single['applicant'], {'headline': 'Mobile developer'});
     expect(writes.single.containsKey('compensation'), isFalse);
     await tester.pumpWidget(const SizedBox());
@@ -303,8 +299,8 @@ void main() {
         );
         expect(
           tester
-              .widget<FilledButton>(
-                find.widgetWithText(FilledButton, 'Review and send'),
+              .widget<NrButton>(
+                find.widgetWithText(NrButton, 'Review and send'),
               )
               .onPressed,
           isNull,

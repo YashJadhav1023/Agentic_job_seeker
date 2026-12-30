@@ -75,7 +75,7 @@ void main() {
       isTrue,
       reason: 'captcha image must appear above the text box',
     );
-    expect(find.text('Enter captcha text'), findsOneWidget);
+    expect(find.text('Type what the picture shows'), findsOneWidget);
 
     await tester.enterText(fieldFinder, 'K7M2P');
     await tester.tap(find.text('Send'));

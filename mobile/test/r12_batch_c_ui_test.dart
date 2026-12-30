@@ -85,7 +85,17 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.text('Linked accounts'), findsOneWidget);
-    expect(find.text('LinkedIn: Linked'), findsOneWidget);
-    expect(find.text('Naukri: Not linked'), findsOneWidget);
+    for (final (id, state) in [
+      ('linkedin', 'Linked'),
+      ('naukri', 'Not linked'),
+    ]) {
+      expect(
+        find.descendant(
+          of: find.byKey(ValueKey('autopilot-account:$id')),
+          matching: find.text(state),
+        ),
+        findsOneWidget,
+      );
+    }
   });
 }

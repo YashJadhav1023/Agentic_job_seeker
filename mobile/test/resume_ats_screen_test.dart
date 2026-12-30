@@ -2,10 +2,12 @@ import 'dart:convert';
 
 import 'package:agentic_job_seeker/ui/screens/resume_ats_screen.dart';
 import 'package:agentic_job_seeker/ui/screens/profile_screen.dart';
+import 'package:agentic_job_seeker/ui/widgets/nextrole.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 
+import 'profile_details_helper.dart';
 import 'ui_regression_test.dart' show testApp, testClient;
 
 void main() {
@@ -79,7 +81,10 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.text('Resume ATS score'), findsOneWidget);
       expect(find.text('Add job keywords (optional)'), findsOneWidget);
-      expect(find.textContaining("not an employer's ATS"), findsOneWidget);
+      expect(
+        find.text("This is not an employer's ATS score or hiring decision."),
+        findsOneWidget,
+      );
       expect(find.text('Use saved resume'), findsOneWidget);
       expect(find.text('Upload a PDF'), findsOneWidget);
       expect(find.text('resume path'), findsNothing);
@@ -256,22 +261,25 @@ void main() {
       );
       await tester.pumpAndSettle();
       final toggle = find.widgetWithText(
-        SwitchListTile,
+        NrSwitchRow,
         'Enable live emails and applications',
       );
-      expect(tester.widget<SwitchListTile>(toggle).value, false);
+      expect(tester.widget<NrSwitchRow>(toggle).value, false);
+      await tester.ensureVisible(toggle);
+      await tester.pumpAndSettle();
       await tester.tap(toggle);
       await tester.pumpAndSettle();
       await tester.tap(find.text('Cancel'));
       await tester.pumpAndSettle();
-      expect(tester.widget<SwitchListTile>(toggle).value, false);
+      expect(tester.widget<NrSwitchRow>(toggle).value, false);
+      await tester.ensureVisible(toggle);
+      await tester.pumpAndSettle();
       await tester.tap(toggle);
       await tester.pumpAndSettle();
       await tester.tap(find.text('I confirm'));
       await tester.pumpAndSettle();
       expect(writes, isEmpty);
-      await tester.tap(find.text('Save Profile'));
-      await tester.pumpAndSettle();
+      await saveProfile(tester);
       expect(writes.single, {
         'safety': {'confirmed_by_user': true},
       });

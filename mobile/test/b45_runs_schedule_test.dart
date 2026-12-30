@@ -70,6 +70,21 @@ Widget _wrapRuns(
   );
 }
 
+final _historyRows = find.byWidgetPredicate((w) {
+  final key = w.key;
+  return key is ValueKey<String> && key.value.startsWith('run-row:');
+});
+
+/// Picks the practice choice of "Run all daily tasks now".
+Future<void> _tapPracticeRunAll(WidgetTester tester) async {
+  final row = find.byKey(const ValueKey('schedule:run-all'));
+  await tester.ensureVisible(row);
+  await tester.pumpAndSettle();
+  await tester.tap(row);
+  await tester.pumpAndSettle();
+  await tester.tap(find.byKey(const ValueKey('run-all:practice')));
+}
+
 void main() {
   testWidgets(
     'M1: running runs keep cards first and queued runs collapse into one card',
@@ -270,18 +285,18 @@ void main() {
       await tester.pumpWidget(_wrapRuns(runs));
       await tester.pumpAndSettle();
 
-      expect(find.text('Done'), findsNWidgets(10));
+      expect(_historyRows, findsNWidgets(10));
       final showMore = find.byKey(const ValueKey('runs-show-more'));
       expect(showMore, findsOneWidget);
 
       await tester.tap(showMore);
       await tester.pumpAndSettle();
-      expect(find.text('Done'), findsNWidgets(30));
+      expect(_historyRows, findsNWidgets(30));
       expect(showMore, findsOneWidget);
 
       await tester.tap(showMore);
       await tester.pumpAndSettle();
-      expect(find.text('Done'), findsNWidgets(35));
+      expect(_historyRows, findsNWidgets(35));
       expect(showMore, findsNothing);
 
       // Changing filter resets visible count to 10.
@@ -289,7 +304,7 @@ void main() {
       await tester.pumpAndSettle();
       await tester.tap(find.byKey(const ValueKey('runs-filter:all')));
       await tester.pumpAndSettle();
-      expect(find.text('Done'), findsNWidgets(10));
+      expect(_historyRows, findsNWidgets(10));
       expect(showMore, findsOneWidget);
 
       await tester.pumpWidget(const SizedBox());
@@ -333,15 +348,11 @@ void main() {
       await tester.pumpAndSettle();
 
       pending = Completer<http.Response>();
-      await tester.tap(find.byIcon(Icons.more_vert).first);
-      await tester.pumpAndSettle();
-      await tester.tap(find.text('Preview (dry run)'));
+      await _tapPracticeRunAll(tester);
       await tester.pump();
 
       // Second tap while first request is still in flight.
-      await tester.tap(find.byIcon(Icons.more_vert).first);
-      await tester.pumpAndSettle();
-      await tester.tap(find.text('Preview (dry run)'));
+      await _tapPracticeRunAll(tester);
       await tester.pump();
 
       expect(calls.length, 1);
@@ -358,9 +369,7 @@ void main() {
       expect(find.text('Started 1 task(s)'), findsOneWidget);
 
       // After completion, a new tap works again.
-      await tester.tap(find.byIcon(Icons.more_vert).first);
-      await tester.pumpAndSettle();
-      await tester.tap(find.text('Preview (dry run)'));
+      await _tapPracticeRunAll(tester);
       await tester.pumpAndSettle();
       expect(calls.length, 2);
 
@@ -397,9 +406,7 @@ void main() {
         ),
       );
       await tester.pumpAndSettle();
-      await tester.tap(find.byIcon(Icons.more_vert).first);
-      await tester.pumpAndSettle();
-      await tester.tap(find.text('Preview (dry run)'));
+      await _tapPracticeRunAll(tester);
       await tester.pumpAndSettle();
       expect(
         find.text('Started 2 task(s), 3 already running or waiting'),
@@ -435,9 +442,7 @@ void main() {
         ),
       );
       await tester.pumpAndSettle();
-      await tester.tap(find.byIcon(Icons.more_vert).first);
-      await tester.pumpAndSettle();
-      await tester.tap(find.text('Preview (dry run)'));
+      await _tapPracticeRunAll(tester);
       await tester.pumpAndSettle();
       expect(
         find.text('Nothing new: these tasks are already running or waiting.'),

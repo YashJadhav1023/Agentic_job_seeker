@@ -4,6 +4,8 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../api/client.dart';
 import '../../state/providers.dart';
 import 'common.dart';
+import 'lucide_icon.dart';
+import 'nextrole.dart';
 
 /// Records a user's verified outcome without starting a new application.
 class ApplicationOutcomeReview extends ConsumerStatefulWidget {
@@ -160,12 +162,9 @@ class _ApplicationOutcomeReviewState
 
   @override
   Widget build(BuildContext context) => Column(
-    crossAxisAlignment: CrossAxisAlignment.start,
+    crossAxisAlignment: CrossAxisAlignment.stretch,
     children: [
-      Text(
-        'Verify the outcome',
-        style: Theme.of(context).textTheme.titleMedium,
-      ),
+      const NrSectionTitle('What happened?', size: 16),
       const SizedBox(height: 8),
       const Text(
         'Open the original posting and check your application history before recording what happened.',
@@ -175,23 +174,16 @@ class _ApplicationOutcomeReviewState
         InfoNotice(message: _error!, attention: true),
       ],
       const SizedBox(height: 12),
-      Wrap(
-        spacing: 10,
-        runSpacing: 10,
-        children: [
-          OutlinedButton.icon(
-            onPressed: _busy || _recorded ? null : () => _record('applied'),
-            icon: const Icon(Icons.task_alt_rounded),
-            label: const Text('I found a submitted application'),
-          ),
-          OutlinedButton.icon(
-            onPressed: _busy || _recorded
-                ? null
-                : () => _record('not_submitted'),
-            icon: const Icon(Icons.assignment_return_outlined),
-            label: const Text('I confirmed it was not submitted'),
-          ),
-        ],
+      OutlinedButton.icon(
+        onPressed: _busy || _recorded ? null : () => _record('applied'),
+        icon: const LucideIcon('circle-check'),
+        label: const Text('I found a submitted application'),
+      ),
+      const SizedBox(height: 8),
+      OutlinedButton.icon(
+        onPressed: _busy || _recorded ? null : () => _record('not_submitted'),
+        icon: const LucideIcon('undo-2'),
+        label: const Text('I confirmed it was not submitted'),
       ),
     ],
   );

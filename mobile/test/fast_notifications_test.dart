@@ -61,6 +61,11 @@ Widget _phoneAlerts({required int devices, bool fcmConfigured = true}) => Provid
   ),
 );
 
+Finder _channel(String id, String text) => find.descendant(
+  of: find.byKey(ValueKey('alert-channel:$id')),
+  matching: find.text(text),
+);
+
 void main() {
   group('reviewLocationFromAlertData', () {
     final cases = <Map<String, dynamic>, String>{
@@ -74,6 +79,7 @@ void main() {
       {'kind': 'login', 'attention_id': '0'}: '/jobs?stage=review',
       {'kind': 'login', 'attention_id': '-2'}: '/jobs?stage=review',
       {'kind': 'login'}: '/jobs?stage=review',
+      {'kind': 'site_login'}: '/tools/login_platform',
       {'kind': 'email_reply'}: '/inbox',
       {'kind': 'reply'}: '/inbox',
       {'kind': 'job_match'}: '/jobs?stage=ready',
@@ -140,7 +146,7 @@ void main() {
       ),
     );
     await t.pumpAndSettle();
-    expect(find.textContaining('Connected · 2 device(s)'), findsOneWidget);
+    expect(find.textContaining('Connected · 2 devices'), findsOneWidget);
     expect(find.textContaining('Server rejected registration'), findsOneWidget);
     await t.tap(find.text('Retry registration'));
     await t.pumpAndSettle();
@@ -164,10 +170,10 @@ void main() {
     addTearDown(t.view.reset);
     await t.pumpWidget(_phoneAlerts(devices: 2));
     await t.pumpAndSettle();
-    expect(find.textContaining('NextRole App Push'), findsOneWidget);
-    expect(find.textContaining('Connected · 2 device(s)'), findsOneWidget);
-    expect(find.text('ntfy app alerts: on'), findsOneWidget);
-    expect(find.text('Telegram alerts: off'), findsOneWidget);
+    expect(_channel('fcm', 'On'), findsOneWidget);
+    expect(find.textContaining('Connected · 2 devices'), findsOneWidget);
+    expect(_channel('ntfy', 'On'), findsOneWidget);
+    expect(_channel('telegram', 'Off'), findsOneWidget);
     expect(find.textContaining('Battery → Unrestricted'), findsOneWidget);
 
     await t.ensureVisible(find.text('Send test alert'));
@@ -195,7 +201,7 @@ void main() {
     await t.pumpWidget(_phoneAlerts(devices: 2, fcmConfigured: false));
     await t.pumpAndSettle();
     expect(
-      find.textContaining('Server key missing · 2 device(s)'),
+      find.textContaining('Server key missing · 2 devices'),
       findsOneWidget,
     );
   });

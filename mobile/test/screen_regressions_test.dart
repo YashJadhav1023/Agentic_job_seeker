@@ -6,6 +6,7 @@ import 'package:agentic_job_seeker/state/providers.dart';
 import 'package:agentic_job_seeker/ui/app.dart';
 import 'package:agentic_job_seeker/ui/screens/tool_run_screen.dart';
 import 'package:agentic_job_seeker/ui/theme.dart';
+import 'package:agentic_job_seeker/ui/widgets/nextrole.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -100,6 +101,14 @@ Future<void> reveal(WidgetTester tester, Finder target) async {
   await tester.pumpAndSettle();
 }
 
+/// The job boards of the search form sit behind one row that names them.
+Future<void> openBoards(WidgetTester tester) async {
+  if (find.byType(FilterChip).evaluate().isNotEmpty) return;
+  await reveal(tester, find.text('Job boards'));
+  await tester.tap(find.text('Job boards'));
+  await tester.pumpAndSettle();
+}
+
 void main() {
   testWidgets('Saved jobs filters can be reached and changed on Android', (
     tester,
@@ -128,10 +137,12 @@ void main() {
       ),
     );
     await tester.pumpAndSettle();
-    expect(find.text('Jobs Pipeline'), findsOneWidget);
+    expect(find.widgetWithText(NrScreenHeader, 'Jobs'), findsOneWidget);
     expect(find.text('Filters'), findsNothing);
     expect(find.byType(DropdownButtonFormField<String>), findsNothing);
     expect(find.byType(TextField), findsOneWidget);
+    await tester.ensureVisible(find.byKey(const ValueKey('jobs-stage:applied')));
+    await tester.pumpAndSettle();
     await tester.tap(find.byKey(const ValueKey('jobs-stage:applied')));
     await tester.pumpAndSettle();
     expect(filters.any((f) => f.status == jobsAppliedGroup), isTrue);
@@ -170,6 +181,7 @@ void main() {
         ),
       );
       await tester.pumpAndSettle();
+      await openBoards(tester);
       for (final name in ['LinkedIn', 'Indeed', 'Naukri', 'Free Feeds']) {
         final chip = find.widgetWithText(FilterChip, name);
         await reveal(tester, chip);
@@ -181,7 +193,7 @@ void main() {
       expect(tester.widget<FilterChip>(google).selected, isFalse);
       final glassdoor = find.widgetWithText(FilterChip, 'Glassdoor');
       expect(tester.widget<FilterChip>(glassdoor).selected, isFalse);
-      final submit = find.text('Find matching jobs');
+      final submit = find.text('Find jobs');
       await reveal(tester, submit);
       await tester.tap(submit);
       await tester.pumpAndSettle();
@@ -211,7 +223,7 @@ void main() {
         ),
       );
       await tester.pumpAndSettle();
-      final submit = find.text('Run');
+      final submit = find.text('Start now');
       await reveal(tester, submit);
       await tester.tap(submit);
       await tester.pumpAndSettle();
@@ -246,7 +258,7 @@ void main() {
       );
       await tester.pumpAndSettle();
       await tester.enterText(find.byType(TextFormField), 'qa-invalid');
-      final submit = find.text('Run');
+      final submit = find.text('Start now');
       await reveal(tester, submit);
       await tester.tap(submit);
       await tester.pumpAndSettle();

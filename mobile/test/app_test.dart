@@ -98,7 +98,7 @@ void main() {
 
     await tester.enterText(find.widgetWithText(TextFormField, 'Limit'), '5');
     await tester.enterText(find.widgetWithText(TextFormField, 'Names'), 'A B, C D');
-    await tester.tap(find.text('indeed'));
+    await tester.tap(find.text('Indeed'));
     await tester.pump();
     expect(key.currentState!.validate(), isTrue);
     expect(args, {

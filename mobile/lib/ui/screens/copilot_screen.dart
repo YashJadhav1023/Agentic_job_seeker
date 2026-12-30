@@ -6,15 +6,19 @@ import 'package:webview_flutter/webview_flutter.dart';
 import 'package:webview_flutter_android/webview_flutter_android.dart';
 
 import '../../api/client.dart';
+import '../../copilot/copilot_session.dart';
+import '../../copilot/resume_file.dart';
 import '../../state/providers.dart';
 import '../theme.dart';
+import '../widgets/copilot_panel.dart';
+import '../widgets/lucide_icon.dart';
+import '../widgets/nextrole.dart';
 import '../widgets/review_widgets.dart' show reviewProvider;
-import 'copilot_page.dart';
 import 'tool_run_screen.dart' show requireClientFrom;
 
 /// In-app Android WebView Autofill Copilot.
 ///
-/// Uses an employer WebView. The user handles login, uploads and submission.
+/// Uses an employer WebView. The owner handles login and submission.
 class CopilotScreen extends ConsumerStatefulWidget {
   const CopilotScreen({
     super.key,
@@ -38,14 +42,16 @@ class CopilotScreen extends ConsumerStatefulWidget {
 class _CopilotScreenState extends ConsumerState<CopilotScreen> {
   WebViewController? _controller;
   Map<String, dynamic>? _payload;
-  bool _loadingPage = true;
-  bool _filling = false;
   bool _submitting = false;
   String _currentUrl = '';
-  String _posting = '';
-  int _navigation = 0;
-  CopilotPage? _page;
   String? _loadError;
+  late final CopilotSession _session = CopilotSession(
+    jobId: widget.jobId,
+    client: () => requireClientFrom(ref),
+    browser: _WebViewBrowser(() => _controller!),
+    resumeFile: CopilotResumeFile(() => requireClientFrom(ref).resumeFile()),
+  );
+  late final AppLifecycleListener _lifecycle;
 
   static bool _isSafeHttpUrl(String raw) {
     final uri = Uri.tryParse(raw.trim());
@@ -59,7 +65,30 @@ class _CopilotScreenState extends ConsumerState<CopilotScreen> {
   void initState() {
     super.initState();
     _currentUrl = widget.url;
+    CopilotResumeFile.sweep();
+    _session.addListener(_refresh);
+    _lifecycle = AppLifecycleListener(
+      onStateChange: (state) =>
+          _session.active = state == AppLifecycleState.resumed,
+    );
     _init();
+  }
+
+  @override
+  void dispose() {
+    _lifecycle.dispose();
+    _session.removeListener(_refresh);
+    _session.dispose();
+    super.dispose();
+  }
+
+  void _refresh() {
+    if (mounted) setState(() {});
+  }
+
+  void _failed(String message) {
+    if (!mounted) return;
+    setState(() => _loadError = message);
   }
 
   Future<void> _init() async {
@@ -69,34 +98,30 @@ class _CopilotScreenState extends ConsumerState<CopilotScreen> {
       _payload = data;
       final target = (data['url'] as String? ?? '').trim();
       if (!_isSafeHttpUrl(target)) {
-        setState(() {
-          _loadError = 'This job does not have a valid web link.';
-          _loadingPage = false;
-        });
+        _failed('This job does not have a valid web link.');
         return;
       }
       _currentUrl = target;
-      _posting = target;
+      _session.start(data);
       final ctrl = WebViewController()
         ..setJavaScriptMode(JavaScriptMode.unrestricted)
         ..setNavigationDelegate(
           NavigationDelegate(
             onPageStarted: (url) {
               if (!mounted) return;
-              setState(() {
-                _navigation++;
-                _page = null;
-                _loadingPage = true;
-                _currentUrl = url;
-              });
+              _currentUrl = url;
+              _session.pageStarted(url);
             },
             onPageFinished: (url) async {
               if (!mounted) return;
-              setState(() {
-                _loadingPage = false;
-                _currentUrl = url;
-              });
-              await _checkPage();
+              _currentUrl = url;
+              await _session.pageFinished(url);
+            },
+            onUrlChange: (change) {
+              final url = change.url;
+              if (!mounted || url == null) return;
+              _currentUrl = url;
+              _session.urlChanged(url);
             },
             onNavigationRequest: (req) {
               if (_isSafeHttpUrl(req.url)) return NavigationDecision.navigate;
@@ -107,53 +132,54 @@ class _CopilotScreenState extends ConsumerState<CopilotScreen> {
       final platform = ctrl.platform;
       if (platform is AndroidWebViewController) {
         await platform.setOnShowFileSelector(
-          (params) => _chooseDocument(ctrl, params),
+          (params) => _chooseFile(ctrl, params),
         );
       }
       if (!mounted) return;
       setState(() => _controller = ctrl);
       await ctrl.loadRequest(Uri.parse(target));
     } on ApiException catch (e) {
-      if (!mounted) return;
-      setState(() {
-        _loadError = e.message;
-        _loadingPage = false;
-      });
-    } catch (e) {
-      if (!mounted) return;
-      setState(() {
-        _loadError = '$e';
-        _loadingPage = false;
-      });
+      _failed(
+        e.status == null
+            ? 'The server did not answer. Check your connection and try again.'
+            : e.message,
+      );
+    } catch (_) {
+      _failed('The page could not be opened. Try again.');
     }
   }
 
-  // A user tap opens Android's picker. Never attach vault files automatically.
-  Future<List<String>> _chooseDocument(
+  // The site opened its file chooser after the owner's tap. The saved resume
+  // comes first; the phone's own files stay one tap away.
+  Future<List<String>> _chooseFile(
     WebViewController ctrl,
     FileSelectorParams params,
   ) async {
     if (!mounted ||
-        _loadingPage ||
         params.isCaptureEnabled ||
         params.mode == FileSelectorMode.save) {
       return [];
     }
-    final turn = _navigation;
+    final visit = _session.visit;
+    bool same() => mounted && visit == _session.visit;
     try {
       final url = await ctrl.currentUrl() ?? '';
-      if (!mounted || turn != _navigation || !sameCopilotSite(_posting, url)) {
-        return [];
-      }
-      final probe = _payload?['probe_js'] as String? ?? '';
-      if (probe.isEmpty) return [];
-      final page = CopilotPage.decode(
-        await ctrl.runJavaScriptReturningResult(probe),
-      );
-      if (!mounted ||
-          turn != _navigation ||
-          !(page.canFill || page.state == 'upload')) {
-        return [];
+      if (!await _session.mayChooseFile() || !same()) return [];
+      if (acceptsPdf(params.acceptTypes) && !_session.resumeMissing) {
+        if (!mounted) return [];
+        final choice = await chooseCopilotFile(
+          context,
+          resumeName: _session.resumeName,
+        );
+        if (choice == null || !same()) return [];
+        if (choice == CopilotFileChoice.saved) {
+          final uri = await _savedResume();
+          if (uri == null || !same() || await ctrl.currentUrl() != url) {
+            return [];
+          }
+          _session.savedResumeChosen();
+          return [uri];
+        }
       }
       final picked = await FilePicker.pickFiles(
         type: FileType.custom,
@@ -162,77 +188,41 @@ class _CopilotScreenState extends ConsumerState<CopilotScreen> {
       final path = picked.singleOrNull?.path;
       if (path == null ||
           path.isEmpty ||
-          !mounted ||
-          turn != _navigation ||
+          !same() ||
           await ctrl.currentUrl() != url) {
         return [];
       }
       return [Uri.file(path).toString()];
     } catch (_) {
+      _session.say('The file could not be added. Try again.');
       return [];
     }
   }
 
-  Future<void> _checkPage({bool userTap = false}) async {
-    final ctrl = _controller;
-    if (ctrl == null || _loadingPage) return;
-    final expected = _page;
-    final turn = ++_navigation;
-    bool current() => mounted && _navigation == turn;
-    setState(() => _filling = true);
+  Future<String?> _savedResume() async {
     try {
-      final url = await ctrl.currentUrl() ?? '';
-      if (!current()) return;
-      if (!sameCopilotSite(_posting, url)) {
-        setState(() => _page = const CopilotPage('foreign'));
-        return;
-      }
-      final probe = _payload?['probe_js'] as String? ?? '';
-      final js = _payload?['js'] as String? ?? '';
-      if (probe.isEmpty || js.isEmpty) {
-        setState(() => _page = const CopilotPage('unavailable'));
-        return;
-      }
-      var page = CopilotPage.decode(
-        await ctrl.runJavaScriptReturningResult(probe),
+      return await _session.resumeFile.tempUri();
+    } on ApiException catch (e) {
+      _session.say(
+        e.status == 404
+            ? 'No resume is saved yet. Upload it in the app first, or choose another file.'
+            : 'Your saved resume could not be downloaded. Check your connection and try again.',
       );
-      if (!current()) return;
-      if (userTap && expected != null) {
-        final live = await ctrl.currentUrl();
-        if (!current()) return;
-        if (live != url) {
-          setState(() => _page = null);
-          return;
-        }
-        if (expected.canOpen &&
-            page.canOpen &&
-            expected.next == page.next &&
-            sameCopilotSite(_posting, page.next!)) {
-          await ctrl.loadRequest(Uri.parse(page.next!));
-          return;
-        }
-        if (expected.canFill && page.canFill) {
-          page = CopilotPage.decode(
-            await ctrl.runJavaScriptReturningResult(js),
-          );
-        }
-      }
-      if (current()) setState(() => _page = page);
-    } catch (_) {
-      if (current()) setState(() => _page = const CopilotPage('empty'));
-    } finally {
-      if (current()) setState(() => _filling = false);
+      return null;
     }
   }
 
   Future<void> _markSubmitted() async {
-    if (_submitting || _page?.canRecord != true) return;
+    if (_submitting || _session.page?.canRecord != true) return;
     // A single-page site may have changed steps without a WebView navigation.
-    await _checkPage();
-    if (!mounted || _filling || _loadingPage || _page?.canRecord != true) {
+    await _session.check();
+    if (!mounted ||
+        _session.busy ||
+        _session.loading ||
+        _session.page?.canRecord != true) {
       return;
     }
-    final turn = _navigation;
+    final visit = _session.visit;
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (context) => AlertDialog(
@@ -252,7 +242,7 @@ class _CopilotScreenState extends ConsumerState<CopilotScreen> {
         ],
       ),
     );
-    if (!mounted || turn != _navigation || confirmed != true) return;
+    if (!mounted || visit != _session.visit || confirmed != true) return;
     setState(() => _submitting = true);
     try {
       final result = await requireClientFrom(ref).copilotMarkSubmitted(
@@ -289,138 +279,171 @@ class _CopilotScreenState extends ConsumerState<CopilotScreen> {
     );
   }
 
+  void _retry() {
+    if (_loadError == null) return;
+    setState(() => _loadError = null);
+    _init();
+  }
+
   @override
   Widget build(BuildContext context) {
+    final page = _session.page;
+    final idle = _controller != null && !_session.loading && !_submitting;
     final title = widget.title.isNotEmpty
         ? widget.title
-        : '${_payload?['title'] ?? 'Autofill Copilot'}';
+        : '${_payload?['title'] ?? 'Apply on company site'}';
     final company = widget.company.isNotEmpty
         ? widget.company
         : '${_payload?['company'] ?? ''}';
     return Scaffold(
       appBar: AppBar(
+        toolbarHeight: 64,
         title: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Text(title, maxLines: 1, overflow: TextOverflow.ellipsis),
+            Text(
+              title,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: nrText(
+                context,
+                size: 17,
+                weight: FontWeight.w700,
+                height: 1.25,
+              ),
+            ),
             if (company.isNotEmpty)
               Text(
                 company,
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
-                style: Theme.of(context).textTheme.bodySmall,
+                style: nrText(
+                  context,
+                  size: 13,
+                  height: 1.3,
+                  color: AppTheme.textMutedOf(context),
+                ),
               ),
           ],
         ),
         actions: [
           IconButton(
             tooltip: 'Open in Chrome',
-            icon: const Icon(Icons.open_in_browser_rounded),
+            icon: LucideIcon(
+              'external-link',
+              size: 21,
+              color: AppTheme.textOf(context),
+            ),
             onPressed: _isSafeHttpUrl(_currentUrl) ? _openExternal : null,
           ),
+          const SizedBox(width: 8),
         ],
       ),
       body: Column(
         children: [
-          if (_loadingPage) const LinearProgressIndicator(minHeight: 2),
-          if (_page != null)
-            Container(
-              width: double.infinity,
-              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 9),
-              color: AppTheme.primarySoftOf(context),
-              child: Semantics(
-                liveRegion: true,
-                child: Row(children: [
-                  Icon(Icons.info_outline_rounded, size: 18, color: AppTheme.primaryTextOf(context)),
-                  const SizedBox(width: 9),
-                  Expanded(child: Text(
-                    _page!.guidance,
-                    style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600, color: AppTheme.textOf(context)),
-                  )),
-                ]),
-              ),
-            ),
+          if (_session.loading && _loadError == null)
+            const LinearProgressIndicator(minHeight: 3),
+          CopilotPanel(session: _session),
           Expanded(
             child: _loadError != null
-                ? Center(
-                    child: Padding(
-                      padding: const EdgeInsets.all(24),
-                      child: Column(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          Text(_loadError!, textAlign: TextAlign.center),
-                          const SizedBox(height: 12),
-                          if (_isSafeHttpUrl(_currentUrl))
-                            OutlinedButton.icon(
+                ? SingleChildScrollView(
+                    padding: const EdgeInsets.symmetric(horizontal: nrGutter),
+                    child: NrEmpty(
+                      kind: NrIllustrationKind.disconnected,
+                      title: 'This page did not open',
+                      message: _loadError!,
+                      actionLabel: 'Try again',
+                      onAction: _retry,
+                      secondary: _isSafeHttpUrl(_currentUrl)
+                          ? NrButton(
+                              label: 'Open in Chrome',
+                              kind: NrButtonKind.plain,
+                              expand: false,
                               onPressed: _openExternal,
-                              icon: const Icon(Icons.open_in_browser_rounded),
-                              label: const Text('Open in Chrome'),
-                            ),
-                        ],
-                      ),
+                            )
+                          : null,
                     ),
                   )
                 : _controller == null
-                ? const Center(child: CircularProgressIndicator())
+                ? const NrSkeletonList(rows: 5, leading: false)
                 : WebViewWidget(controller: _controller!),
           ),
         ],
       ),
-      bottomNavigationBar: SafeArea(
-        child: Container(
-          padding: const EdgeInsets.fromLTRB(12, 8, 12, 10),
-          decoration: BoxDecoration(
-            color: Theme.of(context).colorScheme.surface,
-            border: Border(top: BorderSide(color: AppTheme.borderOf(context))),
-          ),
-          child: Row(
-            children: [
-              Expanded(
-                child: FilledButton.icon(
-                  key: const ValueKey('copilot-autofill-btn'),
-                  onPressed:
-                      _controller == null ||
-                          _loadingPage ||
-                          _filling ||
-                          _submitting ||
-                          _loadError != null
-                      ? null
-                      : () => _checkPage(userTap: true),
-                  icon: _filling
-                      ? const SizedBox(
-                          width: 16,
-                          height: 16,
-                          child: CircularProgressIndicator(strokeWidth: 2),
-                        )
-                      : Icon(
-                          _page?.canOpen == true
-                              ? Icons.arrow_forward_rounded
-                              : _page?.canFill == true
-                              ? Icons.auto_fix_high_rounded
-                              : Icons.refresh_rounded,
-                          size: 18,
-                        ),
-                  label: Text(_page?.action ?? 'Check page'),
-                ),
-              ),
-              if (_page?.canRecord == true) ...[
-                const SizedBox(width: 10),
-                OutlinedButton.icon(
-                  key: const ValueKey('copilot-submitted-btn'),
-                  onPressed: _submitting || _filling || _loadingPage
-                      ? null
-                      : _markSubmitted,
-                  icon: const Icon(
-                    Icons.check_circle_outline_rounded,
-                    size: 18,
-                  ),
-                  label: const Text('I submitted'),
-                ),
-              ],
-            ],
-          ),
+      bottomNavigationBar: NrActionBar(
+        child: LayoutBuilder(
+          builder: (context, constraints) {
+            final check = NrButton(
+              key: const ValueKey('copilot-autofill-btn'),
+              label: _session.action,
+              icon: page?.canOpen == true
+                  ? 'arrow-right'
+                  : _session.canAttachHere
+                  ? 'file-text'
+                  : page?.canFill == true
+                  ? 'sparkles'
+                  : 'refresh-cw',
+              busy: _session.busy,
+              onPressed: idle && !_session.busy && _loadError == null
+                  ? _session.act
+                  : null,
+            );
+            if (page?.canRecord != true) return check;
+            final record = NrButton(
+              key: const ValueKey('copilot-submitted-btn'),
+              label: 'I submitted',
+              icon: 'check',
+              kind: NrButtonKind.tonal,
+              busy: _submitting,
+              onPressed: idle && !_session.busy ? _markSubmitted : null,
+            );
+            final narrow =
+                constraints.maxWidth <
+                310 * MediaQuery.textScalerOf(context).scale(1);
+            return narrow
+                ? Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [check, const SizedBox(height: 8), record],
+                  )
+                : Row(
+                    children: [
+                      Expanded(child: check),
+                      const SizedBox(width: 10),
+                      Expanded(child: record),
+                    ],
+                  );
+          },
         ),
       ),
     );
   }
+}
+
+/// True when a site's chooser takes a PDF, or does not say what it takes.
+bool acceptsPdf(List<String> acceptTypes) {
+  final types = [
+    for (final group in acceptTypes)
+      for (final type in group.toLowerCase().split(','))
+        if (type.trim().isNotEmpty) type.trim(),
+  ];
+  return types.isEmpty ||
+      types.any(
+        const {'.pdf', 'pdf', 'application/pdf', 'application/*', '*/*', '*'}
+            .contains,
+      );
+}
+
+class _WebViewBrowser implements CopilotBrowser {
+  _WebViewBrowser(this._controller);
+  final WebViewController Function() _controller;
+
+  @override
+  Future<String> currentUrl() async => await _controller().currentUrl() ?? '';
+
+  @override
+  Future<Object> run(String script) =>
+      _controller().runJavaScriptReturningResult(script);
+
+  @override
+  Future<void> open(Uri url) => _controller().loadRequest(url);
 }

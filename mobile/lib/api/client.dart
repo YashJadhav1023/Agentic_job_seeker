@@ -1,7 +1,10 @@
+import 'dart:async';
 import 'dart:convert';
+import 'dart:io' show HttpClient;
 import 'dart:typed_data';
 
 import 'package:http/http.dart' as http;
+import 'package:http/io_client.dart' show IOClient;
 
 /// Single frame response from the in-app remote browser bridge.
 class RemoteViewFrame {
@@ -15,6 +18,7 @@ class RemoteViewFrame {
     this.etag,
     this.sessionState = '',
     this.captureError = '',
+    this.features,
   });
 
   final int statusCode;
@@ -26,6 +30,9 @@ class RemoteViewFrame {
   final String? etag;
   final String sessionState;
   final String captureError;
+
+  /// Lower-case tokens of `X-Remote-Features`; null when the server did not send it (older server).
+  final Set<String>? features;
 }
 
 /// Error returned by the Agentic Job Seeker API (HTTP error or transport failure).
@@ -90,7 +97,15 @@ class ApiClient {
     required this.token,
     http.Client? httpClient,
   }) : baseUrl = baseUrl.replaceAll(RegExp(r'/+$'), ''),
-       _http = httpClient ?? http.Client();
+       _http = httpClient ?? _keepAliveClient();
+
+  /// One client for the whole app. Sockets stay open for a minute between requests (the default is 15 seconds), because
+  /// a new TLS connection costs about three round trips on a phone network.
+  static http.Client _keepAliveClient() => IOClient(
+    HttpClient()
+      ..idleTimeout = const Duration(minutes: 1)
+      ..connectionTimeout = const Duration(seconds: 15),
+  );
 
   final String baseUrl;
   final String token;
@@ -263,7 +278,8 @@ class ApiClient {
     return (res['layouts'] as List?) ?? const [];
   }
 
-  /// Saved career-site login metadata only (GET /api/v1/site-accounts — host, status, created).
+  /// Logins on employer sites and job boards (GET /api/v1/site-accounts): state and times only, never emails,
+  /// passwords or cookies. Older servers send only host, status and created.
   Future<List<dynamic>> siteAccounts() async {
     final res = (await _send(
       () => _http.get(_u('/api/v1/site-accounts'), headers: _headers),
@@ -602,6 +618,74 @@ class ApiClient {
     ),
   )) as Map<String, dynamic>;
 
+  /// The saved resume as a PDF, for attaching to a form in the Copilot.
+  Future<({Uint8List bytes, String filename})> resumeFile() async {
+    final http.Response r;
+    try {
+      r = await _http
+          .get(
+            _u('/api/v1/resume/file'),
+            headers: {
+              'Authorization': 'Bearer $token',
+              'Accept': 'application/pdf',
+            },
+          )
+          .timeout(const Duration(seconds: 60));
+    } on Exception catch (e) {
+      throw ApiException('Cannot reach server: $e');
+    }
+    if (r.statusCode == 404) {
+      throw ApiException('No resume is saved yet', status: 404);
+    }
+    if (r.statusCode >= 400) {
+      throw ApiException(
+        r.reasonPhrase ?? 'Resume unavailable',
+        status: r.statusCode,
+      );
+    }
+    final bytes = r.bodyBytes;
+    if (bytes.length < 5 ||
+        String.fromCharCodes(bytes.take(5)) != '%PDF-') {
+      throw ApiException('The saved resume is not a readable PDF');
+    }
+    return (
+      bytes: bytes,
+      filename: attachmentName(r.headers['content-disposition']),
+    );
+  }
+
+  /// Plain PDF file name from a Content-Disposition header. Never a path.
+  static String attachmentName(String? header) {
+    final text = header ?? '';
+    var name = '';
+    final star = RegExp(
+      r"filename\*\s*=\s*utf-8''([^;]+)",
+      caseSensitive: false,
+    ).firstMatch(text);
+    if (star != null) {
+      try {
+        name = Uri.decodeComponent(star[1]!.trim());
+      } catch (_) {
+        // Fall through to the plain form or the default.
+      }
+    }
+    if (name.isEmpty) {
+      name = RegExp(
+            r'filename\s*=\s*"?([^";]+)"?',
+            caseSensitive: false,
+          ).firstMatch(text)?[1] ??
+          '';
+    }
+    name = name
+        .split(RegExp(r'[/\\]'))
+        .last
+        .replaceAll(RegExp(r'[\x00-\x1f<>:"|?*]'), '')
+        .trim();
+    final stem = name.replaceFirst(RegExp(r'\.pdf$', caseSensitive: false), '');
+    if (stem.replaceAll('.', '').trim().isEmpty) return 'Resume.pdf';
+    return '${stem.length > 80 ? stem.substring(0, 80) : stem}.pdf';
+  }
+
   /// Mark a Copilot submission as `form_unconfirmed` so the Gmail sweep auto-confirms receipt.
   Future<Map<String, dynamic>> copilotMarkSubmitted({
     required int jobId,
@@ -681,6 +765,26 @@ class ApiClient {
     ),
   )) as Map<String, dynamic>;
 
+  /// The owner's own answer to one field from the Copilot checklist. The reply carries the page script that fills it.
+  Future<Map<String, dynamic>> copilotAnswer({
+    required int jobId,
+    required Map<String, dynamic> question,
+    required Object answer,
+    required bool save,
+  }) async => (await _send(
+    () => _http.post(
+      _u('/api/v1/copilot/answer'),
+      headers: {..._headers, 'Content-Type': 'application/json'},
+      body: jsonEncode({
+        'job_id': jobId,
+        'question': question,
+        'answer': answer,
+        'save': save,
+      }),
+    ),
+    timeout: const Duration(seconds: 30),
+  )) as Map<String, dynamic>;
+
   static String _decodeHeaderValue(String? raw) {
     if (raw == null || raw.isEmpty) return '';
     try {
@@ -714,21 +818,72 @@ class ApiClient {
     return r.bodyBytes;
   }
 
+  static Set<String>? _remoteFeatures(Map<String, String> headers) {
+    final raw = headers['x-remote-features'] ?? headers['X-Remote-Features'];
+    if (raw == null) return null;
+    return raw
+        .toLowerCase()
+        .split(RegExp(r'[\s,;]+'))
+        .where((token) => token.isNotEmpty)
+        .toSet();
+  }
+
+  /// Opens a second kept-alive connection so the first tap in the live window does not wait for a TLS handshake
+  /// while the frame request occupies the other one. Never throws.
+  Future<bool> warmUp() async {
+    try {
+      await _http.get(_u('/health')).timeout(_statusTimeout);
+      return true;
+    } catch (_) {
+      return false; // Only a head start; the real request reports any problem.
+    }
+  }
+
   /// Fetch the latest JPEG frame (or 204/304) for an open browser attention request.
-  Future<RemoteViewFrame> attentionViewFrame(int id, {String? etag}) async {
-    final headers = <String, String>{
-      'Authorization': 'Bearer $token',
-      'Accept': 'image/jpeg',
-      if (etag != null && etag.isNotEmpty) 'If-None-Match': etag,
+  ///
+  /// With [waitMs] a newer server holds the request until the picture changes; older servers ignore it and answer at
+  /// once. [quality] is `low`, `auto` or `high`; [maxWidth] caps the picture width. [abort] cancels a held request.
+  Future<RemoteViewFrame> attentionViewFrame(
+    int id, {
+    String? etag,
+    int waitMs = 0,
+    String? quality,
+    int? maxWidth,
+    Future<void>? abort,
+  }) async {
+    final query = <String, String>{
+      if (waitMs > 0) 'wait_ms': '${waitMs.clamp(0, 10000)}',
+      'q': ?quality,
+      if (maxWidth != null) 'w': '$maxWidth',
     };
+    final timedOut = Completer<void>();
+    final req =
+        http.AbortableRequest(
+            'GET',
+            _u(
+              '/api/v1/attention/$id/view/frame',
+              query.isEmpty ? null : query,
+            ),
+            abortTrigger: abort == null
+                ? timedOut.future
+                : Future.any([abort, timedOut.future]),
+          )
+          ..headers.addAll({
+            'Authorization': 'Bearer $token',
+            'Accept': 'image/jpeg',
+            if (etag != null && etag.isNotEmpty) 'If-None-Match': etag,
+          });
     final http.Response r;
     try {
       r = await _http
-          .get(_u('/api/v1/attention/$id/view/frame'), headers: headers)
-          .timeout(_remoteViewTimeout);
+          .send(req)
+          .then(http.Response.fromStream)
+          .timeout(_remoteViewTimeout + Duration(milliseconds: waitMs));
     } on Exception catch (e) {
+      if (!timedOut.isCompleted) timedOut.complete();
       throw ApiException('Cannot reach server: $e');
     }
+    final features = _remoteFeatures(r.headers);
     if (r.statusCode == 204) {
       final metadata = r.headers.map((key, value) =>
           MapEntry(key.toLowerCase(), value.trim().toLowerCase()));
@@ -736,6 +891,7 @@ class ApiClient {
         statusCode: 204,
         sessionState: metadata['x-session-state'] ?? '',
         captureError: metadata['x-capture-error'] ?? '',
+        features: features,
       );
     }
     if (r.statusCode >= 400) {
@@ -765,6 +921,7 @@ class ApiClient {
         url: url,
         title: title,
         etag: nextEtag,
+        features: features,
       );
     }
     return RemoteViewFrame(
@@ -775,8 +932,16 @@ class ApiClient {
       url: url,
       title: title,
       etag: nextEtag,
+      features: features,
     );
   }
+
+  /// Queue up to 20 commands in order with one request. Only for servers that advertise `X-Remote-Features`.
+  Future<Map<String, dynamic>> attentionViewInputBatch(
+    int id,
+    List<Map<String, dynamic>> commands,
+    int seq,
+  ) => attentionViewInput(id, {'commands': commands, 'seq': seq});
 
   /// Queue one allowlisted touch/keyboard/navigation command for the live browser session.
   Future<Map<String, dynamic>> attentionViewInput(

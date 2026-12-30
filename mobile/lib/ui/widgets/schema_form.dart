@@ -1,5 +1,9 @@
 import 'package:flutter/material.dart';
 
+import '../theme.dart';
+import 'lucide_icon.dart';
+import 'nextrole.dart';
+
 /// Renders an input form from a tool's JSON-schema properties and collects typed arguments.
 ///
 /// Supports string, integer, number, boolean, string enums and arrays of strings / enums - everything the hub
@@ -126,29 +130,47 @@ class SchemaFormState extends State<SchemaForm> {
     return label + (widget.required.contains(name) ? ' *' : '');
   }
 
+  /// Server help text, unless it only repeats the label.
+  String? _help(String name, Map<String, dynamic> p) {
+    final help = (p['description'] as String?)?.trim();
+    return help == null ||
+            help.isEmpty ||
+            help.toLowerCase() == name.replaceAll('_', ' ').toLowerCase()
+        ? null
+        : help;
+  }
+
+  /// Readable form of a server value; the value itself is what is sent.
+  String _option(String name, String value) {
+    final custom = widget.optionLabel?.call(name, value);
+    if (custom != null) return custom;
+    const known = {'linkedin': 'LinkedIn'};
+    if (known[value] case final label?) return label;
+    if (value.isEmpty || value != value.toLowerCase()) return value;
+    final words = value.replaceAll('_', ' ');
+    return words[0].toUpperCase() + words.substring(1);
+  }
+
+  Widget _switch(String name, Map<String, dynamic> p) {
+    final on = _values[name] == true;
+    return NrSwitchRow(
+      key: ValueKey('field:$name'),
+      title: name == 'dry_run' ? 'Practice mode' : _label(name),
+      subtitle: name == 'dry_run'
+          ? on
+                ? 'Nothing is sent or submitted.'
+                : 'Off: this runs for real and needs your confirmed profile.'
+          : _help(name, p),
+      value: on,
+      onChanged: (v) => _set(name, v),
+    );
+  }
+
   Widget _field(String name, Map<String, dynamic> p) {
     final type = p['type'];
-    final help = p['description'] as String?;
+    final help = _help(name, p);
     final req = widget.required.contains(name);
     final enumVals = (p['enum'] as List?)?.map((e) => '$e').toList();
-
-    if (type == 'boolean') {
-      return SwitchListTile(
-        contentPadding: EdgeInsets.zero,
-        title: Text(name == 'dry_run' ? 'Dry Run' : _label(name)),
-        subtitle: name == 'dry_run'
-            ? Text(
-                _values[name] == true
-                    ? 'Preview only. No emails or applications submitted.'
-                    : 'Live mode. Requires your confirmed profile.',
-              )
-            : help == null
-            ? null
-            : Text(help),
-        value: _values[name] == true,
-        onChanged: (v) => _set(name, v),
-      );
-    }
 
     if (enumVals != null && (type == 'string' || type == 'integer')) {
       return DropdownButtonFormField<String>(
@@ -160,10 +182,15 @@ class SchemaFormState extends State<SchemaForm> {
         ),
         items: [
           if (!req)
-            const DropdownMenuItem(value: null, child: Text('(default)')),
-          ...enumVals.map((e) => DropdownMenuItem(value: e, child: Text(e))),
+            const DropdownMenuItem(
+              value: null,
+              child: Text('Let the app choose'),
+            ),
+          ...enumVals.map(
+            (e) => DropdownMenuItem(value: e, child: Text(_option(name, e))),
+          ),
         ],
-        validator: (v) => req && v == null ? 'required' : null,
+        validator: (v) => req && v == null ? 'Choose one' : null,
         onChanged: (v) => _set(
           name,
           v == null ? null : (type == 'integer' ? int.parse(v) : v),
@@ -178,18 +205,19 @@ class SchemaFormState extends State<SchemaForm> {
       final selected = ((_values[name] as List?) ?? const [])
           .map((e) => '$e')
           .toSet();
-      return InputDecorator(
-        decoration: InputDecoration(
-          labelText: _label(name),
-          helperText: help,
-          border: InputBorder.none,
-        ),
-        child: Wrap(
-          spacing: 8,
-          children: options
-              .map(
-                (o) => FilterChip(
-                  label: Text(widget.optionLabel?.call(name, o) ?? o),
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Text(
+            _label(name),
+            style: nrText(context, size: 14, weight: FontWeight.w600),
+          ),
+          Wrap(
+            spacing: 8,
+            children: [
+              for (final o in options)
+                FilterChip(
+                  label: Text(_option(name, o)),
                   selected: selected.contains(o),
                   onSelected: (on) {
                     final next = ((_values[name] as List?) ?? const [])
@@ -199,9 +227,18 @@ class SchemaFormState extends State<SchemaForm> {
                     _set(name, next.toList());
                   },
                 ),
-              )
-              .toList(),
-        ),
+            ],
+          ),
+          if (help != null)
+            Text(
+              help,
+              style: nrText(
+                context,
+                size: 13,
+                color: AppTheme.textMutedOf(context),
+              ),
+            ),
+        ],
       );
     }
 
@@ -227,37 +264,40 @@ class SchemaFormState extends State<SchemaForm> {
           decoration: InputDecoration(
             labelText: _label(name),
             helperText: isArray
-                ? '${help ?? ''}${help == null ? '' : ' · '}comma separated'
+                ? '${help == null ? '' : '$help. '}Separate with commas.'
+                      .replaceAll('..', '.')
                 : help,
             helperMaxLines: 3,
             hintText: isArray
                 ? 'e.g. devops, remote, any city'
                 : [
-                    if (p['minimum'] != null) 'min ${p['minimum']}',
-                    if (p['maximum'] != null) 'max ${p['maximum']}',
+                    if (p['minimum'] != null) 'at least ${p['minimum']}',
+                    if (p['maximum'] != null) 'at most ${p['maximum']}',
                   ].join(', '),
           ),
           validator: (v) {
             final s = (v ?? '').trim();
-            if (s.isEmpty) return req ? 'required' : null;
+            if (s.isEmpty) return req ? 'Fill this in' : null;
             if (isNum) {
               final n = num.tryParse(s);
               if (n == null ||
                   !n.isFinite ||
                   (type == 'integer' && n is! int)) {
-                return type == 'integer' ? 'whole number' : 'number';
+                return type == 'integer'
+                    ? 'Use a whole number'
+                    : 'Use a number';
               }
               if (p['minimum'] is num && n < p['minimum']) {
-                return 'must be ≥ ${p['minimum']}';
+                return 'At least ${p['minimum']}';
               }
               if (p['maximum'] is num && n > p['maximum']) {
-                return 'must be ≤ ${p['maximum']}';
+                return 'At most ${p['maximum']}';
               }
             }
             if (isArray) {
               final item = (p['items'] as Map?) ?? const {};
               final values = _arrayValues(s, p);
-              if (values.isEmpty) return req ? 'required' : null;
+              if (values.isEmpty) return req ? 'Fill this in' : null;
               if (item['type'] == 'integer' &&
                   values.any((value) => value is! int)) {
                 return 'Use whole numbers separated by commas';
@@ -295,7 +335,7 @@ class SchemaFormState extends State<SchemaForm> {
                 .map(
                   (val) => InputChip(
                     label: Text(val, style: const TextStyle(fontSize: 12)),
-                    deleteIcon: const Icon(Icons.close_rounded, size: 14),
+                    deleteIcon: const LucideIcon('x', size: 14),
                     visualDensity: VisualDensity.compact,
                     materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
                     onDeleted: () {
@@ -322,20 +362,43 @@ class SchemaFormState extends State<SchemaForm> {
             (widget.required.contains(a) ? 1 : 0),
       );
     if (names.isEmpty) {
-      return const Padding(
-        padding: EdgeInsets.symmetric(vertical: 8),
-        child: Text('This tool takes no inputs.'),
+      return Padding(
+        padding: const EdgeInsets.symmetric(vertical: 8),
+        child: Text(
+          'Nothing to fill in.',
+          style: nrText(
+            context,
+            size: 15,
+            color: AppTheme.textMutedOf(context),
+          ),
+        ),
       );
     }
+    // Switches go last, and practice mode last of all: right above Start.
+    bool isSwitch(String n) => widget.properties[n]!['type'] == 'boolean';
+    final switches = [
+      ...names.where((n) => isSwitch(n) && n != 'dry_run'),
+      ...names.where((n) => isSwitch(n) && n == 'dry_run'),
+    ];
     return Form(
       key: _formKey,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           for (final n in names)
+            if (!isSwitch(n))
+              Padding(
+                padding: const EdgeInsets.only(bottom: 16),
+                child: _field(n, widget.properties[n]!),
+              ),
+          if (switches.isNotEmpty)
             Padding(
-              padding: const EdgeInsets.only(bottom: 14),
-              child: _field(n, widget.properties[n]!),
+              padding: const EdgeInsets.only(bottom: 16),
+              child: NrGroup(
+                children: [
+                  for (final n in switches) _switch(n, widget.properties[n]!),
+                ],
+              ),
             ),
         ],
       ),

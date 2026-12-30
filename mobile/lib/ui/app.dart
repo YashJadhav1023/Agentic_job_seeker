@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
@@ -29,20 +30,31 @@ import 'screens/tools_screen.dart';
 import 'theme.dart';
 import 'widgets/device_registration_scope.dart';
 import 'widgets/lucide_icon.dart';
+import 'widgets/nextrole.dart';
 import 'widgets/nextrole_nav.dart';
 import 'widgets/review_widgets.dart';
 
-GoRouter buildRouter({String initialLocation = '/'}) => GoRouter(
+GoRouter buildRouter({String initialLocation = '/'}) {
+  final openSheets = ValueNotifier<int>(0);
+  return _routerFor(initialLocation, openSheets);
+}
+
+GoRouter _routerFor(
+  String initialLocation,
+  ValueNotifier<int> openSheets,
+) => GoRouter(
   initialLocation: initialLocation,
   routes: [
     StatefulShellRoute.indexedStack(
       builder: (context, state, shell) =>
-          _Shell(shell: shell, path: state.uri.path),
+          _Shell(shell: shell, path: state.uri.path, openSheets: openSheets),
       branches: [
         StatefulShellBranch(
+          observers: [NrSheetObserver(openSheets)],
           routes: [GoRoute(path: '/', builder: (_, _) => const HomeScreen())],
         ),
         StatefulShellBranch(
+          observers: [NrSheetObserver(openSheets)],
           routes: [
             GoRoute(
               path: '/search',
@@ -54,6 +66,7 @@ GoRouter buildRouter({String initialLocation = '/'}) => GoRouter(
           ],
         ),
         StatefulShellBranch(
+          observers: [NrSheetObserver(openSheets)],
           routes: [
             GoRoute(
               path: '/jobs',
@@ -72,6 +85,7 @@ GoRouter buildRouter({String initialLocation = '/'}) => GoRouter(
           ],
         ),
         StatefulShellBranch(
+          observers: [NrSheetObserver(openSheets)],
           routes: [
             GoRoute(
               path: '/runs',
@@ -83,6 +97,7 @@ GoRouter buildRouter({String initialLocation = '/'}) => GoRouter(
           ],
         ),
         StatefulShellBranch(
+          observers: [NrSheetObserver(openSheets)],
           initialLocation: '/menu',
           routes: [
             GoRoute(
@@ -254,9 +269,14 @@ class _ShellBack extends StatelessWidget {
 }
 
 class _Shell extends ConsumerWidget {
-  const _Shell({required this.shell, required this.path});
+  const _Shell({
+    required this.shell,
+    required this.path,
+    required this.openSheets,
+  });
   final StatefulNavigationShell shell;
   final String path;
+  final ValueNotifier<int> openSheets;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) =>
@@ -269,7 +289,7 @@ class _Shell extends ConsumerWidget {
       index,
       initialLocation: index == shell.currentIndex || index == 4,
     );
-    // Amber dot on Jobs matches Home's "N jobs need review" and the Needs review tab.
+    // The dot on Jobs matches Home's review count and the Needs review stage.
     final pending = ref.watch(clientProvider) == null
         ? 0
         : reviewNeedsCount(ref.watch(reviewProvider).value) ?? 0;
@@ -281,7 +301,9 @@ class _Shell extends ConsumerWidget {
               child: LayoutBuilder(
                 builder: (context, constraints) => SingleChildScrollView(
                   child: ConstrainedBox(
-                    constraints: BoxConstraints(minHeight: constraints.maxHeight),
+                    constraints: BoxConstraints(
+                      minHeight: constraints.maxHeight,
+                    ),
                     child: IntrinsicHeight(
                       child: NavigationRail(
                         selectedIndex: shell.currentIndex,
@@ -299,16 +321,16 @@ class _Shell extends ConsumerWidget {
                             height: 32,
                             alignment: Alignment.center,
                             decoration: BoxDecoration(
-                              color: AppTheme.primarySoftOf(context),
+                              color: AppTheme.primary,
                               borderRadius: BorderRadius.circular(10),
                             ),
                             child: Text(
                               'NR',
-                              style: TextStyle(
+                              style: const TextStyle(
                                 fontFamily: AppTheme.fontFamily,
                                 fontSize: 13,
                                 fontWeight: FontWeight.w800,
-                                color: AppTheme.primaryTextOf(context),
+                                color: Colors.white,
                               ),
                             ),
                           ),
@@ -332,12 +354,18 @@ class _Shell extends ConsumerWidget {
         ),
       );
     }
-    return Scaffold(
-      body: shell,
-      bottomNavigationBar: NextRoleNavBar(
-        selectedIndex: shell.currentIndex,
-        onSelected: select,
-        badgeIndexes: {if (pending > 0) 2},
+    return ValueListenableBuilder(
+      valueListenable: openSheets,
+      builder: (context, sheets, _) => Scaffold(
+        extendBody: true,
+        body: shell,
+        bottomNavigationBar: sheets > 0
+            ? null
+            : NextRoleNavBar(
+                selectedIndex: shell.currentIndex,
+                onSelected: select,
+                badgeIndexes: {if (pending > 0) 2},
+              ),
       ),
     );
   }
@@ -522,6 +550,11 @@ class _JobSeekerAppState extends ConsumerState<JobSeekerApp> {
         theme: mode == ThemeMode.dark ? _dark : _light,
         themeMode: mode,
         routerConfig: _router,
+        // Default system bar icons; a cobalt header overrides them.
+        builder: (context, child) => AnnotatedRegion<SystemUiOverlayStyle>(
+          value: nrOverlayStyle(Theme.of(context).brightness),
+          child: child ?? const SizedBox.shrink(),
+        ),
       ),
     );
   }

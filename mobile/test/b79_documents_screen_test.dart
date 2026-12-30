@@ -11,8 +11,13 @@ void main() {
   testWidgets('DocumentsScreen groups auto, ask, and blocked KYC tiers', (
     tester,
   ) async {
+    var deletes = 0;
     final client = testClient(
       handler: (req) async {
+        if (req.method == 'DELETE') {
+          deletes++;
+          return http.Response('{"deleted":true}', 200);
+        }
         if (req.method == 'GET' && req.url.path == '/api/v1/documents') {
           return http.Response(
             jsonEncode({
@@ -59,9 +64,8 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    expect(find.text('Auto-attach when asked'), findsOneWidget);
-    expect(find.text('Ask me before attaching'), findsOneWidget);
-    expect(find.text('Manual only (never stored here)'), findsOneWidget);
+    expect(find.text('Attached when a form asks'), findsOneWidget);
+    expect(find.text('Asks you first'), findsOneWidget);
     expect(find.text('Saved: cover.pdf (2 KB)'), findsOneWidget);
     expect(
       find.byKey(const ValueKey('doc-upload:cover_letter')),
@@ -69,7 +73,35 @@ void main() {
     );
     expect(find.byKey(const ValueKey('doc-delete:cover_letter')), findsOneWidget);
     expect(find.byKey(const ValueKey('doc-upload:payslips')), findsOneWidget);
+    await tester.scrollUntilVisible(
+      find.text('PAN Card'),
+      200,
+      scrollable: find.byType(Scrollable).first,
+    );
+    expect(find.text('Never stored here'), findsOneWidget);
     // KYC blocked types must NEVER expose an Upload button.
+    expect(find.text('PAN Card'), findsOneWidget);
     expect(find.byKey(const ValueKey('doc-upload:pan')), findsNothing);
+
+    // Removing a file asks first.
+    final remove = find.byKey(const ValueKey('doc-delete:cover_letter'));
+    await tester.scrollUntilVisible(
+      remove,
+      -200,
+      scrollable: find.byType(Scrollable).first,
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(remove);
+    await tester.pumpAndSettle();
+    expect(find.text('Remove Cover letter?'), findsOneWidget);
+    expect(deletes, 0);
+    await tester.tap(find.text('Keep it'));
+    await tester.pumpAndSettle();
+    expect(deletes, 0);
+    await tester.tap(remove);
+    await tester.pumpAndSettle();
+    await tester.tap(find.widgetWithText(FilledButton, 'Remove'));
+    await tester.pumpAndSettle();
+    expect(deletes, 1);
   });
 }

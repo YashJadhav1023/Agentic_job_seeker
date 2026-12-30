@@ -1,6 +1,7 @@
 import 'dart:convert';
 
 import 'package:agentic_job_seeker/ui/screens/profile_screen.dart';
+import 'package:agentic_job_seeker/ui/widgets/nextrole.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
@@ -16,11 +17,7 @@ void _setPhoneSize(WidgetTester tester) {
 }
 
 Future<void> _expandRoleSection(WidgetTester tester) async {
-  await openProfileDetails(tester);
-  final header = find.text('Current Role & Experience');
-  await tester.ensureVisible(header);
-  await tester.tap(header);
-  await tester.pumpAndSettle();
+  await openProfileDetails(tester, 'Role and experience');
 }
 
 void main() {
@@ -65,8 +62,7 @@ void main() {
         find.widgetWithText(TextField, 'Current CTC (INR)'),
         '500000',
       );
-      await tester.tap(find.text('Save Profile'));
-      await tester.pumpAndSettle();
+      await saveProfile(tester);
       expect(writes, [
         {
           'compensation': {'current_ctc_inr': 500000},
@@ -130,14 +126,13 @@ void main() {
       );
       await tester.pumpAndSettle();
       await _expandRoleSection(tester);
-      final expField = find.widgetWithText(TextField, 'Total Exp (Years)');
+      final expField = find.widgetWithText(TextField, 'Total experience (years)');
       expect(tester.widget<TextField>(expField).controller!.text, '2');
       expect(find.textContaining('Pre-filled from your resume'), findsOneWidget);
       expect(find.textContaining('DevOps Intern'), findsOneWidget);
       expect(writes, isEmpty);
 
-      await tester.tap(find.text('Save Profile'));
-      await tester.pumpAndSettle();
+      await saveProfile(tester);
       expect(writes.single['applicant'], {'experience_years': '2'});
       await tester.pumpWidget(const SizedBox());
     },
@@ -193,7 +188,7 @@ void main() {
       );
       await tester.pumpAndSettle();
       await _expandRoleSection(tester);
-      final expField = find.widgetWithText(TextField, 'Total Exp (Years)');
+      final expField = find.widgetWithText(TextField, 'Total experience (years)');
       expect(tester.widget<TextField>(expField).controller!.text, '1');
       expect(find.textContaining('Your resume shows about 3.5 years'), findsOneWidget);
       expect(find.text('Use this'), findsOneWidget);
@@ -204,8 +199,7 @@ void main() {
       expect(tester.widget<TextField>(expField).controller!.text, '3.5');
       expect(writes, isEmpty);
 
-      await tester.tap(find.text('Save Profile'));
-      await tester.pumpAndSettle();
+      await saveProfile(tester);
       expect(writes.single['applicant'], {'experience_years': '3.5'});
       await tester.pumpWidget(const SizedBox());
     },
@@ -266,15 +260,13 @@ void main() {
       expect(tester.widget<TextField>(maxField).controller!.text, '4.5');
       await tester.enterText(find.widgetWithText(TextField, 'Min years'), '1');
       await tester.enterText(find.widgetWithText(TextField, 'Max years'), '5');
-      await tester.tap(find.text('Save Profile'));
-      await tester.pumpAndSettle();
+      await saveProfile(tester);
       expect(writes.last['search'], {'min_job_years': 1, 'max_job_years': 5});
       expect(find.textContaining('2 brought back, 1 skipped'), findsOneWidget);
 
       await tester.tap(find.text('Auto (from your years)'));
       await tester.pumpAndSettle();
-      await tester.tap(find.text('Save Profile'));
-      await tester.pumpAndSettle();
+      await saveProfile(tester);
       expect(writes.last['search'], {
         'min_job_years': null,
         'max_job_years': null,
@@ -321,8 +313,7 @@ void main() {
     await _expandRoleSection(tester);
     await tester.enterText(find.widgetWithText(TextField, 'Min years'), '6');
     await tester.enterText(find.widgetWithText(TextField, 'Max years'), '3');
-    await tester.tap(find.text('Save Profile'));
-    await tester.pumpAndSettle();
+    await saveProfile(tester);
     expect(writes, isEmpty);
     expect(
       find.textContaining('Min years cannot be greater than max years'),
@@ -331,14 +322,12 @@ void main() {
 
     await tester.enterText(find.widgetWithText(TextField, 'Min years'), '0');
     await tester.enterText(find.widgetWithText(TextField, 'Max years'), '31');
-    await tester.tap(find.text('Save Profile'));
-    await tester.pumpAndSettle();
+    await saveProfile(tester);
     expect(writes, isEmpty);
     expect(find.textContaining('between 0 and 30'), findsWidgets);
     await tester.enterText(find.widgetWithText(TextField, 'Min years'), '');
     await tester.enterText(find.widgetWithText(TextField, 'Max years'), '');
-    await tester.tap(find.text('Save Profile'));
-    await tester.pumpAndSettle();
+    await saveProfile(tester);
     expect(writes, isEmpty);
     expect(find.textContaining('Enter a limit or choose Auto'), findsWidgets);
     await tester.pumpWidget(const SizedBox());
@@ -384,8 +373,7 @@ void main() {
         find.widgetWithText(TextField, 'Current CTC (INR)'),
         '500000',
       );
-      await tester.tap(find.text('Save Profile'));
-      await tester.pumpAndSettle();
+      await saveProfile(tester);
       expect(writes.single, {
         'compensation': {'current_ctc_inr': 500000},
       });
@@ -424,9 +412,8 @@ void main() {
       );
       await tester.pumpAndSettle();
       await _expandRoleSection(tester);
-      ChoiceChip chip(String label) => tester.widget<ChoiceChip>(
-        find.widgetWithText(ChoiceChip, label),
-      );
+      NrChip chip(String label) =>
+          tester.widget<NrChip>(find.widgetWithText(NrChip, label));
       expect(chip('Auto (from your years)').selected, isFalse);
       expect(chip('Pick a range').selected, isFalse);
       expect(

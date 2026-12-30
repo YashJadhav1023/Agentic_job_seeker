@@ -92,6 +92,8 @@ void main() {
       expect(seen.any((f) => f.sort == 'newest'), isTrue);
       expect(seen.any((f) => f.sort == 'score'), isFalse);
       expect(find.text('Newest'), findsOneWidget);
+      await t.tap(find.byKey(const ValueKey('jobs-sort-toggle')));
+      await t.pumpAndSettle();
       expect(find.text('Best match'), findsOneWidget);
       expect(t.takeException(), isNull);
 
@@ -133,12 +135,12 @@ void main() {
         ),
       );
       await t.pumpAndSettle();
-      expect(find.text('Needs review (12)'), findsOneWidget);
+      expect(find.bySemanticsLabel('Needs review, 12'), findsOneWidget);
       await t.tap(find.byKey(const ValueKey('jobs-stage:review')));
       await t.pumpAndSettle();
-      expect(find.text('Needs review (12)'), findsOneWidget);
-      expect(find.text('Needs review (260)'), findsNothing);
-      expect(find.text('12 review items'), findsOneWidget);
+      expect(find.bySemanticsLabel('Needs review, 12'), findsOneWidget);
+      expect(find.bySemanticsLabel('Needs review, 260'), findsNothing);
+      expect(find.text('12 jobs need you'), findsOneWidget);
       expect(find.text('Newest'), findsNothing);
     });
   });
@@ -275,6 +277,7 @@ void main() {
       ]);
       expect(find.text('Dup'), findsOneWidget);
       expect(_chip('ignored'), findsOneWidget);
+      expect(_chip('Ignored'), findsNothing);
       expect(t.takeException(), isNull);
     });
 
@@ -288,7 +291,7 @@ void main() {
         },
       ]);
       expect(_chip('pending_review'), findsOneWidget);
-      expect(_chip('interview'), findsOneWidget);
+      expect(_chip('Interview'), findsOneWidget);
       expect(t.takeException(), isNull);
     });
   });

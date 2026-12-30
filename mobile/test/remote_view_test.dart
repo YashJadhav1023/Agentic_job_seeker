@@ -98,6 +98,9 @@ ApiClient _mockRemoteClient({
   );
 }
 
+Finder _button(String tooltip) =>
+    find.byWidgetPredicate((w) => w is IconButton && w.tooltip == tooltip);
+
 void main() {
   testWidgets('unconditionally ignores letterbox taps, maps center tap, and sends 304 etag', (tester) async {
     tester.view.physicalSize = const Size(400, 600);
@@ -198,7 +201,7 @@ void main() {
     await tester.pump();
 
     // Invalid fallback URL scheme is safely rejected.
-    await tester.tap(find.byTooltip('Open in browser (noVNC)'));
+    await tester.tap(find.byTooltip('Open in browser'));
     await tester.pump();
     expect(find.text('Fallback browser link is invalid.'), findsOneWidget);
 
@@ -250,7 +253,7 @@ void main() {
 
     expect(sentInputs.map((e) => e['type']).toList(), ['text', 'key', 'nav', 'nav']);
 
-    await tester.tap(find.text('Skip Job'));
+    await tester.tap(find.text('Skip job'));
     await tester.pump();
     expect(resolved.single, {'id': 7, 'status': 'skipped'});
     expect(find.text('Skipped this job.'), findsWidgets);
@@ -353,7 +356,7 @@ void main() {
     await tester.pumpWidget(const SizedBox());
   });
 
-  testWidgets('AttentionBanner shows Open in app and navigates to RemoteViewScreen', (tester) async {
+  testWidgets('AttentionBanner opens the site in the app and navigates to RemoteViewScreen', (tester) async {
     final client = _mockRemoteClient(sentInputs: [], resolved: [], seenEtags: []);
     await tester.pumpWidget(
       ProviderScope(
@@ -379,8 +382,8 @@ void main() {
       ),
     );
     await tester.pump();
-    expect(find.text('Open in app'), findsOneWidget);
-    expect(find.text('Sign In / Register'), findsOneWidget);
+    expect(find.text('Open the check'), findsOneWidget);
+    expect(find.text('Use my browser'), findsOneWidget);
 
     await tester.tap(find.byKey(const ValueKey('open-in-app-12')));
     await tester.pump();
@@ -425,7 +428,7 @@ void main() {
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 50));
     expect(find.text('Page is still loading or blocked by the site.'), findsOneWidget);
-    expect(find.text('Open in browser (noVNC)'), findsOneWidget);
+    expect(find.text('Open in browser'), findsOneWidget);
     final field = tester.widget<TextField>(find.byKey(const ValueKey('remote-view-text-input')));
     expect(field.enabled, isFalse);
     final sendBtn = tester.widget<FilledButton>(find.byKey(const ValueKey('remote-view-send')));
@@ -468,13 +471,13 @@ void main() {
     await tester.pump(const Duration(milliseconds: 110));
     await tester.pump();
     expect(find.text('Could not capture the page. Retrying…'), findsOneWidget);
-    expect(find.text('Open in browser (noVNC)'), findsOneWidget);
+    expect(find.text('Open in browser'), findsOneWidget);
     expect(tester.widget<TextField>(field).enabled, isFalse);
     step = 2;
     await tester.pump(const Duration(milliseconds: 110));
     await tester.pump();
     expect(etags, [null, '"a"', null]);
-    expect(find.text('Open in browser (noVNC)'), findsNothing);
+    expect(find.text('Open in browser'), findsNothing);
     expect(tester.widget<TextField>(field).enabled, isTrue);
     await tester.pumpWidget(const SizedBox());
   });
@@ -747,7 +750,7 @@ void main() {
     await tester.pump(const Duration(milliseconds: 60));
     expect(find.text('Page is still loading or blocked by the site.'), findsOneWidget);
     expect(find.byType(CircularProgressIndicator), findsOneWidget);
-    expect(find.text('Open in browser (noVNC)'), findsOneWidget);
+    expect(find.text('Open in browser'), findsOneWidget);
 
     step = 1;
     await tester.pump(const Duration(milliseconds: 100));
@@ -755,7 +758,7 @@ void main() {
     expect(find.text('Could not capture the page. Retrying…'), findsOneWidget);
     expect(find.text('Page is still loading or blocked by the site.'), findsNothing);
     expect(find.byType(CircularProgressIndicator), findsNothing);
-    expect(find.text('Open in browser (noVNC)'), findsOneWidget);
+    expect(find.text('Open in browser'), findsOneWidget);
     await tester.pumpWidget(const SizedBox());
   });
 
@@ -999,7 +1002,7 @@ void main() {
     expect(tester.widget<TextField>(field).enabled, isFalse);
     expect(tester.widget<FilledButton>(find.byKey(const ValueKey('remote-view-send'))).onPressed, isNull);
     expect(tester.widget<ActionChip>(find.widgetWithText(ActionChip, 'Enter')).onPressed, isNull);
-    expect(tester.widget<ActionChip>(find.widgetWithText(ActionChip, 'Scroll Down')).onPressed, isNull);
+    expect(tester.widget<IconButton>(_button('Scroll down')).onPressed, isNull);
 
     // Reload and Back work while capture_failed is active without a frame.
     await tester.tap(find.byTooltip('Reload page'));
@@ -1048,10 +1051,10 @@ void main() {
 
     expect(find.text('Waiting for the browser session…'), findsOneWidget);
     final backBtn = tester.widget<IconButton>(
-      find.widgetWithIcon(IconButton, Icons.arrow_back_ios_new_rounded),
+      _button('Page back'),
     );
     final reloadBtn = tester.widget<IconButton>(
-      find.widgetWithIcon(IconButton, Icons.refresh_rounded),
+      _button('Reload page'),
     );
     expect(backBtn.onPressed, isNull);
     expect(reloadBtn.onPressed, isNull);

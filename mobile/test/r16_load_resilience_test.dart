@@ -204,7 +204,7 @@ void main() {
     const tabs = ['Home', 'Search', 'Jobs', 'Runs', 'Menu'];
     final ms = await _timed(() async {
       for (var i = 0; i < 60; i++) {
-        await tester.tap(find.text(tabs[i % tabs.length]).last);
+        await tester.tap(find.byKey(ValueKey('nav:${tabs[i % tabs.length]}')));
         await tester.pump(const Duration(milliseconds: 16));
       }
       await tester.pumpAndSettle();
@@ -254,7 +254,7 @@ void main() {
     );
     await tester.pumpAndSettle();
     await tester.enterText(find.byType(TextFormField).first, 'hr@acme.example');
-    await tester.tap(find.text('Run'));
+    await tester.tap(find.text('Start now'));
     await tester.pump();
     await tester.tap(find.text('Running…'), warnIfMissed: false);
     await tester.tap(find.text('Running…'), warnIfMissed: false);

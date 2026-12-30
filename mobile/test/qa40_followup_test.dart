@@ -96,11 +96,12 @@ void main() {
       );
       expect(find.text('Senior Platform Engineer, Infrastructure'), findsOneWidget);
       expect(find.text('Open posting'), findsOneWidget);
-      expect(find.text('Remove'), findsOneWidget);
+      final remove = find.byTooltip('Remove question');
+      expect(remove, findsOneWidget);
       expect(tester.takeException(), isNull);
 
-      await tester.ensureVisible(find.text('Remove'));
-      await tester.tap(find.text('Remove'));
+      await tester.ensureVisible(remove);
+      await tester.tap(remove);
       await tester.pumpAndSettle();
       expect(find.text('Remove question?'), findsOneWidget);
       // Cancel first: nothing is deleted.
@@ -108,7 +109,7 @@ void main() {
       await tester.pumpAndSettle();
       expect(calls.where((c) => c.method == 'DELETE'), isEmpty);
 
-      await tester.tap(find.text('Remove'));
+      await tester.tap(remove);
       await tester.pumpAndSettle();
       await tester.tap(find.widgetWithText(FilledButton, 'Remove'));
       await tester.pumpAndSettle();
@@ -179,13 +180,6 @@ void main() {
     await tester.pumpAndSettle();
 
     final section = find.text('Saved form answers');
-    final scroll = find
-        .descendant(
-          of: find.byType(SingleChildScrollView).first,
-          matching: find.byType(Scrollable),
-        )
-        .first;
-    await tester.scrollUntilVisible(section, 300, scrollable: scroll);
     await tester.ensureVisible(section);
     await tester.tap(section);
     await tester.pumpAndSettle();
@@ -197,7 +191,7 @@ void main() {
     }
 
     Future<void> edit(int id) async {
-      final btn = find.descendant(of: find.byKey(ValueKey('saved-question-$id')), matching: find.widgetWithText(TextButton, 'Edit'));
+      final btn = find.descendant(of: find.byKey(ValueKey('saved-question-$id')), matching: find.byTooltip('Edit'));
       await tester.ensureVisible(btn);
       await tester.pumpAndSettle();
       await tester.tap(btn);
@@ -206,17 +200,17 @@ void main() {
 
     await edit(10);
     expect(find.text('Country of employment'), findsNothing);
-    await tester.tap(find.text('Save'));
+    await tester.tap(find.text('Save answer'));
     await tester.pumpAndSettle();
     expect(answers.last.containsKey('country'), isFalse);
 
     await edit(9);
     expect(find.text('Country of employment'), findsOneWidget);
-    await tester.tap(find.text('Save'));
+    await tester.tap(find.text('Save answer'));
     await tester.pumpAndSettle();
     expect(find.text('Enter a country'), findsOneWidget);
-    await tester.enterText(find.widgetWithText(TextFormField, 'Country of employment'), 'India');
-    await tester.tap(find.text('Save'));
+    await tester.enterText(find.widgetWithText(TextField, 'Country of employment'), 'India');
+    await tester.tap(find.text('Save answer'));
     await tester.pumpAndSettle();
     expect(answers.last['id'], 9);
     expect(answers.last['country'], 'India');
@@ -304,11 +298,11 @@ void main() {
       ),
     );
     await tester.pumpAndSettle();
-    final texts = find.textContaining('Scheduled default');
+    final texts = find.textContaining('Scheduled runs:');
     await tester.dragUntilVisible(texts, find.byType(ListView).first, const Offset(0, -300));
     final shown = tester.widget<Text>(texts.first).data!;
-    expect(shown, contains('Scheduled default \u00B7 Unknown'));
-    expect(shown, isNot(contains('Live sends blocked')));
+    expect(shown, contains('Scheduled runs: mode not known'));
+    expect(shown, isNot(contains('blocked')));
   });
 
   group('AutomationProgress AI activity copy', () {
@@ -318,12 +312,16 @@ void main() {
 
     testWidgets('omits the unrecorded sentence when every job has an AI answer', (tester) async {
       await tester.pumpWidget(card({'jobs': 4, 'hands_free': 4, 'model_answered': 4}));
+      await tester.tap(find.text('What happened to the rest'));
+      await tester.pumpAndSettle();
       expect(find.textContaining('AI answers recorded for 4 of 4'), findsOneWidget);
       expect(find.textContaining('not recorded'), findsNothing);
     });
 
     testWidgets('keeps the sentence when some jobs have no recorded answer', (tester) async {
       await tester.pumpWidget(card({'jobs': 4, 'hands_free': 4, 'model_answered': 1}));
+      await tester.tap(find.text('What happened to the rest'));
+      await tester.pumpAndSettle();
       expect(find.textContaining('Other AI activity was not recorded.'), findsOneWidget);
     });
   });
@@ -349,9 +347,9 @@ void main() {
       ),
     );
     await tester.pumpAndSettle();
-    expect(find.text('Needs review (3)'), findsOneWidget);
+    expect(find.bySemanticsLabel('Needs review, 3'), findsOneWidget);
     await tester.enterText(find.byType(TextField).first, 'zzz-no-match');
     await tester.pumpAndSettle();
-    expect(find.text('Needs review (3)'), findsOneWidget);
+    expect(find.bySemanticsLabel('Needs review, 3'), findsOneWidget);
   });
 }

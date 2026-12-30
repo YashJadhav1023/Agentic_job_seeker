@@ -15,7 +15,10 @@ void main() {
     expect(page.canFill, isFalse);
     expect(page.canRecord, isFalse);
     expect(page.guidance, contains('job description'));
-    expect(sameCopilotSite(base, page.next!), isTrue);
+    expect(
+      copilotOrigins({'url': base}),
+      contains(copilotOrigin(page.next!)),
+    );
     expect(const CopilotPage('listing').guidance, contains('Tap Apply'));
   });
 
@@ -27,7 +30,10 @@ void main() {
       'https://other@employer.avature.net/',
       'file:///form',
     ]) {
-      expect(sameCopilotSite(base, url), isFalse);
+      expect(
+        copilotOrigins({'url': base}).contains(copilotOrigin(url)),
+        isFalse,
+      );
     }
   });
 

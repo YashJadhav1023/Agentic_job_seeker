@@ -52,19 +52,21 @@ void main() {
     await tester.pumpAndSettle();
 
     final section = find.byKey(const ValueKey('master-profile-prompt'));
-    final editor = find.widgetWithText(TextField, 'Master Profile Prompt');
+    final editor = find.widgetWithText(TextField, 'Master profile');
     final questionField = find.widgetWithText(TextField, 'Test a question');
     final preview = find.byKey(const ValueKey('preview-master-prompt'));
     expect(editor, findsNothing);
-    expect(find.text('Screening answers'), findsNothing);
-    expect(
-      tester.getTopLeft(section).dy,
-      lessThan(tester.getTopLeft(find.text('Advanced details')).dy),
-    );
+    // It comes before the detail pages and the raw file.
+    for (final later in ['Your details', 'Advanced']) {
+      expect(
+        tester.getTopLeft(section).dy,
+        lessThan(tester.getTopLeft(find.text(later)).dy),
+      );
+    }
 
     final header = find.descendant(
       of: section,
-      matching: find.text('Master Profile Prompt'),
+      matching: find.text('Master profile'),
     );
     await tester.ensureVisible(header);
     await tester.tap(header);
@@ -91,7 +93,10 @@ void main() {
 
     expect(find.text('Answer'), findsOneWidget);
     expect(
-      find.descendant(of: section, matching: find.text('1')),
+      find.descendant(
+        of: find.byKey(const ValueKey('master-preview-result')),
+        matching: find.text('1'),
+      ),
       findsOneWidget,
     );
     expect(find.text('Based on $_draft'), findsOneWidget);

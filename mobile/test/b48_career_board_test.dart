@@ -10,7 +10,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 
-import 'screen_regressions_test.dart' show phoneSize, reveal;
+import 'screen_regressions_test.dart' show openBoards, phoneSize, reveal;
 import 'ui_regression_test.dart' show sampleStatus, testApp, testClient;
 
 const _linksLabel = 'Company or career page links (optional)';
@@ -78,6 +78,7 @@ Future<void> _open(WidgetTester tester, _Server server, {String? mode}) async {
     testApp(GlobalSearchScreen(initialMode: mode), client: server.client),
   );
   await tester.pumpAndSettle();
+  await openBoards(tester);
 }
 
 Future<void> _tap(WidgetTester tester, Finder target) async {
@@ -136,7 +137,7 @@ void main() {
       'acme.com/careers, https://boards.greenhouse.io/acme\n'
       'stripe.com acme.com/careers',
     );
-    await _tap(tester, find.text('Find matching jobs'));
+    await _tap(tester, find.text('Find jobs'));
 
     expect(server.searches.single['sites'], contains('career'));
     expect(server.searches.single['career_urls'], [
@@ -144,7 +145,8 @@ void main() {
       'https://boards.greenhouse.io/acme',
       'stripe.com',
     ]);
-    expect(find.text('Acme · Pune · Career'), findsOneWidget);
+    expect(find.text('Acme · Pune'), findsOneWidget);
+    expect(find.textContaining('Career'), findsOneWidget);
 
     await _tap(tester, find.byType(Checkbox));
     // The button spins while the apply sheet is open, so pump by time.
@@ -170,14 +172,14 @@ void main() {
     await _open(tester, server);
 
     await _tap(tester, _careerChip);
-    await _tap(tester, find.text('Find matching jobs'));
+    await _tap(tester, find.text('Find jobs'));
     expect(server.searches.last['sites'], contains('career'));
     expect(server.searches.last.containsKey('career_urls'), isFalse);
 
     await _tap(tester, find.text('New search'));
     await _enterLinks(tester, 'acme.com');
     await _tap(tester, _careerChip);
-    await _tap(tester, find.text('Find matching jobs'));
+    await _tap(tester, find.text('Find jobs'));
     expect(server.searches.last['sites'], isNot(contains('career')));
     expect(server.searches.last.containsKey('career_urls'), isFalse);
     await tester.pumpWidget(const SizedBox());
@@ -192,13 +194,13 @@ void main() {
     String links(int n) => [for (var i = 0; i < n; i++) 'c$i.com'].join(', ');
 
     await _enterLinks(tester, links(11));
-    await _tap(tester, find.text('Find matching jobs'));
+    await _tap(tester, find.text('Find jobs'));
     expect(server.searches, isEmpty);
     expect(find.text('Add 10 links or fewer.'), findsOneWidget);
 
     await _enterLinks(tester, links(10));
     expect(find.text('Add 10 links or fewer.'), findsNothing);
-    await _tap(tester, find.text('Find matching jobs'));
+    await _tap(tester, find.text('Find jobs'));
     expect(server.searches.single['career_urls'], hasLength(10));
     await tester.pumpWidget(const SizedBox());
   });
@@ -209,9 +211,9 @@ void main() {
     await _open(tester, server);
     await _tap(tester, _careerChip);
     await _enterLinks(tester, 'acme.com');
-    await _tap(tester, find.text('Apply to matching jobs automatically'));
-    await _tap(tester, find.text('Preview only'));
-    await _tap(tester, find.text('Search and apply live'));
+    await _tap(tester, find.text('Apply automatically'));
+    await _tap(tester, find.text('Practice mode'));
+    await _tap(tester, find.text('Find jobs and apply for real'));
     expect(server.searches, isEmpty);
     await _tap(tester, find.text('Confirm live search'));
 

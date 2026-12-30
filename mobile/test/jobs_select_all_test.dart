@@ -93,13 +93,14 @@ void main() {
       isFalse,
       reason: 'legacy form_submitted card is uncertain and unselectable',
     );
-    final legacyCheckbox = tester.widget<Checkbox>(
+    // A job that cannot be selected has no box to tick at all.
+    expect(
       find.descendant(
         of: find.byWidget(legacySubmitted),
         matching: find.byType(Checkbox),
       ),
+      findsNothing,
     );
-    expect(legacyCheckbox.onChanged, isNull);
     expect(find.text('Clear selection'), findsOneWidget);
     expect(find.text('Select all'), findsNothing);
 
@@ -304,8 +305,8 @@ void main() {
       ),
     );
     await tester.pumpAndSettle();
-    await tester.ensureVisible(find.text('Find matching jobs'));
-    await tester.tap(find.text('Find matching jobs'));
+    await tester.ensureVisible(find.text('Find jobs'));
+    await tester.tap(find.text('Find jobs'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('Select available'));
     await tester.pumpAndSettle();
@@ -357,7 +358,7 @@ void main() {
         (w) =>
             w is TextField &&
             w.decoration?.hintText ==
-                'Filter this page by role, company or location',
+                'Filter this page',
       );
       await tester.enterText(filterField, 'Company 22');
       await tester.pumpAndSettle();

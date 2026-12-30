@@ -4,6 +4,7 @@ import 'package:agentic_job_seeker/api/client.dart';
 import 'package:agentic_job_seeker/models/tool_spec.dart';
 import 'package:agentic_job_seeker/state/providers.dart';
 import 'package:agentic_job_seeker/ui/screens/tool_run_screen.dart';
+import 'package:agentic_job_seeker/ui/widgets/nextrole.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -86,16 +87,25 @@ void main() {
       );
       await tester.pumpAndSettle();
 
-      final chips = tester
-          .widgetList<ActionChip>(find.byType(ActionChip))
-          .map((c) => (c.label as Text).data)
-          .toList();
-      expect(chips, [
-        'LinkedIn: Not linked',
-        'Naukri: Linked',
-        'Indeed: Not linked',
-        'Foundit: Linked',
-      ]);
+      final rows = tester.widgetList<NrListRow>(
+        find.byWidgetPredicate((w) {
+          final key = w.key;
+          return key is ValueKey<String> &&
+              key.value.startsWith('autopilot-account:');
+        }),
+      );
+      expect(
+        [
+          for (final row in rows)
+            '${row.title}: ${(row.trailing! as LinkState).linked ? 'Linked' : 'Not linked'}',
+        ],
+        [
+          'LinkedIn: Not linked',
+          'Naukri: Linked',
+          'Indeed: Not linked',
+          'Foundit: Linked',
+        ],
+      );
     },
   );
 
@@ -138,7 +148,7 @@ void main() {
       expect(_chip(tester, 'Naukri').selected, isFalse);
       expect(_chip(tester, 'Indeed').selected, isTrue);
 
-      await tester.tap(find.widgetWithText(FilledButton, 'Run'));
+      await tester.tap(find.byKey(const ValueKey('tool-run')));
       await tester.pumpAndSettle();
 
       expect(client.calls, hasLength(1));
@@ -175,11 +185,11 @@ void main() {
       expect(_chip(tester, 'Naukri').selected, isTrue);
       expect(_chip(tester, 'Indeed').selected, isFalse);
 
-      await tester.tap(find.text('Naukri'));
-      await tester.tap(find.text('Indeed'));
+      await tester.tap(find.widgetWithText(FilterChip, 'Naukri'));
+      await tester.tap(find.widgetWithText(FilterChip, 'Indeed'));
       await tester.pumpAndSettle();
 
-      await tester.tap(find.widgetWithText(FilledButton, 'Run'));
+      await tester.tap(find.byKey(const ValueKey('tool-run')));
       await tester.pumpAndSettle();
 
       expect(client.calls, hasLength(1));
@@ -222,7 +232,7 @@ void main() {
       expect(_chip(tester, 'Naukri').selected, isTrue);
       expect(_chip(tester, 'Indeed').selected, isFalse);
 
-      await tester.tap(find.widgetWithText(FilledButton, 'Run'));
+      await tester.tap(find.byKey(const ValueKey('tool-run')));
       await tester.pumpAndSettle();
 
       expect(client.calls.first.$2['platforms'], ['naukri']);
@@ -247,7 +257,7 @@ void main() {
       await tester.pump();
       await tester.pump();
 
-      await tester.tap(find.text('Naukri'));
+      await tester.tap(find.widgetWithText(FilterChip, 'Naukri'));
       await tester.pump();
 
       completer.complete({
@@ -259,7 +269,7 @@ void main() {
       expect(_chip(tester, 'Naukri').selected, isTrue);
       expect(_chip(tester, 'Indeed').selected, isFalse);
 
-      await tester.tap(find.widgetWithText(FilledButton, 'Run'));
+      await tester.tap(find.byKey(const ValueKey('tool-run')));
       await tester.pumpAndSettle();
 
       expect(client.calls.first.$2['platforms'], ['naukri']);
@@ -298,7 +308,7 @@ void main() {
       );
       await tester.pumpAndSettle();
 
-      await tester.tap(find.widgetWithText(FilledButton, 'Run'));
+      await tester.tap(find.byKey(const ValueKey('tool-run')));
       await tester.pumpAndSettle();
 
       expect(find.text('Run for real?'), findsOneWidget);
@@ -306,9 +316,9 @@ void main() {
       await tester.tap(find.text('Cancel'));
       await tester.pumpAndSettle();
 
-      await tester.tap(find.text('Naukri'));
+      await tester.tap(find.widgetWithText(FilterChip, 'Naukri'));
       await tester.pumpAndSettle();
-      await tester.tap(find.widgetWithText(FilledButton, 'Run'));
+      await tester.tap(find.byKey(const ValueKey('tool-run')));
       await tester.pumpAndSettle();
 
       expect(find.textContaining('Not linked yet: Naukri.'), findsOneWidget);

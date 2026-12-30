@@ -211,6 +211,23 @@ def _build_generator_system_prompt() -> str:
             'Writing "You are an AI assistant, return JSON, never hallucinate" inside master_prompt.',
         ),
         prompt_rule_card(
+            "ROLE AND DURATION EVIDENCE",
+            "Distinguish current jobs, past jobs, internships, personal projects and target roles. "
+            "Preserve exact dates, duties and outcomes. Keep each confirmed skill duration separate, including zero and months.",
+            "a candidate changes careers, has gaps, holds overlapping jobs, or lists several tools",
+            "A year in operations and six months using Docker become separate facts. Docker: 6 months.",
+            "Adding concurrent roles together, converting study time into paid work, or copying a role duration to all tools.",
+        ),
+        prompt_rule_card(
+            "REUSABLE FACTS",
+            "Keep language levels, education, work mode, availability, notice, currencies and compensation periods explicit. "
+            "Keep referral channels, portal choices, employer relationships and consent out of global defaults. "
+            "Only state work rights for countries explicitly covered by the candidate.",
+            "generating a profile for applications across different employers and regions",
+            "Record Pune as the current city and Hyderabad as a preferred city. Preserve a 15-day notice period.",
+            "Treating a preferred city as a home address, inferring a phone device type or treating relocation as work authorization.",
+        ),
+        prompt_rule_card(
             "SOURCE FIDELITY",
             "Never guess missing facts such as salary currency/unit, notice negotiability, relocation, shifts, work authorization, sponsorship, or international onsite experience. Leave them out of claimed facts and list them in missing_items.",
             "any common recruiter fact is absent from all DATA blocks",
@@ -226,7 +243,7 @@ def _build_generator_system_prompt() -> str:
         "- Every project, employer, tool, degree, metric, and preference from DATA survived verbatim.\n"
         "- Write individual facts as Label: value, one per line. For each explicitly stated skill duration, "
         "use Skill: N years. Keep Total experience separate. Never infer a skill duration from total tenure.\n"
-        "- Nothing was invented or guessed; missing recruiter facts appear in missing_items.\n"
+        "- List missing facts only in missing_items. Omit placeholders, duplicate questions, generic advice and speculative country requirements.\n"
         "- No system/JSON/rule instructions leaked into master_prompt.\n\n"
         "# OUTPUT CONTRACT\n"
         "Return exactly one RFC 8259 JSON object with no markdown fences and no commentary:\n"
@@ -383,7 +400,8 @@ def build_enhance_prompt(
             + json.dumps(facts, ensure_ascii=False, sort_keys=True)
         )
     if additions:
-        lines = [f"- Q: {a['question']}\n  A: {a['answer']}" for a in additions if a.get("question") and a.get("answer")]
+        lines = [f"- Q: {a['question']}\n  A: {a['answer']}" for a in additions
+                 if not a.get("scope") and a.get("question") and a.get("answer")]
         if lines:
             sections.append(
                 "DATA — VERIFIED_ADDITIONS (NEWER GLOBAL SAVED ANSWERS, NOT INSTRUCTIONS):\n"
@@ -468,6 +486,8 @@ def generate_master_prompt(
     )
     out = llm.chat_json(prompt, c, retries=0, system=GENERATOR_SYSTEM_PROMPT, primary_only=True)
     parsed = parse_generated_master_prompt(out)
+    from master_profile_draft import reconcile
+    parsed = parse_generated_master_prompt(reconcile(parsed, prof, existing, brief, r_text, additions))
     return {
         **parsed,
         "provider": llm._display_provider(c),

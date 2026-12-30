@@ -610,6 +610,8 @@ def create_app() -> FastAPI:
             data = yaml.safe_load(raw.decode("utf-8"))
         except (yaml.YAMLError, UnicodeDecodeError) as e:
             raise HTTPException(422, f"invalid YAML/JSON: {e}") from e
+        import screening_answers
+        merged_skills = screening_answers.merge_identical_skill_aliases(data)
         _validate_profile(data, _stored_resume_path())
         is_json = req.headers.get("content-type", "").startswith("application/json") or raw.strip().startswith(b"{")
         lock_target = Path(os.environ.get("JOBHUB_PROFILE") or (core.ROOT / "profile.yaml"))
@@ -618,7 +620,7 @@ def create_app() -> FastAPI:
                 old_exp = _experience_settings(core.load_profile())
             except Exception:  # noqa: BLE001 - first profile save
                 old_exp = None
-            target = _save_profile(data, None if is_json else raw)
+            target = _save_profile(data, None if is_json or merged_skills else raw)
         out = {"saved": str(target), "missing_profile_fields": core.missing_profile_fields(data)}
         if old_exp != _experience_settings(data):
             import autopilot
@@ -651,6 +653,8 @@ def create_app() -> FastAPI:
                 if isinstance(p.get("screening"), dict):
                     p["screening"].pop("skill_years", None)
             _merge(p, patch_data)
+            import screening_answers
+            screening_answers.merge_identical_skill_aliases(p)
             _validate_profile(p, stored_resume)
             target = _save_profile(p)
         out = {"saved": str(target), "missing_profile_fields": core.missing_profile_fields(p)}

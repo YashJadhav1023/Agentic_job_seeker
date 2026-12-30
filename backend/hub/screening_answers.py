@@ -159,6 +159,28 @@ def number(value, maximum):
     return n if math.isfinite(n) and 0 <= n <= maximum else None
 
 
+def merge_identical_skill_aliases(profile):
+    """Collapse equivalent imported skills only when the recorded durations agree."""
+    screening = profile.get("screening") if isinstance(profile, dict) else None
+    skills = screening.get("skill_years") if isinstance(screening, dict) else None
+    if not isinstance(skills, dict):
+        return False
+    seen = {}
+    duplicates = []
+    for label, value in skills.items():
+        if not isinstance(label, str) or not 1 <= len(label.strip()) <= 60:
+            continue
+        key = skill_key(label)
+        years = number(value, 50)
+        if years is not None and seen.get(key) == years:
+            duplicates.append(label)
+        else:
+            seen[key] = years
+    for label in duplicates:
+        del skills[label]
+    return bool(duplicates)
+
+
 def validate(profile):
     """Return a validation error string or None; no implicit defaults for unknown facts."""
     s = profile.get("screening") or {}  # a bare "screening:" key in profile.yaml is None

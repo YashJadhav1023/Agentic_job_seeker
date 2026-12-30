@@ -115,11 +115,8 @@ def _lines(prompt: str):
             yield line
 
 
-def apply_master_facts(facts: dict) -> None:
-    """Overlay labeled facts for this run only. Never turn total tenure into per-skill years."""
-    prompt = facts.get("master_prompt") or ""
-    if not prompt:
-        return
+def parse_master_facts(prompt: str) -> tuple[dict, dict]:
+    """Read runtime-supported assertions without mutating the caller's facts."""
     fields, years = {}, {}
     for line in _lines(prompt):
         label, sep, value = line.partition(":")
@@ -149,6 +146,31 @@ def apply_master_facts(facts: dict) -> None:
         if skill and n is not None:
             years[skill] = n if years.get(skill, n) == n else None
 
+    return fields, years
+
+
+def apply_master_facts(facts: dict) -> None:
+    """Overlay labeled facts for this run only. Never turn total tenure into per-skill years."""
+    prompt = facts.get("master_prompt") or ""
+    if not prompt:
+        return
+    # A generated summary is a snapshot. A later profile edit must win, while
+    # explicit notes outside the generated sections retain their usual priority.
+    notes, generated = [], []
+    snapshot = False
+    for line in prompt.splitlines():
+        if line.lstrip().startswith("#"):
+            snapshot = line.strip() in ("## Verified profile facts", "## Verified skill durations")
+        (generated if snapshot else notes).append(line)
+    fields, years = parse_master_facts("\n".join(notes))
+    if generated:
+        extra, durations = parse_master_facts("\n".join(generated))
+        for key, value in extra.items():
+            if facts.get(key) in (None, "", []):
+                fields.setdefault(key, value)
+        for key, value in durations.items():
+            if key not in facts["skill_years"]:
+                years.setdefault(key, value)
     facts.update(fields)
     if "name" in fields:
         parts = (fields["name"] or "").split()

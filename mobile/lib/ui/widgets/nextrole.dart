@@ -45,7 +45,7 @@ class NrCard extends StatelessWidget {
     this.color,
     this.borderColor,
     this.leftAccent,
-    this.radius = 22,
+    this.radius = 18,
     this.semanticLabel,
   });
 
@@ -98,7 +98,7 @@ class NrHeroCard extends StatelessWidget {
     super.key,
     required this.child,
     this.padding = const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
-    this.radius = 20,
+    this.radius = 18,
   });
 
   final Widget child;
@@ -127,7 +127,7 @@ class NrGradientButton extends StatelessWidget {
     required this.onPressed,
     this.icon,
     this.busy = false,
-    this.height = 44,
+    this.height = 46,
   });
 
   final String label;
@@ -155,9 +155,9 @@ class NrGradientButton extends StatelessWidget {
               borderRadius: BorderRadius.circular(12),
               boxShadow: const [
                 BoxShadow(
-                  color: Color(0x3D2563EB),
-                  blurRadius: 16,
-                  offset: Offset(0, 6),
+                  color: Color(0x241D4ED8),
+                  blurRadius: 10,
+                  offset: Offset(0, 3),
                 ),
               ],
             ),
@@ -230,17 +230,20 @@ class NrSoftButton extends StatelessWidget {
       borderRadius: BorderRadius.circular(12),
       onTap: onPressed,
       child: ConstrainedBox(
-        // Keep a comfortable touch target while drawing the compact pill.
-        constraints: const BoxConstraints(minHeight: 30),
+        // Comfortable mobile touch target (UI/UX Pro Max touch guidance).
+        constraints: const BoxConstraints(minHeight: 36),
         child: Padding(
           padding: padding,
-          child: Text(
-            label,
-            style: nrText(
-              context,
-              size: fontSize,
-              weight: FontWeight.w700,
-              color: AppTheme.primaryTextOf(context),
+          child: Center(
+            widthFactor: 1,
+            child: Text(
+              label,
+              style: nrText(
+                context,
+                size: fontSize,
+                weight: FontWeight.w700,
+                color: AppTheme.primaryTextOf(context),
+              ),
             ),
           ),
         ),
@@ -603,13 +606,7 @@ class NrSegmented<T> extends StatelessWidget {
             decoration: on
                 ? BoxDecoration(
                     borderRadius: BorderRadius.circular(12),
-                    boxShadow: const [
-                      BoxShadow(
-                        color: Color(0x0D0F172A),
-                        blurRadius: 2,
-                        offset: Offset(0, 1),
-                      ),
-                    ],
+                    border: Border.all(color: AppTheme.borderOf(context)),
                   )
                 : null,
             child: Row(

@@ -432,6 +432,31 @@ def test_login_wall_is_handed_to_the_user_then_continues(browser, site2, F, tmp_
     assert asked == ["login"] and r["status"] == "applied", r
 
 
+@pytest.mark.parametrize("content,issue", [
+    ("<h1>Forgot Password</h1><input type=email><button>Reset Password</button>", "password_recovery"),
+    ("<h1>Sign In</h1><input type=password>", "password_still_present"),
+])
+def test_login_handoff_does_not_restart_posting_on_unfinished_account_page(browser, site2, F, tmp_path, content, issue):
+    entry = site2 + "/login2.html"
+    visits = []
+
+    def human(page, kind, reason):
+        page.evaluate("history.pushState({}, '', '/account/step')")
+        page.set_content(content)
+        return True  # the user pressed Done before the employer finished sign-in
+
+    ctx = browser.new_context()
+    ctx.on("request", lambda req: visits.append(req.url))
+    try:
+        result = ca.apply_one(ctx, {"id": 9, "url": entry, "title": "DevOps Engineer"}, F, False, None,
+                              shot_dir=tmp_path / "s", step_pause_ms=100, human=human)
+    finally:
+        ctx.close()
+    assert visits.count(entry) == 1
+    assert result["status"] == "login" and result["account_issue"] == issue
+    assert not result["submission_attempted"] and not result["filled"]
+
+
 def test_login_wall_without_help_still_stops(browser, site2, F, tmp_path):
     ctx = browser.new_context()
     try:

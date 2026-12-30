@@ -1474,7 +1474,8 @@ def _hard_login_blocker(page, blockers) -> bool:
     if _HARD_LOGIN_WALL_RX.search(body):
         return True
     import account_step
-    return bool(account_step.VERIFY_TEXT_RX.search(body) or account_step.EMAIL_LOGIN_WALL_RX.search(body))
+    return bool(account_step.VERIFY_TEXT_RX.search(body) or account_step.EMAIL_LOGIN_WALL_RX.search(body)
+                or account_step.in_account_recovery(url.geturl(), body))
 
 
 def _fillable_candidate_form(page, blockers) -> bool:
@@ -1482,8 +1483,10 @@ def _fillable_candidate_form(page, blockers) -> bool:
 
 
 def _login_required(page, blockers):
+    import account_step
     url = urlparse(page.url)
     if (blockers["password"]
+            or account_step.in_account_recovery(page.url, blockers["body"])
             or bool(_HARD_LOGIN_WALL_RX.search(blockers["body"]))
             or bool(_LOGIN_PATH_RX.search(url.path))
             or (url.hostname or "").lower() == "login.naukri.com"):
@@ -3907,6 +3910,7 @@ def apply_one(ctx, job: dict, F: dict, dry: bool, ask=None, shot_dir: Path = SHO
                 if page not in opened_pages:
                     opened_pages.add(page)
                 if (scope is None and platform == "career" and not res["submission_attempted"]
+                        and res.get("status") not in ("login", "captcha", "already_applied", "applied")
                         and not _stop_requested() and _same_application_origin(entry, page.url)
                         and page.url.split("#", 1)[0] != entry.split("#", 1)[0]
                         and not res.get("resume_action") and not _blockers(page).get("password")):
@@ -3921,6 +3925,12 @@ def apply_one(ctx, job: dict, F: dict, dry: bool, ask=None, shot_dir: Path = SHO
                         pass
                 if scope is None:
                     b_after = _blockers(page)
+                    if res.get("status") == "login":
+                        import account_step
+                        if account_step.in_account_recovery(page.url, b_after.get("body", "")):
+                            res["account_issue"] = "password_recovery"
+                        elif b_after.get("password"):
+                            res["account_issue"] = "password_still_present"
                     path_after = urlparse(getattr(page, "url", "") or "").path[:120]
                     res["post_login_note"] = (
                         f"kind={ok} status={res.get('status')} reason_code={res.get('reason_code') or ''} "
@@ -4645,19 +4655,34 @@ def make_human(profile: dict, job: dict):
             b = _blockers(page)
             if kind == "human_check":
                 return not b["challenge"]
+            if b.get("challenge") or b.get("denied") or account_step.in_account_recovery(page.url, b["body"]):
+                return False
             if re.search(r"/(?:authwall|checkpoint|login|signin|nlogin|applicationmethods)(?:[/.?]|$)", urlparse(page.url).path, re.I):
                 return False
             if _fillable_candidate_form(page, b):
                 return True
-            return (not b["password"] and not _login_required(page, b)
-                    and not account_step.VERIFY_TEXT_RX.search(b["body"])
-                    and not account_step.EMAIL_LOGIN_WALL_RX.search(b["body"])
-                    and account_step._email_only_scope(page)[0] is None)
+            if (b["password"] or _login_required(page, b)
+                    or account_step.VERIFY_TEXT_RX.search(b["body"])
+                    or account_step.EMAIL_LOGIN_WALL_RX.search(b["body"])
+                    or account_step._email_only_scope(page)[0] is not None):
+                return False
+            # Workday keeps the same URL across sign-in, recovery, and the actual wizard.
+            # A blank loading page or a "check email" interstitial is not evidence of login.
+            if site == "Workday" and "/job/" in urlparse(page.url).path.lower():
+                if re.search(r"(?im)^\s*(?:sign out|log out|candidate home)\s*$", b["body"]):
+                    return True
+                return bool(_find_form(page)[0] is not None and any(
+                    _nav_kind(btn) in ("next", "submit") for btn in _buttons(page)))
+            return True
         # The page can finish loading while the account helper is returning.
         # Rescan a real form before opening a login alert, then let _reach_form
         # check its origin and identity again before any input.
-        if kind == "login" and _fillable_candidate_form(page, _blockers(page)):
-            return True
+        if kind == "login":
+            if _fillable_candidate_form(page, _blockers(page)):
+                return True
+            if site == "Workday":
+                reason = ("Sign in with your employer account. If you choose Forgot Password, finish the reset "
+                          "and sign in here. Keep this window open until the application appears.")
         try:
             page.bring_to_front()
         except Exception:  # noqa: BLE001 - best-effort focus before opening remote browser

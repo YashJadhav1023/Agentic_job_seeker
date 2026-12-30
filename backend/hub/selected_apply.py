@@ -831,6 +831,7 @@ def review_reason(result, method, url):
             "password_still_present": "The employer still shows the password form. Check your login on the site.",
             "no_signin_button": "The Sign In control was unavailable on this page.",
             "no_signup_link": "This page requires an existing account. Sign in to continue.",
+            "password_recovery": "Finish resetting your password and sign in with the existing account.",
         }.get(result.get("account_issue"), "Open the site on your phone to finish signing in.")
         result = {**result, "status": "no_form", "reason_code": "account_required",
                   "reason": f"Automatic sign-up/sign-in could not finish on {site_label}. {detail} {url}"}

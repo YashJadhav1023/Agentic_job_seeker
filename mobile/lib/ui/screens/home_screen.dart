@@ -227,7 +227,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
         homePlatforms.every((p) => linked.contains(p.$2));
     final hello = first.isEmpty ? 'Hi' : 'Hi $first';
     return ready
-        ? "$hello, you're all set 👋"
+        ? "$hello, you're all set"
         : '$hello, finish setup to start';
   }
 }

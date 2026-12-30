@@ -9,40 +9,41 @@ class AppTheme {
   /// Bundled Plus Jakarta Sans (assets/fonts), the NextRole design typeface.
   static const fontFamily = 'PlusJakartaSans';
 
-  // Brand & NextRole palette
-  static const primary = Color(0xFF315FC4);
-  static const nextRoleSky = Color(0xFF0EA5E9);
-  static const nextRoleBlue = Color(0xFF2563EB);
-  static const nextRoleIndigo = Color(0xFF4F46E5);
-  static const nextRoleSkyDeep = Color(0xFF0369A1);
+  // Brand & NextRole palette (UI/UX Pro Max: Flat Design, trust blue + emerald + slate)
+  static const primary = Color(0xFF1D4ED8);
+  static const nextRoleSky = Color(0xFF0369A1);
+  static const nextRoleBlue = Color(0xFF1D4ED8);
+  static const nextRoleIndigo = Color(0xFF1E3A8A);
+  static const nextRoleSkyDeep = Color(0xFF0C4A6E);
 
-  // Light tokens (NextRole HTML demo)
-  static const lightBackground = Color(0xFFF5F8FC);
+  // Light tokens (crisp high-contrast mineral slate)
+  static const lightBackground = Color(0xFFF4F7FA);
   static const lightSurface = Color(0xFFFFFFFF);
-  static const lightSurfaceSoft = Color(0xFFF0F4FA);
-  static const lightBorder = Color(0xFFE5EBF3);
+  static const lightSurfaceSoft = Color(0xFFEEF2F6);
+  static const lightBorder = Color(0xFFDCE4EE);
   static const lightOutline = Color(0xFFCBD5E1);
   static const lightTextPrimary = Color(0xFF0F172A);
-  static const lightTextSecondary = Color(0xFF475569);
-  static const lightTextMuted = Color(0xFF64748B);
-  static const lightPrimarySoft = Color(0xFFE0F2FE);
-  static const lightPrimaryText = Color(0xFF0369A1);
-  static const lightSuccess = Color(0xFF059669);
-  static const lightSuccessSoft = Color(0xFFECFDF5);
-  static const lightWarning = Color(0xFFB45309);
-  static const lightWarningSoft = Color(0xFFFFFBEB);
+  static const lightTextSecondary = Color(0xFF3E4C5E);
+  static const lightTextMuted = Color(0xFF526071);
+  static const lightPrimarySoft = Color(0xFFE8F1FD);
+  static const lightPrimaryText = Color(0xFF1E40AF);
+  static const lightSuccess = Color(0xFF047857);
+  static const lightSuccessSoft = Color(0xFFE7F7F0);
+  static const lightWarning = Color(0xFF9A3F06);
+  static const lightWarningSoft = Color(0xFFFEF3E4);
   static const lightError = Color(0xFFB91C1C);
   static const lightErrorSoft = Color(0xFFFEE2E2);
-  static const lightLavender = Color(0xFF7C3AED);
-  static const lightLavenderSoft = Color(0xFFF3E8FF);
+  // Harmonized slate accent (keeps getter name stable; removes jarring purple).
+  static const lightLavender = Color(0xFF1E40AF);
+  static const lightLavenderSoft = Color(0xFFEDF2FA);
 
-  // Dark tokens (NextRole dark theme)
-  static const primaryLight = Color(0xFF7DD3FC);
-  static const primaryContainer = Color(0xFF1A2B45);
-  static const heroGradientStart = Color(0xFF1A263A);
-  static const secondary = Color(0xFF94A3B8);
+  // Dark tokens (high-contrast slate dark with visible card borders)
+  static const primaryLight = Color(0xFF93C5FD);
+  static const primaryContainer = Color(0xFF172B47);
+  static const heroGradientStart = Color(0xFF0F1F3A);
+  static const secondary = Color(0xFF9FB0C3);
   static const secondaryLight = Color(0xFFCBD5E1);
-  static const secondaryContainer = Color(0xFF1A2335);
+  static const secondaryContainer = Color(0xFF182433);
   static const success = Color(0xFF34D399);
   static const successLight = Color(0xFF6EE7B7);
   static const successContainer = Color(0xFF103329);
@@ -53,9 +54,9 @@ class AppTheme {
   static const errorLight = Color(0xFFFECACA);
   static const errorContainer = Color(0xFF3F1D24);
   static const info = Color(0xFF7DD3FC);
-  static const infoContainer = Color(0xFF183047);
-  static const darkLavender = Color(0xFFA78BFA);
-  static const darkLavenderSoft = Color(0x24A78BFA);
+  static const infoContainer = Color(0xFF162C42);
+  static const darkLavender = Color(0xFF93C5FD);
+  static const darkLavenderSoft = Color(0x201D4ED8);
 
   static const space4 = 4.0;
   static const space8 = 8.0;
@@ -65,19 +66,19 @@ class AppTheme {
   static const space24 = 24.0;
   static const space32 = 32.0;
 
-  static const background = Color(0xFF0B101B);
-  static const surface = Color(0xFF121927);
-  static const card = Color(0xFF121927);
-  static const cardElevated = Color(0xFF1A2335);
+  static const background = Color(0xFF0B1218);
+  static const surface = Color(0xFF111A24);
+  static const card = Color(0xFF111A24);
+  static const cardElevated = Color(0xFF182433);
   static const border = Color(0xFF475569);
-  // Non-text boundary for form controls, kept >= 3.0:1 against the dark card (#121927).
+  // Non-text boundary for form controls, kept >= 3.0:1 against the dark card (#111A24).
   static const borderSubtle = Color(0xFF5B7090);
 
-  // NextRole dark --border: white at 8%, for cards, dividers and navigation.
-  static const darkCardBorder = Color(0x14FFFFFF);
+  // Crisp visible dark-mode card/divider border (UI/UX Pro Max: border parity).
+  static const darkCardBorder = Color(0xFF253244);
   static const textPrimary = Color(0xFFF8FAFC);
   static const textSecondary = Color(0xFFCBD5E1);
-  static const textMuted = Color(0xFF94A3B8);
+  static const textMuted = Color(0xFF9FB0C3);
 
   // Brightness-aware semantic helpers
   static bool isDark(BuildContext context) =>
@@ -163,29 +164,18 @@ class AppTheme {
       isDark(context) ? darkLavenderSoft : lightLavenderSoft;
 
   static List<BoxShadow> cardShadowOf(BuildContext context) => isDark(context)
-      ? const [
-          BoxShadow(
-            color: Color(0x4D000000),
-            blurRadius: 16,
-            offset: Offset(0, 4),
-          ),
-        ]
+      ? const []
       : const [
           BoxShadow(
-            color: Color(0x0A0F172A),
-            blurRadius: 2,
-            offset: Offset(0, 1),
-          ),
-          BoxShadow(
-            color: Color(0x0D0F172A),
-            blurRadius: 16,
-            offset: Offset(0, 6),
+            color: Color(0x080F172A),
+            blurRadius: 8,
+            offset: Offset(0, 2),
           ),
         ];
 
   static BoxDecoration cardDecoration(
     BuildContext context, {
-    double radius = 22,
+    double radius = 18,
     Color? color,
     Border? border,
   }) => BoxDecoration(
@@ -195,35 +185,35 @@ class AppTheme {
     boxShadow: cardShadowOf(context),
   );
 
-  static BoxDecoration heroDecoration({double radius = 20}) => BoxDecoration(
+  static BoxDecoration heroDecoration({double radius = 18}) => BoxDecoration(
     borderRadius: BorderRadius.circular(radius),
     gradient: const LinearGradient(
-      colors: [Color(0xFF0284C7), nextRoleBlue, nextRoleIndigo],
-      stops: [0, 0.56, 1],
+      colors: [Color(0xFF0F1F3A), Color(0xFF163A70), Color(0xFF1D4ED8)],
+      stops: [0, 0.58, 1],
       begin: Alignment.topLeft,
       end: Alignment.bottomRight,
     ),
     boxShadow: const [
       BoxShadow(
-        color: Color(0x422563EB),
-        blurRadius: 28,
-        offset: Offset(0, 12),
+        color: Color(0x1F0F1F3A),
+        blurRadius: 14,
+        offset: Offset(0, 6),
       ),
     ],
   );
 
-  /// The soft sky highlight of `.hero-grad` (radial at 86% / 18%).
-  static BoxDecoration heroHighlight({double radius = 20}) => BoxDecoration(
+  /// Subtle top-right rim light on the slate-cobalt hero card (no neon glow).
+  static BoxDecoration heroHighlight({double radius = 18}) => BoxDecoration(
     borderRadius: BorderRadius.circular(radius),
     gradient: const RadialGradient(
-      center: Alignment(0.72, -0.64),
-      radius: 1.2,
-      colors: [Color(0x737DD3FC), Color(0x007DD3FC)],
+      center: Alignment(0.75, -0.7),
+      radius: 1.15,
+      colors: [Color(0x2E93C5FD), Color(0x0093C5FD)],
     ),
   );
 
   static const LinearGradient buttonGradient = LinearGradient(
-    colors: [nextRoleSky, nextRoleBlue],
+    colors: [Color(0xFF1E40AF), Color(0xFF1D4ED8)],
     begin: Alignment.topLeft,
     end: Alignment.bottomRight,
   );
@@ -350,7 +340,7 @@ class AppTheme {
         elevation: 0,
         margin: EdgeInsets.zero,
         shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(22),
+          borderRadius: BorderRadius.circular(18),
           side: const BorderSide(color: darkCardBorder),
         ),
       ),
@@ -651,7 +641,7 @@ class AppTheme {
         elevation: 0,
         margin: EdgeInsets.zero,
         shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(22),
+          borderRadius: BorderRadius.circular(18),
           side: const BorderSide(color: lightBorder),
         ),
       ),

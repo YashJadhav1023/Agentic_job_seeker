@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../../api/client.dart';
@@ -9,15 +10,16 @@ import '../../state/providers.dart';
 import '../theme.dart';
 import '../widgets/account_widgets.dart';
 import '../widgets/common.dart';
-import '../widgets/lucide_icon.dart';
 import '../widgets/nextrole.dart';
 import 'remote_view_screen.dart';
+import 'site_logins_screen.dart'
+    show SiteLoginState, StateWords, siteLoginWords;
 import 'tool_run_screen.dart' show requireClientFrom;
 
-const _platforms = <(String, String, String, Color)>[
-  ('linkedin', 'LinkedIn', 'In', Color(0xFF0A66C2)),
-  ('naukri', 'Naukri', 'N', Color(0xFF2563EB)),
-  ('indeed', 'Indeed', 'Id', Color(0xFF475569)),
+const _platforms = <(String, String)>[
+  ('linkedin', 'LinkedIn'),
+  ('naukri', 'Naukri'),
+  ('indeed', 'Indeed'),
 ];
 
 /// One-tap account linking. "Link" asks the server to open its sign-in browser and opens a single-use link to it, so
@@ -345,7 +347,7 @@ class _LinkAccountScreenState extends ConsumerState<LinkAccountScreen> {
           if (e.status == 401 || e.status == 403) {
             finishStopped(
               e.unauthorized
-                  ? 'Server token rejected (HTTP 401). Check Settings and try again.'
+                  ? 'Access code rejected (HTTP 401). Check Settings and try again.'
                   : 'Sign-in check failed (HTTP ${e.status}). Tap Link to try again.',
             );
             return;
@@ -599,7 +601,6 @@ class _LinkAccountScreenState extends ConsumerState<LinkAccountScreen> {
           NrButton(
             label: 'Open sign-in page',
             expand: false,
-            height: 48,
             onPressed: _openPending,
           ),
         if (busy &&
@@ -609,7 +610,6 @@ class _LinkAccountScreenState extends ConsumerState<LinkAccountScreen> {
             label: 'Cancel wait',
             kind: NrButtonKind.plain,
             expand: false,
-            height: 48,
             onPressed: _cancelWait,
           ),
       ],
@@ -619,98 +619,121 @@ class _LinkAccountScreenState extends ConsumerState<LinkAccountScreen> {
   @override
   Widget build(BuildContext context) {
     final accounts = ref.watch(accountsProvider);
+    final value = accounts.value;
+    void retry() => ref.invalidate(accountsProvider);
     return Scaffold(
-      appBar: AppBar(title: const Text('Link accounts')),
-      body: ContentFrame(
-        maxWidth: 720,
-        child: AsyncBody<Map<String, dynamic>>(
-          value: accounts,
-          onRetry: () => ref.invalidate(accountsProvider),
-          data: (a) {
-            final linked = ((a['platforms'] as Map?) ?? const {})
-                .cast<String, dynamic>();
-            return ListView(
-              padding: nrPagePadding(context, top: 8),
-              children: [
-                Text(
-                  'Sign in once and your assistant can search and apply for you.',
-                  style: nrText(
-                    context,
-                    size: 15,
-                    color: AppTheme.textSecondaryOf(context),
-                  ),
-                ),
-                const SizedBox(height: nrBlockGap),
-                if (_message != null) ...[
-                  _progress(),
-                  const SizedBox(height: nrBlockGap),
-                ],
-                NrGroup(
-                  dividerIndent: 70,
-                  children: [
-                    for (final (id, label, mark, color) in _platforms)
-                      StatusRow(
-                        leading: AccountMark(
-                          mark,
-                          color: color,
-                          active: linked[id] == true,
-                        ),
-                        title: label,
-                        subtitle: [
-                          linked[id] == true ? 'Sign-in saved' : 'Not linked',
-                          if (id == 'naukri')
-                            'You finish applying on your phone',
-                        ].join('. '),
-                        trailing: FilledButton(
-                          style: FilledButton.styleFrom(
-                            minimumSize: const Size(48, 48),
-                            padding: const EdgeInsets.symmetric(horizontal: 18),
-                            backgroundColor: linked[id] == true
-                                ? AppTheme.primarySoftOf(context)
-                                : AppTheme.primary,
-                            foregroundColor: linked[id] == true
-                                ? AppTheme.primaryTextOf(context)
-                                : Colors.white,
-                          ),
-                          onPressed: _busy != null ? null : () => _link(id),
-                          child: Text(
-                            linked[id] == true ? 'Re-link' : 'Link',
-                            semanticsLabel: linked[id] == true
-                                ? 'Re-link $label'
-                                : 'Link $label',
-                          ),
-                        ),
-                      ),
-                  ],
-                ),
-                const SizedBox(height: nrBlockGap),
-                Row(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    LucideIcon(
-                      'lock',
-                      size: 18,
-                      color: AppTheme.textMutedOf(context),
-                    ),
-                    const SizedBox(width: 10),
-                    Expanded(
-                      child: Text(
-                        'You type your password into the real site. This app does not save it. '
-                        'The signed-in session stays on your server and is used for searching and applying.',
-                        style: nrText(
-                          context,
-                          size: 13,
-                          color: AppTheme.textMutedOf(context),
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
-              ],
-            );
-          },
+      body: NrPage(
+        header: const NrHeader(
+          title: 'Link accounts',
+          hint: 'Sign in once and your assistant can search and apply for you.',
         ),
+        children: value != null
+            ? _children(
+                ((value['platforms'] as Map?) ?? const {})
+                    .cast<String, dynamic>(),
+              )
+            : [
+                if (accounts.hasError)
+                  ErrorPanel(error: accounts.error!, onRetry: retry)
+                else
+                  const NrSkeletonList(rows: 3, padding: EdgeInsets.zero),
+              ],
       ),
     );
   }
+
+  List<Widget> _children(Map<String, dynamic> linked) => [
+    if (_message != null) ...[_progress(), const SizedBox(height: nrBlockGap)],
+    NrGroup(
+      dividerIndent: nrVeryLargeText(context) ? s16 : 72,
+      children: [
+        for (final (id, label) in _platforms)
+          _siteRow(id, label, linked[id] == true),
+      ],
+    ),
+    const SizedBox(height: nrBlockGap),
+    Text(
+      'You type your password into the real site. This app does not save it. '
+      'The signed-in session stays on your server and is used for searching and applying.',
+      style: nrType(
+        context,
+        NrType.small,
+        color: AppTheme.textSecondaryOf(context),
+      ),
+    ),
+    BackToHome(done: linked.values.contains(true)),
+  ];
+
+  Widget _siteRow(String id, String label, bool saved) {
+    final (words, tone) = siteLoginWords(
+      saved ? SiteLoginState.saved : SiteLoginState.needsSignIn,
+      never: true,
+    );
+    final action = saved ? 'Re-link' : 'Link';
+    final run = _busy != null ? null : () => _link(id);
+    final button = Semantics(
+      label: '$action $label',
+      button: true,
+      enabled: run != null,
+      onTap: run,
+      excludeSemantics: true,
+      child: NrButton(
+        label: action,
+        kind: NrButtonKind.tonal,
+        expand: false,
+        onPressed: run,
+      ),
+    );
+    final below = nrLargeText(context);
+    return NrListRow(
+      icon: 'globe',
+      title: label,
+      lines: [
+        StateWords(words, tone: tone),
+        if (id == 'naukri')
+          Text(
+            'You finish applying on your phone',
+            style: nrType(
+              context,
+              NrType.small,
+              color: AppTheme.textSecondaryOf(context),
+            ),
+          ),
+        if (below) ...[const SizedBox(height: s8), button],
+      ],
+      trailing: below ? null : button,
+    );
+  }
+}
+
+/// The way back after one of the first steps on Home. Shown only when the page
+/// was opened with `from=start` in its address.
+class BackToHome extends StatelessWidget {
+  const BackToHome({super.key, required this.done});
+
+  /// The step is finished, so going back is the next thing to do.
+  final bool done;
+
+  /// Whether this page was opened from the first steps.
+  static bool wanted(BuildContext context) {
+    if (GoRouter.maybeOf(context) == null) return false;
+    try {
+      return GoRouterState.of(context).uri.queryParameters['from'] == 'start';
+    } catch (_) {
+      return false; // Pushed without an address.
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) => !wanted(context)
+      ? const SizedBox.shrink()
+      : Padding(
+          padding: const EdgeInsets.only(top: nrBlockGap),
+          child: NrButton(
+            key: const ValueKey('back-to-home'),
+            label: 'Back to Home',
+            kind: done ? NrButtonKind.primary : NrButtonKind.plain,
+            onPressed: () => context.go('/'),
+          ),
+        );
 }

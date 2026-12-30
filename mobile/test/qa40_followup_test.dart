@@ -8,6 +8,7 @@ import 'package:agentic_job_seeker/ui/screens/pending_questions_screen.dart';
 import 'package:agentic_job_seeker/ui/screens/report_screen.dart';
 import 'package:agentic_job_seeker/ui/screens/settings_screen.dart';
 import 'package:agentic_job_seeker/ui/theme.dart';
+import 'package:agentic_job_seeker/ui/widgets/nextrole.dart';
 import 'package:agentic_job_seeker/ui/widgets/review_widgets.dart'
     show reviewProvider;
 import 'package:flutter/material.dart';
@@ -17,6 +18,7 @@ import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 
 import 'ui_regression_test.dart' show testApp, testClient;
+import 'field_finder.dart';
 
 class _Store implements SettingsStore {
   @override
@@ -100,12 +102,16 @@ void main() {
           find.text('Senior Platform Engineer, Infrastructure'),
           findsOneWidget,
         );
+        // Open posting and Remove stand in the card's own menu.
+        final more = find.byKey(const ValueKey('pending-more-5'));
+        await tester.ensureVisible(more);
+        await tester.tap(more);
+        await tester.pumpAndSettle();
         expect(find.text('Open posting'), findsOneWidget);
-        final remove = find.byTooltip('Remove question');
+        final remove = find.text('Remove question');
         expect(remove, findsOneWidget);
         expect(tester.takeException(), isNull);
 
-        await tester.ensureVisible(remove);
         await tester.tap(remove);
         await tester.pumpAndSettle();
         expect(find.text('Remove question?'), findsOneWidget);
@@ -114,6 +120,8 @@ void main() {
         await tester.pumpAndSettle();
         expect(calls.where((c) => c.method == 'DELETE'), isEmpty);
 
+        await tester.tap(more);
+        await tester.pumpAndSettle();
         await tester.tap(remove);
         await tester.pumpAndSettle();
         await tester.tap(find.widgetWithText(FilledButton, 'Remove'));
@@ -137,6 +145,9 @@ void main() {
       ) async {
         _phone(tester);
         await pump(tester, [q(url: bad, title: 'Hidden Title')]);
+        await tester.tap(find.byKey(const ValueKey('pending-more-5')));
+        await tester.pumpAndSettle();
+        expect(find.text('Remove question'), findsOneWidget);
         expect(find.text('Open posting'), findsNothing);
         expect(find.text('Hidden Title'), findsNothing);
       });
@@ -234,7 +245,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('Enter a country'), findsOneWidget);
     await tester.enterText(
-      find.widgetWithText(TextField, 'Country of employment'),
+      fieldLabelled('Country of employment'),
       'India',
     );
     await tester.tap(find.text('Save answer'));
@@ -285,7 +296,7 @@ void main() {
         ),
       );
       await tester.pumpAndSettle();
-      await tester.tap(find.widgetWithText(FilledButton, 'Link').first);
+      await tester.tap(find.widgetWithText(NrButton, 'Link').first);
       await tester.pump();
       await tester.pump(const Duration(seconds: 3));
       await tester.pump(const Duration(seconds: 3));
@@ -418,9 +429,11 @@ void main() {
       ),
     );
     await tester.pumpAndSettle();
-    expect(find.bySemanticsLabel('Needs review, 3'), findsOneWidget);
+    expect(find.bySemanticsLabel('Need you, 3'), findsOneWidget);
+    await tester.tap(find.byKey(const ValueKey('jobs-search')));
+    await tester.pumpAndSettle();
     await tester.enterText(find.byType(TextField).first, 'zzz-no-match');
     await tester.pumpAndSettle();
-    expect(find.bySemanticsLabel('Needs review, 3'), findsOneWidget);
+    expect(find.bySemanticsLabel('Need you, 3'), findsOneWidget);
   });
 }

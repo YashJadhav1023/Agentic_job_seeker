@@ -5,8 +5,7 @@ import '../../api/client.dart';
 import '../../state/providers.dart';
 import '../theme.dart';
 import 'common.dart' show friendlyPlatformName;
-import 'job_widgets.dart' show openJobPosting;
-import 'lucide_icon.dart';
+import 'job_widgets.dart' show openJobPosting, siteWord;
 import 'nextrole.dart';
 
 /// Opens [TodayActivitySheet] on the Applications (0) or Emails (1) view.
@@ -45,34 +44,30 @@ class _TodayActivitySheetState extends ConsumerState<TodayActivitySheet> {
             Row(
               children: [
                 Expanded(
-                  child: NrSegmented<int>(
+                  child: NrTabs<int>(
                     selected: _view,
-                    onChanged: (v) => setState(() => _view = v),
-                    segments: const [
-                      NrSegment(0, 'Applied'),
-                      NrSegment(1, 'Emails'),
+                    onSelected: (v) => setState(() => _view = v),
+                    items: const [
+                      NrChipItem(0, 'Applied'),
+                      NrChipItem(1, 'Emails'),
                     ],
                   ),
                 ),
-                const SizedBox(width: 8),
-                IconButton(
+                const SizedBox(width: s8),
+                NrIconButton(
                   key: const ValueKey('today-refresh'),
                   tooltip: 'Refresh',
-                  icon: LucideIcon(
-                    'refresh-cw',
-                    size: 20,
-                    color: AppTheme.textMutedOf(context),
-                  ),
+                  icon: 'refresh-cw',
                   onPressed: reload,
                 ),
               ],
             ),
-            const SizedBox(height: 8),
+            const SizedBox(height: s8),
             today.when(
               skipLoadingOnRefresh: true,
               loading: () => const NrSkeletonList(
                 rows: 5,
-                padding: EdgeInsets.symmetric(vertical: 4),
+                padding: EdgeInsets.symmetric(vertical: s8),
               ),
               error: (e, _) => NrEmpty(
                 key: const ValueKey('today-error'),
@@ -97,7 +92,7 @@ class _TodayActivitySheetState extends ConsumerState<TodayActivitySheet> {
                               a['company'],
                               if (_text(a['platform']) case final p
                                   when p.isNotEmpty)
-                                friendlyPlatformName(p),
+                                siteWord(friendlyPlatformName(p)),
                             ]),
                             time: nrTime(a['at'], fallback: _text(a['at'])),
                             onTap: '${a['url'] ?? ''}'.startsWith('https://')
@@ -140,7 +135,7 @@ String _text(Object? v, [String fallback = '']) {
 }
 
 String _join(List<Object?> parts) =>
-    parts.map(_text).where((s) => s.isNotEmpty).join(' · ');
+    parts.map(_text).where((s) => s.isNotEmpty).join(', ');
 
 class _List extends StatelessWidget {
   const _List({
@@ -163,7 +158,7 @@ class _List extends StatelessWidget {
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             for (var i = 0; i < rows.length; i++) ...[
-              if (i > 0) Divider(indent: 58, color: AppTheme.borderOf(context)),
+              if (i > 0) const Divider(indent: s56),
               rows[i],
             ],
           ],
@@ -185,26 +180,13 @@ class _ActivityRow extends StatelessWidget {
   final VoidCallback? onTap;
 
   @override
-  Widget build(BuildContext context) {
-    // With large text the time gets its own line instead of squeezing the title.
-    final large = MediaQuery.textScalerOf(context).scale(1) > 1.25;
-    return NrListRow(
-      leading: NrMonogram(who),
-      title: title,
-      subtitle: large && time.isNotEmpty ? '$line\n$time' : line,
-      subtitleMaxLines: large ? 5 : 2,
-      padding: const EdgeInsets.symmetric(vertical: 12),
-      trailing: large || time.isEmpty
-          ? null
-          : Text(
-              time,
-              style: nrText(
-                context,
-                size: 13,
-                color: AppTheme.textMutedOf(context),
-              ),
-            ),
-      onTap: onTap,
-    );
-  }
+  Widget build(BuildContext context) => NrListRow(
+    leading: NrMonogram(who),
+    title: title,
+    subtitle: line,
+    subtitleMaxLines: 2,
+    meta: time.isEmpty ? null : time,
+    padding: const EdgeInsets.symmetric(vertical: s8),
+    onTap: onTap,
+  );
 }

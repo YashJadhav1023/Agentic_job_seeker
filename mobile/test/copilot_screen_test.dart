@@ -141,6 +141,10 @@ void main() {
     await tester.tap(find.byKey(const ValueKey('copilot-autofill-btn')));
     await settle();
     expect(web.scripts, ['PROBE', 'PROBE', 'FILL']);
+    // Nothing needs the owner, so the list waits for a tap.
+    expect(find.text('Filled 9 fields'), findsNothing);
+    await tester.tap(find.text('Everything we can fill is filled.'));
+    await settle();
     expect(find.text('Filled 9 fields'), findsOneWidget);
     expect(find.text('Resume attached'), findsOneWidget);
 

@@ -11,20 +11,31 @@ import 'nextrole.dart';
 /// What the page is, what autofill did, and what is still open. Sits above the
 /// web page and stays short: the details fold away.
 class CopilotPanel extends StatefulWidget {
-  const CopilotPanel({super.key, required this.session});
+  const CopilotPanel({
+    super.key,
+    required this.session,
+    this.maxHeight,
+  });
   final CopilotSession session;
+
+  /// Room for the whole panel, half the screen unless given. It scrolls when
+  /// the words need more.
+  final double? maxHeight;
 
   @override
   State<CopilotPanel> createState() => _CopilotPanelState();
 }
 
 class _CopilotPanelState extends State<CopilotPanel> {
-  bool _open = true;
+  /// What the owner chose for this page. Until then the list opens by itself
+  /// only when something in it needs him.
+  bool? _choice;
+  int? _visit;
 
   CopilotSession get _session => widget.session;
 
   Future<void> _show(String id, String label) async {
-    setState(() => _open = false); // The page needs the room now.
+    setState(() => _choice = false); // The page needs the room now.
     final found = await _session.show(id);
     if (!mounted || found) return;
     _session.say('“$label” is not on the page any more. Check the page again.');
@@ -70,13 +81,28 @@ class _CopilotPanelState extends State<CopilotPanel> {
       return 'Resume attached. Continue on the company site.';
     }
     if (page.canFill && page.filled != null && page.detailed) {
-      final open = page.questions.where((q) => q.required).length;
-      return open == 0 && page.missing == 0 && page.resume?.failed != true
+      final needed = page.questions.where((q) => q.required).length;
+      final more = page.missing - needed;
+      final open = [
+        if (needed > 0)
+          needed == 1 ? '1 answer needed' : '$needed answers needed',
+        if (more > 0)
+          more == 1 ? '1 more required field' : '$more more required fields',
+        if (page.resume?.failed == true) 'resume not attached',
+      ];
+      return open.isEmpty
           ? 'Everything we can fill is filled.'
-          : 'Almost there. A few things need you.';
+          : ['${page.filled} filled', ...open].join(', ');
     }
     return page.guidance;
   }
+
+  /// Something on the page that only the owner can do.
+  static bool _needsOwner(CopilotPage page) =>
+      page.missing > 0 ||
+      page.manual.isNotEmpty ||
+      page.resume?.failed == true ||
+      page.questions.any((q) => q.required);
 
   @override
   Widget build(BuildContext context) => ListenableBuilder(
@@ -84,95 +110,135 @@ class _CopilotPanelState extends State<CopilotPanel> {
     builder: (context, _) {
       final page = _session.page;
       if (page == null) return const SizedBox.shrink();
+      if (_visit != _session.visit) {
+        _visit = _session.visit;
+        _choice = null;
+      }
       final rows = _rows(context, page);
-      final (fill, ink) = nrToneColors(context, NrTone.info);
+      final needsOwner = _needsOwner(page);
+      final open = _choice ?? needsOwner;
+      final c = NrColors.of(context);
       final working = _session.work != CopilotWork.none;
+      final first = page.questions.where((q) => q.required).firstOrNull;
       final head = Padding(
-        padding: const EdgeInsets.symmetric(horizontal: nrGutter, vertical: 12),
-        child: Row(
-          children: [
-            if (working)
-              SizedBox(
-                width: 19,
-                height: 19,
-                child: CircularProgressIndicator(strokeWidth: 2.2, color: ink),
-              )
-            else
-              LucideIcon('info', size: 19, color: ink),
-            const SizedBox(width: 12),
-            Expanded(
-              child: Semantics(
-                liveRegion: true,
-                child: Text(
-                  _headline(page),
-                  style: nrText(
-                    context,
-                    size: 14,
-                    weight: FontWeight.w600,
-                    height: 1.4,
-                  ),
+        padding: const EdgeInsets.symmetric(horizontal: s16, vertical: s8),
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(minHeight: s32),
+          child: Row(
+            children: [
+              if (working)
+                const SizedBox.square(
+                  dimension: s24,
+                  child: CircularProgressIndicator(strokeWidth: 2),
+                )
+              else
+                LucideIcon(
+                  needsOwner ? 'circle-alert' : 'info',
+                  size: s24,
+                  color: needsOwner ? c.needsYouText : c.link,
                 ),
-              ),
-            ),
-            if (rows.isNotEmpty) ...[
-              const SizedBox(width: 8),
-              LucideIcon(
-                _open ? 'chevron-up' : 'chevron-down',
-                size: 20,
-                color: ink,
-              ),
-            ],
-          ],
-        ),
-      );
-      return Material(
-        color: fill,
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            if (rows.isEmpty)
-              head
-            else
-              Semantics(
-                button: true,
-                expanded: _open,
-                child: InkWell(
-                  key: const ValueKey('copilot-panel-toggle'),
-                  onTap: () => setState(() => _open = !_open),
-                  child: head,
-                ),
-              ),
-            if (_session.notice.isNotEmpty)
-              Padding(
-                padding: const EdgeInsets.fromLTRB(nrGutter, 0, nrGutter, 12),
+              const SizedBox(width: s16),
+              Expanded(
                 child: Semantics(
                   liveRegion: true,
                   child: Text(
-                    _session.notice,
-                    style: nrText(
-                      context,
-                      size: 13,
-                      color: AppTheme.textSecondaryOf(context),
-                    ),
+                    _headline(page),
+                    style: nrType(context, NrType.text, strong: true),
                   ),
                 ),
               ),
-            if (rows.isNotEmpty && _open)
-              ConstrainedBox(
-                constraints: BoxConstraints(
-                  maxHeight: math.max(
-                    120,
-                    MediaQuery.sizeOf(context).height * .34,
-                  ),
+              if (rows.isNotEmpty) ...[
+                const SizedBox(width: s8),
+                LucideIcon(
+                  open ? 'chevron-up' : 'chevron-down',
+                  size: s16,
+                  color: c.text,
                 ),
-                child: SingleChildScrollView(
-                  key: const ValueKey('copilot-checklist'),
-                  padding: const EdgeInsets.fromLTRB(12, 0, 12, 12),
-                  child: NrGroup(dividerIndent: 48, children: rows),
-                ),
+              ],
+            ],
+          ),
+        ),
+      );
+      final folded = [
+        if (rows.isEmpty)
+          head
+        else
+          Semantics(
+            button: true,
+            expanded: open,
+            child: InkWell(
+              key: const ValueKey('copilot-panel-toggle'),
+              onTap: () => setState(() => _choice = !open),
+              child: head,
+            ),
+          ),
+        if (_session.notice.isNotEmpty)
+          Padding(
+            padding: const EdgeInsets.fromLTRB(s16, 0, s16, s8),
+            child: Semantics(
+              liveRegion: true,
+              child: Text(
+                _session.notice,
+                style: nrType(context, NrType.small),
               ),
-          ],
+            ),
+          ),
+        // With the list open each question has its own button.
+        if (!open && first != null && !working)
+          Padding(
+            // The words of the button line up with the headline.
+            padding: const EdgeInsets.fromLTRB(s48, 0, s16, s8),
+            child: Align(
+              alignment: Alignment.centerLeft,
+              child: NrButton(
+                key: const ValueKey('copilot-answer-first'),
+                label: 'Answer',
+                kind: NrButtonKind.needsYouPlain,
+                expand: false,
+                onPressed: _session.busy ? null : () => _answer(first),
+              ),
+            ),
+          ),
+      ];
+      const inset = EdgeInsets.fromLTRB(s16, 0, s16, s16);
+      final list = NrGroup(dividerIndent: s56, children: rows);
+      final showList = rows.isNotEmpty && open;
+      // Very large words fill the panel by themselves, so it scrolls as one.
+      final whole = nrVeryLargeText(context);
+      return Material(
+        color: c.card,
+        shape: Border(bottom: BorderSide(color: c.hairline)),
+        child: ConstrainedBox(
+          constraints: BoxConstraints(
+            maxHeight:
+                widget.maxHeight ?? MediaQuery.sizeOf(context).height * .5,
+          ),
+          child: whole
+              ? SingleChildScrollView(
+                  key: showList ? const ValueKey('copilot-checklist') : null,
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      ...folded,
+                      if (showList) Padding(padding: inset, child: list),
+                    ],
+                  ),
+                )
+              : Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    ...folded,
+                    if (showList)
+                      Flexible(
+                        child: SingleChildScrollView(
+                          key: const ValueKey('copilot-checklist'),
+                          padding: inset,
+                          child: list,
+                        ),
+                      ),
+                  ],
+                ),
         ),
       );
     },
@@ -227,7 +293,7 @@ class _CopilotPanelState extends State<CopilotPanel> {
       for (final m in page.manual)
         NrListRow(
           title: m.label,
-          padding: const EdgeInsets.fromLTRB(48, 8, 12, 8),
+          padding: const EdgeInsets.fromLTRB(s56, s8, s16, s8),
           onTap: CopilotQuestion.validId(m.id)
               ? () => _show(m.id, m.label)
               : null,
@@ -251,7 +317,7 @@ class _CopilotPanelState extends State<CopilotPanel> {
   Widget _questionRow(BuildContext context, CopilotQuestion q) => NrListRow(
     key: ValueKey('copilot-question-${q.id}'),
     title: q.label.length > 140 ? '${q.label.substring(0, 140)}…' : q.label,
-    padding: const EdgeInsets.fromLTRB(48, 8, 8, 8),
+    padding: const EdgeInsets.fromLTRB(s56, s8, s8, s8),
     onTap: () => _show(q.id, q.label),
     trailing: TextButton(
       key: ValueKey('copilot-answer-${q.id}'),
@@ -309,19 +375,18 @@ class _Line extends StatelessWidget {
   Widget build(BuildContext context) => NrListRow(
     title: title,
     subtitle: detail,
-    subtitleMaxLines: 5,
-    padding: const EdgeInsets.fromLTRB(14, 10, 12, 10),
+    minHeight: s56,
     onTap: onTap,
     trailing: trailing,
     leading: LucideIcon(
       icon ?? (done ? 'circle-check' : 'circle-alert'),
-      size: 20,
+      size: s24,
       color: done
           ? AppTheme.successOf(context)
           : problem
           ? AppTheme.errorOf(context)
           : icon != null
-          ? AppTheme.textMutedOf(context)
+          ? AppTheme.textSecondaryOf(context)
           : AppTheme.warnOf(context),
     ),
   );
@@ -451,6 +516,7 @@ class _CopilotAnswerSheetState extends State<CopilotAnswerSheet> {
         : _q.multi
         ? 'Choose all that apply'
         : 'Your answer',
+    bodyPadding: const EdgeInsets.only(top: s16),
     footer: Column(
       mainAxisSize: MainAxisSize.min,
       children: [
@@ -460,65 +526,72 @@ class _CopilotAnswerSheetState extends State<CopilotAnswerSheet> {
           busy: _busy,
           onPressed: _submit,
         ),
-        const SizedBox(height: 4),
-        NrButton(
-          label: 'Show on page',
-          kind: NrButtonKind.plain,
-          onPressed: _busy ? null : widget.onShow,
-        ),
+        // With very large text only the main button stays in place.
+        if (!nrVeryLargeText(context)) _showOnPage(),
       ],
     ),
     child: Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        Text(
-          _q.label,
-          style: nrText(context, size: 16, weight: FontWeight.w600),
-        ),
-        const SizedBox(height: 16),
-        if (_offer case final offer?) ...[
-          NrGroup(
+        Padding(
+          padding: const EdgeInsets.symmetric(horizontal: s16),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              NrListRow(
-                key: const ValueKey('copilot-answer-suggestion'),
-                icon: 'history',
-                title: offer.answer,
-                subtitle: 'Your answer to “${offer.question}”. Tap to use it.',
-                onTap: _busy ? null : () => _use(offer.answer),
-              ),
+              Text(_q.label, style: nrType(context, NrType.title)),
+              const SizedBox(height: s16),
+              if (_offer case final offer?) ...[
+                Material(
+                  color: AppTheme.softOf(context),
+                  borderRadius: BorderRadius.circular(AppTheme.radiusTile),
+                  clipBehavior: Clip.antiAlias,
+                  child: NrListRow(
+                    key: const ValueKey('copilot-answer-suggestion'),
+                    leading: const NrIconTile('history', bare: true),
+                    title: offer.answer,
+                    titleMaxLines: 4,
+                    subtitle:
+                        'Your answer to “${offer.question}”. Tap to use it.',
+                    onTap: _busy ? null : () => _use(offer.answer),
+                  ),
+                ),
+                const SizedBox(height: s16),
+              ],
+              if (_choices) ..._optionList() else if (!_tickBox) _field(),
+              if (_error != null) ...[
+                const SizedBox(height: s8),
+                Semantics(
+                  liveRegion: true,
+                  child: Text(
+                    _error!,
+                    style: nrType(
+                      context,
+                      NrType.text,
+                      color: AppTheme.errorOf(context),
+                    ),
+                  ),
+                ),
+              ],
             ],
           ),
-          const SizedBox(height: 16),
-        ],
-        if (_choices) ..._optionList() else if (!_tickBox) _field(),
-        if (_error != null) ...[
-          const SizedBox(height: 10),
-          Semantics(
-            liveRegion: true,
-            child: Text(
-              _error!,
-              style: nrText(
-                context,
-                size: 14,
-                color: AppTheme.errorOf(context),
-              ),
-            ),
-          ),
-        ],
-        const SizedBox(height: 16),
-        NrGroup(
-          children: [
-            NrSwitchRow(
-              switchKey: const ValueKey('copilot-answer-save'),
-              title: 'Save for next time',
-              subtitle: 'Used when a form asks the same question.',
-              value: _save,
-              onChanged: _busy ? null : (v) => setState(() => _save = v),
-            ),
-          ],
         ),
+        const SizedBox(height: s8),
+        NrSwitchRow(
+          switchKey: const ValueKey('copilot-answer-save'),
+          title: 'Save for next time',
+          subtitle: 'Used when a form asks the same question.',
+          value: _save,
+          onChanged: _busy ? null : (v) => setState(() => _save = v),
+        ),
+        if (nrVeryLargeText(context)) _showOnPage(),
       ],
     ),
+  );
+
+  Widget _showOnPage() => NrButton(
+    label: 'Show on page',
+    kind: NrButtonKind.plain,
+    onPressed: _busy ? null : widget.onShow,
   );
 
   Widget _field() {
@@ -539,10 +612,10 @@ class _CopilotAnswerSheetState extends State<CopilotAnswerSheet> {
               ? null
               : Text(
                   '$currentLength of $maxLength',
-                  style: nrText(
+                  style: nrType(
                     context,
-                    size: 12,
-                    color: AppTheme.textMutedOf(context),
+                    NrType.small,
+                    color: AppTheme.textSecondaryOf(context),
                   ),
                 ),
       textCapitalization: long
@@ -576,48 +649,34 @@ class _CopilotAnswerSheetState extends State<CopilotAnswerSheet> {
           onChanged: (v) => setState(() => _filter = v.trim()),
           decoration: const InputDecoration(hintText: 'Search the choices'),
         ),
-        const SizedBox(height: 12),
+        const SizedBox(height: s16),
       ],
       if (shown.isEmpty)
         Text(
           'No choice matches “$_filter”.',
-          style: nrText(
+          style: nrType(
             context,
-            size: 14,
-            color: AppTheme.textMutedOf(context),
+            NrType.text,
+            color: AppTheme.textSecondaryOf(context),
           ),
         )
       else
-        NrGroup(
-          children: [
-            for (final o in shown)
-              Semantics(
-                selected: _picked.contains(o),
-                inMutuallyExclusiveGroup: !_q.multi,
-                child: NrListRow(
-                  title: o,
-                  trailing: _picked.contains(o)
-                      ? LucideIcon(
-                          'check',
-                          size: 20,
-                          color: AppTheme.primaryTextOf(context),
-                        )
-                      : const SizedBox(width: 20),
-                  onTap: _busy
-                      ? null
-                      : () => setState(() {
-                          _error = null;
-                          if (!_q.multi) {
-                            _picked
-                              ..clear()
-                              ..add(o);
-                          } else if (!_picked.remove(o)) {
-                            _picked.add(o);
-                          }
-                        }),
-                ),
-              ),
-          ],
+        NrChoiceGrid<String>(
+          multi: _q.multi,
+          choices: [for (final o in shown) NrChoice(o, o)],
+          selected: _picked,
+          onSelected: _busy
+              ? null
+              : (o) => setState(() {
+                  _error = null;
+                  if (!_q.multi) {
+                    _picked
+                      ..clear()
+                      ..add(o);
+                  } else if (!_picked.remove(o)) {
+                    _picked.add(o);
+                  }
+                }),
         ),
     ];
   }
@@ -634,6 +693,7 @@ Future<CopilotFileChoice?> chooseCopilotFile(
   builder: (sheet) => NrSheet(
     title: 'Add a file',
     subtitle: 'The site is asking for a file.',
+    card: false,
     child: NrGroup(
       children: [
         NrListRow(

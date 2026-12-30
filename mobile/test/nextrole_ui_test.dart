@@ -15,20 +15,20 @@ import 'package:flutter_test/flutter_test.dart';
 void main() {
   test('NextRole lightTheme uses crisp light palette and darkTheme stays dark', () {
     expect(AppTheme.lightTheme.brightness, Brightness.light);
-    expect(AppTheme.lightTheme.scaffoldBackgroundColor, AppTheme.lightBackground);
+    expect(AppTheme.lightTheme.scaffoldBackgroundColor, NrColors.morningBlueLight.ground);
     expect(AppTheme.darkTheme.brightness, Brightness.dark);
   });
 
-  testWidgets('MatchRing renders rounded score and clamps bounds', (tester) async {
+  testWidgets('MatchPercent renders rounded score and clamps bounds', (tester) async {
     await tester.pumpWidget(
       MaterialApp(
         theme: AppTheme.lightTheme,
         home: const Scaffold(
           body: Column(
             children: [
-              MatchRing(score: 87.6),
-              MatchRing(score: -10),
-              MatchRing(score: 150),
+              MatchPercent(score: 87.6),
+              MatchPercent(score: -10),
+              MatchPercent(score: 150),
             ],
           ),
         ),
@@ -52,17 +52,15 @@ void main() {
     );
     await tester.pumpAndSettle();
 
+    // The theme is chosen in Settings; the row names it and opens it there.
     await tester.scrollUntilVisible(
-      find.byKey(const ValueKey('theme-mode-toggle')),
+      find.byKey(const ValueKey('menu-appearance')),
       300,
       scrollable: find.byType(Scrollable).first,
     );
-    expect(find.byKey(const ValueKey('theme-mode-toggle')), findsOneWidget);
-    await tester.scrollUntilVisible(
-      find.byType(TextField),
-      -300,
-      scrollable: find.byType(Scrollable).first,
-    );
+    expect(find.byKey(const ValueKey('menu-appearance')), findsOneWidget);
+    await tester.tap(find.byKey(const ValueKey('menu-search')));
+    await tester.pumpAndSettle();
 
     for (final label in [
       'Full Autopilot',

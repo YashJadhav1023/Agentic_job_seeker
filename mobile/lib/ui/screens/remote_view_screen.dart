@@ -12,6 +12,7 @@ import '../screens/tool_run_screen.dart' show requireClientFrom;
 import '../theme.dart';
 import '../widgets/lucide_icon.dart';
 import '../widgets/nextrole.dart';
+import '../widgets/nr_glass.dart';
 import '../widgets/remote_controls.dart';
 import '../widgets/remote_frame_loop.dart';
 
@@ -62,6 +63,11 @@ class _RemoteViewScreenState extends ConsumerState<RemoteViewScreen>
   bool _ended = false;
   bool _fullScreen = false;
   bool _controlsInFullScreen = false;
+
+  /// The page keys stand there while the typing box is in use, or by their
+  /// button.
+  bool _keysOpen = false;
+  bool _typeBoxActive = false;
   RemoteTouch _touch = RemoteTouch.tap;
   RemoteLink _link = RemoteLink.connecting;
   String? _note;
@@ -107,7 +113,7 @@ class _RemoteViewScreenState extends ConsumerState<RemoteViewScreen>
 
   String _endedMessageFrom(ApiException e) {
     if (e.status == 401) {
-      return 'Authentication expired. Check your API token in Settings.';
+      return 'Authentication expired. Check your access code in Settings.';
     }
     final msg = e.message.trim();
     if (msg.contains('skipped') || msg.contains('Completed')) {
@@ -603,78 +609,97 @@ class _RemoteViewScreenState extends ConsumerState<RemoteViewScreen>
       container: true,
       child: Container(
         width: double.infinity,
-        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 9),
+        // Always this high: a shorter hint must not move the page under the
+        // finger.
+        constraints: BoxConstraints(
+          minHeight:
+              MediaQuery.textScalerOf(context).scale(16) *
+                  (nrVeryLargeText(context) ? 3 : 2) +
+              s16,
+        ),
+        padding: const EdgeInsets.symmetric(horizontal: s16, vertical: s8),
         color: fill,
         child: Text(
           error ??
               _touch.hint ??
               (widget.kind == 'login'
-                  ? "Sign in below, then tap I'm done. Slide to scroll, pinch to zoom."
-                  : "Finish what the page asks, then tap I'm done. Slide to scroll, pinch to zoom."),
-          maxLines: 2,
-          overflow: TextOverflow.ellipsis,
-          style: nrText(
-            context,
-            size: 13,
-            weight: FontWeight.w600,
-            height: 1.35,
-            color: ink,
-          ),
+                      ? "Sign in below, then tap I'm done."
+                      : "Finish what the page asks, then tap I'm done.") +
+                  // Large text needs the height for the page.
+                  (nrLargeText(context)
+                      ? ''
+                      : ' Slide to scroll, pinch to zoom.'),
+          // A problem is never cut, nor is large text.
+          maxLines: error != null || nrLargeText(context) ? null : 2,
+          style: nrType(context, NrType.small, strong: true, color: ink),
         ),
       ),
     );
   }
 
-  /// The page before its first picture: quiet, white on near-black.
-  Widget _connecting(bool hasFallback) => Center(
-    child: SingleChildScrollView(
-      padding: const EdgeInsets.all(24),
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          if (!_captureFailed) ...[
-            const SizedBox.square(
-              dimension: 32,
-              child: CircularProgressIndicator(
-                strokeWidth: 3,
-                color: Colors.white,
-                backgroundColor: AppTheme.border,
+  /// The page before its first picture: quiet, on the dark picture area.
+  Widget _connecting(bool hasFallback) {
+    final c = remoteStage(context);
+    final stuck = _captureFailed || _connectSlow;
+    return Center(
+      child: SingleChildScrollView(
+        padding: const EdgeInsets.all(s24),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            if (!_captureFailed) ...[
+              SizedBox.square(
+                dimension: s32,
+                child: CircularProgressIndicator(
+                  strokeWidth: 2,
+                  color: c.text,
+                  backgroundColor: c.soft,
+                ),
               ),
+              const SizedBox(height: s16),
+            ],
+            Text(
+              _connectionMessage,
+              style: nrType(context, NrType.text, color: c.text),
+              textAlign: TextAlign.center,
             ),
-            const SizedBox(height: 16),
-          ],
-          Text(
-            _connectionMessage,
-            style: nrText(context, size: 15, color: AppTheme.textSecondary),
-            textAlign: TextAlign.center,
-          ),
-          if ((_captureFailed || _connectSlow) && hasFallback) ...[
-            const SizedBox(height: 20),
-            OutlinedButton.icon(
-              onPressed: _openFallback,
-              icon: const LucideIcon(
-                'external-link',
-                size: 18,
-                color: Colors.white,
+            if (stuck && hasFallback) ...[
+              const SizedBox(height: s16),
+              OutlinedButton.icon(
+                onPressed: _openFallback,
+                icon: LucideIcon('external-link', size: s24, color: c.text),
+                label: const Text('Open in browser'),
+                style: OutlinedButton.styleFrom(
+                  foregroundColor: c.text,
+                  backgroundColor: Colors.transparent,
+                  side: BorderSide(color: c.controlEdge),
+                ),
               ),
-              label: const Text('Open in browser'),
-              style: OutlinedButton.styleFrom(
-                foregroundColor: Colors.white,
-                backgroundColor: Colors.transparent,
-                side: const BorderSide(color: AppTheme.borderSubtle),
+            ] else if (stuck && ref.watch(attentionProvider).hasError) ...[
+              const SizedBox(height: s16),
+              // The address is in the list of requests, which did not load.
+              Text(
+                'The link for your own browser could not be loaded.',
+                style: nrType(context, NrType.small, color: c.text2),
+                textAlign: TextAlign.center,
               ),
-            ),
+              TextButton(
+                style: TextButton.styleFrom(foregroundColor: c.link),
+                onPressed: () => ref.invalidate(attentionProvider),
+                child: const Text('Try again'),
+              ),
+            ],
           ],
-        ],
+        ),
       ),
-    ),
-  );
+    );
+  }
 
   Widget _picture(String fallbackUrl) {
     final bytes = _frameBytes;
     final features = _loop.features;
     return ColoredBox(
-      color: AppTheme.background,
+      color: remoteStage(context).ground,
       child: _ended
           ? _EndedView(
               message:
@@ -703,9 +728,9 @@ class _RemoteViewScreenState extends ConsumerState<RemoteViewScreen>
                   ),
                 if (_note != null)
                   Positioned(
-                    top: 8,
-                    left: 8,
-                    right: _fullScreen ? 116 : 8,
+                    top: s8,
+                    left: s8,
+                    right: _fullScreen ? 120 : s8,
                     child: IgnorePointer(
                       child: Align(
                         alignment: Alignment.topCenter,
@@ -715,8 +740,8 @@ class _RemoteViewScreenState extends ConsumerState<RemoteViewScreen>
                   ),
                 if (_fullScreen)
                   Positioned(
-                    top: 8,
-                    right: 8,
+                    top: s8,
+                    right: s8,
                     child: RemoteFullScreenButtons(
                       controlsShown: _controlsInFullScreen,
                       onControls: () => setState(
@@ -730,23 +755,16 @@ class _RemoteViewScreenState extends ConsumerState<RemoteViewScreen>
     );
   }
 
-  Widget _browserBar() => RemoteBrowserBar(
-    link: _link,
-    features: _loop.features,
-    quality: _loop.quality,
-    onQuality: (q) => setState(() => _loop.quality = q),
-    onNav: !_canNav
-        ? null
-        : (action) => _sendInput({
-            'type': 'nav',
-            'action': action,
-          }, allowWithoutFrame: true),
-    onFullScreen: _frameBytes == null ? null : () => _setFullScreen(true),
-  );
-
   /// [side] is the landscape panel, where typing comes first because the keys do not all fit. [tight] leaves only what
-  /// typing needs, for an open phone keyboard.
-  Widget _controls({required bool side, required bool tight}) {
+  /// typing needs, for an open phone keyboard. [finish] keeps Skip job and I'm done.
+  Widget _controls({
+    required bool side,
+    required bool tight,
+    required bool finish,
+  }) {
+    // In full screen one button already shows the keyboard and the keys.
+    final fixed = side || _fullScreen;
+    final showKeys = fixed || tight || _typeBoxActive || _keysOpen;
     final keys = RemoteKeyPanel(
       enabled: _frameBytes != null && !_resolving,
       features: _loop.features,
@@ -770,30 +788,43 @@ class _RemoteViewScreenState extends ConsumerState<RemoteViewScreen>
         Offset(0, direction * _pageHeight * .6),
       ),
     );
-    final typeBox = RemoteTypeBox(
-      key: _typeBoxKey,
-      controller: _textController,
-      enabled: _frameBytes != null && !_resolving,
-      obscure: _obscureText,
-      onObscure: (value) => setState(() => _obscureText = value),
-      onSend: () => unawaited(_sendText()),
+    final typeBox = Focus(
+      canRequestFocus: false,
+      skipTraversal: true,
+      onFocusChange: (active) {
+        if (mounted && active != _typeBoxActive) {
+          setState(() => _typeBoxActive = active);
+        }
+      },
+      child: RemoteTypeBox(
+        key: _typeBoxKey,
+        controller: _textController,
+        enabled: _frameBytes != null && !_resolving,
+        obscure: _obscureText,
+        onObscure: (value) => setState(() => _obscureText = value),
+        onSend: () => unawaited(_sendText()),
+        keysShown: showKeys,
+        // While the box is in use the keys belong to it.
+        onKeys: fixed || tight || _typeBoxActive
+            ? null
+            : () => setState(() => _keysOpen = !_keysOpen),
+      ),
     );
     return Column(
       mainAxisSize: MainAxisSize.min,
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        if (!side) keys,
-        const SizedBox(height: 6),
+        if (!side && showKeys) ...[keys, const SizedBox(height: s8)],
         typeBox,
-        if (!tight) ...[
-          const SizedBox(height: 8),
+        if (finish) ...[
+          const SizedBox(height: s8),
           RemoteFinishRow(
             busy: _resolving,
             onDone: () => unawaited(_resolve('done')),
             onSkip: () => unawaited(_resolve('skipped')),
           ),
         ],
-        if (side) ...[const SizedBox(height: 8), keys],
+        if (side) ...[const SizedBox(height: s8), keys],
       ],
     );
   }
@@ -807,7 +838,11 @@ class _RemoteViewScreenState extends ConsumerState<RemoteViewScreen>
     final typing = MediaQuery.viewInsetsOf(context).bottom > 0;
     final side = !_ended && screen.width > screen.height && screen.height < 520;
     final showControls = !_ended && (!_fullScreen || _controlsInFullScreen);
-    final edge = BorderSide(color: AppTheme.borderOf(context));
+    final c = NrColors.of(context);
+    final edge = BorderSide(color: c.hairline);
+    // Skip job and I'm done stay while typing, unless the keyboard leaves too
+    // little of the page.
+    final room = screen.height - MediaQuery.viewInsetsOf(context).bottom >= 480;
 
     final picture = Expanded(child: _picture(fallbackUrl));
     final Widget body;
@@ -820,112 +855,129 @@ class _RemoteViewScreenState extends ConsumerState<RemoteViewScreen>
             Container(
               width: math.min(320, screen.width * .44),
               decoration: BoxDecoration(
-                color: AppTheme.bgOf(context),
+                color: c.card,
                 border: Border(left: edge),
               ),
               child: SingleChildScrollView(
-                padding: const EdgeInsets.fromLTRB(10, 4, 10, 10),
-                child: Column(
-                  children: [
-                    if (!_fullScreen) _browserBar(),
-                    _controls(side: true, tight: typing),
-                  ],
-                ),
+                padding: const EdgeInsets.all(s8),
+                child: _controls(side: true, tight: typing, finish: !typing),
               ),
             ),
         ],
       );
     } else {
+      final tight = typing || (_fullScreen && _controlsInFullScreen);
       body = Column(
         children: [
-          if (showControls && !_fullScreen && !typing)
-            Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 4),
-              child: _browserBar(),
-            ),
           picture,
           if (showControls)
             Container(
               decoration: BoxDecoration(
-                color: AppTheme.bgOf(context),
+                color: c.card,
                 border: Border(top: edge),
               ),
-              padding: const EdgeInsets.fromLTRB(10, 6, 10, 10),
+              padding: const EdgeInsets.all(s8),
               child: _controls(
                 side: false,
-                tight: typing || (_fullScreen && _controlsInFullScreen),
+                tight: tight,
+                finish: !tight || (!_fullScreen && room),
               ),
             ),
         ],
       );
     }
 
+    final pill = RemoteLinkPill(link: _link);
+    final address = sub.isEmpty
+        ? null
+        : Text(
+            sub,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: nrType(context, NrType.small),
+          );
+    // Connection, full screen and the menu are in the bar, which stays while
+    // the owner types. On a low screen the connection stands beside the
+    // address.
+    final lines = side ? 40 : 56;
+    final bar = AppBar(
+      titleSpacing: s4,
+      backgroundColor: c.card,
+      toolbarHeight: math.max(
+        side ? s48 : s64,
+        MediaQuery.textScalerOf(context).scale(lines.toDouble()) + s8,
+      ),
+      title: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            title,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: nrType(context, NrType.text, strong: true),
+          ),
+          if (side)
+            Row(
+              children: [
+                if (!_ended) ...[pill, const SizedBox(width: s8)],
+                if (address != null) Expanded(child: address),
+              ],
+            )
+          else ...[
+            ?address,
+            if (!_ended) pill,
+          ],
+        ],
+      ),
+      actions: [
+        if (!_ended)
+          IconButton(
+            tooltip: 'Full screen',
+            icon: const Icon(Icons.fullscreen_rounded, size: s24),
+            onPressed: _frameBytes == null ? null : () => _setFullScreen(true),
+          ),
+        RemotePageMenu(
+          features: _loop.features,
+          quality: _loop.quality,
+          onQuality: (q) => setState(() => _loop.quality = q),
+          onNav: !_canNav
+              ? null
+              : (action) => _sendInput({
+                  'type': 'nav',
+                  'action': action,
+                }, allowWithoutFrame: true),
+          onOpenBrowser: fallbackUrl.isEmpty ? null : _openFallback,
+        ),
+        const SizedBox(width: s4),
+      ],
+    );
+
     return PopScope(
       canPop: !_fullScreen,
       onPopInvokedWithResult: (popped, _) {
         if (!popped) _setFullScreen(false);
       },
-      child: Scaffold(
-        appBar: _fullScreen
-            ? null
-            : AppBar(
-                titleSpacing: 4,
-                toolbarHeight: side ? 48 : 64,
-                title: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      title,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: nrText(
-                        context,
-                        size: 17,
-                        weight: FontWeight.w700,
-                        height: 1.25,
-                      ),
-                    ),
-                    if (sub.isNotEmpty)
-                      Text(
-                        sub,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: nrText(
-                          context,
-                          size: 12.5,
-                          height: 1.3,
-                          color: AppTheme.textMutedOf(context),
-                        ),
-                      ),
-                  ],
-                ),
-                actions: [
-                  if (fallbackUrl.isNotEmpty)
-                    IconButton(
-                      tooltip: 'Open in browser',
-                      icon: LucideIcon(
-                        'external-link',
-                        size: 21,
-                        color: AppTheme.textOf(context),
-                      ),
-                      onPressed: _openFallback,
-                    ),
-                  const SizedBox(width: 8),
-                ],
-              ),
-        body: SafeArea(
-          child: Column(
-            children: [
-              // While typing, or on a low screen, only a problem is worth the space.
-              if (!_ended &&
-                  (_errorText != null ||
-                      (_frameBytes != null &&
-                          !typing &&
-                          !_fullScreen &&
-                          (!side || _touch.hint != null))))
-                _hint(context),
-              Expanded(child: body),
-            ],
+      // The page belongs to someone else: solid bars and no light over it.
+      child: NrGlassScope(
+        glass: false,
+        child: Scaffold(
+          // The strip under the controls belongs to them.
+          backgroundColor: _fullScreen ? null : c.card,
+          appBar: _fullScreen ? null : bar,
+          body: SafeArea(
+            child: Column(
+              children: [
+                // While typing, or on a low screen, only a problem is worth the space.
+                if (!_ended &&
+                    (_errorText != null ||
+                        (_frameBytes != null &&
+                            !typing &&
+                            !_fullScreen &&
+                            (!side || _touch.hint != null))))
+                  _hint(context),
+                Expanded(child: body),
+              ],
+            ),
           ),
         ),
       ),
@@ -940,28 +992,26 @@ class _EndedView extends StatelessWidget {
   final VoidCallback onBack;
 
   @override
-  Widget build(BuildContext context) => Center(
-    child: SingleChildScrollView(
-      padding: const EdgeInsets.all(24),
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          const LucideIcon('circle-x', color: AppTheme.textSecondary, size: 40),
-          const SizedBox(height: 16),
-          Text(
-            message,
-            style: nrText(
-              context,
-              size: 16,
-              weight: FontWeight.w600,
-              color: Colors.white,
+  Widget build(BuildContext context) {
+    final c = remoteStage(context);
+    return Center(
+      child: SingleChildScrollView(
+        padding: const EdgeInsets.all(s24),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            LucideIcon('circle-x', color: c.text2, size: 40),
+            const SizedBox(height: s16),
+            Text(
+              message,
+              style: nrType(context, NrType.text, strong: true, color: c.text),
+              textAlign: TextAlign.center,
             ),
-            textAlign: TextAlign.center,
-          ),
-          const SizedBox(height: 20),
-          NrButton(label: 'Back', expand: false, onPressed: onBack),
-        ],
+            const SizedBox(height: s16),
+            NrButton(label: 'Back', expand: false, onPressed: onBack),
+          ],
+        ),
       ),
-    ),
-  );
+    );
+  }
 }

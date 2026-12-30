@@ -14,8 +14,10 @@ import '../widgets/polling_helper.dart';
 import '../widgets/queue_banner.dart';
 import '../widgets/review_widgets.dart';
 import '../widgets/today_activity_sheet.dart';
-import 'feature_menu_screen.dart' show fullAutopilot, setAutomatedRuns;
-import 'runs_screen.dart' show runIsRunning, runIsQueued, runTitle, runNotice;
+import 'feature_menu_screen.dart'
+    show confirmAutomaticModeOff, fullAutopilot, setAutomatedRuns;
+import 'runs_screen.dart'
+    show cancelTask, runNotice, runOutcomes, runPhase, runProgress, runTitle;
 
 /// Job sites the hub keeps a saved sign-in for, in display order.
 const homePlatforms = <(String, String)>[
@@ -23,12 +25,6 @@ const homePlatforms = <(String, String)>[
   ('naukri', 'Naukri'),
   ('indeed', 'Indeed'),
 ];
-
-String _joinNames(List<String> names) => switch (names.length) {
-  0 => '',
-  1 => names.first,
-  _ => '${names.sublist(0, names.length - 1).join(', ')} and ${names.last}',
-};
 
 List<String> linkedPlatforms(Map<String, dynamic> status) {
   final sessions = status['login_sessions_saved'] as Map? ?? const {};
@@ -38,8 +34,9 @@ List<String> linkedPlatforms(Map<String, dynamic> status) {
   ];
 }
 
-/// Home tab. Answers, in order: what happened today, what needs the owner,
-/// what happens next, then setup. Everything comes from live server state.
+/// Home tab. Answers, in order: what needs the owner, what runs now, what
+/// happened today, what happens by itself. Everything comes from live server
+/// state; what did not load is said, never shown as nothing.
 class HomeScreen extends ConsumerStatefulWidget {
   const HomeScreen({super.key});
   @override
@@ -92,7 +89,6 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
     ref.invalidate(attentionProvider);
     ref.invalidate(queueProvider);
     ref.invalidate(pendingQuestionsProvider);
-    ref.invalidate(memoryVaultProvider);
     ref.invalidate(reviewProvider);
     try {
       await ref.refresh(statusProvider.future).then<void>((_) {});
@@ -108,83 +104,142 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
     if (!configured) {
       _poller.setActive(false);
       return const Scaffold(
-        body: NrColorHeaderPage(
-          header: _FirstRunHeader(),
-          children: [DirectUpdatePanel(), _FirstRunBody()],
+        body: NrPage(
+          light: NrLight.home,
+          header: _HomeHeader(greeting: 'Welcome', connected: false),
+          children: [_FirstSteps(null), DirectUpdatePanel()],
         ),
       );
     }
     final status = ref.watch(statusProvider);
-    final runs = ref.watch(runsProvider).value;
+    final runs = ref.watch(runsProvider);
     final statusRuns = status.value?['runs'] as Map?;
     final hasActiveStatusRuns =
         ((statusRuns?['running'] as List?)?.isNotEmpty ?? false) ||
         ((statusRuns?['queued'] as List?)?.isNotEmpty ?? false);
-    final hasActiveRuns =
-        runs?.any((run) => runIsRunning(run) || runIsQueued(run)) ?? false;
+    final running =
+        runs.value?.any((run) => runPhase(run) == 'running') ?? false;
+    final queued = runs.value?.any((run) => runPhase(run) == 'queued') ?? false;
     // The runs list is the live source once it has loaded. The status snapshot is not refreshed while a run is
     // active, so it would keep the fast timer on after the run ends; it is only used before the list loads.
-    final active = runs != null ? hasActiveRuns : hasActiveStatusRuns;
+    final active = runs.hasValue ? running || queued : hasActiveStatusRuns;
     final wasActive = _poller.isActive;
     _poller.setActive(active);
     if (wasActive && !active) {
       // The run just ended: bring the status counts up to date once.
       WidgetsBinding.instance.addPostFrameCallback((_) => _refreshStatus());
     }
-    final reviewCount = reviewNeedsCount(ref.watch(reviewProvider).value) ?? 0;
     return Scaffold(
       body: status.when(
         skipLoadingOnRefresh: true,
         skipLoadingOnReload: true,
-        loading: () => NrColorHeaderPage(
+        loading: () => _loadingPage(_greeting(null)),
+        error: (e, _) => NrPage(
           onRefresh: _refresh,
-          header: _HomeHeader(
-            greeting: _greeting(null),
-            pending: reviewCount,
-            body: const _HeaderSkeleton(),
-          ),
-          children: const [
-            DirectUpdatePanel(),
-            NrSkeletonList(
-              rows: 4,
-              padding: EdgeInsets.symmetric(vertical: 20),
-            ),
-          ],
-        ),
-        error: (e, _) => NrColorHeaderPage(
-          onRefresh: _refresh,
-          header: _HomeHeader(greeting: _greeting(null), pending: reviewCount),
+          light: NrLight.home,
+          header: _HomeHeader(greeting: _greeting(null)),
           children: [
-            const DirectUpdatePanel(),
-            const SizedBox(height: nrBlockGap),
             ErrorPanel(error: e, onRetry: _refresh),
+            const DirectUpdatePanel(),
           ],
         ),
         data: (data) {
-          final setup = _SetupState(data, ref.watch(memoryVaultProvider));
-          return NrColorHeaderPage(
+          final setup = _SetupState(data);
+          if (setup.incomplete && !runs.hasValue && !runs.hasError) {
+            return _loadingPage(_greeting(data));
+          }
+          // Once a task has run, the app is in use: a step that breaks later
+          // comes back alone and the rest of Home stays.
+          final first =
+              setup.incomplete &&
+              (runs.value?.every(
+                    (r) => '${r['kind'] ?? ''}'.startsWith('login'),
+                  ) ??
+                  false);
+          final header = _HomeHeader(greeting: _greeting(data));
+          if (first) {
+            return NrPage(
+              onRefresh: _refresh,
+              light: NrLight.home,
+              header: header,
+              children: [
+                const AttentionBanner(oneAtATime: true),
+                _FirstSteps(setup, onRefresh: _refresh),
+                const DirectUpdatePanel(),
+              ],
+            );
+          }
+          final waiting = _Waiting(ref);
+          return NrPage(
             onRefresh: _refresh,
-            header: _HomeHeader(
-              greeting: _greeting(data),
-              pending: reviewCount,
-              body: _TodayBoard(data: data, runs: runs),
-            ),
+            light: running ? NrLight.running : NrLight.home,
+            header: header,
             children: [
-              const DirectUpdatePanel(),
+              const AttentionBanner(
+                oneAtATime: true,
+                titleType: NrType.display,
+              ),
+              _NeedsYouBlock(urgent: waiting.requests > 0),
+              if (setup.incomplete) ...[
+                _BrokenStep(setup, filled: !waiting.any),
+                const SizedBox(height: nrBlockGap),
+              ],
+              _NowCard(
+                data: data,
+                runs: runs,
+                waiting: waiting.any || setup.incomplete,
+              ),
               const SizedBox(height: nrBlockGap),
-              // Without a resume nothing else on this screen can happen yet.
-              if (!setup.hasResume) _SetupSection(setup, top: 0),
-              const AttentionBanner(),
-              _NeedsYouBlock(quietWhenClear: !setup.hasResume),
-              _WhatsNext(data),
+              // Not while there is no resume or site to work with.
+              if (!setup.incomplete) const _CaughtUp(),
+              _TodayTiles(data),
+              const SizedBox(height: s8),
+              _FindAndWeek(
+                data: data,
+                runs: runs.value,
+                // The card above then has its own way to only find jobs.
+                offersFind:
+                    active ||
+                    waiting.any ||
+                    setup.incomplete ||
+                    !runs.hasValue ||
+                    AutomationStatus(data).paused,
+              ),
+              _AutomaticCard(data),
+              const DirectUpdatePanel(),
               const _RunNotices(),
-              if (setup.hasResume) _SetupSection(setup),
             ],
           );
         },
       ),
     );
   }
+
+  Widget _loadingPage(String greeting) => NrPage(
+    onRefresh: _refresh,
+    light: NrLight.home,
+    header: _HomeHeader(greeting: greeting),
+    children: [
+      Semantics(
+        label: 'Loading',
+        child: const Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          spacing: nrBlockGap,
+          children: [
+            NrSkeleton(height: 152, radius: AppTheme.radiusObject),
+            NrSkeleton(height: 104, radius: AppTheme.radiusObject),
+            NrPair(
+              NrSkeleton(height: s64, radius: AppTheme.radiusObject),
+              NrSkeleton(height: s64, radius: AppTheme.radiusObject),
+              stack: false,
+            ),
+            NrSkeleton(height: 128, radius: AppTheme.radiusObject),
+          ],
+        ),
+      ),
+      const DirectUpdatePanel(),
+    ],
+  );
 
   String _greeting(Map<String, dynamic>? data) {
     if (data == null) return 'NextRole';
@@ -195,197 +250,838 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
   }
 }
 
-// ---------------------------------------------------------------------------
-// Header: what happened today
+/// What waits for the owner right now, by what has loaded.
+class _Waiting {
+  _Waiting(WidgetRef ref)
+    : requests = ref.watch(attentionProvider).value?.length ?? 0,
+      jobs = reviewNeedsCount(ref.watch(reviewProvider).value) ?? 0,
+      questions = _openQuestions(ref);
+  final int requests;
+  final int jobs;
+  final int questions;
 
-class _HomeHeader extends StatelessWidget {
-  const _HomeHeader({required this.greeting, required this.pending, this.body});
+  int get total => requests + jobs + questions;
+  bool get any => total > 0;
+}
+
+/// Form questions still without an answer.
+int _openQuestions(WidgetRef ref) =>
+    (ref.watch(pendingQuestionsProvider).value ?? const [])
+        .where((q) => '${q['answer'] ?? ''}'.trim().isEmpty)
+        .length;
+
+String _count(int n, String one, [String? many]) =>
+    '$n ${n == 1 ? one : many ?? '${one}s'}';
+
+class _HomeHeader extends ConsumerWidget {
+  const _HomeHeader({required this.greeting, this.connected = true});
   final String greeting;
-  final int pending;
-  final Widget? body;
+  final bool connected;
 
   @override
-  Widget build(BuildContext context) => Column(
-    crossAxisAlignment: CrossAxisAlignment.stretch,
-    children: [
-      Row(
-        children: [
-          Expanded(
-            child: Semantics(
-              header: true,
-              child: Text(
-                greeting,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: nrText(
-                  context,
-                  size: 28,
-                  weight: FontWeight.w800,
-                  color: Colors.white,
-                ),
-              ),
+  Widget build(BuildContext context, WidgetRef ref) {
+    final pending = connected ? _Waiting(ref).total : 0;
+    return NrHeader(
+      title: greeting,
+      // The name of the app stands there once.
+      overline: greeting == 'NextRole' ? null : 'NextRole',
+      mark: true,
+      back: false,
+      actions: [
+        Semantics(
+          value: pending > 0 ? '$pending waiting' : null,
+          child: NrIconButton(
+            key: const ValueKey('home-bell'),
+            icon: 'bell',
+            tooltip: 'Review pending actions',
+            badge: pending > 0,
+            onPressed: () => showNrSheet<void>(
+              context,
+              builder: (_) => _HomeAlertsSheet(connected: connected),
             ),
           ),
-          const SizedBox(width: 12),
-          Semantics(
-            value: pending > 0 ? '$pending waiting' : null,
-            child: NrIconButton(
-              key: const ValueKey('home-bell'),
-              icon: 'bell',
-              tooltip: 'Review pending actions',
-              onColor: true,
-              badge: pending > 0,
-              onPressed: () => showNrSheet<void>(
-                context,
-                builder: (_) => const _HomeAlertsSheet(),
-              ),
-            ),
-          ),
-        ],
-      ),
-      if (body != null) ...[const SizedBox(height: 16), body!],
-    ],
-  );
-}
-
-class _HeaderSkeleton extends StatelessWidget {
-  const _HeaderSkeleton();
-
-  @override
-  Widget build(BuildContext context) => Semantics(
-    label: 'Loading',
-    child: const Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        Row(
-          children: [
-            Expanded(child: NrSkeleton(height: 72, radius: 16, onColor: true)),
-            SizedBox(width: 16),
-            Expanded(child: NrSkeleton(height: 72, radius: 16, onColor: true)),
-          ],
         ),
-        SizedBox(height: 20),
-        NrSkeleton(height: 112, radius: 16, onColor: true),
-        SizedBox(height: 20),
-        NrSkeleton(height: 52, radius: 26, onColor: true),
       ],
-    ),
-  );
+    );
+  }
 }
 
-/// Today's two figures, the last seven days, and the two ways to start work.
-class _TodayBoard extends StatelessWidget {
-  const _TodayBoard({required this.data, required this.runs});
-  final Map<String, dynamic> data;
-  final List<Map<String, dynamic>>? runs;
+// ---------------------------------------------------------------------------
+// What needs you
+
+/// [reviewSplit] that breaks after a comma, never between a number and its word.
+String _reviewLine(Map<String, dynamic>? review) =>
+    reviewSplit(review).replaceAll(' ', '\u00A0').replaceAll(',\u00A0', ', ');
+
+/// "2 to answer, 1 to sign in, 1 not confirmed, 3 others". Always adds up to
+/// the number of jobs in the title, whatever kinds the server sends.
+@visibleForTesting
+String reviewSplit(Map<String, dynamic>? review) {
+  final total = reviewNeedsCount(review) ?? 0;
+  final counts = <String, int>{};
+  final items = review?['items'];
+  if (items is List) {
+    for (final item in items.whereType<Map>()) {
+      counts.update('${item['need']}', (n) => n + 1, ifAbsent: () => 1);
+    }
+  } else if (review?['counts'] case final Map raw) {
+    for (final e in raw.entries) {
+      if (e.value is num) counts['${e.key}'] = (e.value as num).toInt();
+    }
+  }
+  final named = [
+    for (final (key, words) in const [
+      ('answer', 'to answer'),
+      ('sign_in', 'to sign in'),
+      // The site did not say the application arrived, so it is always named.
+      ('check_sent', 'not confirmed'),
+    ])
+      if (counts[key] case final int n when n > 0) (n, words),
+  ];
+  final others = total - named.fold<int>(0, (sum, p) => sum + p.$1);
+  if (named.isEmpty) return 'Open them to finish these applications.';
+  return [
+    for (final (n, words) in named) '$n $words',
+    if (others > 0) '$others other${others == 1 ? '' : 's'}',
+  ].join(', ');
+}
+
+/// The orange block: jobs that need the owner (the same number as the Jobs tab
+/// and its dot) and unanswered questions. Says so when one did not load.
+class _NeedsYouBlock extends ConsumerWidget {
+  const _NeedsYouBlock({required this.urgent});
+
+  /// A request with a time limit stands above and has the large size. The jobs
+  /// and questions then are two plain rows.
+  final bool urgent;
 
   @override
-  Widget build(BuildContext context) {
-    final today = data['today'] as Map? ?? const {};
-    final caps = today['caps'] as Map? ?? const {};
-    final roomy =
-        MediaQuery.sizeOf(context).width >= 360 &&
-        MediaQuery.textScalerOf(context).scale(1) <= 1.25;
-    final start = NrButton(
-      key: const ValueKey('home-run-cycle'),
-      label: 'Start a run',
-      icon: 'play',
-      kind: NrButtonKind.onColor,
-      onPressed: () => fullAutopilot.open(context),
-    );
-    final find = NrButton(
-      key: const ValueKey('home-hero-search'),
-      label: 'Find jobs',
-      icon: 'search',
-      kind: NrButtonKind.onColorTonal,
-      onPressed: () => context.go('/search'),
-    );
+  Widget build(BuildContext context, WidgetRef ref) {
+    final review = ref.watch(reviewProvider);
+    final open = ref.watch(pendingQuestionsProvider);
+    final questions = _openQuestions(ref);
+    final jobs = reviewNeedsCount(review.value) ?? 0;
+    void openReview() => context.go('/jobs?stage=review');
+    void openQuestions() => context.push('/questions');
+    final jobsTitle = jobs == 1 ? '1 job needs you' : '$jobs jobs need you';
+
+    final Widget? block;
+    if (urgent) {
+      block = jobs == 0 && questions == 0
+          ? null
+          : NrGroup(
+              children: [
+                if (jobs > 0)
+                  NrListRow(
+                    key: const ValueKey('home-pending'),
+                    icon: 'list-checks',
+                    tint: NrTint.needsYou,
+                    title: jobsTitle,
+                    subtitle: _reviewLine(review.value),
+                    onTap: openReview,
+                  ),
+                if (questions > 0)
+                  NrListRow(
+                    key: const ValueKey('home-answer'),
+                    icon: 'message-circle',
+                    tint: NrTint.needsYou,
+                    title: 'Answer ${_count(questions, 'question')}',
+                    subtitle: 'Used again for the same question',
+                    onTap: openQuestions,
+                  ),
+              ],
+            );
+    } else if (jobs > 0) {
+      block = GestureDetector(
+        key: const ValueKey('home-pending'),
+        behavior: HitTestBehavior.opaque,
+        excludeFromSemantics: true,
+        onTap: openReview,
+        child: questions == 0
+            ? NrNeedsYou(
+                title: jobsTitle,
+                message: _reviewLine(review.value),
+                actionLabel: jobs == 1 ? 'Show the job' : 'Show the jobs',
+                actionKey: const ValueKey('home-review'),
+                onAction: openReview,
+              )
+            : _JobsAndQuestions(
+                title: jobsTitle,
+                split: _reviewLine(review.value),
+                action: jobs == 1 ? 'Show the job' : 'Show the jobs',
+                onJobs: openReview,
+                second: 'Answer ${_count(questions, 'question')}',
+                onQuestions: openQuestions,
+              ),
+      );
+    } else if (questions > 0) {
+      block = NrNeedsYou(
+        key: const ValueKey('home-questions'),
+        title: '${_count(questions, 'question')} for you',
+        message: 'Answer once and it is used again for the same question.',
+        actionLabel: questions == 1 ? 'Answer it' : 'Answer them',
+        actionKey: const ValueKey('home-answer'),
+        onAction: openQuestions,
+      );
+    } else {
+      block = null;
+    }
+
+    final failed = [
+      if (review.hasError)
+        NrPartError(
+          'Jobs that need you could not be loaded.',
+          onRetry: () => ref.invalidate(reviewProvider),
+        ),
+      if (open.hasError)
+        NrPartError(
+          'Your open questions could not be loaded.',
+          onRetry: () => ref.invalidate(pendingQuestionsProvider),
+        ),
+    ];
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        Row(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Expanded(
-              child: _TodayFigure(
-                key: const ValueKey('cap:applications'),
-                label: 'Applied today',
-                value: today['applications'],
-                cap: caps['applications'],
-                onTap: () => showTodayActivitySheet(context, 0),
-              ),
-            ),
-            const SizedBox(width: 16),
-            Expanded(
-              child: _TodayFigure(
-                key: const ValueKey('cap:emails'),
-                label: 'Emails sent',
-                value: today['emails_sent'],
-                cap: caps['emails'],
-                onTap: () => showTodayActivitySheet(context, 1),
-              ),
-            ),
-          ],
-        ),
-        const SizedBox(height: 16),
-        _WeekChart(runs: runs, today: today),
-        const SizedBox(height: 16),
-        if (roomy)
-          Row(
-            children: [
-              Expanded(child: start),
-              const SizedBox(width: 10),
-              Expanded(child: find),
-            ],
-          )
-        else ...[
-          start,
-          const SizedBox(height: 10),
-          find,
+        if (block != null) ...[block, const SizedBox(height: nrBlockGap)],
+        if (failed.isNotEmpty) ...[
+          NrCard(
+            padding: const EdgeInsets.symmetric(horizontal: s16, vertical: s8),
+            child: Column(children: failed),
+          ),
+          const SizedBox(height: nrBlockGap),
         ],
       ],
     );
   }
 }
 
-/// One big figure that opens the list behind it.
-class _TodayFigure extends StatelessWidget {
-  const _TodayFigure({
-    super.key,
-    required this.label,
-    required this.value,
-    required this.cap,
-    required this.onTap,
+/// The orange block with both ways forward side by side, or one under the
+/// other when the words do not fit.
+class _JobsAndQuestions extends StatelessWidget {
+  const _JobsAndQuestions({
+    required this.title,
+    required this.split,
+    required this.action,
+    required this.onJobs,
+    required this.second,
+    required this.onQuestions,
   });
-  final String label;
-  final Object? value;
-  final Object? cap;
-  final VoidCallback onTap;
+  final String title;
+  final String split;
+  final String action;
+  final VoidCallback onJobs;
+  final String second;
+  final VoidCallback onQuestions;
+
+  @override
+  Widget build(BuildContext context) => NrCard(
+    color: NrColors.of(context).needsYouSoft,
+    child: Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Text(title, style: nrType(context, NrType.display)),
+        const SizedBox(height: s8),
+        Text(split, style: nrType(context, NrType.small)),
+        const SizedBox(height: s16),
+        LayoutBuilder(
+          builder: (context, box) {
+            double width(String text) {
+              final painter = TextPainter(
+                text: TextSpan(
+                  text: text,
+                  style: nrType(context, NrType.text, strong: true),
+                ),
+                textDirection: TextDirection.ltr,
+                textScaler: MediaQuery.textScalerOf(context),
+              )..layout();
+              final width = painter.width;
+              painter.dispose();
+              return width;
+            }
+
+            final show = NrButton(
+              key: const ValueKey('home-review'),
+              label: action,
+              kind: NrButtonKind.needsYou,
+              onPressed: onJobs,
+            );
+            final answer = WarmLink(
+              second,
+              key: const ValueKey('home-answer'),
+              centred: true,
+              onPressed: onQuestions,
+            );
+            final fits =
+                width(action) + s48 + s16 + width(second) <= box.maxWidth;
+            return fits
+                ? Row(
+                    children: [
+                      Expanded(child: show),
+                      const SizedBox(width: s16),
+                      answer,
+                    ],
+                  )
+                : Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    spacing: s8,
+                    children: [show, answer],
+                  );
+          },
+        ),
+      ],
+    ),
+  );
+}
+
+/// Only when every list really loaded and is empty.
+class _CaughtUp extends ConsumerWidget {
+  const _CaughtUp();
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final lists = [
+      ref.watch(reviewProvider),
+      ref.watch(pendingQuestionsProvider),
+      ref.watch(attentionProvider),
+    ];
+    if (_Waiting(ref).any || lists.any((l) => l.hasError || !l.hasValue)) {
+      return const SizedBox.shrink();
+    }
+    return const Padding(
+      padding: EdgeInsets.only(bottom: nrBlockGap),
+      child: NrGroup(
+        key: ValueKey('home-caught-up'),
+        children: [
+          NrListRow(
+            leading: NrIconTile('circle-check', bare: true),
+            title: 'Nothing needs you',
+            subtitle: 'No job or question is waiting',
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+// ---------------------------------------------------------------------------
+// What runs now
+
+String _nowTitle(String kind) => switch (kind) {
+  'apply-linkedin' => 'Applying on LinkedIn',
+  'apply-naukri' => 'Applying on Naukri',
+  'apply-indeed' => 'Applying on Indeed',
+  _ => runTitle(kind),
+};
+
+/// One card: the task that runs, or how to start one, or that automatic mode
+/// is off.
+class _NowCard extends ConsumerStatefulWidget {
+  const _NowCard({
+    required this.data,
+    required this.runs,
+    required this.waiting,
+  });
+  final Map<String, dynamic> data;
+  final AsyncValue<List<Map<String, dynamic>>> runs;
+
+  /// Something above needs the owner and has the large size and the only
+  /// filled button.
+  final bool waiting;
+
+  @override
+  ConsumerState<_NowCard> createState() => _NowCardState();
+}
+
+class _NowCardState extends ConsumerState<_NowCard> {
+  bool _busy = false;
+
+  Future<void> _stop(Map<String, dynamic> run) async {
+    if (_busy) return;
+    try {
+      final stopped = await cancelTask(
+        context,
+        ref,
+        run,
+        onConfirmed: () => setState(() => _busy = true),
+      );
+      if (!stopped || !mounted) return;
+      ref.invalidate(runsProvider);
+      ref.invalidate(queueProvider);
+      ref.invalidate(jobsProvider);
+    } catch (error) {
+      if (mounted) {
+        ScaffoldMessenger.of(context)
+            .showSnackBar(SnackBar(content: Text('$error')));
+      }
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
 
   @override
   Widget build(BuildContext context) {
-    final v = value, c = cap;
-    return Semantics(
-      button: true,
-      child: Material(
-        type: MaterialType.transparency,
-        child: InkWell(
-          borderRadius: BorderRadius.circular(12),
-          onTap: onTap,
-          child: SizedBox(
-            width: double.infinity,
-            child: NrStatFigure(
-              value: v is num ? v.toInt() : null,
-              label: label,
-              detail: c is num && c > 0 ? 'of $c' : 'no daily limit',
-              size: 48,
-              color: Colors.white,
-              labelColor: Colors.white,
-              opens: true,
+    final runs = widget.runs.value;
+    final off = AutomationStatus(widget.data).paused;
+    if (runs == null) {
+      return NrCard(
+        padding: const EdgeInsets.symmetric(horizontal: s16, vertical: s8),
+        child: widget.runs.hasError
+            ? NrPartError(
+                'Could not check what is running.',
+                onRetry: () => ref.invalidate(runsProvider),
+              )
+            : ConstrainedBox(
+                constraints: const BoxConstraints(minHeight: s48),
+                child: Align(
+                  alignment: Alignment.centerLeft,
+                  heightFactor: 1,
+                  child: Text(
+                    'Checking what is running',
+                    style: nrType(context, NrType.small),
+                  ),
+                ),
+              ),
+      );
+    }
+    Map<String, dynamic>? of(String phase) =>
+        runs.where((r) => runPhase(r) == phase).firstOrNull;
+    final running = of('running');
+    final run = running ?? of('queued');
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      spacing: nrBlockGap,
+      children: [
+        if (run != null) _task(run, queued: running == null),
+        if (off)
+          _OffCard(filled: !widget.waiting, queue: run == null)
+        else if (run == null)
+          _idle(),
+      ],
+    );
+  }
+
+  Widget _idle() {
+    final start = NrButton(
+      key: const ValueKey('home-run-cycle'),
+      label: 'Start applying',
+      icon: 'play',
+      kind: widget.waiting ? NrButtonKind.tonal : NrButtonKind.primary,
+      onPressed: () => fullAutopilot.open(context),
+    );
+    return _NowShell(
+      children: [
+        if (widget.waiting) ...[
+          const _NowWords(
+            icon: 'briefcase',
+            tint: NrTint.jobs,
+            title: 'Nothing is running',
+            line: 'Start finds jobs, applies and emails recruiters.',
+          ),
+          const SizedBox(height: s16),
+          start,
+        ] else ...[
+          Text('Nothing is running', style: nrType(context, NrType.display)),
+          const SizedBox(height: s8),
+          Text(
+            'Start finds jobs, applies and emails recruiters.',
+            style: nrType(
+              context,
+              NrType.text,
+              color: NrColors.of(context).text2,
             ),
           ),
+          const SizedBox(height: s16),
+          start,
+          const SizedBox(height: s8),
+          NrButton(
+            key: const ValueKey('home-hero-search'),
+            label: 'Only find jobs',
+            kind: NrButtonKind.plain,
+            onPressed: () => context.go('/search'),
+          ),
+        ],
+      ],
+    );
+  }
+
+  Widget _task(Map<String, dynamic> run, {required bool queued}) {
+    final kind = '${run['kind'] ?? ''}';
+    final runId = '${run['run_id'] ?? ''}';
+    final name = _nowTitle(kind);
+    final since = nrTime(run['started']);
+    final progress = queued ? null : runProgress(run);
+    final total = runOutcomes(run).length;
+    final done = progress == null
+        ? null
+        : '${(progress * total).round()} of $total finished';
+    // Practice never reads like real work.
+    final practice = run['dry_run'] == true
+        ? 'Practice, nothing is sent. '
+        : '';
+    final large = nrLargeText(context);
+    final compact = widget.waiting;
+    final started = queued
+        ? 'Waiting to start'
+        : since.isEmpty
+        ? 'Working on it'
+        : 'Started $since';
+    final stop = NrButton(
+      key: const ValueKey('home-stop'),
+      label: 'Stop',
+      kind: NrButtonKind.outlined,
+      expand: large,
+      busy: _busy,
+      onPressed: runId.isEmpty ? null : () => _stop(run),
+    );
+    final words = compact
+        ? _NowWords(
+            icon: 'briefcase',
+            tint: NrTint.jobs,
+            title: name,
+            line: '$practice${done ?? started}',
+          )
+        : Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(done ?? name, style: nrType(context, NrType.display)),
+              const SizedBox(height: s8),
+              Text(
+                '$practice${done == null
+                    ? started
+                    : since.isEmpty
+                    ? name
+                    : '$name, since $since'}',
+                style: nrType(
+                  context,
+                  NrType.small,
+                  color: NrColors.of(context).text2,
+                ),
+              ),
+            ],
+          );
+    return NrCard(
+      padding: EdgeInsets.zero,
+      onTap: runId.isEmpty
+          ? null
+          : () => context.push('/runs/${Uri.encodeComponent(runId)}'),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Padding(
+            padding: compact
+                ? const EdgeInsets.fromLTRB(s16, s8, s16, s16)
+                : const EdgeInsets.all(s16),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                if (large) ...[
+                  words,
+                  const SizedBox(height: s16),
+                  stop,
+                ] else
+                  Row(
+                    children: [
+                      Expanded(child: words),
+                      const SizedBox(width: s16),
+                      stop,
+                    ],
+                  ),
+                SizedBox(height: compact && !large ? s8 : s16),
+                Row(
+                  spacing: s16,
+                  children: [
+                    if (progress != null)
+                      Expanded(
+                        child: Semantics(
+                          label: done,
+                          child: NrProgressBar(value: progress),
+                        ),
+                      ),
+                    Text(
+                      'See progress',
+                      style: nrType(
+                        context,
+                        NrType.small,
+                        strong: true,
+                        color: NrColors.of(context).link,
+                      ),
+                    ),
+                  ],
+                ),
+              ],
+            ),
+          ),
+          QueueBanner(
+            inCard: true,
+            shownRunning: queued ? 0 : 1,
+            shownWaiting: queued ? 1 : 0,
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// Card of the "now" part while no task is in it, with the queue under it.
+class _NowShell extends StatelessWidget {
+  const _NowShell({required this.children, this.queue = true});
+  final List<Widget> children;
+  final bool queue;
+
+  @override
+  Widget build(BuildContext context) => NrCard(
+    padding: EdgeInsets.zero,
+    child: Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Padding(
+          padding: EdgeInsets.fromLTRB(
+            s16,
+            s16,
+            s16,
+            // Words to tap at the end bring their own room.
+            children.last is NrButton &&
+                    (children.last as NrButton).kind == NrButtonKind.plain
+                ? s8
+                : s16,
+          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: children,
+          ),
+        ),
+        if (queue) const QueueBanner(inCard: true),
+      ],
+    ),
+  );
+}
+
+/// Tile, name and one line.
+class _NowWords extends StatelessWidget {
+  const _NowWords({
+    required this.icon,
+    required this.title,
+    required this.line,
+    this.tint = NrTint.neutral,
+  });
+  final String icon;
+  final NrTint tint;
+  final String title;
+  final String line;
+
+  @override
+  Widget build(BuildContext context) => ConstrainedBox(
+    constraints: const BoxConstraints(minHeight: s48),
+    child: Row(
+      children: [
+        if (!nrVeryLargeText(context)) ...[
+          NrIconTile(icon, tint: tint),
+          const SizedBox(width: s16),
+        ],
+        Expanded(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(title, style: nrType(context, NrType.text, strong: true)),
+              Text(
+                line,
+                style: nrType(
+                  context,
+                  NrType.small,
+                  color: NrColors.of(context).text2,
+                ),
+              ),
+            ],
+          ),
+        ),
+      ],
+    ),
+  );
+}
+
+/// Turns automatic mode on or off. Asks first when that would stop work.
+Future<void> _setAutomatic(
+  BuildContext context,
+  WidgetRef ref,
+  bool allow,
+) async {
+  final messenger = ScaffoldMessenger.of(context);
+  try {
+    if (!allow && !await confirmAutomaticModeOff(context, ref)) return;
+    if (!context.mounted) return;
+    await setAutomatedRuns(ref, allow);
+    if (!context.mounted) return;
+    ref.invalidate(statusProvider);
+    ref.invalidate(runsProvider);
+  } catch (error) {
+    messenger.showSnackBar(SnackBar(content: Text('$error')));
+  }
+}
+
+class _OffCard extends ConsumerStatefulWidget {
+  const _OffCard({required this.filled, required this.queue});
+  final bool filled;
+
+  /// The card of a task above already tells about the others.
+  final bool queue;
+  @override
+  ConsumerState<_OffCard> createState() => _OffCardState();
+}
+
+class _OffCardState extends ConsumerState<_OffCard> {
+  bool _busy = false;
+
+  @override
+  Widget build(BuildContext context) => _NowShell(
+    queue: widget.queue,
+    children: [
+      const _NowWords(
+        icon: 'circle-pause',
+        title: 'Automatic mode is off',
+        line: 'Nothing is applied or emailed, even if you tap Apply.',
+      ),
+      const SizedBox(height: s16),
+      NrButton(
+        key: const ValueKey('home-autopilot-toggle'),
+        label: 'Turn on automatic mode',
+        kind: widget.filled ? NrButtonKind.primary : NrButtonKind.tonal,
+        busy: _busy,
+        onPressed: () async {
+          setState(() => _busy = true);
+          await _setAutomatic(context, ref, true);
+          if (mounted) setState(() => _busy = false);
+        },
+      ),
+    ],
+  );
+}
+
+// ---------------------------------------------------------------------------
+// Today and the last seven days
+
+/// A tile of 64: picture, words, and an arrow when it opens something.
+class _Tile extends StatelessWidget {
+  const _Tile({
+    super.key,
+    required this.child,
+    required this.onTap,
+    this.picture,
+  });
+
+  /// 40 wide.
+  final Widget? picture;
+  final Widget child;
+  final VoidCallback? onTap;
+
+  @override
+  Widget build(BuildContext context) => Semantics(
+    container: true,
+    button: onTap != null,
+    child: NrCard(
+      padding: const EdgeInsets.symmetric(horizontal: s8, vertical: s4),
+      onTap: onTap,
+      child: ConstrainedBox(
+        // With the edge of the card it is 64 high.
+        constraints: const BoxConstraints(minHeight: 54),
+        child: Row(
+          children: [
+            if (picture != null) ...[picture!, const SizedBox(width: s8)],
+            Expanded(child: child),
+            if (onTap != null)
+              LucideIcon(
+                'chevron-right',
+                size: s16,
+                color: NrColors.of(context).text2,
+              ),
+          ],
         ),
       ),
+    ),
+  );
+}
+
+/// Two tiles need this much room side by side.
+bool _stackTiles(BuildContext context) =>
+    nrLargeText(context) || MediaQuery.sizeOf(context).width < 360;
+
+class _TodayTiles extends StatelessWidget {
+  const _TodayTiles(this.data);
+  final Map<String, dynamic> data;
+
+  @override
+  Widget build(BuildContext context) {
+    final today = data['today'] as Map? ?? const {};
+    final caps = today['caps'] as Map? ?? const {};
+    Widget tile(
+      String key,
+      String label,
+      Object? value,
+      Object? cap,
+      String icon,
+      NrTint tint,
+      int tab,
+    ) {
+      final count = value is num ? value.toInt() : null;
+      final limit = cap is num && cap > 0 ? cap : null;
+      final small = nrType(
+        context,
+        NrType.small,
+        color: NrColors.of(context).text2,
+      );
+      return _Tile(
+        key: ValueKey('cap:$key'),
+        picture: nrLargeText(context)
+            ? null
+            : NrRing(
+                value: count == null || limit == null ? null : count / limit,
+                icon: icon,
+                tint: tint,
+              ),
+        onTap: () => showTodayActivitySheet(context, tab),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Wrap(
+              spacing: s4,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              children: [
+                Text(
+                  // Not reported is not zero.
+                  count == null ? '–' : '$count',
+                  semanticsLabel: count == null ? 'Not reported' : null,
+                  style: nrType(context, NrType.text, strong: true),
+                ),
+                Text(limit == null ? 'no limit' : 'of $limit', style: small),
+              ],
+            ),
+            Text(label, style: small),
+          ],
+        ),
+      );
+    }
+
+    return NrPair(
+      tile(
+        'applications',
+        'Applied today',
+        today['applications'],
+        caps['applications'],
+        'briefcase',
+        NrTint.jobs,
+        0,
+      ),
+      tile(
+        'emails',
+        'Emails today',
+        today['emails_sent'],
+        caps['emails'],
+        'mail',
+        NrTint.people,
+        1,
+      ),
+      stack: _stackTiles(context),
     );
   }
 }
@@ -451,235 +1147,138 @@ class _TodayFigure extends StatelessWidget {
   );
 }
 
-class _WeekChart extends StatelessWidget {
-  const _WeekChart({required this.runs, required this.today});
+/// Ends with its own gap, because it can be empty.
+class _FindAndWeek extends StatelessWidget {
+  const _FindAndWeek({
+    required this.data,
+    required this.runs,
+    required this.offersFind,
+  });
+  final Map<String, dynamic> data;
   final List<Map<String, dynamic>>? runs;
-  final Map today;
+  final bool offersFind;
 
   @override
   Widget build(BuildContext context) {
-    final week = homeWeek(runs, today);
+    final week = homeWeek(runs, data['today'] as Map? ?? const {});
     // History did not load or covers only today: the figures above say it all.
-    if (!week.ready || week.bars.length < 2) return const SizedBox.shrink();
-    final days = week.bars.length;
-    final line = nrText(
+    final known = week.ready && week.bars.length >= 2;
+    final days = 'Last ${week.bars.length} days';
+    final what = week.total == 0
+        ? 'Nothing sent yet'
+        : week.emails
+        ? _count(week.total, 'email')
+        : '${week.total} applied';
+    final key = week.total == 0
+        ? const ValueKey('home-week-empty')
+        : const ValueKey('home-week');
+    void open() => showNrSheet<void>(
       context,
-      size: 14,
-      weight: FontWeight.w600,
-      color: Colors.white,
-    );
-    if (week.total == 0) {
-      return Text(
-        'Nothing sent in the last $days days. Start a run and each day shows up here.',
-        key: const ValueKey('home-week-empty'),
-        style: line.copyWith(fontWeight: FontWeight.w500),
-      );
-    }
-    final what = week.emails
-        ? '${week.total} email${week.total == 1 ? '' : 's'} sent'
-        : '${week.total} application${week.total == 1 ? '' : 's'}';
-    return Column(
-      key: const ValueKey('home-week'),
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        Text('$what in the last $days days', style: line),
-        const SizedBox(height: 4),
-        NrBarChart(
+      builder: (_) => NrSheet(
+        title: days,
+        subtitle: what,
+        child: NrBarChart(
           bars: week.bars,
-          semanticLabel: week.emails
-              ? 'Emails per day'
-              : 'Applications per day',
-          height: 76,
-          onColor: true,
+          semanticLabel: week.emails ? 'Emails per day' : 'Applied per day',
+          height: 160,
+          showAll: true,
         ),
-      ],
+      ),
     );
-  }
-}
-
-// ---------------------------------------------------------------------------
-// What needs you
-
-/// Form questions still without an answer.
-int _openQuestions(WidgetRef ref) =>
-    (ref.watch(pendingQuestionsProvider).value ?? const [])
-        .where((q) => '${q['answer'] ?? ''}'.trim().isEmpty)
-        .length;
-
-/// The apricot block: jobs waiting in Needs review (the same number as the
-/// Jobs tab and its dot) and unanswered questions. A quiet line when clear.
-class _NeedsYouBlock extends ConsumerWidget {
-  const _NeedsYouBlock({this.quietWhenClear = false});
-
-  /// Show nothing at all when clear, while setup is the thing to do.
-  final bool quietWhenClear;
-
-  static String _breakdown(Map<String, dynamic>? review) {
-    final items = review?['items'];
-    final counts = <String, int>{};
-    if (items is List) {
-      for (final item in items.whereType<Map>()) {
-        counts.update('${item['need']}', (n) => n + 1, ifAbsent: () => 1);
-      }
-    } else if (review?['counts'] case final Map raw) {
-      for (final e in raw.entries) {
-        if (e.value is num) counts['${e.key}'] = (e.value as num).toInt();
-      }
-    }
-    int n(List<String> keys) =>
-        keys.fold(0, (sum, key) => sum + (counts[key] ?? 0));
-    final parts = [
-      for (final (count, words) in [
-        (n(['answer']), 'to answer'),
-        (n(['sign_in']), 'to sign in'),
-        (n(['human_check']), 'with a security check'),
-        (n(['naukri_phone', 'indeed_phone']), 'to finish on your phone'),
-        (n(['company_site']), 'on a company site'),
-        (n(['check_sent']), 'to confirm'),
-      ])
-        if (count > 0) '$count $words',
-    ];
-    return parts.isEmpty
-        ? 'Open them to finish these applications.'
-        : '${parts.join(', ')}.';
-  }
-
-  @override
-  Widget build(BuildContext context, WidgetRef ref) {
-    final review = ref.watch(reviewProvider);
-    if (review.isLoading && !review.hasValue) {
-      return const SizedBox.shrink();
-    }
-    final questions = _openQuestions(ref);
-    void openReview() => context.go('/jobs?stage=review');
-    void openQuestions() => context.push('/questions');
-    final asks = '$questions question${questions == 1 ? '' : 's'}';
-    Widget questionsBlock() => NrNeedsYou(
-      key: const ValueKey('home-questions'),
-      title: '$asks to answer',
-      message: 'Answer once and it is reused on future forms.',
-      actionLabel: 'Answer',
-      actionKey: const ValueKey('home-answer'),
-      onAction: openQuestions,
+    final onTap = week.total == 0 ? null : open;
+    final bars = week.total == 0 ? null : _MiniBars(week.bars);
+    final small = nrType(
+      context,
+      NrType.small,
+      color: NrColors.of(context).text2,
     );
-    if (review.hasError) {
-      final notice = InfoNotice(
-        message: 'Pending review items could not be loaded.',
-        action: TextButton(
-          onPressed: () => ref.invalidate(reviewProvider),
-          child: const Text('Try again'),
-        ),
-      );
-      if (questions == 0) return notice;
-      return Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [questionsBlock(), const SizedBox(height: 12), notice],
-      );
-    }
-    final jobs = reviewNeedsCount(review.value) ?? 0;
-    if (jobs == 0 && questions == 0) {
-      final open = ref.watch(pendingQuestionsProvider);
-      // Saying all is clear would be a guess while the questions are unknown.
-      if (open.hasError && !open.hasValue) {
-        return InfoNotice(
-          message: 'No job needs review, but your open questions could not be loaded.',
-          action: TextButton(
-            onPressed: () => ref.invalidate(pendingQuestionsProvider),
-            child: const Text('Try again'),
-          ),
-        );
-      }
-      if (quietWhenClear || !open.hasValue) return const SizedBox.shrink();
-      return Row(
-        key: const ValueKey('home-caught-up'),
+
+    final Widget child;
+    if (!offersFind) {
+      if (!known) return const SizedBox(height: s8);
+      child = NrGroup(
         children: [
-          LucideIcon(
-            'circle-check',
-            size: 26,
-            color: AppTheme.primaryOf(context),
-          ),
-          const SizedBox(width: 12),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  'All caught up',
-                  style: nrText(context, size: 18, weight: FontWeight.w700),
-                ),
-                Text(
-                  'No job needs review right now.',
-                  style: nrText(
-                    context,
-                    size: 14,
-                    color: AppTheme.textMutedOf(context),
-                  ),
-                ),
-              ],
-            ),
+          NrListRow(
+            key: key,
+            leading: bars,
+            title: days,
+            subtitle: what,
+            onTap: onTap,
           ),
         ],
       );
-    }
-    if (jobs == 0) return questionsBlock();
-    return GestureDetector(
-      key: const ValueKey('home-pending'),
-      behavior: HitTestBehavior.opaque,
-      excludeFromSemantics: true,
-      onTap: openReview,
-      child: NrNeedsYou(
-        title:
-            '$jobs job${jobs == 1 ? '' : 's'} need${jobs == 1 ? 's' : ''} review',
-        message: _breakdown(review.value),
-        actionLabel: jobs == 1 ? 'Review it' : 'Review them',
-        actionKey: const ValueKey('home-review'),
-        onAction: openReview,
-        child: questions == 0
-            ? null
-            : _ApricotLink(
-                key: const ValueKey('home-answer'),
-                label: 'Answer $asks',
-                onTap: openQuestions,
+    } else {
+      final find = _Tile(
+        key: const ValueKey('home-hero-search'),
+        picture: const NrIconTile('search', tint: NrTint.jobs),
+        onTap: () => context.go('/search'),
+        child: Text(
+          'Find jobs',
+          style: nrType(
+            context,
+            NrType.text,
+            strong: true,
+            color: NrColors.of(context).link,
+          ),
+        ),
+      );
+      child = !known
+          ? find
+          : NrPair(
+              find,
+              _Tile(
+                key: key,
+                picture: bars,
+                onTap: onTap,
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      what,
+                      style: nrType(context, NrType.text, strong: true),
+                    ),
+                    Text(days, style: small),
+                  ],
+                ),
               ),
-      ),
+              stack: _stackTiles(context),
+            );
+    }
+    return Padding(
+      padding: const EdgeInsets.only(bottom: nrBlockGap),
+      child: child,
     );
   }
 }
 
-/// Second way forward inside the apricot block.
-class _ApricotLink extends StatelessWidget {
-  const _ApricotLink({super.key, required this.label, required this.onTap});
-  final String label;
-  final VoidCallback onTap;
+/// The days as bars of 4 in the space of an icon tile. The words beside it say
+/// the number; the full chart opens on tap.
+class _MiniBars extends StatelessWidget {
+  const _MiniBars(this.bars);
+  final List<NrBar> bars;
 
   @override
   Widget build(BuildContext context) {
-    final ink = AppTheme.warnOf(context);
-    return Semantics(
-      button: true,
-      child: InkWell(
-        borderRadius: BorderRadius.circular(12),
-        onTap: onTap,
-        child: ConstrainedBox(
-          constraints: const BoxConstraints(minHeight: 48),
-          child: Row(
-            children: [
-              LucideIcon('message-circle', size: 19, color: ink),
-              const SizedBox(width: 10),
-              Expanded(
-                child: Text(
-                  label,
-                  style: nrText(
-                    context,
-                    size: 15,
-                    weight: FontWeight.w700,
-                    color: ink,
-                  ),
+    final c = NrColors.of(context);
+    final top = bars.fold(1, (m, b) => b.value > m ? b.value : m);
+    return ExcludeSemantics(
+      child: SizedBox.square(
+        dimension: 40,
+        child: Row(
+          spacing: 2,
+          crossAxisAlignment: CrossAxisAlignment.end,
+          children: [
+            for (final bar in bars)
+              Container(
+                width: s4,
+                height: s4 + 36 * bar.value / top,
+                decoration: BoxDecoration(
+                  color: bar.highlight ? c.button : c.barOther,
+                  borderRadius: BorderRadius.circular(2),
                 ),
               ),
-              LucideIcon('chevron-right', size: 18, color: ink),
-            ],
-          ),
+          ],
         ),
       ),
     );
@@ -687,7 +1286,7 @@ class _ApricotLink extends StatelessWidget {
 }
 
 // ---------------------------------------------------------------------------
-// What happens next
+// Automatic mode
 
 enum _SendMode { practice, live, blocked, unknown }
 
@@ -701,14 +1300,6 @@ _SendMode _sendMode(Map<String, dynamic> data, [Object? override]) {
       ? _SendMode.live
       : _SendMode.blocked;
 }
-
-String _modeWords(_SendMode mode) => switch (mode) {
-  _SendMode.practice => 'Practice mode: nothing is sent.',
-  _SendMode.live => 'Real applications and emails are sent.',
-  _SendMode.blocked =>
-    'Real sending is turned off in your profile, so nothing is sent.',
-  _SendMode.unknown => 'The server did not say whether this sends for real.',
-};
 
 /// The earliest enabled alarm or interval, by the same rules as
 /// [AutomationStatus.next]. [at] is null when it is due right away.
@@ -752,144 +1343,123 @@ String _modeWords(_SendMode mode) => switch (mode) {
   return found.first;
 }
 
-class _WhatsNext extends ConsumerStatefulWidget {
-  const _WhatsNext(this.data);
+String _midSentence(String when) =>
+    when.startsWith('Today') || when.startsWith('Tomorrow')
+    ? when.replaceFirst('T', 't')
+    : when;
+
+/// What happens without the owner: the next start, whether sending is real,
+/// and job sites that are paused.
+class _AutomaticCard extends ConsumerStatefulWidget {
+  const _AutomaticCard(this.data);
   final Map<String, dynamic> data;
   @override
-  ConsumerState<_WhatsNext> createState() => _WhatsNextState();
+  ConsumerState<_AutomaticCard> createState() => _AutomaticCardState();
 }
 
-class _WhatsNextState extends ConsumerState<_WhatsNext> {
+class _AutomaticCardState extends ConsumerState<_AutomaticCard> {
   bool _busy = false;
 
   Future<void> _toggle(bool allow) async {
     if (_busy) return;
     setState(() => _busy = true);
-    try {
-      await setAutomatedRuns(ref, allow);
-      if (!mounted) return;
-      ref.invalidate(statusProvider);
-    } catch (error) {
-      if (mounted) {
-        ScaffoldMessenger.of(context)
-            .showSnackBar(SnackBar(content: Text('$error')));
-      }
-    } finally {
-      if (mounted) setState(() => _busy = false);
+    await _setAutomatic(context, ref, allow);
+    if (mounted) setState(() => _busy = false);
+  }
+
+  /// The second line of the first row.
+  String _next(AutomationStatus automation, _SendMode mode) {
+    final data = widget.data;
+    if (automation.offline) {
+      return 'The timer has stopped. Check your server.';
     }
+    if (data['scheduler'] == null) {
+      return 'Your server did not report the times.';
+    }
+    final next = _nextRun(data);
+    if (next == null) return 'On, but no time is set';
+    final own = _sendMode(data, next.dryRun);
+    return [
+      next.at == null
+          ? 'On. Next: now'
+          : 'On. Next: ${_midSentence(nrWhen(next.at))}'
+                '${next.serverTime ? ' (server time)' : ''}',
+      // Said once below when it is the same as the usual mode.
+      if (own != mode)
+        switch (own) {
+          _SendMode.practice => 'This one is practice',
+          _SendMode.live => 'This one sends for real',
+          _SendMode.blocked =>
+            'This one sends nothing, because real sending is not allowed yet',
+          _SendMode.unknown => 'We could not check if this one sends for real',
+        },
+    ].join('. ');
   }
 
   @override
   Widget build(BuildContext context) {
     final data = widget.data;
     final automation = AutomationStatus(data);
-    final stopped = automation.paused;
-    final next = _nextRun(data);
-    final hasSchedule = data['scheduler'] != null;
+    final off = automation.paused;
     final mode = _sendMode(data);
-    void openSchedule() => context.go('/runs?view=schedule');
+    void openTimes() => context.go('/runs?view=schedule');
     final cooldowns =
         (data['autopilot'] as Map?)?['cooldowns'] as Map? ?? const {};
-
-    final Widget nextRow;
-    if (stopped) {
-      nextRow = NrListRow(
-        icon: 'calendar-clock',
-        title: 'Your schedule is on hold',
-        subtitle: 'It carries on when Autopilot is back on.',
-        onTap: openSchedule,
-      );
-    } else if (automation.offline) {
-      nextRow = NrListRow(
-        icon: 'octagon-alert',
-        danger: true,
-        title: 'The scheduler has stopped',
-        subtitle: 'Check the server before relying on a scheduled run.',
-        onTap: openSchedule,
-      );
-    } else if (next == null) {
-      nextRow = NrListRow(
-        icon: 'calendar-clock',
-        title: hasSchedule ? 'Nothing scheduled' : 'Schedule unavailable',
-        subtitle: hasSchedule
-            ? 'Pick a time and NextRole works by itself.'
-            : 'The server did not report its schedule.',
-        onTap: openSchedule,
-      );
-    } else {
-      final nextMode = _sendMode(data, next.dryRun);
-      nextRow = NrListRow(
-        icon: 'calendar-clock',
-        title: next.at == null
-            ? 'Next run is due now'
-            : 'Next run ${_midSentence(nrWhen(next.at))}',
-        subtitle: [
-          next.serverTime ? '${next.name} (server time).' : '${next.name}.',
-          // Said once below when it is the same as the usual mode.
-          if (nextMode != mode) _modeWords(nextMode),
-        ].join(' '),
-        onTap: openSchedule,
-      );
-    }
-
-    return NrSection(
-      title: "What's next",
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          const QueueBanner(),
-          NrGroup(
-            dividerIndent: 51,
-            children: [
-              NrSwitchRow(
-                switchKey: const ValueKey('home-autopilot-toggle'),
-                icon: 'bot',
-                title: 'Autopilot',
-                subtitle: stopped
-                    ? 'Off. Scheduled searches and sending are paused.'
-                    : 'On. Runs start on schedule.',
-                value: !stopped,
-                onChanged: _busy ? null : _toggle,
-              ),
-              nextRow,
-              NrListRow(
-                key: const ValueKey('home-send-mode'),
-                icon: mode == _SendMode.live ? 'send' : 'shield-check',
-                title: switch (mode) {
-                  _SendMode.practice => 'Practice mode is on',
-                  _SendMode.live => 'Real sending is on',
-                  _SendMode.blocked => 'Real sending is off',
-                  _SendMode.unknown => 'Sending mode unknown',
-                },
-                subtitle: switch (mode) {
-                  _SendMode.practice => 'Nothing is sent unless you choose to.',
-                  _SendMode.live => 'Applications and emails go out for real.',
-                  _SendMode.blocked =>
-                    'Turned off in your profile. Practice runs still work.',
-                  _SendMode.unknown => _modeWords(mode),
-                },
-              ),
-              for (final entry in cooldowns.entries)
-                () {
-                  final clean = friendlyCooldownMessage(entry.key, entry.value);
-                  return NrListRow(
-                    icon: 'circle-pause',
-                    title: '${friendlyPlatformName(entry.key)} is paused',
-                    subtitle: clean,
-                    subtitleMaxLines: 5,
-                  );
-                }(),
-            ],
+    return NrGroup(
+      children: [
+        if (off)
+          NrListRow(
+            icon: 'calendar-clock',
+            tint: NrTint.times,
+            title: 'Start times',
+            subtitle: 'Paused until you turn it on',
+            onTap: openTimes,
+          )
+        else
+          NrListRow(
+            icon: 'calendar-clock',
+            tint: NrTint.times,
+            title: 'Automatic mode',
+            subtitle: _next(automation, mode),
+            subtitleColor: automation.offline
+                ? NrColors.of(context).failed
+                : null,
+            onTap: openTimes,
+            trailing: NrSwitch(
+              key: const ValueKey('home-autopilot-toggle'),
+              semanticLabel: 'Automatic mode',
+              value: true,
+              onChanged: _busy ? null : _toggle,
+            ),
           ),
-        ],
-      ),
+        NrListRow(
+          key: const ValueKey('home-send-mode'),
+          icon: mode == _SendMode.live ? 'send' : 'shield-check',
+          title: switch (mode) {
+            _SendMode.practice => 'Practice',
+            _SendMode.live => 'Sending for real',
+            _SendMode.blocked => 'Real sending is not allowed yet',
+            _SendMode.unknown => 'We could not check if sending is real',
+          },
+          subtitle: off
+              ? 'On hold while it is off'
+              : switch (mode) {
+                  _SendMode.practice => 'Nothing is sent. Tap to change',
+                  _SendMode.live => 'Applications and emails really go out',
+                  _SendMode.blocked => 'Tap to change this',
+                  _SendMode.unknown => null,
+                },
+          onTap: () => context.push('/settings/profile?section=sending'),
+        ),
+        for (final entry in cooldowns.entries)
+          NrListRow(
+            icon: 'circle-pause',
+            title: '${friendlyPlatformName(entry.key)} is paused',
+            subtitle: friendlyCooldownMessage(entry.key, entry.value),
+          ),
+      ],
     );
   }
-
-  static String _midSentence(String when) =>
-      when.startsWith('Today') || when.startsWith('Tomorrow')
-      ? when.replaceFirst('T', 't')
-      : when;
 }
 
 /// Notices the hub attached to recent runs (e.g. the daily cap was reached).
@@ -905,16 +1475,14 @@ class _RunNotices extends ConsumerWidget {
     ];
     if (notices.isEmpty) return const SizedBox.shrink();
     return NrSection(
-      title: 'From your recent runs',
+      title: 'From your last tasks',
       child: NrGroup(
-        dividerIndent: 51,
         children: [
           for (final run in notices)
             NrListRow(
               icon: 'info',
               title: runTitle('${run['kind'] ?? ''}'),
               subtitle: runNotice(run),
-              subtitleMaxLines: 6,
               onTap: () => context.push(
                 '/runs/${Uri.encodeComponent('${run['run_id']}')}',
               ),
@@ -926,149 +1494,428 @@ class _RunNotices extends ConsumerWidget {
 }
 
 // ---------------------------------------------------------------------------
-// Setup
+// First time
 
+/// What the server says about the two steps after connecting. Null is not
+/// known: never a tick, and never a step he has to do again.
 class _SetupState {
-  _SetupState(Map<String, dynamic> data, AsyncValue<List<Object?>> vault)
-    : resume = data['resume'] as Map? ?? const {},
-      linked = linkedPlatforms(data),
-      answers = vault.value?.length,
-      answersFailed = vault.hasError;
+  _SetupState(Map<String, dynamic> data)
+    : hasResume = data['resume'] is Map
+          ? (data['resume'] as Map)['exists'] == true
+          : null,
+      fileName = data['resume'] is Map
+          ? '${(data['resume'] as Map)['original_filename'] ?? (data['resume'] as Map)['attachment_name'] ?? ''}'
+                .trim()
+          : '',
+      linked = data['login_sessions_saved'] is Map
+          ? linkedPlatforms(data)
+          : null,
+      sendsForReal = _sendMode(data) == _SendMode.live;
 
-  final Map resume;
-  final List<String> linked;
-  final int? answers;
-  final bool answersFailed;
+  final bool? hasResume;
+  final String fileName;
+  final List<String>? linked;
+  final bool sendsForReal;
 
-  bool get hasResume => resume['exists'] == true;
-  String get fileName =>
-      '${resume['original_filename'] ?? resume['attachment_name'] ?? ''}'
-          .trim();
-  List<String> get missing => [
-    for (final p in homePlatforms)
-      if (!linked.contains(p.$2)) p.$2,
-  ];
-  bool get allLinked => missing.isEmpty;
-  bool get hasAnswers => (answers ?? 0) > 0;
-  int get done => [hasResume, allLinked, hasAnswers].where((d) => d).length;
+  bool? get hasSite => linked?.isNotEmpty;
+  bool get incomplete => hasResume == false || hasSite == false;
 }
 
-/// Open steps while something is missing, one closed row once all is done.
-class _SetupSection extends StatelessWidget {
-  const _SetupSection(this.setup, {this.top = 28});
-  final _SetupState setup;
-  final double top;
+enum _StepLook { open, later, done, unknown }
+
+class _FirstSteps extends StatelessWidget {
+  const _FirstSteps(this.setup, {this.onRefresh});
+
+  /// Null until the app is connected.
+  final _SetupState? setup;
+  final VoidCallback? onRefresh;
 
   @override
   Widget build(BuildContext context) {
     final s = setup;
-    final complete = s.done == 3;
-    final rows = [
-      NrListRow(
-        key: const ValueKey('home-setup:resume'),
-        leading: _StepMark(1, done: s.hasResume),
-        title: s.hasResume ? 'Resume uploaded' : 'Upload your resume',
-        subtitle: s.hasResume
-            ? s.fileName
-            : 'NextRole matches jobs against it.',
-        onTap: () => context.go('/settings/resume'),
-      ),
-      NrListRow(
-        key: const ValueKey('home-setup:sites'),
-        leading: _StepMark(2, done: s.allLinked),
-        title: s.linked.isEmpty
-            ? 'Sign in to your job sites'
-            : s.allLinked
-            ? '${_joinNames(s.linked)} linked'
-            : 'Link ${_joinNames(s.missing)}',
-        subtitle: [
-          if (s.linked.isEmpty) '${_joinNames(s.missing)}.',
-          if (s.linked.isNotEmpty && !s.allLinked)
-            '${_joinNames(s.linked)} linked already.',
-          'Naukri and Indeed applications are finished on your phone.',
-        ].join(' '),
-        subtitleMaxLines: 8,
-        onTap: () => context.push('/tools/login_platform'),
-      ),
-      NrListRow(
-        key: const ValueKey('home-setup:answers'),
-        leading: _StepMark(3, done: s.hasAnswers),
-        title: 'Saved answers',
-        subtitle: s.answersFailed
-            ? 'Could not load them.'
-            : s.answers == null
-            ? 'Reused when a form asks the same thing.'
-            : s.answers == 0
-            ? 'None yet. Answer a form question once and it is reused.'
-            : '${s.answers} saved and reused on forms.',
-        onTap: () => context.push('/settings/profile?section=answers'),
-      ),
-    ];
-    if (complete) {
-      return Padding(
-        key: const ValueKey('home-setup'),
-        padding: EdgeInsets.only(top: top),
-        child: NrGroup(
+    final done = [s != null, s?.hasResume == true, s?.hasSite == true];
+    final left = done.where((d) => !d).length;
+    final text = nrType(
+      context,
+      NrType.text,
+      color: NrColors.of(context).text2,
+    );
+    _StepLook look(bool? value, bool first) => switch (value) {
+      true => _StepLook.done,
+      null => _StepLook.unknown,
+      false => first ? _StepLook.open : _StepLook.later,
+    };
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        const SizedBox(height: s8),
+        Semantics(
+          header: true,
+          child: Text(
+            left == 3 ? '3 steps to start' : '${_count(left, 'step')} left',
+            style: nrType(context, NrType.display),
+          ),
+        ),
+        const SizedBox(height: s8),
+        Text(
+          'Finds jobs, applies and emails for you.'
+          '${s == null || !s.sendsForReal ? ' Nothing is sent until you allow it.' : ''}',
+          style: text,
+        ),
+        const SizedBox(height: s16),
+        NrGroup(
+          key: s == null
+              ? const ValueKey('not-connected-card')
+              : const ValueKey('home-setup'),
+          dividerIndent: 72,
           children: [
-            NrDisclosure(
-              icon: 'circle-check',
-              title: 'Setup complete',
-              subtitle: 'Resume, job sites and saved answers',
-              children: rows,
+            _StepRow(
+              number: 1,
+              look: s == null ? _StepLook.open : _StepLook.done,
+              title: s == null ? 'Connect the app' : 'App connected',
+              text: 'You need a web address and an access code from whoever set up your server.',
+              later: '',
+              button: 'Connect',
+              buttonKey: const ValueKey('not-connected-connect'),
+              onTap: () =>
+                  GoRouter.maybeOf(context)
+                      ?.push('/settings?focus=server&from=start'),
+            ),
+            _ResumeStep(
+              s,
+              look(s == null ? false : s.hasResume, s != null),
+              onRefresh,
+            ),
+            _SiteStep(
+              s,
+              look(
+                s == null ? false : s.hasSite,
+                s != null && s.hasResume != false,
+              ),
+              onRefresh,
             ),
           ],
         ),
-      );
-    }
-    return NrSection(
-      key: const ValueKey('home-setup'),
-      title: 'Finish setting up',
-      top: top,
-      trailing: NrStatusPill('${s.done} of 3 done', tone: NrTone.info),
-      child: NrGroup(dividerIndent: 60, children: rows),
+        if (s == null) ...[
+          const NrSection(title: 'Then NextRole works for you', child: _What()),
+        ],
+      ],
     );
   }
 }
 
-class _StepMark extends StatelessWidget {
-  const _StepMark(this.number, {required this.done});
-  final int number;
-  final bool done;
+class _ResumeStep extends StatelessWidget {
+  const _ResumeStep(
+    this.setup,
+    this.look,
+    this.onRefresh, {
+    this.filled = true,
+    this.alone = false,
+  }) : super(key: const ValueKey('home-setup:resume'));
+  final _SetupState? setup;
+  final _StepLook look;
+  final VoidCallback? onRefresh;
+  final bool filled;
+
+  /// Not one of three: it broke later, and has a picture and no number.
+  final bool alone;
 
   @override
-  Widget build(BuildContext context) => Semantics(
-    label: done ? 'Done' : 'Step $number, not done',
-    excludeSemantics: true,
-    child: Container(
-      width: 30,
-      height: 30,
-      alignment: Alignment.center,
-      decoration: BoxDecoration(
-        shape: BoxShape.circle,
-        color: done
-            ? AppTheme.successSoftOf(context)
-            : AppTheme.primarySoftOf(context),
-      ),
-      child: done
-          ? LucideIcon(
-              'check',
-              size: 16,
-              strokeWidth: 2.6,
-              color: AppTheme.successOf(context),
-            )
-          : Text(
-              '$number',
-              textScaler: TextScaler.noScaling,
-              style: nrText(
-                context,
-                size: 14,
-                weight: FontWeight.w800,
-                height: 1,
-                color: AppTheme.primaryTextOf(context),
+  Widget build(BuildContext context) => _StepRow(
+    number: 2,
+    icon: alone ? 'file-text' : null,
+    look: look,
+    title: look == _StepLook.done
+        ? setup!.fileName.isEmpty
+              ? 'Resume added'
+              : setup!.fileName
+        : 'Add your resume',
+    text: 'Choose a PDF, then check the details we read from it.',
+    later: 'A PDF. Jobs are matched to it.',
+    button: 'Choose PDF',
+    filled: filled,
+    // The page then ends with the way back to the next step.
+    onTap: () =>
+        context.go(alone ? '/settings/resume' : '/settings/resume?from=start'),
+    onRefresh: onRefresh,
+  );
+}
+
+class _SiteStep extends StatelessWidget {
+  const _SiteStep(
+    this.setup,
+    this.look,
+    this.onRefresh, {
+    this.filled = true,
+    this.alone = false,
+  }) : super(key: const ValueKey('home-setup:sites'));
+  final _SetupState? setup;
+  final _StepLook look;
+  final VoidCallback? onRefresh;
+  final bool filled;
+
+  /// Not one of three: it broke later, and has a picture and no number.
+  final bool alone;
+
+  String get _signIn =>
+      alone ? '/tools/login_platform' : '/tools/login_platform?from=start';
+
+  @override
+  Widget build(BuildContext context) => _StepRow(
+    number: 3,
+    icon: alone ? 'log-in' : null,
+    look: look,
+    title: look == _StepLook.done
+        ? 'Signed in to ${setup!.linked!.join(', ')}'
+        : 'Sign in to one job site',
+    text: 'You sign in on the real site. This app does not save your password. With Naukri and Indeed you finish applying on your phone.',
+    later: 'LinkedIn, Naukri or Indeed.',
+    button: 'Sign in to LinkedIn',
+    filled: filled,
+    onTap: () => context.push(_signIn, extra: const {'platform': 'linkedin'}),
+    second: 'Choose another site',
+    onSecond: () => context.push(_signIn),
+    onRefresh: onRefresh,
+  );
+}
+
+/// One step: the open one on a band with its button, the others one or two
+/// quiet lines.
+class _StepRow extends StatelessWidget {
+  const _StepRow({
+    required this.number,
+    this.icon,
+    required this.look,
+    required this.title,
+    required this.text,
+    required this.later,
+    required this.button,
+    required this.onTap,
+    this.filled = true,
+    this.buttonKey,
+    this.second,
+    this.onSecond,
+    this.onRefresh,
+  });
+  final int number;
+  final String? icon;
+  final _StepLook look;
+  final String title;
+  final String text;
+  final String later;
+  final String button;
+  final bool filled;
+  final Key? buttonKey;
+  final VoidCallback onTap;
+  final String? second;
+  final VoidCallback? onSecond;
+  final VoidCallback? onRefresh;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = NrColors.of(context);
+    final small = nrType(context, NrType.small, color: c.text2);
+    final open = look == _StepLook.open;
+    final mark = icon != null
+        ? NrIconTile(icon!, background: c.button, foreground: c.onButton)
+        : Semantics(
+            label: switch (look) {
+              _StepLook.done => 'Done',
+              _StepLook.unknown => 'Step $number, could not check',
+              _ => 'Step $number, not done',
+            },
+            excludeSemantics: true,
+            child: Container(
+              width: 40,
+              height: 40,
+              alignment: Alignment.center,
+              decoration: look == _StepLook.done
+                  ? null
+                  : BoxDecoration(
+                      shape: BoxShape.circle,
+                      color: open ? c.button : null,
+                      border: open ? null : Border.all(color: c.controlEdge),
+                    ),
+              child: look == _StepLook.done
+                  ? LucideIcon('circle-check', size: s24, color: c.confirmed)
+                  : Text(
+                      '$number',
+                      textScaler: TextScaler.noScaling,
+                      style: nrType(
+                        context,
+                        NrType.text,
+                        strong: true,
+                        color: open ? c.onButton : c.text2,
+                      ),
+                    ),
+            ),
+          );
+    if (open) {
+      return Material(
+        color: c.selected,
+        child: Padding(
+          padding: EdgeInsets.fromLTRB(
+            s16,
+            s16,
+            s16,
+            second == null ? s16 : s8,
+          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  mark,
+                  const SizedBox(width: s16),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Padding(
+                          padding: const EdgeInsets.symmetric(vertical: s8),
+                          child: Text(
+                            title,
+                            style: nrType(context, NrType.title),
+                          ),
+                        ),
+                        Text(text, style: nrType(context, NrType.text)),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: s16),
+              NrButton(
+                key: buttonKey,
+                label: button,
+                kind: filled ? NrButtonKind.primary : NrButtonKind.tonal,
+                onPressed: onTap,
+              ),
+              if (second != null) ...[
+                const SizedBox(height: s8),
+                NrButton(
+                  label: second!,
+                  kind: NrButtonKind.plain,
+                  onPressed: onSecond,
+                ),
+              ],
+            ],
+          ),
+        ),
+      );
+    }
+    final done = look == _StepLook.done;
+    return ConstrainedBox(
+      constraints: const BoxConstraints(minHeight: s64),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: s16, vertical: s8),
+        child: Row(
+          children: [
+            mark,
+            const SizedBox(width: s16),
+            Expanded(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    title,
+                    style: nrType(
+                      context,
+                      NrType.text,
+                      strong: true,
+                      color: done ? c.text : c.text2,
+                    ),
+                  ),
+                  if (look == _StepLook.unknown)
+                    Text('Could not check. Try again.', style: small)
+                  else if (!done && later.isNotEmpty)
+                    Text(later, style: small),
+                ],
               ),
             ),
-    ),
+            if (look == _StepLook.unknown && onRefresh != null)
+              NrIconButton(
+                icon: 'refresh-cw',
+                tooltip: 'Check again',
+                onPressed: onRefresh,
+              ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// The step that broke after the app was in use, alone.
+class _BrokenStep extends StatelessWidget {
+  const _BrokenStep(this.setup, {required this.filled});
+  final _SetupState setup;
+  final bool filled;
+
+  @override
+  Widget build(BuildContext context) => NrGroup(
+    key: const ValueKey('home-setup'),
+    children: [
+      if (setup.hasResume == false)
+        _ResumeStep(setup, _StepLook.open, null, filled: filled, alone: true)
+      else
+        _SiteStep(setup, _StepLook.open, null, filled: filled, alone: true),
+    ],
   );
+}
+
+/// What the app does, in three pictures.
+class _What extends StatelessWidget {
+  const _What();
+
+  @override
+  Widget build(BuildContext context) {
+    final large = nrLargeText(context);
+    final style = nrType(context, NrType.small);
+    const parts = [
+      ('briefcase', NrTint.jobs, 'Finds jobs and applies'),
+      ('mail', NrTint.people, 'Writes to recruiters'),
+      ('message-circle', NrTint.profile, 'Asks when only you know'),
+    ];
+    return NrCard(
+      padding: EdgeInsets.symmetric(
+        horizontal: large ? s16 : s8,
+        vertical: s16,
+      ),
+      child: large
+          ? Column(
+              spacing: s16,
+              children: [
+                for (final (icon, tint, text) in parts)
+                  Row(
+                    spacing: s16,
+                    children: [
+                      NrIconTile(icon, tint: tint),
+                      Expanded(child: Text(text, style: style)),
+                    ],
+                  ),
+              ],
+            )
+          : Row(
+              spacing: s8,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                for (final (icon, tint, text) in parts)
+                  Expanded(
+                    child: Column(
+                      spacing: s8,
+                      children: [
+                        NrIconTile(icon, tint: tint),
+                        Text(text, textAlign: TextAlign.center, style: style),
+                      ],
+                    ),
+                  ),
+              ],
+            ),
+    );
+  }
 }
 
 // ---------------------------------------------------------------------------
@@ -1076,25 +1923,33 @@ class _StepMark extends StatelessWidget {
 
 /// Everything that needs the user right now, opened from the bell.
 class _HomeAlertsSheet extends ConsumerWidget {
-  const _HomeAlertsSheet();
+  const _HomeAlertsSheet({this.connected = true});
+  final bool connected;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
+    if (!connected) {
+      return const NrSheet(
+        title: 'Needs your attention',
+        child: NrEmpty(
+          kind: NrIllustrationKind.disconnected,
+          title: 'Connect the app first',
+          message:
+              'Then requests, questions and jobs that need you show up here.',
+        ),
+      );
+    }
     final status = ref.watch(statusProvider).value;
     final cooldowns =
         (status?['autopilot'] as Map?)?['cooldowns'] as Map? ?? const {};
-    final attention = ref.watch(attentionProvider).value ?? const [];
+    final attention = ref.watch(attentionProvider);
     final qCount = _openQuestions(ref);
     final review = ref.watch(reviewProvider);
     final pending = ref.watch(pendingQuestionsProvider);
-    final unchecked =
-        (review.hasError && !review.hasValue) ||
-        (pending.hasError && !pending.hasValue);
-    final reviewCounts = review.value?['counts'] as Map? ?? const {};
-    final reviewCount = reviewCounts.values.whereType<num>().fold<int>(
-      0,
-      (a, b) => a + b.toInt(),
-    );
+    final lists = [attention, review, pending];
+    final unchecked = lists.any((l) => l.hasError);
+    final checking = !unchecked && lists.any((l) => !l.hasValue);
+    final reviewCount = reviewNeedsCount(review.value) ?? 0;
     final router = GoRouter.of(context);
     final navigator = Navigator.of(context);
     void open(void Function() go) {
@@ -1103,10 +1958,11 @@ class _HomeAlertsSheet extends ConsumerWidget {
     }
 
     final needs = <Widget>[
-      for (final r in attention)
+      for (final r in attention.value ?? const <Map<String, dynamic>>[])
         NrListRow(
           key: ValueKey('alert-attention-${r['id']}'),
-          leading: const _AlertIcon('bell-ring'),
+          icon: 'bell-ring',
+          tint: NrTint.needsYou,
           title: '${r['site'] ?? ''}'.trim().isEmpty
               ? 'NextRole needs you'
               : '${r['site']} needs you',
@@ -1128,18 +1984,19 @@ class _HomeAlertsSheet extends ConsumerWidget {
       if (qCount > 0)
         NrListRow(
           key: const ValueKey('alert-questions'),
-          leading: const _AlertIcon('message-circle'),
-          title: 'Answer $qCount question${qCount == 1 ? '' : 's'}',
+          icon: 'message-circle',
+          tint: NrTint.needsYou,
+          title: 'Answer ${_count(qCount, 'question')}',
           subtitle: 'Answer once and it is reused on future forms',
           onTap: () => open(() => router.push('/questions')),
         ),
       if (reviewCount > 0)
         NrListRow(
           key: const ValueKey('alert-review'),
-          leading: const _AlertIcon('list-checks'),
-          title:
-              'Review $reviewCount application${reviewCount == 1 ? '' : 's'}',
-          subtitle: 'Finish or check them in Jobs',
+          icon: 'list-checks',
+          tint: NrTint.needsYou,
+          title: 'Review ${_count(reviewCount, 'application')}',
+          subtitle: _reviewLine(review.value),
           onTap: () => open(() => router.go('/jobs?stage=review')),
         ),
     ];
@@ -1150,294 +2007,52 @@ class _HomeAlertsSheet extends ConsumerWidget {
           icon: 'circle-pause',
           title: 'Paused for ${friendlyPlatformName(entry.key)}',
           subtitle: friendlyCooldownMessage(entry.key, entry.value),
-          subtitleMaxLines: 5,
         ),
     ];
+    final empty = needs.isEmpty && paused.isEmpty;
     return NrSheet(
       title: 'Needs your attention',
+      card: false,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
+        spacing: nrBlockGap,
         children: [
-          if (unchecked) ...[
-            InfoNotice(
+          if (unchecked)
+            NrCard(
               key: const ValueKey('alerts-unchecked'),
-              message: 'Some of this could not be loaded, so something may be missing here.',
-              attention: true,
-              action: TextButton(
-                onPressed: () {
+              padding: const EdgeInsets.symmetric(
+                horizontal: s16,
+                vertical: s8,
+              ),
+              child: NrPartError(
+                'Some of this could not be loaded, so something may be missing here.',
+                onRetry: () {
+                  ref.invalidate(attentionProvider);
                   ref.invalidate(reviewProvider);
                   ref.invalidate(pendingQuestionsProvider);
                 },
-                child: const Text('Try again'),
               ),
             ),
-            if (needs.isNotEmpty || paused.isNotEmpty)
-              const SizedBox(height: 12),
-          ],
-          if (needs.isEmpty && paused.isEmpty && !unchecked)
-            const NrEmpty(
-              key: ValueKey('alerts-caught-up'),
-              kind: NrIllustrationKind.done,
-              title: 'All caught up',
-              message: 'Nothing needs you right now.',
+          if (checking && empty)
+            NrCard(
+              child: Text(
+                'Checking what needs you',
+                style: nrType(context, NrType.small),
+              ),
             ),
-          if (needs.isNotEmpty) NrGroup(dividerIndent: 70, children: needs),
-          if (needs.isNotEmpty && paused.isNotEmpty) const SizedBox(height: 12),
-          if (paused.isNotEmpty) NrGroup(dividerIndent: 51, children: paused),
+          if (empty && !unchecked && !checking)
+            const NrCard(
+              child: NrEmpty(
+                key: ValueKey('alerts-caught-up'),
+                kind: NrIllustrationKind.done,
+                title: 'Nothing needs you',
+                message: 'No job or question is waiting.',
+              ),
+            ),
+          if (needs.isNotEmpty) NrGroup(children: needs),
+          if (paused.isNotEmpty) NrGroup(children: paused),
         ],
       ),
     );
   }
-}
-
-class _AlertIcon extends StatelessWidget {
-  const _AlertIcon(this.icon);
-  final String icon;
-
-  @override
-  Widget build(BuildContext context) => NrIconTile(
-    icon,
-    size: 40,
-    iconSize: 20,
-    background: AppTheme.warnSoftOf(context),
-    foreground: AppTheme.warnOf(context),
-  );
-}
-
-// ---------------------------------------------------------------------------
-// First run: no server yet
-
-class _FirstRunHeader extends StatelessWidget {
-  const _FirstRunHeader();
-
-  @override
-  Widget build(BuildContext context) => Column(
-    key: const ValueKey('not-connected-card'),
-    crossAxisAlignment: CrossAxisAlignment.stretch,
-    children: [
-      Text(
-        'NextRole',
-        style: nrText(
-          context,
-          size: 18,
-          weight: FontWeight.w800,
-          color: Colors.white,
-        ),
-      ),
-      const SizedBox(height: 20),
-      const ExcludeSemantics(
-        child: Center(
-          child: SizedBox(
-            width: 320,
-            child: AspectRatio(
-              aspectRatio: 320 / 184,
-              child: CustomPaint(painter: _JourneyPainter()),
-            ),
-          ),
-        ),
-      ),
-      const SizedBox(height: 24),
-      Semantics(
-        header: true,
-        child: Text(
-          'Let your job search run itself',
-          style: nrText(
-            context,
-            size: 34,
-            weight: FontWeight.w800,
-            height: 1.12,
-            color: Colors.white,
-          ),
-        ),
-      ),
-      const SizedBox(height: 10),
-      Text(
-        'Connect your NextRole server to begin.',
-        style: nrText(context, size: 16, color: Colors.white),
-      ),
-      const SizedBox(height: 24),
-      NrButton(
-        key: const ValueKey('not-connected-connect'),
-        label: 'Connect your server',
-        icon: 'link',
-        kind: NrButtonKind.onColor,
-        height: 56,
-        onPressed: () => GoRouter.maybeOf(context)?.push('/settings'),
-      ),
-    ],
-  );
-}
-
-class _FirstRunBody extends StatelessWidget {
-  const _FirstRunBody();
-
-  @override
-  Widget build(BuildContext context) => Padding(
-    padding: const EdgeInsets.only(top: 20),
-    child: Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        for (final (icon, title, text) in const [
-          ('search', 'Finds jobs', 'Matched against your own resume.'),
-          (
-            'send',
-            'Applies and emails',
-            'Applications and recruiter emails, only when you allow real sending.',
-          ),
-          (
-            'message-circle',
-            'Asks you',
-            'When a form needs an answer only you have.',
-          ),
-        ])
-          NrListRow(
-            leading: NrIconTile(
-              icon,
-              size: 44,
-              iconSize: 21,
-              radius: 14,
-              background: AppTheme.primarySoftOf(context),
-              foreground: AppTheme.primaryTextOf(context),
-            ),
-            title: title,
-            subtitle: text,
-            subtitleMaxLines: 6,
-            padding: const EdgeInsets.symmetric(vertical: 10),
-          ),
-      ],
-    ),
-  );
-}
-
-/// One line from a search, through a job card, to a sent letter. Drawn on a
-/// 320 x 184 board for a cobalt ground.
-class _JourneyPainter extends CustomPainter {
-  const _JourneyPainter();
-
-  static const _ink = Color(0xFF141A33);
-  static const _mist = Color(0xFFC9D3FF);
-  static const _deep = AppTheme.primaryPressed;
-
-  Paint _fill(Color c) => Paint()..color = c;
-  Paint _stroke(Color c, double w) => Paint()
-    ..color = c
-    ..style = PaintingStyle.stroke
-    ..strokeWidth = w
-    ..strokeCap = StrokeCap.round
-    ..strokeJoin = StrokeJoin.round;
-
-  @override
-  void paint(Canvas canvas, Size size) {
-    canvas.scale(size.width / 320, size.height / 184);
-    // The path behind everything.
-    canvas.drawPath(
-      Path()
-        ..moveTo(52, 128)
-        ..cubicTo(84, 178, 122, 176, 160, 112)
-        ..cubicTo(192, 58, 226, 20, 270, 52),
-      _stroke(_deep, 18),
-    );
-
-    // Search.
-    canvas
-      ..drawLine(
-        const Offset(74, 146),
-        const Offset(98, 170),
-        _stroke(_ink, 15),
-      )
-      ..drawCircle(const Offset(50, 122), 40, _fill(Colors.white))
-      ..drawCircle(const Offset(50, 122), 26, _fill(AppTheme.primary))
-      ..drawArc(
-        Rect.fromCircle(center: const Offset(50, 122), radius: 16),
-        3.3,
-        1.2,
-        false,
-        _stroke(Colors.white, 5),
-      );
-
-    // Job card, with a second one tucked behind it.
-    void card(Offset at, double turn, Color paper, void Function() inside) {
-      canvas
-        ..save()
-        ..translate(at.dx, at.dy)
-        ..rotate(turn)
-        ..drawRRect(
-          RRect.fromRectAndRadius(
-            const Rect.fromLTWH(-46, -58, 92, 116),
-            const Radius.circular(16),
-          ),
-          _fill(paper),
-        );
-      inside();
-      canvas.restore();
-    }
-
-    card(const Offset(170, 88), .16, _mist, () {});
-    card(const Offset(158, 92), -.07, Colors.white, () {
-      canvas
-        ..drawRRect(
-          RRect.fromRectAndRadius(
-            const Rect.fromLTWH(-32, -44, 30, 30),
-            const Radius.circular(9),
-          ),
-          _fill(AppTheme.primary),
-        )
-        ..drawLine(
-          const Offset(10, -34),
-          const Offset(30, -34),
-          _stroke(_mist, 6),
-        )
-        ..drawLine(
-          const Offset(10, -22),
-          const Offset(22, -22),
-          _stroke(_mist, 6),
-        )
-        ..drawLine(const Offset(-29, 4), const Offset(29, 4), _stroke(_mist, 6))
-        ..drawLine(
-          const Offset(-29, 18),
-          const Offset(12, 18),
-          _stroke(_mist, 6),
-        )
-        ..drawRRect(
-          RRect.fromRectAndRadius(
-            const Rect.fromLTWH(-32, 31, 64, 15),
-            const Radius.circular(8),
-          ),
-          _fill(_ink),
-        );
-    });
-
-    // Letter on its way.
-    canvas
-      ..save()
-      ..translate(268, 58)
-      ..rotate(.12);
-    final letter = RRect.fromRectAndRadius(
-      const Rect.fromLTWH(-42, -29, 84, 58),
-      const Radius.circular(12),
-    );
-    canvas
-      ..drawRRect(letter, _fill(Colors.white))
-      ..drawPath(
-        Path()
-          ..moveTo(-30, -16)
-          ..lineTo(0, 7)
-          ..lineTo(30, -16),
-        _stroke(AppTheme.primary, 6),
-      )
-      ..restore()
-      ..drawLine(
-        const Offset(250, 112),
-        const Offset(286, 116),
-        _stroke(_mist, 6),
-      )
-      ..drawLine(
-        const Offset(236, 130),
-        const Offset(262, 133),
-        _stroke(_mist, 6),
-      );
-  }
-
-  @override
-  bool shouldRepaint(_JourneyPainter oldDelegate) => false;
 }

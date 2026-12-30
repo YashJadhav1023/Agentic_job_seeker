@@ -95,7 +95,7 @@ Future<void> _stopOpenRun(WidgetTester tester) async {
   await tester.ensureVisible(find.text('Stop task'));
   await tester.tap(find.text('Stop task'));
   await tester.pump(const Duration(milliseconds: 400));
-  await tester.tap(find.widgetWithText(FilledButton, 'Stop task'));
+  await tester.tap(find.widgetWithText(FilledButton, 'Stop'));
   await tester.pump(const Duration(milliseconds: 400));
   await tester.pageBack();
   await tester.pumpAndSettle();
@@ -248,6 +248,8 @@ void main() {
       );
       await tester.pumpAndSettle();
 
+      await tester.tap(find.text('Select several'));
+      await tester.pumpAndSettle();
       await tester.tap(find.text('Select all'));
       await tester.pumpAndSettle();
       await tester.tap(find.text('Review selected'));
@@ -279,14 +281,10 @@ void main() {
 
       // Complete lane 1, leave lanes 2 and 3 active, refresh JobsScreen.
       lane1Complete = true;
-      // The refresh action scrolls with the Jobs Pipeline header.
-      await tester.dragUntilVisible(
-        find.byTooltip('Refresh applications'),
-        find.byType(NestedScrollView),
-        const Offset(0, 300),
-      );
+      // Refresh is in the menu of the header, which always stays in view.
+      await tester.tap(find.byKey(const ValueKey('jobs-more')));
       await tester.pumpAndSettle();
-      await tester.tap(find.byTooltip('Refresh applications'));
+      await tester.tap(find.text('Refresh'));
       await tester.pumpAndSettle();
 
       await _tapCardProgress(tester, 18);
@@ -394,9 +392,12 @@ void main() {
       await tester.tap(find.text('Find jobs'));
       await tester.pumpAndSettle();
 
-      await tester.tap(find.text('Select available'));
+      await tester.tap(find.text('Select several'));
       await tester.pumpAndSettle();
-      await tester.tap(find.text('Review selected (3)'));
+      await tester.tap(find.text('Select all'));
+      await tester.pumpAndSettle();
+      expect(find.text('3 selected'), findsOneWidget);
+      await tester.tap(find.text('Review selected'));
       await tester.pump(const Duration(milliseconds: 400));
       await confirmPreview(tester);
 
@@ -422,14 +423,15 @@ void main() {
 
       // Verify fallback to run_id when job_run_ids is absent (older server).
       includeJobRunIds = false;
-      await tester.tap(find.text('New search'));
+      await tester.tap(find.byTooltip('New search'));
       await tester.pumpAndSettle();
       await tester.ensureVisible(find.text('Find jobs'));
       await tester.tap(find.text('Find jobs'));
       await tester.pumpAndSettle();
-      await tester.tap(find.byType(Checkbox).first);
+      await tester.longPress(find.byType(JobCard).first);
       await tester.pumpAndSettle();
-      await tester.tap(find.text('Review selected (1)'));
+      expect(find.text('1 selected'), findsOneWidget);
+      await tester.tap(find.text('Review selected'));
       await tester.pump(const Duration(milliseconds: 400));
       await confirmPreview(tester);
       expect(find.text('Follow application progress'), findsOneWidget);
@@ -550,9 +552,10 @@ void main() {
       );
       await tester.pumpAndSettle();
 
-      await tester.tap(find.bySemanticsLabel('Select Role 17 at Company 17'));
-      await tester.tap(find.bySemanticsLabel('Select Role 18 at Company 18'));
-      await tester.tap(find.bySemanticsLabel('Select Role 19 at Company 19'));
+      await tester.longPress(find.text('Role 17'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Role 18'));
+      await tester.tap(find.text('Role 19'));
       await tester.pumpAndSettle();
 
       await tester.tap(find.text('Retry'));

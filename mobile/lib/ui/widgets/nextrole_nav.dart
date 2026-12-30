@@ -7,6 +7,7 @@ import 'package:flutter/services.dart';
 import '../theme.dart';
 import 'lucide_icon.dart';
 import 'nextrole.dart';
+import 'nr_glass.dart';
 
 class NrNavItem {
   const NrNavItem(this.icon, this.label, {String? id}) : id = id ?? label;
@@ -26,9 +27,10 @@ const nextRoleNavItems = <NrNavItem>[
   NrNavItem('layout-grid', 'More', id: 'Menu'),
 ];
 
-/// Floating bottom navigation: a detached pill whose selected tab carries a
-/// filled icon and its label in cobalt. The shell uses `extendBody`, so a tab
-/// reads the space it covers from `MediaQuery.padding.bottom`.
+/// Bottom navigation: five equal places on a glass bar over the full width,
+/// always with all five names. The open one has a filled icon on a solid pill.
+/// The shell uses `extendBody`, so a tab reads the space it covers from
+/// `MediaQuery.padding.bottom`.
 class NextRoleNavBar extends StatelessWidget {
   const NextRoleNavBar({
     super.key,
@@ -40,137 +42,76 @@ class NextRoleNavBar extends StatelessWidget {
   final int selectedIndex;
   final ValueChanged<int> onSelected;
 
-  /// Tabs that show the apricot "needs you" dot.
+  /// Tabs that show the orange "needs you" dot.
   final Set<int> badgeIndexes;
 
-  static const barHeight = 64.0;
+  /// Height above the system inset, at normal text size.
+  static const height = s64;
 
-  /// Total height above the system inset, margins included.
-  static const height = 84.0;
+  static const _maxTextScale = 1.15;
+
+  /// What the bar covers now, system inset included.
+  static double heightOf(BuildContext context) =>
+      height -
+      NrType.small.line +
+      NrType.small.line *
+          MediaQuery.textScalerOf(context)
+              .clamp(maxScaleFactor: _maxTextScale)
+              .scale(NrType.small.size) /
+          NrType.small.size +
+      MediaQuery.paddingOf(context).bottom;
 
   @override
-  Widget build(BuildContext context) {
-    final bottom = MediaQuery.paddingOf(context).bottom;
-    final ground = AppTheme.bgOf(context);
-    return MediaQuery.removePadding(
-      context: context,
-      removeTop: true,
-      child: Container(
-        height: height + bottom,
-        padding: EdgeInsets.fromLTRB(16, 8, 16, 12 + bottom),
-        // Content fades out under the pill instead of colliding with it.
-        decoration: BoxDecoration(
-          gradient: LinearGradient(
-            begin: Alignment.topCenter,
-            end: Alignment.bottomCenter,
-            colors: [ground.withValues(alpha: 0), ground],
-          ),
-        ),
-        child: Center(
-          child: ConstrainedBox(
-            constraints: const BoxConstraints(maxWidth: 460),
-            child: DecoratedBox(
-              decoration: BoxDecoration(
-                color: AppTheme.navBgOf(context),
-                borderRadius: BorderRadius.circular(barHeight / 2),
-                border: Border.all(color: AppTheme.borderOf(context)),
-                boxShadow: AppTheme.floatShadowOf(context),
-              ),
-              child: Material(
-                type: MaterialType.transparency,
-                child: Padding(
-                  padding: const EdgeInsets.all(6),
-                  child: MediaQuery.withClampedTextScaling(
-                    maxScaleFactor: 1.3,
-                    child: LayoutBuilder(builder: _items),
+  Widget build(BuildContext context) => NrGlass(
+    edge: NrGlassEdge.top,
+    tint: NrColors.of(context).glassBar,
+    child: Padding(
+      padding: EdgeInsets.only(bottom: MediaQuery.paddingOf(context).bottom),
+      child: Center(
+        heightFactor: 1,
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(minHeight: height, maxWidth: 720),
+          child: MediaQuery.withClampedTextScaling(
+            maxScaleFactor: _maxTextScale,
+            child: Row(
+              children: [
+                for (var i = 0; i < nextRoleNavItems.length; i++)
+                  Expanded(
+                    child: _NavButton(
+                      item: nextRoleNavItems[i],
+                      selected: i == selectedIndex,
+                      badge: badgeIndexes.contains(i),
+                      onTap: () {
+                        HapticFeedback.selectionClick();
+                        onSelected(i);
+                      },
+                    ),
                   ),
-                ),
-              ),
+              ],
             ),
           ),
         ),
       ),
-    );
-  }
-
-  Widget _items(BuildContext context, BoxConstraints box) {
-    final count = nextRoleNavItems.length;
-    final open = math.min(124.0, box.maxWidth - 48 * (count - 1));
-    final closed = (box.maxWidth - open) / (count - 1);
-    // One position drives every width, so the row always adds up exactly even
-    // when a second tap interrupts the slide.
-    return TweenAnimationBuilder<double>(
-      tween: Tween(end: selectedIndex.toDouble()),
-      duration: nrMotion(context, 220),
-      curve: Curves.easeOutCubic,
-      builder: (context, position, _) => Stack(
-        children: [
-          Positioned(
-            left: position * closed,
-            top: 0,
-            bottom: 0,
-            width: open,
-            child: const DecoratedBox(
-              decoration: ShapeDecoration(
-                color: AppTheme.primary,
-                shape: StadiumBorder(),
-              ),
-            ),
-          ),
-          Row(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              for (var i = 0; i < count; i++)
-                Builder(
-                  builder: (context) {
-                    final openness = math.max(0.0, 1 - (i - position).abs());
-                    return SizedBox(
-                      width: closed + (open - closed) * openness,
-                      child: _NavButton(
-                        item: nextRoleNavItems[i],
-                        selected: i == selectedIndex,
-                        openness: openness,
-                        badge: badgeIndexes.contains(i),
-                        onTap: () {
-                          HapticFeedback.selectionClick();
-                          onSelected(i);
-                        },
-                      ),
-                    );
-                  },
-                ),
-            ],
-          ),
-        ],
-      ),
-    );
-  }
+    ),
+  );
 }
 
 class _NavButton extends StatelessWidget {
   const _NavButton({
     required this.item,
     required this.selected,
-    required this.openness,
     required this.badge,
     required this.onTap,
   });
 
   final NrNavItem item;
   final bool selected;
-
-  /// 0 is a plain icon, 1 is the open cobalt pill.
-  final double openness;
   final bool badge;
   final VoidCallback onTap;
 
   @override
   Widget build(BuildContext context) {
-    final color = Color.lerp(
-      AppTheme.textMutedOf(context),
-      Colors.white,
-      openness,
-    )!;
+    final c = NrColors.of(context);
     return Semantics(
       key: ValueKey('nav:${item.id}'),
       button: true,
@@ -179,74 +120,47 @@ class _NavButton extends StatelessWidget {
       value: badge ? 'Needs you' : null,
       onTap: onTap,
       excludeSemantics: true,
-      child: InkWell(
-        customBorder: const StadiumBorder(),
+      child: InkResponse(
         onTap: onTap,
-        child: Center(
-          child: FittedBox(
-            fit: BoxFit.scaleDown,
-            child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 6),
-              child: Row(
-                mainAxisSize: MainAxisSize.min,
+        containedInkWell: true,
+        highlightShape: BoxShape.rectangle,
+        borderRadius: BorderRadius.circular(AppTheme.radiusObject),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            const SizedBox(height: s4),
+            AnimatedContainer(
+              duration: nrMotion(context, 160),
+              width: s64,
+              height: s32,
+              decoration: ShapeDecoration(
+                color: selected ? c.selected : c.selected.withValues(alpha: 0),
+                shape: const StadiumBorder(),
+              ),
+              child: Stack(
+                alignment: Alignment.center,
+                clipBehavior: Clip.none,
                 children: [
-                  Stack(
-                    clipBehavior: Clip.none,
-                    children: [
-                      if (openness > .5)
-                        CustomPaint(
-                          size: const Size.square(22),
-                          painter: _FilledGlyph(item.icon, color),
-                        )
-                      else
-                        LucideIcon(item.icon, size: 22, color: color),
-                      if (badge)
-                        Positioned(
-                          top: -4,
-                          right: -5,
-                          child: Container(
-                            width: 11,
-                            height: 11,
-                            decoration: BoxDecoration(
-                              color: AppTheme.needsYou,
-                              shape: BoxShape.circle,
-                              border: Border.all(
-                                color: Color.lerp(
-                                  AppTheme.navBgOf(context),
-                                  AppTheme.primary,
-                                  openness,
-                                )!,
-                                width: 2,
-                              ),
-                            ),
-                          ),
-                        ),
-                    ],
-                  ),
-                  if (openness > 0)
-                    ClipRect(
-                      child: Align(
-                        alignment: Alignment.centerLeft,
-                        widthFactor: openness,
-                        child: Padding(
-                          padding: const EdgeInsets.only(left: 8),
-                          child: Text(
-                            item.label,
-                            maxLines: 1,
-                            style: nrText(
-                              context,
-                              size: 14,
-                              weight: FontWeight.w700,
-                              color: color,
-                            ),
-                          ),
-                        ),
-                      ),
-                    ),
+                  if (selected)
+                    CustomPaint(
+                      size: const Size.square(s24),
+                      painter: _FilledGlyph(item.icon, c.link, c.selected),
+                    )
+                  else
+                    LucideIcon(item.icon, size: s24, color: c.text),
+                  if (badge)
+                    const Positioned(top: -2, right: 10, child: NrDot()),
                 ],
               ),
             ),
-          ),
+            const SizedBox(height: s4),
+            Text(
+              item.label,
+              maxLines: 1,
+              style: nrType(context, NrType.small, strong: true),
+            ),
+            const SizedBox(height: s8),
+          ],
         ),
       ),
     );
@@ -255,11 +169,12 @@ class _NavButton extends StatelessWidget {
 
 /// Solid versions of the five navigation icons, on the Lucide 24 grid.
 class _FilledGlyph extends CustomPainter {
-  const _FilledGlyph(this.name, this.color);
+  const _FilledGlyph(this.name, this.color, this.cut);
   final String name;
   final Color color;
 
-  static const _cut = AppTheme.primary;
+  /// The ground behind the icon, for the lines cut out of it.
+  final Color cut;
 
   @override
   void paint(Canvas canvas, Size size) {
@@ -281,7 +196,7 @@ class _FilledGlyph extends CustomPainter {
         canvas
           ..drawPath(body, solid)
           ..drawPath(body, line(color, 2))
-          ..drawRRect(box(9.4, 13, 5.2, 9, 1.4), Paint()..color = _cut);
+          ..drawRRect(box(9.4, 13, 5.2, 9, 1.4), Paint()..color = cut);
       case 'search':
         canvas
           ..drawCircle(const Offset(11, 11), 9, solid)
@@ -290,7 +205,7 @@ class _FilledGlyph extends CustomPainter {
             math.pi,
             math.pi / 2,
             false,
-            line(_cut, 2),
+            line(cut, 2),
           )
           ..drawLine(
             const Offset(17.5, 17.5),
@@ -304,18 +219,18 @@ class _FilledGlyph extends CustomPainter {
             line(color, 2),
           )
           ..drawRRect(box(1, 6, 22, 15, 3), solid)
-          ..drawLine(const Offset(1, 13), const Offset(9, 13), line(_cut, 1.6))
+          ..drawLine(const Offset(1, 13), const Offset(9, 13), line(cut, 1.6))
           ..drawLine(
             const Offset(15, 13),
             const Offset(23, 13),
-            line(_cut, 1.6),
+            line(cut, 1.6),
           );
       case 'activity':
         canvas
           ..drawRRect(box(1.5, 1.5, 21, 21, 6), solid)
           ..drawPath(
             parseSvgPath('M5 12.5h3l2.2-6 3.6 11 2.2-5H19'),
-            line(_cut, 2.2),
+            line(cut, 2.2),
           );
       default:
         for (final (x, y) in const [
@@ -331,11 +246,11 @@ class _FilledGlyph extends CustomPainter {
 
   @override
   bool shouldRepaint(_FilledGlyph old) =>
-      old.name != name || old.color != color;
+      old.name != name || old.color != color || old.cut != cut;
 }
 
-/// Counts bottom sheets open inside the tab navigators. The shell hides the
-/// floating navigation while one is up, because those sheets sit below it.
+/// Counts the open bottom sheets. The shell takes the navigation bar away while
+/// one is up: glass never lies on glass.
 class NrSheetObserver extends NavigatorObserver {
   NrSheetObserver(this.open);
   final ValueNotifier<int> open;

@@ -9,7 +9,8 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 
 import 'application_flow_test.dart' show confirmPreview;
-import 'screen_regressions_test.dart' show openBoards, phoneSize, reveal;
+import 'screen_regressions_test.dart' show phoneSize, reveal;
+import 'search_activity_helpers.dart';
 import 'ui_regression_test.dart' show testApp, testClient;
 
 http.Response response(
@@ -20,6 +21,8 @@ http.Response response(
   jsonEncode({'tool': tool, 'is_error': error, 'result': result}),
   200,
 );
+
+const _refusal = 'Automatic mode is off. Applications are paused.';
 
 void main() {
   testWidgets('STOP refusal is explicit and visible on applications', (
@@ -63,7 +66,7 @@ void main() {
     await confirmPreview(tester);
     expect(calls, 1);
     await tester.pump(const Duration(seconds: 6));
-    expect(find.textContaining('STOP is on').hitTestable(), findsOneWidget);
+    expect(find.textContaining(_refusal).hitTestable(), findsOneWidget);
     await tester.pumpWidget(const SizedBox());
   });
 
@@ -103,10 +106,10 @@ void main() {
       ),
     );
     await tester.pumpAndSettle();
-    await reveal(tester, find.text('Start practice run'));
-    await tester.tap(find.text('Start practice run'));
+    await reveal(tester, find.text('Start practice'));
+    await tester.tap(find.text('Start practice'));
     await tester.pumpAndSettle();
-    expect(find.textContaining('STOP is on').hitTestable(), findsOneWidget);
+    expect(find.textContaining(_refusal).hitTestable(), findsOneWidget);
     await tester.pumpWidget(const SizedBox());
   });
 
@@ -146,7 +149,7 @@ void main() {
     await reveal(tester, start);
     await tester.tap(start);
     await tester.pumpAndSettle();
-    expect(find.textContaining('STOP is on').hitTestable(), findsOneWidget);
+    expect(find.textContaining(_refusal).hitTestable(), findsOneWidget);
     await tester.pumpWidget(const SizedBox());
   });
 
@@ -253,7 +256,7 @@ void main() {
       expect(
         find
             .textContaining(
-              'STOP is on. Applications are paused. Turn Autopilot on from Home, then try again.',
+              'Automatic mode is off. Applications are paused. Turn it on from Home, then try again.',
             )
             .hitTestable(),
         findsOneWidget,
@@ -279,13 +282,10 @@ void main() {
       ),
     );
     await tester.pumpAndSettle();
-    await openBoards(tester);
-    for (final name in ['LinkedIn', 'Indeed', 'Naukri', 'Free Feeds']) {
-      final chip = find.widgetWithText(FilterChip, name);
-      await reveal(tester, chip);
-      await tester.tap(chip);
-      await tester.pumpAndSettle();
+    for (final id in ['linkedin', 'indeed', 'naukri', 'feeds']) {
+      await toggleBoardRow(tester, id);
     }
+    await closeSheet(tester);
     final start = find.text('Find jobs');
     await reveal(tester, start);
     await tester.tap(start);
@@ -293,12 +293,11 @@ void main() {
     expect(posts, 0);
     expect(find.text('Choose at least one job board.'), findsOneWidget);
     expect(find.text('Pick at least one job board'), findsNothing);
-    final chip = find.widgetWithText(FilterChip, 'LinkedIn');
-    await reveal(tester, chip);
-    final before = tester.getSize(chip);
-    await tester.tap(chip);
-    await tester.pumpAndSettle();
-    expect(tester.getSize(chip), before);
+    await openBoardSheet(tester);
+    final before = tester.getSize(boardRow('linkedin'));
+    await toggleBoardRow(tester, 'linkedin');
+    expect(tester.getSize(boardRow('linkedin')), before);
+    await closeSheet(tester);
     expect(find.text('Choose at least one job board.'), findsNothing);
     await tester.pumpWidget(const SizedBox());
   });
@@ -349,12 +348,9 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    Future<void> toggleBoard(String name) async {
-      await openBoards(tester);
-      final chip = find.widgetWithText(FilterChip, name);
-      await reveal(tester, chip);
-      await tester.tap(chip);
-      await tester.pumpAndSettle();
+    Future<void> toggleBoard(String id) async {
+      await toggleBoardRow(tester, id);
+      await closeSheet(tester);
     }
 
     Future<void> startSearch() async {
@@ -364,7 +360,7 @@ void main() {
       await tester.pumpAndSettle();
     }
 
-    for (final board in ['Indeed', 'Naukri', 'Free Feeds']) {
+    for (final board in ['indeed', 'naukri', 'feeds']) {
       await toggleBoard(board);
     }
     await startSearch();
@@ -376,8 +372,8 @@ void main() {
       findsOneWidget,
     );
 
-    await toggleBoard('LinkedIn');
-    await toggleBoard('Indeed');
+    await toggleBoard('linkedin');
+    await toggleBoard('indeed');
     await startSearch();
     expect(searchedSites, [
       ['linkedin'],
@@ -462,15 +458,12 @@ void main() {
       await tester.pumpAndSettle();
       expect(savedResultReads, 2);
 
-      await tester.tap(find.text('New search'));
+      await tester.tap(find.byTooltip('New search'));
       await tester.pumpAndSettle();
-      await openBoards(tester);
-      for (final board in ['Indeed', 'Naukri', 'Free Feeds']) {
-        final chip = find.widgetWithText(FilterChip, board);
-        await reveal(tester, chip);
-        await tester.tap(chip);
-        await tester.pumpAndSettle();
+      for (final board in ['indeed', 'naukri', 'feeds']) {
+        await toggleBoardRow(tester, board);
       }
+      await closeSheet(tester);
       await reveal(tester, start);
       await tester.tap(start);
       await tester.pumpAndSettle();

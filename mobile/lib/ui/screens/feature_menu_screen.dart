@@ -7,10 +7,10 @@ import '../../state/providers.dart';
 import '../theme.dart';
 import '../widgets/common.dart';
 import '../widgets/conversion.dart';
-import '../widgets/lucide_icon.dart';
 import '../widgets/nextrole.dart';
 import 'profile_screen.dart' show profileFieldName;
-import 'site_logins_screen.dart' show SiteLoginsSummary;
+import 'runs_screen.dart' show runIsQueued, runIsRunning;
+import 'site_logins_screen.dart' show SiteLoginsSummary, WaitingLine;
 import 'tool_run_screen.dart' show requireClientFrom;
 
 /// Stable, user-facing destinations. Opening any entry only navigates to its
@@ -25,6 +25,8 @@ class FeatureEntry {
     this.keywords = '',
     this.lucide = 'layout-grid',
     this.plainTitle,
+    this.tint = NrTint.neutral,
+    this.canSend = false,
   });
 
   /// Stable name, also part of the row's key.
@@ -40,6 +42,10 @@ class FeatureEntry {
 
   /// Lucide icon name.
   final String lucide;
+  final NrTint tint;
+
+  /// Can apply or send for real. The row says so.
+  final bool canSend;
 
   String get label => plainTitle ?? title;
 
@@ -61,8 +67,11 @@ const fullAutopilot = FeatureEntry(
   Icons.smart_toy_outlined,
   '/tools/autopilot_run',
   extra: {'dry_run': true},
-  lucide: 'bot',
-  keywords: 'run cycle',
+  lucide: 'briefcase',
+  tint: NrTint.jobs,
+  canSend: true,
+  keywords: 'run cycle automatic mode',
+  plainTitle: 'Start applying',
 );
 const resumeAndAts = FeatureEntry(
   'Resume ATS score',
@@ -71,16 +80,18 @@ const resumeAndAts = FeatureEntry(
   '/settings/resume',
   keywords: 'CV score upload keyword roles ATS',
   lucide: 'file-text',
+  tint: NrTint.profile,
   plainTitle: 'Resume and ATS score',
 );
 
 /// Raw server tool catalogue, tucked under Advanced (Developer Tools).
 const allToolsFeature = FeatureEntry(
   'All Tools',
-  'Browse the raw server tool catalogue (developer forms).',
+  'Every server tool as a plain form, for developers.',
   Icons.grid_view_rounded,
   '/tools',
   lucide: 'layout-grid',
+  canSend: true,
   keywords: 'developer raw json catalogue advanced tools',
   plainTitle: 'All tools',
 );
@@ -97,6 +108,7 @@ const featureGroups = <String, List<FeatureEntry>>{
       Icons.mark_email_read_outlined,
       '/naukri-alerts',
       lucide: 'bell',
+      tint: NrTint.jobs,
       keywords: 'paste job listings direct link automatic gmail import',
     ),
   ],
@@ -107,6 +119,7 @@ const featureGroups = <String, List<FeatureEntry>>{
       Icons.mark_email_unread_outlined,
       '/inbox',
       lucide: 'inbox',
+      tint: NrTint.people,
       plainTitle: 'Recruiter inbox',
     ),
     FeatureEntry(
@@ -115,6 +128,7 @@ const featureGroups = <String, List<FeatureEntry>>{
       Icons.alternate_email_rounded,
       '/tools/find_company_emails',
       lucide: 'at-sign',
+      tint: NrTint.people,
       plainTitle: 'Find emails at a company',
     ),
     FeatureEntry(
@@ -123,6 +137,7 @@ const featureGroups = <String, List<FeatureEntry>>{
       Icons.verified_outlined,
       '/tools/verify_email',
       lucide: 'shield-check',
+      tint: NrTint.people,
       plainTitle: 'Check an email address',
     ),
     FeatureEntry(
@@ -131,6 +146,7 @@ const featureGroups = <String, List<FeatureEntry>>{
       Icons.edit_note_rounded,
       '/tools/compose_email',
       lucide: 'square-pen',
+      tint: NrTint.people,
       plainTitle: 'Write an application email',
     ),
     FeatureEntry(
@@ -140,6 +156,8 @@ const featureGroups = <String, List<FeatureEntry>>{
       '/tools/send_email',
       extra: {'dry_run': true},
       lucide: 'send',
+      tint: NrTint.people,
+      canSend: true,
       plainTitle: 'Send one email',
     ),
   ],
@@ -147,11 +165,12 @@ const featureGroups = <String, List<FeatureEntry>>{
     resumeAndAts,
     FeatureEntry(
       'Document Vault',
-      'Files the agent can attach, and ones it must ask about first.',
+      'Files the agent can attach',
       Icons.folder_shared_outlined,
       '/documents',
       keywords: 'documents vault cover letter certifications degree photo portfolio payslips offer relieving attachments',
       lucide: 'shield',
+      tint: NrTint.profile,
       plainTitle: 'Documents',
     ),
     FeatureEntry(
@@ -161,15 +180,17 @@ const featureGroups = <String, List<FeatureEntry>>{
       '/settings/profile',
       keywords: 'safety enable live applications salary notice period saved form answers questions memory vault screening',
       lucide: 'id-card',
+      tint: NrTint.profile,
       plainTitle: 'Your profile',
     ),
     FeatureEntry(
       'Sync Naukri Resume',
-      'Send your saved resume to Naukri.',
+      'Send your saved resume',
       Icons.sync_rounded,
       '/tools/sync_resume',
       extra: {'dry_run': true},
       lucide: 'refresh-cw',
+      tint: NrTint.profile,
       plainTitle: 'Update resume on Naukri',
     ),
   ],
@@ -193,10 +214,10 @@ const featureGroups = <String, List<FeatureEntry>>{
   'Settings & integrations': [
     FeatureEntry(
       'Settings & Linked Accounts',
-      'Server, job boards, Gmail, WhatsApp, Telegram and phone alerts.',
+      'Server, job boards, Gmail, alerts',
       Icons.settings_outlined,
       '/settings',
-      keywords: 'linkedin naukri indeed gmail whatsapp telegram link accounts phone alerts notifications api token server address ai',
+      keywords: 'linkedin naukri indeed gmail whatsapp telegram link accounts phone alerts notifications api token access code web address server ai key safety rules see-through bars',
       lucide: 'settings',
       plainTitle: 'Settings and linked accounts',
     ),
@@ -267,10 +288,10 @@ const tabHomes = <TabHome>[
     keywords: 'schedule alarm alarms timer repeat new alarm',
   ),
   (
-    feature: 'Autopilot pause switch',
+    feature: 'Automatic mode switch',
     label: 'Home',
     route: '/',
-    keywords: 'autopilot controls pause stop kill switch',
+    keywords: 'autopilot automatic mode controls pause stop kill switch',
   ),
 ];
 
@@ -283,30 +304,72 @@ List<TabHome> tabHomesMatching(String query) {
   ];
 }
 
-/// "Activity, Schedule" from a [TabHome.label] such as "Runs > Schedule",
+/// "Activity, Start times" from a [TabHome.label] such as "Runs > Schedule",
 /// which predates the tab's present name and is also part of the row's key.
 String tabHomePlace(TabHome home) => switch (home.label) {
   'Runs > Live Timeline' => 'Activity',
   final label =>
     label
         .replaceFirst('Runs', 'Activity')
+        .replaceFirst('Schedule', 'Start times')
         .replaceFirst('Hiring Posts', 'Hiring posts')
         .replaceFirst('HR Emails', 'HR emails')
-        .replaceFirst('Needs Review', 'Needs review')
+        .replaceFirst('Needs Review', 'Need you')
         .replaceAll(' > ', ', '),
 };
 
 String _groupTitle(String group) => switch (group) {
   'Job search & applications' => 'Find and apply',
   'HR contacts & email' => 'Recruiters and email',
-  'Resume & profile' => 'Resume and profile',
+  'Resume & profile' => 'Resume and answers',
   'Automation & results' => 'Results',
   'Settings & integrations' => 'Accounts and settings',
   _ => group,
 };
 
-/// Turn automated runs on or off (the hub's STOP switch). The caller refreshes
-/// statusProvider after its own mounted check.
+/// Asks before automatic mode goes off while a task is running or waiting, or
+/// when the app does not know. True when it may go off. Home and More both ask
+/// with this one.
+Future<bool> confirmAutomaticModeOff(
+  BuildContext context,
+  WidgetRef ref,
+) async {
+  final known = ref.read(statusProvider).value?['runs'];
+  final runs = ref.exists(runsProvider) ? ref.read(runsProvider).value : null;
+  bool any(Object? list) => list is List && list.isNotEmpty;
+  final idle = known is Map
+      ? !any(known['running']) &&
+            !any(known['queued']) &&
+            !(runs?.any((r) => runIsRunning(r) || runIsQueued(r)) ?? false)
+      : runs != null && !runs.any((r) => runIsRunning(r) || runIsQueued(r));
+  if (idle) return true;
+  final off = await showDialog<bool>(
+    context: context,
+    builder: (dialog) => AlertDialog(
+      title: const Text('Turn off automatic mode?'),
+      content: const Text(
+        'This also stops applications on job sites that are running now and '
+        'cancels real tasks that are waiting. Nothing is applied or emailed '
+        'until you turn it on.',
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.pop(dialog, false),
+          child: const Text('Keep it on'),
+        ),
+        FilledButton(
+          onPressed: () => Navigator.pop(dialog, true),
+          child: const Text('Turn off'),
+        ),
+      ],
+    ),
+  );
+  return off == true;
+}
+
+/// Turn automatic mode on or off (the hub's STOP switch). Ask first with
+/// [confirmAutomaticModeOff]. The caller refreshes statusProvider after its own
+/// mounted check.
 Future<void> setAutomatedRuns(WidgetRef ref, bool allow) async {
   final response = await requireClientFrom(ref)
       .call('autopilot_stop', {'on': !allow});
@@ -328,58 +391,78 @@ class FeatureMenuScreen extends ConsumerStatefulWidget {
 
 class _FeatureMenuScreenState extends ConsumerState<FeatureMenuScreen> {
   final _search = TextEditingController();
+  final _scroll = ScrollController();
+  bool _searching = false;
   String _query = '';
 
   @override
   void dispose() {
     _search.dispose();
+    _scroll.dispose();
     super.dispose();
   }
+
+  void _toggleSearch() => setState(() {
+    _searching = !_searching;
+    _search.clear();
+    _query = '';
+    // The field is the first thing on the page.
+    if (_searching && _scroll.hasClients) _scroll.jumpTo(0);
+  });
 
   @override
   Widget build(BuildContext context) {
     final configured = ref.watch(clientProvider) != null;
     return Scaffold(
-      body: SafeArea(
-        bottom: false,
-        child: ContentFrame(
-          maxWidth: 720,
-          child: ListView(
-            padding: nrPagePadding(context),
-            children: [
-              const NrScreenHeader(title: 'More'),
-              const SizedBox(height: 16),
-              NrSearchField(
-                controller: _search,
-                hint: 'Search features',
-                clearTooltip: 'Clear feature search',
-                onChanged: (value) =>
-                    setState(() => _query = value.trim().toLowerCase()),
-              ),
-              ...(_query.isEmpty ? _browse(configured) : _results(configured)),
-            ],
-          ),
+      body: NrPage(
+        controller: _scroll,
+        header: NrHeader(
+          title: 'More',
+          back: false,
+          actions: [
+            NrIconButton(
+              key: const ValueKey('menu-search'),
+              icon: _searching ? 'x' : 'search',
+              tooltip: _searching ? 'Close search' : 'Search features',
+              onPressed: _toggleSearch,
+            ),
+          ],
         ),
+        children: [
+          if (_searching) ...[
+            NrSearchField(
+              controller: _search,
+              autofocus: true,
+              hint: 'Search features',
+              clearTooltip: 'Clear feature search',
+              onChanged: (value) =>
+                  setState(() => _query = value.trim().toLowerCase()),
+            ),
+            const SizedBox(height: nrBlockGap),
+          ],
+          ...(_query.isEmpty ? _browse(configured) : _results(configured)),
+        ],
       ),
     );
   }
 
   List<Widget> _browse(bool configured) => [
     if (configured) ...[
-      const SizedBox(height: 20),
-      const _ProfileCard(),
-      const SizedBox(height: 12),
-      const NrGroup(
-        dividerIndent: 51,
-        children: [
-          _AnswersRow(),
-          _ResumeRow(),
-          _FeatureRow('Document Vault'),
-          _FeatureRow(
-            'Sync Naukri Resume',
-            innerKey: ValueKey('menu-sync-naukri'),
-          ),
-        ],
+      const NrGroup(children: [_ProfileRow()]),
+      NrSection(
+        title: 'Resume and answers',
+        child: NrGroup(
+          dividerIndent: nrVeryLargeText(context) ? s16 : _indent,
+          children: const [
+            _AnswersRow(),
+            _ResumeRow(),
+            _FeatureRow('Document Vault'),
+            _FeatureRow(
+              'Sync Naukri Resume',
+              innerKey: ValueKey('menu-sync-naukri'),
+            ),
+          ],
+        ),
       ),
     ] else
       const NotConnectedCard(
@@ -391,15 +474,18 @@ class _FeatureMenuScreenState extends ConsumerState<FeatureMenuScreen> {
           key: ValueKey('menu-site-accounts'),
           child: SiteLoginsSummary(grouped: true),
         ),
+      const _AppearanceRow(),
     ]),
     if (configured) const NrSection(title: 'Safety', child: _SafetyGroup()),
     if (!configured) _group('Resume & profile'),
     _group('Job search & applications'),
     _group('HR contacts & email'),
     _group('Automation & results'),
-    if (configured) ...[const SizedBox(height: 12), const ConversionPanel()],
-    const NrSection(title: 'Appearance', child: _Appearance()),
-    const SizedBox(height: 28),
+    if (configured) ...[
+      const SizedBox(height: nrBlockGap),
+      const ConversionPanel(),
+    ],
+    const SizedBox(height: nrBlockGap),
     NrGroup(
       children: [
         NrDisclosure(
@@ -409,11 +495,14 @@ class _FeatureMenuScreenState extends ConsumerState<FeatureMenuScreen> {
               'Technical tools and what the agent has learned about forms',
           icon: 'sliders-horizontal',
           children: [
-            const Divider(indent: 16, endIndent: 16),
+            const Divider(indent: s16, endIndent: s16),
             const _FeatureRow('All Tools'),
-            if (configured) ...const [
-              Divider(indent: 16, endIndent: 16),
-              _LearnedForms(),
+            if (configured) ...[
+              Divider(
+                indent: nrVeryLargeText(context) ? s16 : _indent,
+                endIndent: s16,
+              ),
+              const _LearnedForms(),
             ],
           ],
         ),
@@ -421,11 +510,14 @@ class _FeatureMenuScreenState extends ConsumerState<FeatureMenuScreen> {
     ),
   ];
 
+  /// Start of the words in a row with a tile.
+  static const _indent = 72.0;
+
   Widget _group(String group, [List<Widget> extra = const []]) => NrSection(
     title: _groupTitle(group),
     child: NrGroup(
       key: ValueKey('feature-group:$group'),
-      dividerIndent: 51,
+      dividerIndent: nrVeryLargeText(context) ? s16 : _indent,
       children: [
         for (final item in featureGroups[group]!) _FeatureRow(item.title),
         ...extra,
@@ -456,7 +548,10 @@ class _FeatureMenuScreenState extends ConsumerState<FeatureMenuScreen> {
         configured &&
         'application results conversion rates job sources naukri phone apply'
             .contains(_query);
-    if (homes.isEmpty && items.isEmpty && !results && !logins) {
+    final look =
+        'appearance theme themes colour color dark light mode morning blue plum and cream'
+            .contains(_query);
+    if (homes.isEmpty && items.isEmpty && !results && !logins && !look) {
       return [
         NrEmpty(
           kind: NrIllustrationKind.search,
@@ -471,10 +566,9 @@ class _FeatureMenuScreenState extends ConsumerState<FeatureMenuScreen> {
       ];
     }
     return [
-      const SizedBox(height: 16),
-      if (homes.isNotEmpty || items.isNotEmpty || logins)
+      if (homes.isNotEmpty || items.isNotEmpty || logins || look)
         NrGroup(
-          dividerIndent: 51,
+          dividerIndent: nrVeryLargeText(context) ? s16 : _indent,
           children: [
             for (final home in homes)
               NrListRow(
@@ -486,9 +580,13 @@ class _FeatureMenuScreenState extends ConsumerState<FeatureMenuScreen> {
               ),
             for (final item in items) _FeatureRow(item.title),
             if (logins) const SiteLoginsSummary(grouped: true),
+            if (look) const _AppearanceRow(),
           ],
         ),
-      if (results) ...[const SizedBox(height: 12), const ConversionPanel()],
+      if (results) ...[
+        const SizedBox(height: nrBlockGap),
+        const ConversionPanel(),
+      ],
     ];
   }
 }
@@ -514,8 +612,11 @@ class _FeatureRow extends StatelessWidget {
       child: NrListRow(
         key: innerKey,
         icon: item.lucide,
+        tint: item.tint,
         title: item.label,
-        subtitle: item.subtitle,
+        subtitle: item.canSend
+            ? 'Can send. ${item.subtitle}'
+            : item.subtitle,
         onTap: () => item.open(context),
       ),
     );
@@ -524,8 +625,8 @@ class _FeatureRow extends StatelessWidget {
 
 /// The way in to the profile: whose it is and whether anything the agent needs
 /// is still missing.
-class _ProfileCard extends ConsumerWidget {
-  const _ProfileCard();
+class _ProfileRow extends ConsumerWidget {
+  const _ProfileRow();
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -535,43 +636,28 @@ class _ProfileCard extends ConsumerWidget {
     final missing = raw is List
         ? raw.map((f) => profileFieldName('$f')).toList()
         : null;
-    void open() => context.push('/settings/profile');
     return KeyedSubtree(
       key: const ValueKey('feature:Candidate Profile'),
-      child: NrHeroCard(
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            Text(
-              name.isEmpty ? 'Your profile' : name,
-              style: nrText(
-                context,
-                size: 24,
-                weight: FontWeight.w800,
-                color: Colors.white,
-              ),
+      child: NrListRow(
+        leading: name.isEmpty
+            ? const NrIconTile('user', tint: NrTint.profile)
+            : NrMonogram(name),
+        title: name.isEmpty ? 'Your profile' : name,
+        titleType: NrType.title,
+        subtitle: missing == null
+            ? 'The facts the agent uses on every form and email.'
+            : missing.isEmpty
+            ? 'Profile complete'
+            : null,
+        lines: [
+          if (missing != null && missing.isNotEmpty)
+            WaitingLine(
+              '',
+              '${missing.length} ${missing.length == 1 ? 'detail' : 'details'} '
+                  'missing: ${_listed(missing)}',
             ),
-            const SizedBox(height: 4),
-            Text(
-              missing == null
-                  ? 'The facts the agent uses on every form and email.'
-                  : missing.isEmpty
-                  ? 'Everything the agent must have is filled in.'
-                  : 'The agent still needs your ${_listed(missing)}.',
-              style: nrText(context, size: 15, color: Colors.white),
-            ),
-            const SizedBox(height: 16),
-            NrButton(
-              label: missing == null || missing.isEmpty
-                  ? 'Open profile'
-                  : 'Add missing details',
-              kind: missing == null || missing.isEmpty
-                  ? NrButtonKind.onColor
-                  : NrButtonKind.needsYou,
-              onPressed: open,
-            ),
-          ],
-        ),
+        ],
+        onTap: () => context.push('/settings/profile'),
       ),
     );
   }
@@ -590,35 +676,28 @@ class _AnswersRow extends ConsumerWidget {
     final waiting = ref.watch(pendingQuestionsProvider).value?.length ?? 0;
     final failed = saved.hasError && !saved.hasValue;
     final count = saved.value?.length;
-    // With large text the count joins the second line instead of a pill.
-    final roomy = MediaQuery.textScalerOf(context).scale(10) <= 13;
-    final need = '$waiting waiting';
+    final line = failed
+        ? 'Could not load. Tap to try again.'
+        : count == null
+        ? 'Loading your answers'
+        : count == 0
+        ? 'Answer a question once and it is reused on later forms.'
+        : waiting == 0
+        ? '$count saved, reused on later forms'
+        : '$count saved';
     return NrListRow(
       key: const ValueKey('menu-vault'),
       icon: 'brain',
+      tint: NrTint.profile,
       title: 'Saved form answers',
-      subtitle: failed
-          ? 'Could not load. Tap to try again.'
-          : count == null
-          ? 'Loading your answers'
-          : count == 0
-          ? 'Answer a question once and it is reused on later forms.'
-          : '$count saved, reused on later forms'
-                '${waiting > 0 && !roomy ? '. $need' : ''}',
-      trailing: waiting == 0 || !roomy
-          ? null
-          : Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                NrStatusPill(need, tone: NrTone.needsYou),
-                const SizedBox(width: 6),
-                LucideIcon(
-                  'chevron-right',
-                  size: 18,
-                  color: AppTheme.textMutedOf(context),
-                ),
-              ],
-            ),
+      subtitle: waiting == 0 ? line : null,
+      lines: [
+        if (waiting > 0)
+          WaitingLine(
+            count != null && count > 0 ? '$line, ' : '$line ',
+            '$waiting waiting',
+          ),
+      ],
       onTap: failed
           ? () => ref.invalidate(memoryVaultProvider)
           : () => context.push('/settings/profile?section=answers'),
@@ -637,26 +716,44 @@ class _ResumeRow extends ConsumerWidget {
     final name =
         '${resume['original_filename'] ?? resume['attachment_name'] ?? ''}'
             .trim();
-    final skills = (resume['skills'] as List?)?.length;
+    final none = status.hasValue && resume['exists'] != true;
     return KeyedSubtree(
       key: const ValueKey('feature:Resume ATS score'),
       child: NrListRow(
         key: const ValueKey('menu-resume'),
         icon: resumeAndAts.lucide,
+        tint: resumeAndAts.tint,
         title: resumeAndAts.label,
         subtitle: !status.hasValue
             ? status.hasError
                   ? 'Resume details could not be loaded'
                   : 'Loading your resume'
-            : resume['exists'] != true
+            : none
             ? 'No resume yet. Tap to upload your PDF.'
-            : [
-                if (name.isNotEmpty) name else 'Resume saved',
-                if (skills != null)
-                  '$skills ${skills == 1 ? 'skill' : 'skills'} found',
-              ].join(', '),
+            : name.isEmpty
+            ? 'Resume saved'
+            : name,
+        subtitleColor: none ? NrColors.of(context).needsYouText : null,
         onTap: () => context.go(resumeAndAts.route),
       ),
+    );
+  }
+}
+
+/// Theme in words. The choice itself is made in Settings.
+class _AppearanceRow extends ConsumerWidget {
+  const _AppearanceRow();
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final palette = ref.watch(paletteProvider);
+    final dark = ref.watch(themeModeProvider) == ThemeMode.dark;
+    return NrListRow(
+      key: const ValueKey('menu-appearance'),
+      icon: 'sun',
+      title: 'Appearance',
+      subtitle: '${palette.label}, ${dark ? 'dark' : 'light'}',
+      onTap: () => context.push('/settings?focus=appearance'),
     );
   }
 }
@@ -672,6 +769,8 @@ class _SafetyGroupState extends ConsumerState<_SafetyGroup> {
 
   Future<void> _toggle(bool allow) async {
     if (_busy) return;
+    if (!allow && !await confirmAutomaticModeOff(context, ref)) return;
+    if (!mounted || _busy) return;
     setState(() => _busy = true);
     try {
       await setAutomatedRuns(ref, allow);
@@ -695,23 +794,27 @@ class _SafetyGroupState extends ConsumerState<_SafetyGroup> {
     final window = sendWindowLabel('${status?['send_window'] ?? ''}');
     final blocklist = (profile?['autopilot'] as Map?)?['company_blocklist'];
     void openProfile() => context.push('/settings/profile');
-    const runs = 'Automatic runs';
+    const runs = 'Automatic mode';
+    const icon = 'calendar-clock';
     return NrGroup(
       key: const ValueKey('menu-guardrails'),
       children: [
         if (status == null)
           NrListRow(
+            icon: icon,
             title: runs,
             subtitle: state.hasError
                 ? 'Could not check. Tap to try again.'
                 : 'Checking',
             trailing: state.hasError
                 ? const SizedBox.shrink()
-                : const NrSkeleton(width: 50, height: 30, radius: 15),
+                : const NrSkeleton(width: s48, height: s32, radius: s16),
             onTap: state.hasError ? () => ref.invalidate(statusProvider) : null,
           )
         else
           NrSwitchRow(
+            icon: icon,
+            tint: stopped ? NrTint.neutral : NrTint.times,
             title: runs,
             subtitle: _busy
                 ? 'Updating'
@@ -723,15 +826,18 @@ class _SafetyGroupState extends ConsumerState<_SafetyGroup> {
             onChanged: _busy ? null : _toggle,
           ),
         NrListRow(
+          icon: 'clock',
+          tint: NrTint.times,
           title: 'Sending hours',
           subtitle: window.isEmpty
               ? 'Not known yet'
               : window.startsWith('Any time')
               ? '$window.'
-              : '$window, for autopilot and outreach.',
+              : '$window, for automatic mode and recruiter emails.',
           onTap: openProfile,
         ),
         NrListRow(
+          icon: 'ban',
           title: 'Blocked companies',
           subtitle: switch (blocklist) {
             _ when profile == null => 'Employers the agent never applies to.',
@@ -781,7 +887,12 @@ class _LearnedForms extends ConsumerWidget {
         for (final item in rows.take(3))
           NrListRow(
             key: ValueKey('layout-row:${item['id']}'),
-            padding: const EdgeInsets.fromLTRB(51, 6, 16, 10),
+            padding: EdgeInsets.fromLTRB(
+              nrVeryLargeText(context) ? s16 : 72,
+              s8,
+              s16,
+              s8,
+            ),
             title:
                 '${'${item['ats'] ?? ''}'.isNotEmpty ? item['ats'] : (item['host'] ?? 'site')}'
                 ' · ${item['step_kind'] ?? 'form'}',
@@ -835,35 +946,4 @@ String _dayRanges(String days) {
     start = i;
   }
   return runs.join(', ');
-}
-
-class _Appearance extends ConsumerWidget {
-  const _Appearance();
-
-  @override
-  Widget build(BuildContext context, WidgetRef ref) {
-    final mode = ref.watch(themeModeProvider);
-    return KeyedSubtree(
-      key: const ValueKey('menu-appearance'),
-      child: NrSegmented<ThemeMode>(
-        key: const ValueKey('theme-mode-toggle'),
-        selected: mode == ThemeMode.dark ? ThemeMode.dark : ThemeMode.light,
-        onChanged: (m) => ref.read(themeModeProvider.notifier).setMode(m),
-        segments: const [
-          NrSegment(
-            ThemeMode.light,
-            'Light',
-            icon: 'sun',
-            key: ValueKey('theme:light'),
-          ),
-          NrSegment(
-            ThemeMode.dark,
-            'Dark',
-            icon: 'moon',
-            key: ValueKey('theme:dark'),
-          ),
-        ],
-      ),
-    );
-  }
 }

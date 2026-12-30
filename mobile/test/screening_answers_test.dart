@@ -7,6 +7,7 @@ import 'package:http/http.dart' as http;
 
 import 'profile_details_helper.dart';
 import 'ui_regression_test.dart' show testApp, testClient;
+import 'field_finder.dart';
 
 void main() {
   testWidgets('screening answers load, reject invalid values and save edits', (
@@ -49,7 +50,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.byKey(const ValueKey('screening-answers')), findsOneWidget);
     await openProfileDetails(tester, 'Screening answers');
-    final travel = find.widgetWithText(TextField, 'Willing to travel (%)');
+    final travel = fieldLabelled('Willing to travel (%)');
     await tester.ensureVisible(travel);
     expect(tester.widget<TextField>(travel).controller!.text, '25');
     await tester.enterText(travel, '101');
@@ -57,7 +58,7 @@ void main() {
     expect(writes, isEmpty);
     await tester.ensureVisible(travel);
     await tester.enterText(travel, '50');
-    final nationality = find.widgetWithText(TextField, 'Nationality');
+    final nationality = fieldLabelled('Nationality');
     await tester.ensureVisible(nationality);
     expect(tester.widget<TextField>(nationality).controller!.text, 'Example');
     await tester.enterText(nationality, 'Fixture');

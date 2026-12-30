@@ -17,6 +17,8 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 
+import 'field_finder.dart';
+
 ApiClient _client(Future<http.Response> Function(http.Request) handler) =>
     ApiClient(
       baseUrl: 'https://jobs.example.com',
@@ -103,7 +105,10 @@ void main() {
       final spinner = tester.widget<CircularProgressIndicator>(
         find.byType(CircularProgressIndicator),
       );
-      expect(spinner.color, equals(Colors.white));
+      // The ink of the dark picture area, whatever the theme.
+      final ink = NrColors.forTheme(NrPalette.blue, Brightness.dark).text;
+      expect(spinner.color, ink);
+      expect(ink.computeLuminance(), greaterThan(.8));
 
       await tester.pumpWidget(const SizedBox());
     },
@@ -158,6 +163,16 @@ void main() {
       );
       await tester.pumpAndSettle();
 
+      // What works is folded under the problems.
+      final working = find.byKey(const ValueKey('status-working'));
+      await tester.scrollUntilVisible(
+        working,
+        200,
+        scrollable: find.byType(Scrollable).first,
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(working);
+      await tester.pumpAndSettle();
       expect(find.textContaining('145 KB'), findsOneWidget);
       expect(find.textContaining('148200 bytes'), findsNothing);
       expect(find.textContaining('null'), findsNothing);
@@ -230,8 +245,8 @@ void main() {
         ),
       );
       await tester.pumpAndSettle();
-      expect(find.text('The API token was rejected'), findsOneWidget);
-      expect(find.text('Update API token'), findsOneWidget);
+      expect(find.text('Your access code was not accepted'), findsOneWidget);
+      expect(find.text('Update access code'), findsOneWidget);
       expect(find.text('Change server address'), findsNothing);
 
       await tester.pumpWidget(const SizedBox());
@@ -351,7 +366,7 @@ void main() {
     expect(find.textContaining('unexpected error'), findsOneWidget);
   });
 
-  testWidgets('Update API token opens Settings on the token field', (
+  testWidgets('Update access code opens Settings on the token field', (
     tester,
   ) async {
     final router = buildRouter(initialLocation: '/');
@@ -375,24 +390,24 @@ void main() {
       ),
     );
     await tester.pumpAndSettle();
-    await tester.tap(find.text('Update API token'));
+    await tester.tap(find.text('Update access code'));
     await tester.pumpAndSettle();
 
     bool focused(String label) => tester
         .widget<EditableText>(
           find.descendant(
-            of: find.widgetWithText(TextField, label),
+            of: fieldLabelled(label),
             matching: find.byType(EditableText),
           ),
         )
         .focusNode
         .hasFocus;
-    expect(focused('API Token'), isTrue);
-    expect(focused('Server URL'), isFalse);
+    expect(focused('Access code'), isTrue);
+    expect(focused('Web address'), isFalse);
     // The server answered, so Settings must not call it unreachable.
     expect(find.textContaining('Could not connect'), findsNothing);
     expect(
-      find.textContaining('did not accept this API token'),
+      find.textContaining('did not accept this access code'),
       findsOneWidget,
     );
     await tester.pumpWidget(const SizedBox());

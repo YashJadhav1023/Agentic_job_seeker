@@ -154,7 +154,7 @@ void main() {
       ),
     );
     await t.pumpAndSettle();
-    expect(find.textContaining('Connected · 2 devices'), findsOneWidget);
+    expect(find.textContaining('Connected, 2 devices'), findsOneWidget);
     expect(find.textContaining('Server rejected registration'), findsOneWidget);
     await t.tap(find.text('Retry registration'));
     await t.pumpAndSettle();
@@ -179,7 +179,7 @@ void main() {
     await t.pumpWidget(_phoneAlerts(devices: 2));
     await t.pumpAndSettle();
     expect(_channel('fcm', 'On'), findsOneWidget);
-    expect(find.textContaining('Connected · 2 devices'), findsOneWidget);
+    expect(find.textContaining('Connected, 2 devices'), findsOneWidget);
     expect(_channel('ntfy', 'On'), findsOneWidget);
     expect(_channel('telegram', 'Off'), findsOneWidget);
     expect(find.textContaining('Battery → Unrestricted'), findsOneWidget);
@@ -209,7 +209,7 @@ void main() {
     await t.pumpWidget(_phoneAlerts(devices: 2, fcmConfigured: false));
     await t.pumpAndSettle();
     expect(
-      find.textContaining('Server key missing · 2 devices'),
+      find.textContaining('Server key missing, 2 devices'),
       findsOneWidget,
     );
   });

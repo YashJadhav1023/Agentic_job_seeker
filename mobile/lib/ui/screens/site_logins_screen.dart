@@ -6,12 +6,27 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../state/providers.dart';
 import '../theme.dart';
 import '../widgets/common.dart';
-import '../widgets/lucide_icon.dart';
 import '../widgets/nextrole.dart';
 import 'link_account_screen.dart';
 
 /// What NextRole knows about one sign-in.
 enum SiteLoginState { signedIn, saved, needsSignIn, unfinished, unknown }
+
+/// The words and the tone for a sign-in, everywhere in the app. Green only for
+/// one that was seen working.
+(String words, NrTone tone) siteLoginWords(
+  SiteLoginState state, {
+  bool never = false,
+}) => switch (state) {
+  SiteLoginState.signedIn => ('Signed in', NrTone.success),
+  SiteLoginState.saved => ('Saved, not checked yet', NrTone.neutral),
+  SiteLoginState.needsSignIn => (
+    never ? 'Not signed in' : 'Sign in again',
+    NrTone.needsYou,
+  ),
+  SiteLoginState.unfinished => ('Not finished', NrTone.needsYou),
+  SiteLoginState.unknown => ('Not checked', NrTone.neutral),
+};
 
 /// One row of GET /api/v1/site-accounts, read so that servers which only send
 /// host, status and created still work.
@@ -117,21 +132,9 @@ class SiteLogin {
   bool get hasHadSignIn =>
       state != SiteLoginState.unfinished && state != SiteLoginState.unknown;
 
-  String get stateLabel => switch (state) {
-    SiteLoginState.signedIn => 'Signed in',
-    SiteLoginState.saved => 'Saved',
-    SiteLoginState.needsSignIn =>
-      neverSignedIn ? 'Not signed in' : 'Sign in again',
-    SiteLoginState.unfinished => 'Not finished',
-    SiteLoginState.unknown => 'Not checked',
-  };
+  String get stateLabel => siteLoginWords(state, never: neverSignedIn).$1;
 
-  NrTone get tone => switch (state) {
-    SiteLoginState.signedIn => NrTone.success,
-    SiteLoginState.needsSignIn => NrTone.needsYou,
-    SiteLoginState.saved => NrTone.info,
-    _ => NrTone.neutral,
-  };
+  NrTone get tone => siteLoginWords(state, never: neverSignedIn).$2;
 
   String? get madeBy => switch (createdByApp) {
     true => 'Created by NextRole',
@@ -260,10 +263,79 @@ final siteLoginsProvider = FutureProvider.autoDispose<List<SiteLogin>>((
 
 String _count(int n, String one, String many) => '$n ${n == 1 ? one : many}';
 
-String _totals(List<SiteLogin> logins) {
+/// "5 saved, not checked yet" or "2 signed in, 3 saved, not checked yet". What
+/// waits for the owner is not in it. Empty when no site has a sign-in.
+String siteLoginsTotal(List<SiteLogin> logins) {
+  int count(SiteLoginState state) =>
+      logins.where((l) => l.state == state).length;
+  final working = count(SiteLoginState.signedIn);
+  final saved = count(SiteLoginState.saved);
+  return [
+    if (working > 0) '$working signed in',
+    if (saved > 0) '$saved saved, not checked yet',
+  ].join(', ');
+}
+
+String _sites(List<SiteLogin> logins) {
   final boards = logins.where((l) => l.isBoard).length;
   return '${_count(boards, 'job board', 'job boards')}, '
       '${_count(logins.length - boards, 'company site', 'company sites')}';
+}
+
+/// The state of a sign-in or a channel in words: plain, unless it is proven or
+/// the owner must act.
+class StateWords extends StatelessWidget {
+  const StateWords(
+    this.words, {
+    super.key,
+    this.tone = NrTone.neutral,
+    this.icon,
+  });
+
+  final String words;
+  final NrTone tone;
+  final String? icon;
+
+  @override
+  Widget build(BuildContext context) => tone == NrTone.neutral
+      ? Text(
+          words,
+          style: nrType(
+            context,
+            NrType.small,
+            color: AppTheme.textSecondaryOf(context),
+          ),
+        )
+      : NrStatusPill(words, tone: tone, icon: icon);
+}
+
+/// Second line of a row whose last words are for the owner to act on.
+class WaitingLine extends StatelessWidget {
+  const WaitingLine(this.start, this.need, {super.key});
+  final String start;
+  final String need;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = NrColors.of(context);
+    return Text.rich(
+      TextSpan(
+        text: start,
+        children: [
+          TextSpan(
+            text: need,
+            style: nrType(
+              context,
+              NrType.small,
+              strong: true,
+              color: c.needsYouText,
+            ),
+          ),
+        ],
+      ),
+      style: nrType(context, NrType.small, color: c.text2),
+    );
+  }
 }
 
 /// Every site NextRole has a login for, and which ones need the owner.
@@ -331,28 +403,42 @@ class _SiteLoginsScreenState extends ConsumerState<SiteLoginsScreen>
   }
 
   @override
-  Widget build(BuildContext context) => Scaffold(
-    appBar: AppBar(title: const Text('Site logins')),
-    body: ref.watch(clientProvider) == null
-        ? ListView(
-            padding: nrPagePadding(context),
-            children: const [
-              NotConnectedCard(
-                message:
-                    'Connect your server to see the sites you are '
-                    'signed in to.',
-              ),
-            ],
-          )
-        : _body(context, ref.watch(siteLoginsProvider)),
-  );
+  Widget build(BuildContext context) {
+    final configured = ref.watch(clientProvider) != null;
+    final value = configured ? ref.watch(siteLoginsProvider) : null;
+    return Scaffold(
+      body: NrPage(
+        key: const ValueKey('site-logins-list'),
+        header: NrHeader(
+          title: 'Site logins',
+          subtitle: switch (value?.value) {
+            final logins? => _sites(logins),
+            null => null,
+          },
+        ),
+        onRefresh: configured ? _refresh : null,
+        children: value == null
+            ? const [
+                NotConnectedCard(
+                  message:
+                      'Connect your server to see the sites you are '
+                      'signed in to.',
+                ),
+              ]
+            : _children(value),
+      ),
+    );
+  }
 
-  Widget _body(BuildContext context, AsyncValue<List<SiteLogin>> value) {
+  List<Widget> _children(AsyncValue<List<SiteLogin>> value) {
     final logins = value.value;
     if (logins == null) {
-      return value.hasError
-          ? ErrorPanel(error: value.error!, onRetry: _refresh)
-          : const NrSkeletonList();
+      return [
+        if (value.hasError)
+          ErrorPanel(error: value.error!, onRetry: _refresh)
+        else
+          const NrSkeletonList(padding: EdgeInsets.zero),
+      ];
     }
     final searchable = logins.length >= _searchFrom;
     final query = searchable ? _search.text.trim().toLowerCase() : '';
@@ -366,141 +452,132 @@ class _SiteLoginsScreenState extends ConsumerState<SiteLoginsScreen>
     final boards = shown.where((l) => l.isBoard).toList();
     final sites = shown.where((l) => !l.isBoard).toList();
     final waiting = logins.where((l) => l.needsYou).length;
-    final working = logins
-        .where((l) => l.state == SiteLoginState.signedIn)
-        .length;
-    return ContentFrame(
-      child: RefreshIndicator(
-        onRefresh: _refresh,
-        child: ListView(
-          key: const ValueKey('site-logins-list'),
-          physics: const AlwaysScrollableScrollPhysics(),
-          keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
-          padding: nrPagePadding(context),
-          children: [
-            Semantics(
-              header: true,
-              child: Text(
-                waiting > 0
-                    ? _count(waiting, 'site needs you', 'sites need you')
-                    : '$working of ${logins.length} signed in',
-                style: nrText(context, size: 24, weight: FontWeight.w800),
-              ),
-            ),
-            const SizedBox(height: 4),
-            Text(
-              _totals(logins),
-              style: nrText(
-                context,
-                size: 14,
-                color: AppTheme.textMutedOf(context),
-              ),
-            ),
-            if (value.hasError && !value.isLoading) ...[
-              const SizedBox(height: 16),
-              InfoNotice(
-                attention: true,
-                message:
-                    'Could not refresh. This is the last list NextRole '
-                    'received.',
-                action: TextButton(
-                  onPressed: _refresh,
-                  child: const Text('Try again'),
-                ),
-              ),
-            ],
-            if (searchable) ...[
-              const SizedBox(height: 16),
-              NrSearchField(
-                fieldKey: const ValueKey('site-logins-search'),
-                controller: _search,
-                hint: 'Search sites',
-                onChanged: (_) => setState(() {}),
-              ),
-            ],
-            if (shown.isEmpty)
-              NrEmpty(
-                kind: NrIllustrationKind.search,
-                title: 'No site matches',
-                message:
-                    'No login matches "${_search.text.trim()}". Try the '
-                    'company name.',
-                actionLabel: 'Clear search',
-                onAction: () => setState(_search.clear),
-              ),
-            if (boards.isNotEmpty) _group(context, 'Job boards', boards),
-            if (sites.isNotEmpty)
-              _group(context, 'Company sites', sites)
-            else if (query.isEmpty)
-              NrSection(
-                title: 'Company sites',
-                child: Text(
-                  'None yet. A company site appears here after NextRole makes '
-                  'an account on it, or after you sign in to it while '
-                  'NextRole is applying.',
-                  style: nrText(
-                    context,
-                    size: 14.5,
-                    color: AppTheme.textSecondaryOf(context),
-                  ),
-                ),
-              ),
-            const SizedBox(height: 28),
-            NrGroup(
-              children: [
-                NrDisclosure(
-                  title: 'How sign-ins work',
-                  icon: 'shield-check',
-                  childrenPadding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
-                  children: [
-                    for (final line in const [
-                      '"Signed in" means the account worked at the time shown. '
-                          'Sites can sign you out at any moment.',
-                      '"Saved" means there is an account, but nothing has '
-                          'tested it recently.',
-                      'When a site signs you out, only you can sign in again. '
-                          'NextRole does not get past security checks or '
-                          'two-step codes for you.',
-                      'Passwords are never shown here.',
-                    ])
-                      Padding(
-                        padding: const EdgeInsets.only(bottom: 8),
-                        child: Text(
-                          line,
-                          style: nrText(
-                            context,
-                            size: 14,
-                            color: AppTheme.textSecondaryOf(context),
-                          ),
-                        ),
-                      ),
-                  ],
-                ),
-              ],
-            ),
-          ],
+    final total = siteLoginsTotal(logins);
+    const gap = SizedBox(height: nrBlockGap);
+    return [
+      Semantics(
+        header: true,
+        child: Text(
+          waiting > 0
+              ? _count(waiting, 'site needs you', 'sites need you')
+              : total.isEmpty
+              ? 'No sign-in saved yet'
+              : total,
+          style: nrType(context, NrType.title),
         ),
       ),
-    );
+      if (waiting > 0 && total.isNotEmpty) ...[
+        const SizedBox(height: s4),
+        _small(total),
+      ],
+      if (value.hasError && !value.isLoading) ...[
+        gap,
+        InfoNotice(
+          attention: true,
+          message:
+              'Could not refresh. This is the last list NextRole '
+              'received.',
+          action: NrButton(
+            label: 'Try again',
+            kind: NrButtonKind.needsYouPlain,
+            expand: false,
+            onPressed: _refresh,
+          ),
+        ),
+      ],
+      if (searchable) ...[
+        gap,
+        NrSearchField(
+          fieldKey: const ValueKey('site-logins-search'),
+          controller: _search,
+          hint: 'Search sites',
+          onChanged: (_) => setState(() {}),
+        ),
+      ],
+      if (shown.isEmpty)
+        NrEmpty(
+          kind: NrIllustrationKind.search,
+          title: 'No site matches',
+          message:
+              'No login matches "${_search.text.trim()}". Try the '
+              'company name.',
+          actionLabel: 'Clear search',
+          onAction: () => setState(_search.clear),
+        ),
+      if (boards.isNotEmpty) _group('Job boards', boards),
+      if (sites.isNotEmpty)
+        _group('Company sites', sites)
+      else if (query.isEmpty)
+        NrSection(
+          title: 'Company sites',
+          child: _small(
+            'None yet. A company site appears here after NextRole makes '
+            'an account on it, or after you sign in to it while '
+            'NextRole is applying.',
+          ),
+        ),
+      gap,
+      const SignInHelp(),
+    ];
   }
 
-  Widget _group(BuildContext context, String title, List<SiteLogin> logins) =>
-      NrSection(
-        title: title,
-        child: NrGroup(
-          dividerIndent: 70,
-          children: [
-            for (final login in logins)
-              _LoginRow(
-                key: ValueKey('site-login:${login.id}'),
-                login: login,
-                now: widget.now(),
-                onOpen: () => _open(login),
-                onSignIn: login.canSignIn ? () => _signIn(login) : null,
-              ),
-          ],
-        ),
-      );
+  Widget _small(String text) => Text(
+    text,
+    style: nrType(
+      context,
+      NrType.small,
+      color: AppTheme.textSecondaryOf(context),
+    ),
+  );
+
+  Widget _group(String title, List<SiteLogin> logins) => NrSection(
+    title: title,
+    child: NrGroup(
+      dividerIndent: nrVeryLargeText(context) ? s16 : 72,
+      children: [
+        for (final login in logins)
+          _LoginRow(
+            key: ValueKey('site-login:${login.id}'),
+            login: login,
+            now: widget.now(),
+            onOpen: () => _open(login),
+            onSignIn: login.canSignIn ? () => _signIn(login) : null,
+          ),
+      ],
+    ),
+  );
+}
+
+/// What the words about a sign-in mean, and what the app never does.
+class SignInHelp extends StatelessWidget {
+  const SignInHelp({super.key});
+
+  @override
+  Widget build(BuildContext context) => NrGroup(
+    children: [
+      NrDisclosure(
+        title: 'How sign-ins work',
+        icon: 'shield-check',
+        childrenPadding: const EdgeInsets.fromLTRB(s16, 0, s16, s8),
+        children: [
+          for (final line in const [
+            '"Signed in" means the account worked at the time shown. '
+                'Sites can sign you out at any moment.',
+            '"Saved, not checked yet" means there is an account, but nothing '
+                'has tested it recently.',
+            'When a site signs you out, only you can sign in again. '
+                'NextRole does not get past security checks or '
+                'two-step codes for you.',
+            'Passwords are never shown here.',
+          ])
+            Padding(
+              padding: const EdgeInsets.only(bottom: s8),
+              child: Text(line, style: nrType(context, NrType.text)),
+            ),
+        ],
+      ),
+    ],
+  );
 }
 
 class _LoginRow extends StatelessWidget {
@@ -519,7 +596,8 @@ class _LoginRow extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final muted = AppTheme.textMutedOf(context);
+    final muted = AppTheme.textSecondaryOf(context);
+    final small = nrType(context, NrType.small, color: muted);
     final proof = login.evidence(now);
     // "You signed in yesterday 9:05 PM", not "You signed in, signed in ...".
     final facts =
@@ -544,79 +622,32 @@ class _LoginRow extends StatelessWidget {
       children: [
         Semantics(
           button: true,
-          child: InkWell(
+          child: NrListRow(
+            leading: NrMonogram(login.label),
+            title: login.label,
             onTap: onOpen,
-            child: Padding(
-              padding: EdgeInsets.fromLTRB(16, 14, 12, action == null ? 14 : 8),
-              child: Row(
-                children: [
-                  NrMonogram(login.label, size: 40),
-                  const SizedBox(width: 14),
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.stretch,
-                      children: [
-                        Wrap(
-                          spacing: 8,
-                          runSpacing: 4,
-                          alignment: WrapAlignment.spaceBetween,
-                          crossAxisAlignment: WrapCrossAlignment.center,
-                          children: [
-                            Text(
-                              login.label,
-                              style: nrText(
-                                context,
-                                size: 15.5,
-                                weight: FontWeight.w700,
-                                height: 1.35,
-                              ),
-                            ),
-                            _StatePill(login),
-                          ],
-                        ),
-                        if (!login.isBoard && login.host != login.label) ...[
-                          const SizedBox(height: 2),
-                          Text(
-                            login.host,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: nrText(context, size: 13, color: muted),
-                          ),
-                        ],
-                        if (facts.isNotEmpty) ...[
-                          const SizedBox(height: 2),
-                          Text(
-                            facts[0].toUpperCase() + facts.substring(1),
-                            style: nrText(context, size: 13, color: muted),
-                          ),
-                        ],
-                        // The only state whose reason the pill cannot carry,
-                        // such as a board asking for a human check.
-                        if (login.state == SiteLoginState.unknown &&
-                            login.detail.isNotEmpty) ...[
-                          const SizedBox(height: 2),
-                          Text(
-                            login.detail,
-                            style: nrText(
-                              context,
-                              size: 13,
-                              color: AppTheme.textSecondaryOf(context),
-                            ),
-                          ),
-                        ],
-                      ],
-                    ),
-                  ),
-                  const SizedBox(width: 6),
-                  LucideIcon('chevron-right', size: 18, color: muted),
-                ],
-              ),
-            ),
+            lines: [
+              _StateWords(login),
+              if (!login.isBoard && login.host != login.label)
+                Text(login.host, style: small),
+              if (facts.isNotEmpty)
+                Text(facts[0].toUpperCase() + facts.substring(1), style: small),
+              // The only state whose reason the words cannot carry, such as a
+              // board asking for a human check.
+              if (login.state == SiteLoginState.unknown &&
+                  login.detail.isNotEmpty)
+                Text(login.detail, style: small),
+            ],
           ),
         ),
         if (action case (final label, final run))
           Padding(
-            padding: const EdgeInsets.fromLTRB(70, 0, 16, 14),
+            padding: EdgeInsets.fromLTRB(
+              nrVeryLargeText(context) ? s16 : 72,
+              0,
+              s16,
+              s16,
+            ),
             child: Align(
               alignment: Alignment.centerLeft,
               child: Semantics(
@@ -627,7 +658,6 @@ class _LoginRow extends StatelessWidget {
                 child: NrButton(
                   label: label,
                   kind: NrButtonKind.tonal,
-                  height: 48,
                   expand: false,
                   onPressed: run,
                 ),
@@ -639,26 +669,16 @@ class _LoginRow extends StatelessWidget {
   }
 }
 
-class _StatePill extends StatelessWidget {
-  const _StatePill(this.login);
+class _StateWords extends StatelessWidget {
+  const _StateWords(this.login);
   final SiteLogin login;
 
   @override
-  Widget build(BuildContext context) => switch (login.tone) {
-    // The neutral pill has the same fill as the row, so use the page colour.
-    NrTone.neutral => NrBadge(
-      login.stateLabel,
-      fontSize: 12.5,
-      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-      background: AppTheme.bgOf(context),
-      foreground: AppTheme.textSecondaryOf(context),
-    ),
-    _ => NrStatusPill(
-      login.stateLabel,
-      tone: login.tone,
-      icon: login.state == SiteLoginState.signedIn ? 'check' : null,
-    ),
-  };
+  Widget build(BuildContext context) => StateWords(
+    login.stateLabel,
+    tone: login.tone,
+    icon: login.state == SiteLoginState.signedIn ? 'check' : null,
+  );
 }
 
 /// Details of one login. Pops true when the owner wants to sign in.
@@ -712,15 +732,8 @@ class _LoginSheet extends StatelessWidget {
         ('Last checked', siteLoginWhen(login.lastChecked!, now)),
     ];
     Widget text(String value) => Padding(
-      padding: const EdgeInsets.only(top: 12),
-      child: Text(
-        value,
-        style: nrText(
-          context,
-          size: 15,
-          color: AppTheme.textSecondaryOf(context),
-        ),
-      ),
+      padding: const EdgeInsets.only(top: s16),
+      child: Text(value, style: nrType(context, NrType.text)),
     );
     return NrSheet(
       title: login.label,
@@ -738,19 +751,20 @@ class _LoginSheet extends StatelessWidget {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          Align(alignment: Alignment.centerLeft, child: _StatePill(login)),
+          _StateWords(login),
           text(login.detail.isEmpty ? _meaning : login.detail),
           if (_how case final how?) text(how),
-          if (facts.isNotEmpty) ...[
-            const SizedBox(height: 20),
-            NrGroup(
-              children: [
-                for (final (name, value) in facts)
-                  NrListRow(
-                    title: name,
-                    subtitle: value[0].toUpperCase() + value.substring(1),
-                  ),
-              ],
+          // Already on the card of the sheet, so no card of their own.
+          for (final (name, value) in facts) ...[
+            const SizedBox(height: s16),
+            Text(name, style: nrType(context, NrType.text, strong: true)),
+            Text(
+              value[0].toUpperCase() + value.substring(1),
+              style: nrType(
+                context,
+                NrType.small,
+                color: AppTheme.textSecondaryOf(context),
+              ),
             ),
           ],
         ],
@@ -770,34 +784,24 @@ class SiteLoginsSummary extends ConsumerWidget {
     final value = ref.watch(siteLoginsProvider);
     final logins = value.value;
     final waiting = logins?.where((l) => l.needsYou).length ?? 0;
+    final total = logins == null
+        ? value.hasError
+              ? 'Could not load. Open to try again.'
+              : 'Loading your logins'
+        : siteLoginsTotal(logins);
     final need = _count(waiting, 'needs you', 'need you');
-    // With large text the count joins the second line instead of a pill.
-    final roomy = MediaQuery.textScalerOf(context).scale(10) <= 13;
     final row = NrListRow(
       key: const ValueKey('site-logins-summary'),
       title: 'Site logins',
       icon: 'log-in',
-      subtitle: logins == null
-          ? value.hasError
-                ? 'Could not load. Open to try again.'
-                : 'Loading your logins'
-          : waiting > 0 && !roomy
-          ? '${_totals(logins)}. $need'
-          : _totals(logins),
-      trailing: waiting == 0 || !roomy
+      subtitle: waiting > 0
           ? null
-          : Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                NrStatusPill(need, tone: NrTone.needsYou),
-                const SizedBox(width: 6),
-                LucideIcon(
-                  'chevron-right',
-                  size: 18,
-                  color: AppTheme.textMutedOf(context),
-                ),
-              ],
-            ),
+          : total.isEmpty
+          ? 'No sign-in saved yet'
+          : total,
+      lines: [
+        if (waiting > 0) WaitingLine(total.isEmpty ? '' : '$total, ', need),
+      ],
       onTap: () => Navigator.of(
         context,
       ).push(MaterialPageRoute<void>(builder: (_) => const SiteLoginsScreen())),

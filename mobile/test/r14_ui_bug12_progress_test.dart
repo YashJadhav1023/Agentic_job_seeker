@@ -104,7 +104,7 @@ void main() {
     expect(find.text('LinkedIn'), findsOneWidget);
     expect(find.text('Naukri'), findsOneWidget);
     expect(find.text('Indeed'), findsOneWidget);
-    expect(find.text('Linked'), findsNWidgets(2));
-    expect(find.text('Not linked'), findsOneWidget);
+    expect(find.text('Saved, not checked yet'), findsNWidgets(2));
+    expect(find.text('Not signed in'), findsOneWidget);
   });
 }

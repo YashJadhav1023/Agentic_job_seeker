@@ -5,6 +5,7 @@ import 'package:agentic_job_seeker/ui/screens/jobs_screen.dart';
 import 'package:agentic_job_seeker/ui/theme.dart';
 import 'package:agentic_job_seeker/ui/widgets/common.dart' show statusLabel;
 import 'package:agentic_job_seeker/ui/widgets/review_widgets.dart';
+import 'package:agentic_job_seeker/ui/widgets/nextrole.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -94,9 +95,8 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(find.textContaining('24-hour cooldown'), findsOneWidget);
-      expect(find.widgetWithText(FilledButton, 'Retry'), findsNothing);
-      expect(find.widgetWithText(TextButton, 'Retry'), findsNothing);
-      expect(find.widgetWithText(OutlinedButton, 'Retry'), findsNothing);
+      // Neither as a button nor as a row.
+      expect(find.text('Retry'), findsNothing);
       expect(find.text('Open company site'), findsOneWidget);
     },
   );
@@ -130,14 +130,8 @@ void main() {
     expect(find.textContaining('coditude.keka.com'), findsOneWidget);
     expect(find.text('Retry'), findsNothing);
     expect(find.textContaining('cooldown'), findsNothing);
-    expect(
-      find.widgetWithText(FilledButton, 'Open and autofill'),
-      findsOneWidget,
-    );
-    expect(
-      find.widgetWithText(OutlinedButton, 'Open company site'),
-      findsOneWidget,
-    );
+    expect(find.widgetWithText(NrButton, 'Open and autofill'), findsOneWidget);
+    expect(find.widgetWithText(NrListRow, 'Open company site'), findsOneWidget);
     expect(canRetryReviewSelection([job]), isFalse);
   });
 

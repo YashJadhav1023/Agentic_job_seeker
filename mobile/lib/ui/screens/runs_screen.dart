@@ -16,11 +16,11 @@ import '../widgets/job_widgets.dart'
         jobDisplay,
         jobSource,
         openJobPosting,
-        showJobDetails;
+        showJobDetails,
+        siteWord;
 import '../widgets/log_view.dart';
 import '../widgets/lucide_icon.dart';
 import '../widgets/nextrole.dart';
-import 'home_screen.dart' show homePlatforms;
 import 'schedule_screen.dart';
 import 'tool_run_screen.dart' show LinkState, requireClientFrom;
 
@@ -34,7 +34,7 @@ bool runIsFailed(Map<String, dynamic> run) =>
         (run['exit_code'] is num && run['exit_code'] != 0));
 
 String runTitle(String kind) => switch (kind) {
-  'search-global' || 'global-search' || 'multi-board-search' => 'Job discovery',
+  'search-global' || 'global-search' || 'multi-board-search' => 'Job search',
   'autopilot-selected' ||
   'selected-apply' ||
   'applications-selected' => 'Selected applications',
@@ -47,11 +47,11 @@ String runTitle(String kind) => switch (kind) {
   'task-send_hr_emails' ||
   'task_send_hr_emails' ||
   'send-hr-emails' ||
-  'send_hr_emails' => 'Send HR emails',
+  'send_hr_emails' => 'Recruiter emails',
   'career-apply' => 'Company applications',
   'career' => 'Company job discovery',
-  'autopilot' => 'Full Autopilot',
-  'autopilot-email' => 'Autopilot email',
+  'autopilot' => 'Automatic mode',
+  'autopilot-email' => 'Automatic emails',
   'post-scan' => 'Hiring post discovery',
   'naukri-resume' => 'Naukri resume update',
   _ =>
@@ -103,8 +103,8 @@ String formatRunTime(Object? raw) =>
 
 String runOriginLabel(Map<String, dynamic> run) => switch (run['origin']) {
   'manual' => 'Started by you',
-  'interval' => 'Automatic run',
-  'alarm' => 'Started by an alarm',
+  'interval' => 'Started by automatic mode',
+  'alarm' => 'Started at its start time',
   _ => '',
 };
 
@@ -123,9 +123,9 @@ List<(String key, int count, String label)> runCounts(
     'contacts_found': ('contact', 'contacts'),
     'applications_submitted': ('applied', 'applied'),
     'emails_sent': ('email sent', 'emails sent'),
-    'applications_needing_review': ('needs review', 'need review'),
+    'applications_needing_review': ('needs you', 'need you'),
     'drafts': ('email draft', 'email drafts'),
-    'previewed': ('tested', 'tested'),
+    'previewed': ('practice application', 'practice applications'),
     'applications_retryable': ('to retry later', 'to retry later'),
     'applications_closed': ('closed', 'closed'),
     'applications_cancelled': ('stopped', 'stopped'),
@@ -138,7 +138,7 @@ List<(String key, int count, String label)> runCounts(
   ];
 }
 
-/// One line for the counts, such as "6 applied, 2 need review".
+/// One line for the counts, such as "6 applied, 2 need you".
 String runOutcomeText(Map<String, dynamic> run) =>
     [for (final (_, n, label) in runCounts(run)) '$n $label'].join(', ');
 
@@ -194,12 +194,10 @@ String _runDescription(Map<String, dynamic> run, {bool detail = false}) {
         : 'Working on it. Open to follow along.';
   }
   if (runNeedsReview(run)) {
-    return 'Some applications need your review before continuing.';
+    return 'Some applications need you before they can go on.';
   }
   if (runIsFailed(run)) {
-    return detail
-        ? 'This task could not finish. Technical details below show what happened.'
-        : 'This task could not finish. Open it to see what happened.';
+    return runFailure(run).reason;
   }
   if (const {'cancelled', 'canceled', 'aborted'}.contains(run['state'])) {
     return 'This task was stopped.';
@@ -225,37 +223,241 @@ String _runDescription(Map<String, dynamic> run, {bool detail = false}) {
   return 'Open this task to see its latest status.';
 }
 
-Future<bool> _cancelTask(
+/// Tasks that fill in or send applications. Stopping one needs its own words.
+bool runIsApplying(Map<String, dynamic> run) {
+  final kind = '${run['kind'] ?? ''}';
+  return kind.startsWith('apply-') ||
+      const {
+        'autopilot',
+        'autopilot-selected',
+        'selected-apply',
+        'applications-selected',
+        'career-apply',
+      }.contains(kind);
+}
+
+/// When the next automatic start is known: "Automatic mode starts again
+/// tomorrow at 9:30 AM." Only reads what is already loaded.
+String? _nextAutomaticStart(WidgetRef ref) {
+  if (!ref.exists(statusProvider)) return null;
+  final data = ref.read(statusProvider).value;
+  final scheduler = data?['scheduler'];
+  if (data == null || scheduler is! Map) return null;
+  if ((data['autopilot'] as Map?)?['stopped'] == true ||
+      scheduler['thread_running'] == false) {
+    return null;
+  }
+  final now = DateTime.now();
+  final times = <DateTime>[];
+  void add(Object? item) {
+    if (item is! Map) return;
+    final at = nrParseDate(item['next_at'] ?? item['next']);
+    if (at != null && at.isAfter(now)) times.add(at);
+  }
+
+  final autopilot = scheduler['autopilot'];
+  if (autopilot is Map &&
+      autopilot['every_hours'] is num &&
+      (autopilot['every_hours'] as num) > 0) {
+    add(autopilot);
+  }
+  for (final alarm in scheduler['alarms'] as List? ?? const []) {
+    if (alarm is Map && alarm['enabled'] == true) add(alarm);
+  }
+  if (times.isEmpty) return null;
+  times.sort();
+  final day = nrDay(times.first);
+  final when = day == 'Today' || day == 'Tomorrow'
+      ? day.toLowerCase()
+      : 'on $day';
+  return 'Automatic mode starts again $when at ${nrTime(times.first)}.';
+}
+
+/// Asks first, then stops [run]. True when the server took the request. Home
+/// and Activity use this one check.
+Future<bool> cancelTask(
   BuildContext context,
   WidgetRef ref,
-  String runId,
-) async {
+  Map<String, dynamic> run, {
+  VoidCallback? onConfirmed,
+}) async {
+  final applying = runIsApplying(run);
+  final next = applying ? _nextAutomaticStart(ref) : null;
   final confirmed = await showDialog<bool>(
     context: context,
     builder: (dialogContext) => AlertDialog(
-      title: const Text('Stop this task?'),
-      content: const Text(
-        'Queued work will be cancelled and running work will be asked to stop. Actions already completed remain in the application history.',
+      scrollable: true,
+      title: Text(applying ? 'Stop applying now?' : 'Stop this task?'),
+      content: Text(
+        applying
+            ? 'Waiting jobs are cancelled. The one being filled in right now '
+                  'may still go out. Applications already sent stay sent.'
+                  '${next == null ? '' : ' $next'}'
+            : 'Queued work will be cancelled and running work will be asked to stop. Actions already completed remain in the application history.',
       ),
       actions: [
         TextButton(
           onPressed: () => Navigator.pop(dialogContext, false),
-          child: const Text('Keep running'),
+          child: Text(applying ? 'Keep going' : 'Keep running'),
         ),
         FilledButton(
           onPressed: () => Navigator.pop(dialogContext, true),
-          child: const Text('Stop task'),
+          child: Text(applying ? 'Stop' : 'Stop task'),
         ),
       ],
     ),
   );
   if (confirmed != true || !context.mounted) return false;
+  onConfirmed?.call();
   final response = await requireClientFrom(ref)
-      .call('cancel_run', {'run_id': runId});
+      .call('cancel_run', {'run_id': '${run['run_id']}'});
   if (response.isError) {
     throw ApiException(response.error ?? 'The task could not be stopped.');
   }
   return true;
+}
+
+/// Where the owner can put a failed task right.
+typedef RunFix = ({String label, String route, Object? extra});
+
+const _siteNames = {
+  'linkedin': 'LinkedIn',
+  'naukri': 'Naukri',
+  'indeed': 'Indeed',
+};
+
+String? _runSite(Map<String, dynamic> run, String text) {
+  final kind = '${run['kind'] ?? ''}'.toLowerCase();
+  for (final id in _siteNames.keys) {
+    if (kind.contains(id)) return id;
+  }
+  final found = {
+    for (final id in _siteNames.keys)
+      if (text.contains(id)) id,
+  };
+  return found.length == 1 ? found.single : null;
+}
+
+/// Opens the form of the same task. It starts nothing by itself.
+RunFix? _tryAgain(Map<String, dynamic> run) {
+  final kind = '${run['kind'] ?? ''}';
+  final site = _runSite(run, '');
+  final (String, Object?)? to = switch (kind) {
+    'search-global' ||
+    'global-search' ||
+    'multi-board-search' ||
+    'career' => ('/search', null),
+    'posts' || 'post-scan' => ('/search?mode=posts', null),
+    'autopilot' || 'autopilot-email' => ('/tools/autopilot_run', null),
+    'naukri-resume' => ('/tools/sync_resume', null),
+    'task-send_hr_emails' ||
+    'task_send_hr_emails' ||
+    'send-hr-emails' ||
+    'send_hr_emails' => ('/tools/send_hr_emails', null),
+    _ when kind.startsWith('apply-') => (
+      '/tools/apply_jobs',
+      {'platform': ?site},
+    ),
+    _ when runIsApplying(run) => ('/jobs', null),
+    _ when _isContactLookup(run) => ('/tools/find_hr_emails', null),
+    _ => null,
+  };
+  return to == null ? null : (label: 'Try again', route: to.$1, extra: to.$2);
+}
+
+/// Why a task failed, in plain words, and the one step that helps. Taken from
+/// the results and the last log lines of the server; when they do not say, so
+/// does this.
+({String reason, RunFix? fix}) runFailure(Map<String, dynamic> run) {
+  final summary = run['outcome_summary'];
+  final sent = [
+    if (summary is Map) ...[
+      summary['applications_submitted'],
+      summary['emails_sent'],
+    ],
+  ].any((n) => n is num && n > 0);
+  final reasons = {
+    for (final o in runOutcomes(run))
+      if ('${o['reason'] ?? ''}'.trim() case final text when text.isNotEmpty)
+        text,
+  };
+  final log = [
+    for (final line in run['log_tail'] as List? ?? const [])
+      if ('$line'.trim().isNotEmpty) '$line'.trim(),
+  ];
+  final last = log.length > 6 ? log.sublist(log.length - 6) : log;
+  final text = [...reasons, ...last].join('\n').toLowerCase();
+  final site = _runSite(run, text);
+  final name = _siteNames[site];
+  final signIn = site == null
+      ? null
+      : (
+          label: 'Sign in to $name again',
+          route: '/tools/login_platform',
+          extra: {'platform': site} as Object?,
+        );
+
+  if (_isLoginRun(run)) {
+    return (
+      reason: name == null
+          ? 'The sign-in was not finished, so nothing was saved.'
+          : 'The sign-in to $name was not finished, so nothing was saved.',
+      fix: signIn,
+    );
+  }
+  bool says(String pattern) => RegExp(pattern).hasMatch(text);
+  if (runOutcomes(run).any(
+        (o) =>
+            o['state'] == 'login_required' ||
+            const {'login', 'login_required'}.contains(o['status']),
+      ) ||
+      says(
+        r'session (has )?expired|signed (you )?out|logged (you )?out|not signed in|'
+        r'not logged in|sign in again|log in again|login required|'
+        r'(sign-in|login) (has )?expired|no saved (session|login)',
+      )) {
+    return (
+      reason:
+          '${name ?? 'The job site'} asked you to sign in again, so this task stopped.',
+      fix:
+          signIn ??
+          (label: 'Check your sign-ins', route: '/settings', extra: null),
+    );
+  }
+  if (says(
+    r'captcha|human check|security check|verify (that )?you are human',
+  )) {
+    return (
+      reason:
+          '${name ?? 'The job site'} asked for a security check, so this task stopped.',
+      fix: _tryAgain(run),
+    );
+  }
+  if (says(r'kill-switch|autopilot is stopped|automatic mode is off')) {
+    return (
+      reason: 'Automatic mode was turned off, so this task stopped.',
+      fix: null,
+    );
+  }
+  if (says(
+    r'timed? ?out|connection (refused|reset|closed)|err_internet|'
+    r'err_name_not_resolved|network is unreachable|could not connect',
+  )) {
+    return (
+      reason:
+          '${name ?? 'A page'} did not answer in time, so this task stopped.',
+      fix: _tryAgain(run),
+    );
+  }
+  if (reasons.length == 1) {
+    return (reason: reasons.single, fix: _tryAgain(run));
+  }
+  return (
+    reason: sent
+        ? 'We do not know why.'
+        : 'We do not know why. Nothing was confirmed.',
+    fix: _tryAgain(run),
+  );
 }
 
 bool _runHasActiveOutcome(Map<String, dynamic> run) => runOutcomes(run).any(
@@ -265,7 +467,7 @@ bool _runHasActiveOutcome(Map<String, dynamic> run) => runOutcomes(run).any(
   ),
 );
 
-/// Phase of a run for every Runs surface: Waiting, Running, Done, Stopped or Failed (never Needs review).
+/// Phase of a run for every Runs surface: Waiting, Running, Done, Stopped or Failed (never "needs you").
 String runPhase(Map<String, dynamic> run) {
   if (runIsRunning(run) || (runIsQueued(run) && _runHasActiveOutcome(run))) {
     return 'running';
@@ -334,7 +536,7 @@ double? runProgress(Map<String, dynamic> run) {
 class RunsScreen extends ConsumerStatefulWidget {
   const RunsScreen({super.key, this.initialSchedule = false});
 
-  /// Open on the Schedule segment (old /schedule links land here).
+  /// Open on "Start times" (old /schedule links land here).
   final bool initialSchedule;
   @override
   ConsumerState<RunsScreen> createState() => _RunsScreenState();
@@ -388,11 +590,17 @@ class _RunsScreenState extends ConsumerState<RunsScreen>
     super.dispose();
   }
 
-  Future<void> _stop(String runId) async {
+  Future<void> _stop(Map<String, dynamic> run) async {
+    final runId = '${run['run_id']}';
     if (_stopping.contains(runId)) return;
-    setState(() => _stopping.add(runId));
     try {
-      if (await _cancelTask(context, ref, runId) && mounted) {
+      final stopped = await cancelTask(
+        context,
+        ref,
+        run,
+        onConfirmed: () => setState(() => _stopping.add(runId)),
+      );
+      if (stopped && mounted) {
         ref.invalidate(runsProvider);
         ref.invalidate(queueProvider);
         ref.invalidate(jobsProvider);
@@ -407,27 +615,27 @@ class _RunsScreenState extends ConsumerState<RunsScreen>
     }
   }
 
-  List<Widget> _header() => [
-    const NrScreenHeader(title: 'Activity'),
-    const SizedBox(height: 16),
-    NrSegmented<_RunsMode>(
+  static const _title = NrHeader(title: 'Activity', back: false);
+
+  List<Widget> _tabs() => [
+    NrTabs<_RunsMode>(
       key: const ValueKey('runs-mode-bar'),
-      segments: const [
-        NrSegment(
+      items: const [
+        NrChipItem(
           _RunsMode.timeline,
-          'Timeline',
+          'History',
           key: ValueKey('runs-mode:timeline'),
         ),
-        NrSegment(
+        NrChipItem(
           _RunsMode.schedule,
-          'Schedule',
+          'Start times',
           key: ValueKey('runs-mode:schedule'),
         ),
       ],
       selected: _mode,
-      onChanged: (mode) => setState(() => _mode = mode),
+      onSelected: (mode) => setState(() => _mode = mode),
     ),
-    const SizedBox(height: 16),
+    const SizedBox(height: nrBlockGap),
   ];
 
   @override
@@ -441,26 +649,18 @@ class _RunsScreenState extends ConsumerState<RunsScreen>
     }
     _visible = visible;
     return Scaffold(
-      body: SafeArea(
-        bottom: false,
-        child: ContentFrame(
-          maxWidth: 960,
-          child: _mode == _RunsMode.schedule
-              ? ScheduleScreen(embedded: true, leading: _header())
-              : _timeline(context),
-        ),
-      ),
+      body: _mode == _RunsMode.schedule
+          ? ScheduleScreen(embedded: true, leading: _tabs())
+          : _timeline(context),
     );
   }
 
   Widget _timeline(BuildContext context) {
-    final header = _header();
-    final padding = nrPagePadding(context);
     if (ref.watch(clientProvider) == null) {
-      return ListView(
-        padding: padding,
+      return NrPage(
+        header: _title,
         children: [
-          ...header,
+          ..._tabs(),
           const NotConnectedCard(
             message: 'Connect your server to watch tasks as they run and see what each one did.',
           ),
@@ -468,38 +668,92 @@ class _RunsScreenState extends ConsumerState<RunsScreen>
       );
     }
     final runs = ref.watch(runsProvider);
-    return RefreshIndicator(
+    return NrPage(
+      header: _title,
       onRefresh: () async {
         ref.invalidate(queueProvider);
-        await ref.refresh(runsProvider.future).then<void>((_) {});
+        try {
+          await ref.refresh(runsProvider.future).then<void>((_) {});
+        } catch (_) {
+          // The page shows the failure and a way to try again.
+        }
       },
-      child: runs.when(
-        skipLoadingOnRefresh: true,
-        loading: () => ListView(
-          padding: padding,
-          children: [
-            ...header,
-            const NrSkeletonList(rows: 7, padding: EdgeInsets.zero),
+      children: [
+        ..._tabs(),
+        ...runs.when(
+          skipLoadingOnRefresh: true,
+          loading: () => const [
+            NrSkeletonList(rows: 7, padding: EdgeInsets.zero),
           ],
-        ),
-        error: (error, _) => ListView(
-          physics: const AlwaysScrollableScrollPhysics(),
-          padding: padding,
-          children: [
-            ...header,
+          error: (error, _) => [
             ErrorPanel(
               error: error,
               onRetry: () => ref.invalidate(runsProvider),
             ),
           ],
+          data: (all) => _timelineRows(context, all),
         ),
-        data: (all) => ListView(
-          physics: const AlwaysScrollableScrollPhysics(),
-          padding: padding,
-          children: [...header, ..._timelineRows(context, all)],
-        ),
-      ),
+      ],
     );
+  }
+
+  Future<void> _pickFilter(
+    BuildContext link,
+    List<(_RunFilter, String, int)> choices,
+  ) async {
+    final box = link.findRenderObject()! as RenderBox;
+    final overlay =
+        Navigator.of(link).overlay!.context.findRenderObject()! as RenderBox;
+    final corner = box.localToGlobal(
+      Offset(0, box.size.height),
+      ancestor: overlay,
+    );
+    final picked = await showMenu<_RunFilter>(
+      context: link,
+      position: RelativeRect.fromLTRB(
+        corner.dx,
+        corner.dy,
+        overlay.size.width - corner.dx - box.size.width,
+        0,
+      ),
+      items: [
+        for (final (value, label, count) in choices)
+          PopupMenuItem(
+            key: ValueKey('runs-filter:${value.name}'),
+            value: value,
+            child: Semantics(
+              selected: value == _filter,
+              child: Row(
+                children: [
+                  Expanded(
+                    child: Text(
+                      value == _RunFilter.all ? label : '$label $count',
+                      style: nrType(
+                        link,
+                        NrType.text,
+                        strong: value == _filter,
+                      ),
+                    ),
+                  ),
+                  if (value == _filter) ...[
+                    const SizedBox(width: s16),
+                    LucideIcon(
+                      'check',
+                      size: s16,
+                      color: AppTheme.primaryTextOf(link),
+                    ),
+                  ],
+                ],
+              ),
+            ),
+          ),
+      ],
+    );
+    if (picked == null || !mounted) return;
+    setState(() {
+      _filter = picked;
+      _visibleCount = _initialVisible;
+    });
   }
 
   List<Widget> _timelineRows(
@@ -532,81 +786,66 @@ class _RunsScreenState extends ConsumerState<RunsScreen>
     };
     final shown = list.take(_visibleCount).toList();
     final remaining = list.length - shown.length;
-    String day(Map<String, dynamic> run) =>
-        nrDay(run['started'], fallback: 'Earlier');
-    return [
-      if (_filter != _RunFilter.active) ...[
-        for (var i = 0; i < running.length; i++) ...[
-          _LiveRunCard(
-            run: running[i],
-            lead: i == 0,
-            stopping: _stopping.contains('${running[i]['run_id']}'),
-            onStop: () => _stop('${running[i]['run_id']}'),
-          ),
-          const SizedBox(height: 12),
-        ],
-        if (queued.isNotEmpty) ...[
-          _QueuedRunsCard(
-            runs: queued,
-            expanded: _queuedExpanded,
-            onToggle: () => setState(() => _queuedExpanded = !_queuedExpanded),
-            stopping: _stopping,
-            onStop: _stop,
-          ),
-          const SizedBox(height: 12),
-        ],
-      ],
-      NrChipBar<_RunFilter>(
-        key: const ValueKey('runs-filter-pills'),
-        padding: EdgeInsets.zero,
-        items: [
-          for (final (value, label, count) in [
-            (_RunFilter.all, 'All', all.length),
-            (_RunFilter.active, 'In progress', live.length),
-            (_RunFilter.failed, 'Failed', failed),
-          ])
-            NrChipItem(
-              value,
-              label,
-              count: count,
-              key: ValueKey('runs-filter:${value.name}'),
-            ),
-        ],
-        selected: _filter,
-        onSelected: (value) => setState(() {
-          _filter = value;
-          _visibleCount = _initialVisible;
-        }),
+    final days = <(String, List<Map<String, dynamic>>)>[];
+    for (final run in shown) {
+      final day = nrDay(run['started'], fallback: 'Earlier');
+      if (days.isEmpty || days.last.$1 != day) days.add((day, []));
+      days.last.$2.add(run);
+    }
+    final choices = [
+      (_RunFilter.all, 'All', all.length),
+      (_RunFilter.active, 'In progress', live.length),
+      (_RunFilter.failed, 'Failed', failed),
+    ];
+    final menu = Builder(
+      key: const ValueKey('runs-filter-pills'),
+      builder: (link) => NrLink(
+        switch (_filter) {
+          _RunFilter.all => 'All tasks',
+          _RunFilter.active => 'In progress',
+          _RunFilter.failed => 'Failed',
+        },
+        icon: 'chevron-down',
+        onPressed: () => _pickFilter(link, choices),
       ),
+    );
+    return [
+      if (_filter != _RunFilter.active && live.isNotEmpty)
+        _LiveCard(
+          running: running,
+          queued: queued,
+          expanded: _queuedExpanded,
+          onToggle: () => setState(() => _queuedExpanded = !_queuedExpanded),
+          stopping: _stopping,
+          onStop: _stop,
+        ),
       if (list.isEmpty)
-        Padding(
-          padding: const EdgeInsets.symmetric(vertical: 40),
-          child: Text(
-            switch (_filter) {
-              _RunFilter.active => 'Nothing is running right now.',
-              _RunFilter.failed => 'No task has failed.',
-              _RunFilter.all => 'Finished tasks show up here.',
-            },
-            textAlign: TextAlign.center,
-            style: nrText(
-              context,
-              size: 15,
-              color: AppTheme.textMutedOf(context),
+        NrSection(
+          title: 'Tasks',
+          trailing: menu,
+          child: NrCard(
+            child: Text(
+              switch (_filter) {
+                _RunFilter.active => 'Nothing is running right now.',
+                _RunFilter.failed => 'No task has failed.',
+                _RunFilter.all => 'Finished tasks show up here.',
+              },
+              style: nrType(
+                context,
+                NrType.small,
+                color: AppTheme.textSecondaryOf(context),
+              ),
             ),
           ),
         ),
-      for (var i = 0; i < shown.length; i++) ...[
-        if (i == 0 || day(shown[i]) != day(shown[i - 1]))
-          Padding(
-            padding: EdgeInsets.only(top: i == 0 ? 16 : 20, bottom: 4),
-            child: NrSectionTitle(day(shown[i])),
+      for (final (i, (day, runs)) in days.indexed)
+        NrSection(
+          title: day,
+          trailing: i == 0 ? menu : null,
+          child: NrGroup(
+            children: [for (final run in runs) _runRow(context, run)],
           ),
-        _RunRow(
-          shown[i],
-          follows: i > 0 && day(shown[i]) == day(shown[i - 1]),
-          joined: i + 1 < shown.length && day(shown[i]) == day(shown[i + 1]),
         ),
-      ],
       if (remaining > 0)
         Center(
           child: NrButton(
@@ -654,7 +893,7 @@ String formatRunProgressLine(String raw) {
       'naukri' => 'Naukri',
       'indeed' => 'Indeed',
       'glassdoor' => 'Glassdoor',
-      'career' => 'Career page',
+      'career' => 'Company site',
       _ => '',
     };
     final jobId = decoded['job_id'];
@@ -689,65 +928,165 @@ bool _showLinkedAccountsForRun(String kind) {
 VoidCallback _openRun(BuildContext context, Map<String, dynamic> run) =>
     () => context.push('/runs/${Uri.encodeComponent('${run['run_id']}')}');
 
-/// White-on-cobalt or tinted progress line. Only drawn when the server
-/// reported per-application results, so it never stands for a guess.
-class _RunProgressLine extends StatelessWidget {
-  const _RunProgressLine(this.run, {required this.onColor});
-  final Map<String, dynamic> run;
-  final bool onColor;
+/// The name of a running task and where it works, such as "Applying on
+/// LinkedIn, since 7:40 PM".
+String _runWhere(Map<String, dynamic> run, {required bool named}) {
+  final since = nrTime(run['started']);
+  final kind = '${run['kind'] ?? ''}';
+  final site = kind.startsWith('apply-') ? _siteNames[_runSite(run, '')] : null;
+  final what = site != null
+      ? 'Applying on $site'
+      : named
+      ? runTitle(kind)
+      : '';
+  return [
+    if (run['dry_run'] == true) 'Practice, nothing is sent.',
+    if (what.isNotEmpty)
+      since.isEmpty ? what : '$what, since $since'
+    else if (since.isNotEmpty)
+      'Started $since',
+  ].join(' ');
+}
+
+/// "4 of 10 finished", only from results that the server reported.
+String? _runHeadline(Map<String, dynamic> run) {
+  final progress = runProgress(run);
+  if (progress == null) return null;
+  final total = runOutcomes(run).length;
+  return '${(progress * total).round()} of $total finished';
+}
+
+/// What a running task does at this moment.
+String _runNow(Map<String, dynamic> run) {
+  for (final o in runOutcomes(run)) {
+    if (o['state'] != 'running') continue;
+    final title = '${o['title'] ?? ''}'.trim();
+    final company = '${o['company'] ?? ''}'.trim();
+    if (title.isEmpty) break;
+    return 'Now: $title${company.isEmpty ? '' : ' at $company'}';
+  }
+  final last = [
+    for (final line in run['log_tail'] as List? ?? const [])
+      if ('$line'.trim().isNotEmpty) '$line',
+  ].lastOrNull;
+  return last == null ? _runDescription(run) : formatRunProgressLine(last);
+}
+
+/// Everything that is running or waiting, on one card.
+class _LiveCard extends StatelessWidget {
+  const _LiveCard({
+    required this.running,
+    required this.queued,
+    required this.expanded,
+    required this.onToggle,
+    required this.stopping,
+    required this.onStop,
+  });
+
+  final List<Map<String, dynamic>> running;
+  final List<Map<String, dynamic>> queued;
+  final bool expanded;
+  final VoidCallback onToggle;
+  final Set<String> stopping;
+  final ValueChanged<Map<String, dynamic>> onStop;
 
   @override
   Widget build(BuildContext context) {
-    final progress = runProgress(run);
-    if (progress == null) return const SizedBox.shrink();
-    final total = runOutcomes(run).length;
-    return Padding(
-      padding: const EdgeInsets.only(top: 14),
+    final waiting = queued.length;
+    return NrCard(
+      padding: EdgeInsets.zero,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          ClipRRect(
-            borderRadius: BorderRadius.circular(999),
-            child: ColoredBox(
-              color: onColor ? AppTheme.primaryPressed : AppTheme.bgOf(context),
-              child: SizedBox(
-                height: 8,
-                child: AnimatedFractionallySizedBox(
-                  duration: nrMotion(context, 250),
-                  curve: Curves.easeOutCubic,
-                  alignment: Alignment.centerLeft,
-                  widthFactor: progress,
-                  child: DecoratedBox(
-                    decoration: BoxDecoration(
-                      color: onColor
-                          ? Colors.white
-                          : AppTheme.primaryOf(context),
-                      borderRadius: BorderRadius.circular(999),
+          for (final (i, run) in running.indexed) ...[
+            if (i > 0) const Divider(),
+            _LiveRun(
+              run: run,
+              lead: i == 0,
+              stopping: stopping.contains('${run['run_id']}'),
+              onStop: () => onStop(run),
+            ),
+          ],
+          if (waiting > 0) ...[
+            if (running.isNotEmpty) const Divider(),
+            Column(
+              key: const ValueKey('runs-queued-card'),
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Semantics(
+                  button: true,
+                  expanded: expanded,
+                  child: InkWell(
+                    key: const ValueKey('runs-queued-toggle'),
+                    onTap: onToggle,
+                    child: ConstrainedBox(
+                      constraints: const BoxConstraints(minHeight: s48),
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: s16,
+                          vertical: s8,
+                        ),
+                        child: Row(
+                          children: [
+                            Expanded(
+                              child: Text(
+                                running.isEmpty
+                                    ? waiting == 1
+                                          ? '1 task is waiting to start'
+                                          : '$waiting tasks are waiting to start'
+                                    : waiting == 1
+                                    ? '1 more task starts after this'
+                                    : '$waiting more tasks start after this',
+                                style: nrType(context, NrType.small),
+                              ),
+                            ),
+                            const SizedBox(width: s8),
+                            AnimatedRotation(
+                              turns: expanded ? .25 : 0,
+                              duration: nrMotion(context),
+                              child: LucideIcon(
+                                'chevron-right',
+                                size: s16,
+                                color: AppTheme.textSecondaryOf(context),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
                     ),
                   ),
                 ),
-              ),
+                if (expanded)
+                  for (final run in queued) ...[
+                    const Divider(indent: s16, endIndent: s16),
+                    NrListRow(
+                      title: runTitle('${run['kind'] ?? ''}'),
+                      onTap: _openRun(context, run),
+                      trailing: NrButton(
+                        key: ValueKey('runs-stop:${run['run_id']}'),
+                        label: stopping.contains('${run['run_id']}')
+                            ? 'Stopping…'
+                            : 'Stop',
+                        kind: NrButtonKind.plain,
+                        expand: false,
+                        onPressed: stopping.contains('${run['run_id']}')
+                            ? null
+                            : () => onStop(run),
+                      ),
+                    ),
+                  ],
+              ],
             ),
-          ),
-          const SizedBox(height: 8),
-          Text(
-            '${(progress * total).round()} of $total applications have a result',
-            style: nrText(
-              context,
-              size: 13,
-              color: onColor ? Colors.white : AppTheme.textSecondaryOf(context),
-            ),
-          ),
+          ],
         ],
       ),
     );
   }
 }
 
-/// A task that is running now, with the last thing it reported. The first one
-/// is the cobalt field at the top of the timeline; more are quieter.
-class _LiveRunCard extends StatelessWidget {
-  const _LiveRunCard({
+/// A task that runs now. The first one carries the largest text of the page.
+class _LiveRun extends StatelessWidget {
+  const _LiveRun({
     required this.run,
     required this.lead,
     required this.stopping,
@@ -761,377 +1100,196 @@ class _LiveRunCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final logs = (run['log_tail'] as List? ?? const [])
-        .map((line) => '$line'.trim())
-        .where((line) => line.isNotEmpty)
-        .toList();
-    final meta = logs.isNotEmpty
-        ? formatRunProgressLine(logs.last)
-        : _runDescription(run);
-    final since = nrTime(run['started']);
-    final ink = lead ? Colors.white : AppTheme.textOf(context);
-    final quiet = lead ? Colors.white : AppTheme.textSecondaryOf(context);
-    final radius = BorderRadius.circular(
-      lead ? AppTheme.radiusField : AppTheme.radiusObject,
+    final large = nrLargeText(context);
+    final headline = lead ? _runHeadline(run) : null;
+    final where = _runWhere(run, named: headline != null);
+    final progress = runProgress(run);
+    final stop = NrButton(
+      key: ValueKey('runs-stop:${run['run_id']}'),
+      label: stopping ? 'Stopping…' : 'Stop',
+      kind: NrButtonKind.outlined,
+      expand: large,
+      onPressed: stopping ? null : onStop,
     );
-    return Material(
+    final words = Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(
+          headline ?? runTitle('${run['kind'] ?? ''}'),
+          style: nrType(
+            context,
+            lead ? NrType.display : NrType.text,
+            strong: true,
+          ),
+        ),
+        if (where.isNotEmpty) ...[
+          if (lead) const SizedBox(height: s8),
+          Text(
+            where,
+            style: nrType(
+              context,
+              NrType.small,
+              color: AppTheme.textSecondaryOf(context),
+            ),
+          ),
+        ],
+      ],
+    );
+    return InkWell(
       key: ValueKey('runs-live:${run['run_id']}'),
-      color: lead ? AppTheme.primary : AppTheme.primarySoftOf(context),
-      borderRadius: radius,
-      child: InkWell(
-        borderRadius: radius,
-        onTap: _openRun(context, run),
-        child: Padding(
-          padding: EdgeInsets.fromLTRB(20, lead ? 14 : 10, 14, lead ? 20 : 14),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
+      onTap: _openRun(context, run),
+      child: Padding(
+        padding: const EdgeInsets.all(s16),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            if (large) ...[
+              words,
+              const SizedBox(height: s16),
+              stop,
+            ] else
               Row(
                 children: [
-                  Container(
-                    width: 8,
-                    height: 8,
-                    decoration: BoxDecoration(
-                      color: lead ? Colors.white : AppTheme.primaryOf(context),
-                      shape: BoxShape.circle,
-                    ),
-                  ),
-                  const SizedBox(width: 8),
-                  Expanded(
-                    child: Text(
-                      since.isEmpty ? 'Running now' : 'Running since $since',
-                      style: nrText(
-                        context,
-                        size: 13,
-                        weight: FontWeight.w600,
-                        color: quiet,
-                      ),
-                    ),
-                  ),
-                  const SizedBox(width: 8),
-                  NrButton(
-                    key: ValueKey('runs-stop:${run['run_id']}'),
-                    label: stopping ? 'Stopping…' : 'Stop',
-                    kind: lead ? NrButtonKind.onColorTonal : NrButtonKind.plain,
-                    height: 48,
-                    expand: false,
-                    onPressed: stopping ? null : onStop,
-                  ),
+                  Expanded(child: words),
+                  const SizedBox(width: s16),
+                  stop,
                 ],
               ),
-              SizedBox(height: lead ? 8 : 0),
-              Padding(
-                padding: const EdgeInsets.only(right: 6),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    Text(
-                      runTitle('${run['kind'] ?? ''}'),
-                      style: nrText(
-                        context,
-                        size: lead ? 22 : 15,
-                        weight: lead ? FontWeight.w800 : FontWeight.w700,
-                        height: 1.25,
-                        color: ink,
-                      ),
-                    ),
-                    const SizedBox(height: 4),
-                    Text(
-                      meta,
-                      maxLines: 3,
-                      overflow: TextOverflow.ellipsis,
-                      style: nrText(
-                        context,
-                        size: lead ? 15 : 13,
-                        color: quiet,
-                      ),
-                    ),
-                    _RunProgressLine(run, onColor: lead),
-                  ],
-                ),
+            if (progress != null) ...[
+              SizedBox(height: large || lead ? s16 : s8),
+              NrProgressBar(value: progress),
+              if (!lead) ...[
+                const SizedBox(height: s8),
+                Text(_runHeadline(run)!, style: nrType(context, NrType.small)),
+              ],
+            ],
+            const SizedBox(height: s8),
+            Text(_runNow(run), style: nrType(context, NrType.small)),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// Picture and tint for what a task does.
+(String, NrTint) _runIcon(String kind) {
+  final k = kind.toLowerCase();
+  if (k.startsWith('login')) return ('log-in', NrTint.neutral);
+  if (k.contains('email') || k.contains('whatsapp')) {
+    return ('mail', NrTint.people);
+  }
+  if (k.startsWith('hr-') || k.contains('find_')) {
+    return ('user-search', NrTint.people);
+  }
+  if (k.startsWith('autopilot') && !k.contains('selected')) {
+    return ('zap', NrTint.times);
+  }
+  if (k.contains('apply') || k.contains('applications')) {
+    return ('briefcase', NrTint.jobs);
+  }
+  if (k.contains('resume')) return ('file-text', NrTint.profile);
+  if (k.contains('post')) return ('newspaper', NrTint.jobs);
+  if (k.contains('search') || k == 'career') return ('search', NrTint.jobs);
+  return ('activity', NrTint.neutral);
+}
+
+/// One finished, waiting or running task: what ran, when, and what came of it.
+Widget _runRow(BuildContext context, Map<String, dynamic> run) {
+  final phase = runPhase(run);
+  final (icon, tint) = switch (phase) {
+    'queued' => ('clock', NrTint.neutral),
+    'failed' => ('octagon-alert', NrTint.failed),
+    _ => _runIcon('${run['kind'] ?? ''}'),
+  };
+  final notice = runNotice(run);
+  final small = nrType(
+    context,
+    NrType.small,
+    color: AppTheme.textSecondaryOf(context),
+  );
+  final strong = nrType(context, NrType.small, strong: true);
+  final failure = phase == 'failed' ? runFailure(run) : null;
+  final counts = runCounts(run);
+  final ended = phase == 'finished' || phase == 'stopped';
+  final practice = _runModeLabel(run) == 'Practice';
+  return NrListRow(
+    key: ValueKey('run-row:${run['run_id']}'),
+    icon: icon,
+    tint: tint,
+    title: runTitle('${run['kind'] ?? ''}'),
+    meta: nrTime(run['started']).isEmpty ? null : nrTime(run['started']),
+    onTap: _openRun(context, run),
+    lines: [
+      if (failure != null) ...[
+        Text.rich(
+          TextSpan(
+            children: [
+              TextSpan(
+                text: 'Failed.',
+                style: strong.copyWith(color: AppTheme.errorOf(context)),
+              ),
+              TextSpan(
+                text: '${practice ? ' Practice.' : ''} ${failure.reason}',
               ),
             ],
           ),
+          style: small,
         ),
-      ),
-    );
-  }
-}
-
-class _QueuedRunsCard extends StatelessWidget {
-  const _QueuedRunsCard({
-    required this.runs,
-    required this.expanded,
-    required this.onToggle,
-    required this.stopping,
-    required this.onStop,
-  });
-
-  final List<Map<String, dynamic>> runs;
-  final bool expanded;
-  final VoidCallback onToggle;
-  final Set<String> stopping;
-  final void Function(String runId) onStop;
-
-  @override
-  Widget build(BuildContext context) => NrGroup(
-    key: const ValueKey('runs-queued-card'),
-    children: [
-      Padding(
-        padding: const EdgeInsets.fromLTRB(16, 4, 4, 4),
-        child: Row(
-          children: [
-            LucideIcon('clock', size: 20, color: AppTheme.textMutedOf(context)),
-            const SizedBox(width: 12),
-            Expanded(
-              child: Text(
-                '${runs.length} waiting to start',
-                style: nrText(context, size: 15, weight: FontWeight.w600),
-              ),
-            ),
-            NrButton(
-              key: const ValueKey('runs-queued-toggle'),
-              label: expanded ? 'Hide' : 'Show',
-              kind: NrButtonKind.plain,
-              height: 48,
-              expand: false,
-              onPressed: onToggle,
-            ),
-          ],
-        ),
-      ),
-      if (expanded)
-        for (final run in runs)
-          _QueuedRunRow(
-            run: run,
-            stopping: stopping.contains('${run['run_id']}'),
-            onStop: () => onStop('${run['run_id']}'),
+        if (failure.fix != null)
+          Text(
+            'See how to fix it',
+            style: strong.copyWith(color: AppTheme.primaryTextOf(context)),
           ),
-    ],
-  );
-}
-
-class _QueuedRunRow extends StatelessWidget {
-  const _QueuedRunRow({
-    required this.run,
-    required this.stopping,
-    required this.onStop,
-  });
-
-  final Map<String, dynamic> run;
-  final bool stopping;
-  final VoidCallback onStop;
-
-  @override
-  Widget build(BuildContext context) => NrListRow(
-    title: runTitle('${run['kind'] ?? ''}'),
-    onTap: _openRun(context, run),
-    padding: const EdgeInsets.fromLTRB(16, 4, 4, 4),
-    trailing: NrButton(
-      key: ValueKey('runs-stop:${run['run_id']}'),
-      label: stopping ? 'Stopping…' : 'Stop',
-      kind: NrButtonKind.plain,
-      height: 48,
-      expand: false,
-      onPressed: stopping ? null : onStop,
-    ),
-  );
-}
-
-/// Picture for what a task does.
-String _runIcon(String kind) {
-  final k = kind.toLowerCase();
-  if (k.startsWith('login')) return 'key';
-  if (k.contains('email')) return 'mail';
-  if (k.startsWith('hr-') || k.contains('find_')) return 'user-search';
-  if (k.startsWith('autopilot') && !k.contains('selected')) return 'bot';
-  if (k.contains('apply') || k.contains('applications')) return 'briefcase';
-  if (k.contains('resume')) return 'file-text';
-  if (k.contains('post')) return 'newspaper';
-  if (k.contains('search') || k == 'career') return 'search';
-  return 'activity';
-}
-
-/// The result of a finished task, with what needs the owner picked out.
-class _RunResultLine extends StatelessWidget {
-  const _RunResultLine(this.run);
-  final Map<String, dynamic> run;
-
-  @override
-  Widget build(BuildContext context) {
-    final style = nrText(
-      context,
-      size: 14,
-      color: AppTheme.textMutedOf(context),
-    );
-    final phase = runPhase(run);
-    final counts = runCounts(run);
-    if (counts.isEmpty || (phase != 'finished' && phase != 'stopped')) {
-      return Text(_runDescription(run), style: style);
-    }
-    return Text.rich(
-      key: ValueKey('run-receipt:${run['run_id']}'),
-      TextSpan(
-        children: [
-          if (phase == 'stopped') const TextSpan(text: 'Stopped after: '),
-          for (final (i, (key, n, label)) in counts.indexed) ...[
-            if (i > 0) const TextSpan(text: ', '),
+      ] else if (!ended) ...[
+        Text(runPhaseLabel(phase), style: strong),
+        Text(
+          practice ? 'Practice. ${_runDescription(run)}' : _runDescription(run),
+          style: small,
+        ),
+      ] else if (counts.isEmpty)
+        Semantics(
+          label: phase == 'stopped' ? null : runPhaseLabel(phase),
+          child: Text(
+            practice && phase == 'stopped'
+                ? 'Practice. ${_runDescription(run)}'
+                : _runDescription(run),
+            style: small,
+          ),
+        )
+      else
+        Semantics(
+          label: phase == 'stopped' ? null : runPhaseLabel(phase),
+          child: Text.rich(
+            key: ValueKey('run-receipt:${run['run_id']}'),
             TextSpan(
-              text: '$n $label',
-              style: key == 'applications_needing_review'
-                  ? TextStyle(
-                      color: AppTheme.warnOf(context),
-                      fontWeight: FontWeight.w600,
-                    )
-                  : null,
-            ),
-          ],
-        ],
-      ),
-      style: style,
-    );
-  }
-}
-
-/// One entry of the timeline: what ran, when, and what came of it.
-class _RunRow extends StatelessWidget {
-  const _RunRow(this.run, {this.follows = false, this.joined = false});
-  final Map<String, dynamic> run;
-
-  /// The line comes in from the entry above of the same day.
-  final bool follows;
-
-  /// Another entry of the same day comes next, so the line goes on.
-  final bool joined;
-
-  @override
-  Widget build(BuildContext context) {
-    final phase = runPhase(run);
-    // Green stands for something that was confirmed as sent, not for "ended".
-    final confirmed =
-        run['dry_run'] != true &&
-        runCounts(
-          run,
-        ).any((c) => c.$1 == 'applications_submitted' || c.$1 == 'emails_sent');
-    final (icon, tone) = switch (phase) {
-      'running' => ('loader', NrTone.info),
-      'queued' => ('clock', NrTone.info),
-      'failed' => ('octagon-alert', NrTone.danger),
-      'stopped' => ('circle-x', NrTone.neutral),
-      _ => (
-        _runIcon('${run['kind'] ?? ''}'),
-        confirmed ? NrTone.success : NrTone.neutral,
-      ),
-    };
-    final (fill, ink) = nrToneColors(context, tone);
-    final mode = _runModeLabel(run);
-    final time = nrTime(run['started']);
-    final notice = runNotice(run);
-    return Material(
-      key: ValueKey('run-row:${run['run_id']}'),
-      type: MaterialType.transparency,
-      child: InkWell(
-        borderRadius: BorderRadius.circular(AppTheme.radiusObject),
-        onTap: _openRun(context, run),
-        child: Stack(
-          children: [
-            if (joined)
-              Positioned(
-                left: 20,
-                top: 56,
-                bottom: 0,
-                width: 2,
-                child: ColoredBox(color: AppTheme.borderOf(context)),
-              ),
-            if (follows)
-              Positioned(
-                left: 20,
-                top: 0,
-                height: 6,
-                width: 2,
-                child: ColoredBox(color: AppTheme.borderOf(context)),
-              ),
-            Padding(
-              padding: const EdgeInsets.symmetric(vertical: 10),
-              child: Row(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Semantics(
-                    label: runPhaseLabel(phase),
-                    child: Container(
-                      width: 42,
-                      height: 42,
-                      alignment: Alignment.center,
-                      decoration: BoxDecoration(
-                        color: fill,
-                        shape: BoxShape.circle,
+              children: [
+                if (practice) const TextSpan(text: 'Practice. '),
+                if (phase == 'stopped') const TextSpan(text: 'Stopped after: '),
+                for (final (i, (key, n, label)) in counts.indexed) ...[
+                  if (i > 0) const TextSpan(text: ', '),
+                  TextSpan(
+                    text: '$n $label',
+                    style: switch (key) {
+                      'applications_needing_review' => strong.copyWith(
+                        color: AppTheme.warnOf(context),
                       ),
-                      child: LucideIcon(icon, size: 20, color: ink),
-                    ),
-                  ),
-                  const SizedBox(width: 14),
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Row(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Expanded(
-                              child: Text(
-                                runTitle('${run['kind'] ?? ''}'),
-                                style: nrText(
-                                  context,
-                                  size: 15,
-                                  weight: FontWeight.w600,
-                                  height: 1.35,
-                                ),
-                              ),
-                            ),
-                            if (time.isNotEmpty) ...[
-                              const SizedBox(width: 10),
-                              Text(
-                                time,
-                                style: nrText(
-                                  context,
-                                  size: 13,
-                                  height: 1.55,
-                                  color: AppTheme.textMutedOf(context),
-                                ),
-                              ),
-                            ],
-                          ],
-                        ),
-                        const SizedBox(height: 2),
-                        _RunResultLine(run),
-                        if (phase != 'finished' || mode == 'Practice') ...[
-                          const SizedBox(height: 6),
-                          Wrap(
-                            spacing: 6,
-                            runSpacing: 6,
-                            children: [
-                              if (phase != 'finished')
-                                NrStatusPill(runPhaseLabel(phase), tone: tone),
-                              if (mode == 'Practice')
-                                const NrStatusPill('Practice'),
-                            ],
-                          ),
-                        ],
-                        if (notice.isNotEmpty) ...[
-                          const SizedBox(height: 8),
-                          InfoNotice(attention: true, message: notice),
-                        ],
-                      ],
-                    ),
+                      'email_failures' => strong.copyWith(
+                        color: AppTheme.errorOf(context),
+                      ),
+                      _ => null,
+                    },
                   ),
                 ],
-              ),
+              ],
             ),
-          ],
+            style: small,
+          ),
         ),
-      ),
-    );
-  }
+      if (notice.isNotEmpty)
+        Text(notice, style: small.copyWith(color: AppTheme.warnOf(context))),
+    ],
+  );
 }
 
 /// One day of [NrActivityBars].
@@ -1143,7 +1301,7 @@ class NrActivityBars extends StatelessWidget {
   const NrActivityBars({super.key, required this.days});
   final List<NrActivityDay> days;
 
-  static const _height = 92.0;
+  static const _height = 96.0;
 
   @override
   Widget build(BuildContext context) {
@@ -1154,18 +1312,14 @@ class NrActivityBars extends StatelessWidget {
       if (d.applied > top) top = d.applied;
       if (d.emails > top) top = d.emails;
     }
-    final appliedInk = AppTheme.primaryOf(context);
-    final emailInk = AppTheme.fieldBorderOf(context);
+    final c = NrColors.of(context);
     Widget bar(int value, Color color) => Flexible(
       child: Container(
-        constraints: const BoxConstraints(maxWidth: 14),
-        height: value <= 0 ? 0 : (_height * value / top).clamp(4.0, _height),
+        constraints: const BoxConstraints(maxWidth: s16),
+        height: value <= 0 ? 0 : (_height * value / top).clamp(s4, _height),
         decoration: BoxDecoration(
           color: color,
-          borderRadius: const BorderRadius.vertical(
-            top: Radius.circular(4),
-            bottom: Radius.circular(2),
-          ),
+          borderRadius: const BorderRadius.vertical(top: Radius.circular(s4)),
         ),
       ),
     );
@@ -1175,12 +1329,12 @@ class NrActivityBars extends StatelessWidget {
         Row(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Expanded(child: _total(context, applied, 'Applied', appliedInk)),
-            const SizedBox(width: 12),
-            Expanded(child: _total(context, emails, 'Emails sent', emailInk)),
+            Expanded(child: _total(context, applied, 'Applied', c.button)),
+            const SizedBox(width: s16),
+            Expanded(child: _total(context, emails, 'Emails sent', c.barOther)),
           ],
         ),
-        const SizedBox(height: 20),
+        const SizedBox(height: s16),
         Semantics(
           container: true,
           excludeSemantics: true,
@@ -1197,34 +1351,32 @@ class NrActivityBars extends StatelessWidget {
                     child: Column(
                       mainAxisSize: MainAxisSize.min,
                       children: [
-                        SizedBox(
+                        // Keeps two days apart where the bars fill the width.
+                        Container(
                           height: _height,
+                          padding: const EdgeInsets.symmetric(horizontal: s4),
                           child: Row(
                             mainAxisAlignment: MainAxisAlignment.center,
                             crossAxisAlignment: CrossAxisAlignment.end,
                             children: [
-                              bar(d.applied, appliedInk),
+                              bar(d.applied, c.button),
                               const SizedBox(width: 2),
-                              bar(d.emails, emailInk),
+                              bar(d.emails, c.barOther),
                             ],
                           ),
                         ),
-                        Container(height: 1, color: AppTheme.borderOf(context)),
-                        const SizedBox(height: 6),
+                        const Divider(),
+                        const SizedBox(height: s8),
                         FittedBox(
                           fit: BoxFit.scaleDown,
                           child: Text(
                             d.label,
                             maxLines: 1,
-                            style: nrText(
+                            style: nrType(
                               context,
-                              size: 12,
-                              weight: d.today
-                                  ? FontWeight.w700
-                                  : FontWeight.w500,
-                              color: d.today
-                                  ? AppTheme.textOf(context)
-                                  : AppTheme.textMutedOf(context),
+                              NrType.small,
+                              strong: true,
+                              color: d.today ? c.text : c.text2,
                             ),
                           ),
                         ),
@@ -1244,35 +1396,25 @@ class NrActivityBars extends StatelessWidget {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Text(
-              '$value',
-              style: nrText(
-                context,
-                size: 36,
-                weight: FontWeight.w800,
-                height: 1.1,
-              ),
-            ),
-            const SizedBox(height: 2),
+            Text('$value', style: nrType(context, NrType.title)),
             Row(
               children: [
                 Container(
-                  width: 11,
-                  height: 11,
+                  width: s8,
+                  height: s8,
                   decoration: BoxDecoration(
                     color: color,
-                    borderRadius: BorderRadius.circular(3),
+                    borderRadius: BorderRadius.circular(2),
                   ),
                 ),
-                const SizedBox(width: 7),
+                const SizedBox(width: s8),
                 Expanded(
                   child: Text(
                     label,
-                    style: nrText(
+                    style: nrType(
                       context,
-                      size: 14,
-                      weight: FontWeight.w500,
-                      color: AppTheme.textMutedOf(context),
+                      NrType.small,
+                      color: AppTheme.textSecondaryOf(context),
                     ),
                   ),
                 ),
@@ -1316,10 +1458,10 @@ class RunsWeekChart extends StatelessWidget {
         if (submitted is num) applied[index] += submitted.toInt();
       }
     }
-    final muted = nrText(
+    final muted = nrType(
       context,
-      size: 13,
-      color: AppTheme.textMutedOf(context),
+      NrType.small,
+      color: AppTheme.textSecondaryOf(context),
     );
     const names = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
     return NrSection(
@@ -1328,29 +1470,31 @@ class RunsWeekChart extends StatelessWidget {
       trailing: failed > 0
           ? NrStatusPill('$failed failed', tone: NrTone.danger)
           : null,
-      child: inWindow == 0
-          ? Text('No tasks ran in the last 7 days.', style: muted)
-          : Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                NrActivityBars(
-                  days: [
-                    for (var i = 0; i < 7; i++)
-                      (
-                        label: names[days[i].weekday - 1],
-                        applied: applied[i],
-                        emails: emails[i],
-                        today: i == 6,
-                      ),
-                  ],
-                ),
-                const SizedBox(height: 12),
-                Text(
-                  'From the $inWindow task${inWindow == 1 ? '' : 's'} in your recent history.',
-                  style: muted,
-                ),
-              ],
-            ),
+      child: NrCard(
+        child: inWindow == 0
+            ? Text('No tasks ran in the last 7 days.', style: muted)
+            : Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  NrActivityBars(
+                    days: [
+                      for (var i = 0; i < 7; i++)
+                        (
+                          label: names[days[i].weekday - 1],
+                          applied: applied[i],
+                          emails: emails[i],
+                          today: i == 6,
+                        ),
+                    ],
+                  ),
+                  const SizedBox(height: s16),
+                  Text(
+                    'From the $inWindow task${inWindow == 1 ? '' : 's'} in your recent history.',
+                    style: muted,
+                  ),
+                ],
+              ),
+      ),
     );
   }
 }
@@ -1367,6 +1511,7 @@ class _RunDetailScreenState extends ConsumerState<RunDetailScreen>
   Timer? _timer;
   bool _foreground = true;
   bool _busy = false;
+  final _emailsKey = GlobalKey();
 
   @override
   void initState() {
@@ -1400,11 +1545,14 @@ class _RunDetailScreenState extends ConsumerState<RunDetailScreen>
     super.dispose();
   }
 
-  Future<void> _cancel() async {
+  Future<void> _cancel(Map<String, dynamic> run) async {
     if (_busy) return;
-    setState(() => _busy = true);
     try {
-      if (await _cancelTask(context, ref, widget.runId) && mounted) {
+      final stopped = await cancelTask(context, ref, {
+        ...run,
+        'run_id': widget.runId,
+      }, onConfirmed: () => setState(() => _busy = true));
+      if (stopped && mounted) {
         ref.invalidate(runDetailProvider(widget.runId));
         ref.invalidate(runsProvider);
         ref.invalidate(queueProvider);
@@ -1418,6 +1566,21 @@ class _RunDetailScreenState extends ConsumerState<RunDetailScreen>
     } finally {
       if (mounted) setState(() => _busy = false);
     }
+  }
+
+  void _openJobs(bool ofThisRun) => context.go(
+    ofThisRun ? '/jobs?run_id=${Uri.encodeComponent(widget.runId)}' : '/jobs',
+  );
+
+  void _showEmails() {
+    final list = _emailsKey.currentContext;
+    if (list == null) return;
+    Scrollable.ensureVisible(
+      list,
+      alignment: .15,
+      duration: nrMotion(context, 300),
+      curve: Curves.easeOutCubic,
+    );
   }
 
   @override
@@ -1447,34 +1610,41 @@ class _RunDetailScreenState extends ConsumerState<RunDetailScreen>
         ref.invalidate(statusProvider);
       }
     });
+    final value = ref.watch(runDetailProvider(widget.runId));
+    final run = value.value;
     return Scaffold(
-      appBar: AppBar(
-        title: const Text('Task details'),
-        actions: [
-          IconButton(
-            tooltip: 'Refresh task',
-            icon: const LucideIcon('refresh-cw', size: 20),
-            onPressed: () => ref.invalidate(runDetailProvider(widget.runId)),
-          ),
-          const SizedBox(width: 8),
-        ],
-      ),
-      body: ContentFrame(
-        maxWidth: 960,
-        child: AsyncBody<Map<String, dynamic>>(
-          value: ref.watch(runDetailProvider(widget.runId)),
-          onRetry: () => ref.invalidate(runDetailProvider(widget.runId)),
-          data: (run) => RefreshIndicator(
-            onRefresh: () async {
-              ref.invalidate(runDetailProvider(widget.runId));
-              await ref.read(runDetailProvider(widget.runId).future);
-            },
-            child: ListView(
-              physics: const AlwaysScrollableScrollPhysics(),
-              padding: nrPagePadding(context, top: 8),
-              children: _content(context, run),
+      body: NrPage(
+        header: NrHeader(
+          title: run == null ? 'Task' : runTitle('${run['kind'] ?? ''}'),
+          actions: [
+            // Very large words need the width; pulling down does the same.
+            if (!nrVeryLargeText(context))
+              NrIconButton(
+                icon: 'refresh-cw',
+                tooltip: 'Refresh task',
+                onPressed: () =>
+                    ref.invalidate(runDetailProvider(widget.runId)),
+              ),
+          ],
+        ),
+        onRefresh: () async {
+          ref.invalidate(runDetailProvider(widget.runId));
+          try {
+            await ref.read(runDetailProvider(widget.runId).future);
+          } catch (_) {
+            // The page shows the failure and a way to try again.
+          }
+        },
+        children: value.when(
+          skipLoadingOnRefresh: true,
+          loading: () => const [NrSkeletonList(padding: EdgeInsets.zero)],
+          error: (error, _) => [
+            ErrorPanel(
+              error: error,
+              onRetry: () => ref.invalidate(runDetailProvider(widget.runId)),
             ),
-          ),
+          ],
+          data: (run) => _content(context, run),
         ),
       ),
     );
@@ -1483,6 +1653,7 @@ class _RunDetailScreenState extends ConsumerState<RunDetailScreen>
   List<Widget> _content(BuildContext context, Map<String, dynamic> run) {
     final phase = runPhase(run);
     final active = phase == 'running' || phase == 'queued';
+    final failed = phase == 'failed';
     final outcomes = runOutcomes(run);
     final summary = run['outcome_summary'] is Map
         ? (run['outcome_summary'] as Map).cast<String, dynamic>()
@@ -1511,77 +1682,119 @@ class _RunDetailScreenState extends ConsumerState<RunDetailScreen>
     final logs = (run['log_tail'] as List? ?? const [])
         .map((line) => '$line')
         .toList();
-    final notes = _detailStrings(details['phase_notes']);
-    final muted = nrText(
-      context,
-      size: 13,
-      color: AppTheme.textMutedOf(context),
+    final notes = _noteLines(
+      _detailStrings(details['phase_notes']),
+      details['email_lookup'] is Map
+          ? (details['email_lookup'] as Map).cast<String, dynamic>()
+          : null,
     );
+    final muted = nrType(
+      context,
+      NrType.small,
+      color: AppTheme.textSecondaryOf(context),
+    );
+    final attention = ref.watch(attentionProvider);
+    final before = failed ? _beforeItStopped(run) : const <Widget>[];
+    final lastStep = logs.lastWhere(
+      (line) => line.trim().isNotEmpty,
+      orElse: () => '',
+    );
+    final log = [
+      if (failed && lastStep.isNotEmpty) ...[
+        Text(
+          'Last step: ${formatRunProgressLine(lastStep)}',
+          style: nrType(context, NrType.small),
+        ),
+        const SizedBox(height: s16),
+      ],
+      SelectableText(widget.runId, style: muted),
+      const SizedBox(height: s16),
+      if (logs.isEmpty)
+        Text('No log output yet.', style: muted)
+      else
+        SizedBox(height: 360, child: LogView(lines: logs)),
+    ];
+    const gap = SizedBox(height: nrBlockGap);
     return [
       if (active)
-        _ActiveRunField(run: run, logs: logs, busy: _busy, onStop: _cancel)
+        _ActiveRun(run: run, busy: _busy, onStop: () => _cancel(run))
+      else if (failed)
+        _FailedRun(run)
       else
-        _FinishedRunHeader(run),
-      if (runCounts(run).isNotEmpty) ...[
-        const SizedBox(height: 24),
-        _RunFigures(runCounts(run)),
-      ],
+        _FinishedRun(run),
       if (runNotice(run) case final notice when notice.isNotEmpty) ...[
-        const SizedBox(height: 20),
+        gap,
         InfoNotice(attention: true, message: notice),
       ],
-      if (!active && _runModeLabel(run) == 'Practice') const _PracticeNote(),
-      if (!_isLoginRun(run)) ...[
-        const SizedBox(height: 24),
-        NrButton(
-          label: hasRunJobs ? 'View jobs from this run' : 'View applications',
-          kind: active || !hasRunJobs
-              ? NrButtonKind.tonal
-              : NrButtonKind.primary,
-          icon: 'briefcase',
-          onPressed: () => context.go(
-            hasRunJobs
-                ? '/jobs?run_id=${Uri.encodeComponent(widget.runId)}'
-                : '/jobs',
-          ),
+      if (!active && _runModeLabel(run) == 'Practice') ...[
+        gap,
+        const _PracticeNote(),
+      ],
+      if (before.isNotEmpty)
+        NrSection(
+          title: 'Before it stopped',
+          child: NrGroup(children: before),
         ),
+      // After a failure the rows above lead to the jobs already.
+      if (!_isLoginRun(run) &&
+          !(failed &&
+              sentEmails.isEmpty &&
+              (before.isNotEmpty || !hasRunJobs))) ...[
+        gap,
+        if (!hasRunJobs && sentEmails.isNotEmpty)
+          NrButton(label: 'View emails', icon: 'mail', onPressed: _showEmails)
+        else
+          NrButton(
+            label: 'View jobs',
+            kind: active || failed || !hasRunJobs
+                ? NrButtonKind.tonal
+                : NrButtonKind.primary,
+            icon: 'briefcase',
+            onPressed: () => _openJobs(hasRunJobs),
+          ),
       ],
-      if (active || runNeedsReview(run)) ...[
-        if (ref.watch(attentionProvider).value?.isNotEmpty ?? false)
-          const SizedBox(height: 20),
-        const AttentionBanner(),
-      ],
-      if (notes.isNotEmpty)
-        _RunNotes(
-          notes: notes,
-          lookup: details['email_lookup'] is Map
-              ? (details['email_lookup'] as Map).cast<String, dynamic>()
-              : null,
+      if (active || runNeedsReview(run))
+        if (attention.hasError) ...[
+          gap,
+          NrPartError(
+            'Could not check whether a job site is waiting for you.',
+            onRetry: () => ref.invalidate(attentionProvider),
+          ),
+        ] else ...[
+          if (attention.value?.isNotEmpty ?? false) gap,
+          const AttentionBanner(),
+        ],
+      if (notes.isNotEmpty && !failed)
+        NrSection(
+          title: 'What happened',
+          child: NrCard(child: _Notes(notes)),
         ),
       if (postFindings.isNotEmpty) _PostFindings(findings: postFindings),
       if (sentEmails.isNotEmpty)
-        _SentEmails(emails: sentEmails)
-      else if (run['dry_run'] != true && emailsSent > 0)
-        Padding(
-          padding: const EdgeInsets.only(top: 20),
-          child: Text(
-            'Recipient details are not available for this run.',
-            style: muted,
-          ),
-        ),
+        _SentEmails(key: _emailsKey, emails: sentEmails, total: emailsSent)
+      else if (run['dry_run'] != true && emailsSent > 0) ...[
+        gap,
+        Text('Recipient details are not available for this run.', style: muted),
+      ],
       if (outcomes.isNotEmpty)
         NrSection(
           title: 'Applications (${outcomes.length})',
-          child: _Rows([
-            for (final outcome in outcomes) _RunApplicationRow.outcome(outcome),
-          ]),
+          child: NrGroup(
+            children: [
+              for (final outcome in outcomes)
+                _applicationRow(context, outcome, live: true),
+            ],
+          ),
         )
       else if (applicationItems.isNotEmpty)
         NrSection(
           title: 'Applications (${applicationItems.length})',
-          child: _Rows([
-            for (final item in applicationItems) _RunApplicationRow.item(item),
-          ]),
+          child: NrGroup(
+            children: [
+              for (final item in applicationItems)
+                _applicationRow(context, item, live: false),
+            ],
+          ),
         ),
       if (discovered.isNotEmpty)
         NrSection(
@@ -1593,119 +1806,234 @@ class _RunDetailScreenState extends ConsumerState<RunDetailScreen>
                 'Scored against your profile. Applying only starts when you turn it on.',
                 style: muted,
               ),
-              const SizedBox(height: 4),
-              _Rows([for (final job in discovered) _DiscoveredJobRow(job)]),
+              const SizedBox(height: s8),
+              NrGroup(
+                children: [
+                  for (final job in discovered) _discoveredRow(context, job),
+                ],
+              ),
             ],
           ),
         ),
       if (_showLinkedAccountsForRun('${run['kind'] ?? ''}'))
         const _RunLinkedAccounts(),
-      const SizedBox(height: 28),
+      gap,
       NrGroup(
         children: [
           if (heldCount > 0 || heldItems.isNotEmpty)
-            _HeldJobs(count: heldCount, jobs: heldItems),
-          NrDisclosure(
-            title: 'Technical details',
-            subtitle: 'Task ID and server log',
-            icon: 'file-text',
-            childrenPadding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
-            children: [
-              SelectableText(widget.runId, style: muted),
-              const SizedBox(height: 12),
-              if (logs.isEmpty)
-                Text('No log output yet.', style: muted)
-              else
-                SizedBox(height: 360, child: LogView(lines: logs)),
-            ],
-          ),
+            _heldJobs(context, heldCount, heldItems),
+          if (failed)
+            NrDisclosure(
+              title: 'What happened',
+              subtitle: 'Every step and the log',
+              icon: 'file-text',
+              childrenPadding: const EdgeInsets.fromLTRB(s16, s8, s16, s16),
+              children: [
+                if (notes.isNotEmpty) ...[
+                  _Notes(notes),
+                  const SizedBox(height: s16),
+                ],
+                ...log,
+              ],
+            )
+          else
+            NrDisclosure(
+              title: 'Technical details',
+              subtitle: 'Task ID and server log',
+              icon: 'file-text',
+              childrenPadding: const EdgeInsets.fromLTRB(s16, s8, s16, s16),
+              children: log,
+            ),
         ],
       ),
+    ];
+  }
+
+  /// What is safe and what is not after a failed task, only from the results
+  /// and counts of the server.
+  List<Widget> _beforeItStopped(Map<String, dynamic> run) {
+    final outcomes = runOutcomes(run);
+    final counts = {for (final (key, n, _) in runCounts(run)) key: n};
+    // The server shows its own states in other words: a form without an answer
+    // of the site as "check_sent", a cancelled one as "skipped".
+    bool isIn(Map<String, dynamic> o, Set<String> states) =>
+        states.contains('${jobDisplay(o)?['state']}') ||
+        states.contains('${o['state'] ?? o['status']}');
+    List<Map<String, dynamic>> within(Set<String> states) => [
+      for (final o in outcomes)
+        if (isIn(o, states)) o,
+    ];
+    final unsure = within(const {
+      'check_sent',
+      'form_unconfirmed',
+      'unconfirmed',
+    });
+    // Never count an unconfirmed one as applied.
+    final applied = within(const {'applied', 'submitted'})
+      ..removeWhere(unsure.contains);
+    final waiting = within(const {'queued', 'cancelled', 'canceled'});
+    final errors = within(const {'error', 'failed'});
+    final needs = outcomes.where((o) {
+      return !unsure.contains(o) &&
+          !applied.contains(o) &&
+          !waiting.contains(o) &&
+          !errors.contains(o) &&
+          runNeedsReview({
+            'application_outcomes': [o],
+          });
+    }).length;
+    final some = outcomes.isNotEmpty;
+    final appliedCount = some
+        ? applied.length
+        : counts['applications_submitted'] ?? 0;
+    final proven =
+        applied.isNotEmpty &&
+        applied.every(
+          (o) =>
+              o['submission_confirmed'] == true ||
+              '${o['evidence'] ?? ''}'.trim().isNotEmpty,
+        );
+    final needCount = some ? needs : counts['applications_needing_review'] ?? 0;
+    final notTried = some
+        ? waiting.length
+        : counts['applications_cancelled'] ?? 0;
+    final site = _siteNames[_runSite(run, '')];
+    final colors = NrColors.of(context);
+    void open() => _openJobs(some);
+    NrListRow row(
+      String icon,
+      Color color,
+      String title, {
+      String? subtitle,
+      VoidCallback? onTap,
+    }) => NrListRow(
+      leading: NrIconTile(icon, bare: true, foreground: color),
+      title: title,
+      subtitle: subtitle,
+      onTap: onTap,
+    );
+    return [
+      if (appliedCount > 0)
+        row(
+          proven ? 'circle-check' : 'briefcase',
+          proven ? colors.confirmed : colors.text2,
+          '$appliedCount applied',
+          subtitle: proven
+              ? 'The site confirmed them'
+              : 'Open Jobs to see each one',
+          onTap: open,
+        ),
+      if (counts['emails_sent'] case final n?)
+        row('mail', colors.text2, '$n ${n == 1 ? 'email' : 'emails'} sent'),
+      if (unsure.isNotEmpty)
+        row(
+          'circle-alert',
+          colors.needsYouText,
+          '${unsure.length} not confirmed',
+          subtitle: 'Check on ${site ?? 'the site'} before you try it again',
+          onTap: open,
+        ),
+      if (needCount > 0)
+        row(
+          'circle-alert',
+          colors.needsYouText,
+          '$needCount ${needCount == 1 ? 'needs' : 'need'} you',
+          subtitle: 'Open Jobs to answer or check',
+          onTap: open,
+        ),
+      if (errors.isNotEmpty)
+        row(
+          'octagon-alert',
+          colors.failed,
+          '${errors.length} failed',
+          subtitle: 'The reason is under each one',
+          onTap: open,
+        ),
+      if (counts['email_failures'] case final n?)
+        row(
+          'octagon-alert',
+          colors.failed,
+          '$n ${n == 1 ? 'email' : 'emails'} failed',
+        ),
+      if (notTried > 0)
+        row(
+          'clock',
+          colors.text2,
+          '$notTried not tried',
+          subtitle: 'Still in Jobs, To apply',
+          onTap: open,
+        ),
     ];
   }
 }
 
 /// The task while it waits or runs, with its last step and Stop.
-class _ActiveRunField extends StatelessWidget {
-  const _ActiveRunField({
+class _ActiveRun extends StatelessWidget {
+  const _ActiveRun({
     required this.run,
-    required this.logs,
     required this.busy,
     required this.onStop,
   });
   final Map<String, dynamic> run;
-  final List<String> logs;
   final bool busy;
   final VoidCallback onStop;
 
   @override
   Widget build(BuildContext context) {
     final phase = runPhase(run);
-    final last = logs.lastWhere((l) => l.trim().isNotEmpty, orElse: () => '');
+    final running = phase == 'running';
+    final progress = running ? runProgress(run) : null;
+    final counts = runCounts(run);
+    final small = nrType(
+      context,
+      NrType.small,
+      color: AppTheme.textSecondaryOf(context),
+    );
+    final where = _runWhere(run, named: false);
     final meta = [
-      if (nrWhen(run['started']) case final at when at.isNotEmpty) at,
-      if (runOriginLabel(run) case final from when from.isNotEmpty) from,
-      ?_runModeLabel(run),
-    ].join(' · ');
-    return Container(
-      padding: const EdgeInsets.all(20),
-      decoration: BoxDecoration(
-        color: AppTheme.primary,
-        borderRadius: BorderRadius.circular(AppTheme.radiusField),
-      ),
+      if (where.isNotEmpty) where,
+      if (runOriginLabel(run) case final from when from.isNotEmpty)
+        // One sentence: "Since 9:41 AM, started by you".
+        where.isEmpty ? from : from.replaceFirst('Started', 'started'),
+      if (_runModeLabel(run) case final mode? when mode != 'Practice') mode,
+    ].join(', ');
+    return NrCard(
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           Text(
-            runPhaseLabel(phase),
-            style: nrText(
-              context,
-              size: 14,
-              weight: FontWeight.w600,
-              color: Colors.white,
-            ),
+            (running ? _runHeadline(run) : null) ?? runPhaseLabel(phase),
+            style: nrType(context, NrType.display),
           ),
-          const SizedBox(height: 4),
-          Semantics(
-            header: true,
-            child: Text(
-              runTitle('${run['kind'] ?? ''}'),
-              style: nrText(
-                context,
-                size: 25,
-                weight: FontWeight.w800,
-                height: 1.2,
-                color: Colors.white,
-              ),
-            ),
-          ),
-          const SizedBox(height: 8),
-          Text(
-            phase == 'running' && last.isNotEmpty
-                ? formatRunProgressLine(last)
-                : _runDescription(run, detail: true),
-            style: nrText(context, size: 15, color: Colors.white),
-          ),
-          if (runProgress(run) != null)
-            _RunProgressLine(run, onColor: true)
-          else if (phase == 'running' &&
-              !MediaQuery.disableAnimationsOf(context)) ...[
-            const SizedBox(height: 14),
-            const LinearProgressIndicator(
-              minHeight: 8,
-              color: Colors.white,
-              backgroundColor: AppTheme.primaryPressed,
-              borderRadius: BorderRadius.all(Radius.circular(999)),
-            ),
+          if (counts.isNotEmpty) ...[
+            const SizedBox(height: s8),
+            _CountsLine(counts),
           ],
           if (meta.isNotEmpty) ...[
-            const SizedBox(height: 12),
-            Text(meta, style: nrText(context, size: 13, color: Colors.white)),
+            const SizedBox(height: s8),
+            Text(meta, style: small),
           ],
-          const SizedBox(height: 20),
+          if (progress != null) ...[
+            const SizedBox(height: s16),
+            NrProgressBar(value: progress),
+          ] else if (running && !MediaQuery.disableAnimationsOf(context)) ...[
+            const SizedBox(height: s16),
+            LinearProgressIndicator(
+              minHeight: s8,
+              color: AppTheme.primaryOf(context),
+              backgroundColor: AppTheme.softOf(context),
+              borderRadius: BorderRadius.circular(s4),
+            ),
+          ],
+          const SizedBox(height: s8),
+          Text(
+            running ? _runNow(run) : _runDescription(run, detail: true),
+            style: nrType(context, NrType.small),
+          ),
+          const SizedBox(height: s16),
           NrButton(
             label: 'Stop task',
-            kind: NrButtonKind.onColorTonal,
+            kind: NrButtonKind.outlined,
             busy: busy,
             onPressed: onStop,
           ),
@@ -1715,90 +2043,152 @@ class _ActiveRunField extends StatelessWidget {
   }
 }
 
-class _FinishedRunHeader extends StatelessWidget {
-  const _FinishedRunHeader(this.run);
+/// "3 applied, 1 needs you", with what needs the owner picked out.
+class _CountsLine extends StatelessWidget {
+  const _CountsLine(this.counts);
+  final List<(String, int, String)> counts;
+
+  @override
+  Widget build(BuildContext context) => Text.rich(
+    TextSpan(
+      children: [
+        for (final (i, (key, n, label)) in counts.indexed) ...[
+          if (i > 0) const TextSpan(text: ', '),
+          TextSpan(
+            text: '$n $label',
+            style: key == 'applications_needing_review'
+                ? nrType(
+                    context,
+                    NrType.text,
+                    strong: true,
+                    color: AppTheme.warnOf(context),
+                  )
+                : null,
+          ),
+        ],
+      ],
+    ),
+    style: nrType(context, NrType.text),
+  );
+}
+
+/// "1 hr 13 min", or null when the start or the end is not known.
+String? _runTook(Map<String, dynamic> run) {
+  final started = nrParseDate(run['started']);
+  final finished = nrParseDate(run['finished']);
+  if (started == null || finished == null) return null;
+  final took = finished.difference(started);
+  if (took.isNegative) return null;
+  if (took.inMinutes < 1) return 'under a minute';
+  if (took.inMinutes < 60) return '${took.inMinutes} min';
+  return '${took.inHours} hr ${took.inMinutes % 60} min';
+}
+
+/// A failed task: why, when, and the one button that helps.
+class _FailedRun extends StatelessWidget {
+  const _FailedRun(this.run);
   final Map<String, dynamic> run;
 
   @override
   Widget build(BuildContext context) {
-    final phase = runPhase(run);
-    final mode = _runModeLabel(run);
-    final lastStep = formatRunProgressLine(
-      (run['log_tail'] as List? ?? const [])
-          .lastWhere((line) => '$line'.trim().isNotEmpty, orElse: () => '')
-          .toString(),
-    );
-    final started = nrParseDate(run['started']);
-    final finished = nrParseDate(run['finished']);
-    final took = started == null || finished == null
-        ? null
-        : finished.difference(started);
-    final meta = [
-      if (formatRunTime(run['started']) case final at when at.isNotEmpty) at,
-      if (took != null && !took.isNegative)
-        took.inMinutes < 1
-            ? 'took under a minute'
-            : took.inMinutes < 60
-            ? 'took ${took.inMinutes} min'
-            : 'took ${took.inHours} hr ${took.inMinutes % 60} min'
-      else if (started == null)
-        if (formatRunTime(run['finished']) case final at when at.isNotEmpty)
-          'finished $at',
-    ].join(', ');
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        NrScreenHeader(title: runTitle('${run['kind'] ?? ''}')),
-        const SizedBox(height: 10),
-        Wrap(
-          spacing: 8,
-          runSpacing: 8,
-          children: [
-            NrStatusPill(
-              runPhaseLabel(phase),
-              tone: phase == 'failed' ? NrTone.danger : NrTone.neutral,
-              icon: switch (phase) {
-                'failed' => 'octagon-alert',
-                'stopped' => 'circle-x',
-                _ => 'check',
-              },
+    final colors = NrColors.of(context);
+    final (:reason, :fix) = runFailure(run);
+    final at = formatRunTime(run['finished'] ?? run['started']);
+    final from = runOriginLabel(run);
+    return NrCard(
+      color: colors.failedSoft,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
+            children: [
+              LucideIcon('octagon-alert', size: s24, color: colors.failed),
+              const SizedBox(width: s8),
+              Expanded(
+                child: Text(
+                  'Failed',
+                  style: nrType(context, NrType.display, color: colors.failed),
+                ),
+              ),
+            ],
+          ),
+          if (at.isNotEmpty || from.isNotEmpty) ...[
+            const SizedBox(height: s8),
+            Text(
+              [at, from].where((s) => s.isNotEmpty).join('. '),
+              style: nrType(context, NrType.small),
             ),
-            if (mode != null) NrStatusPill(mode),
-            if (runOriginLabel(run) case final from when from.isNotEmpty)
-              NrStatusPill(from),
           ],
-        ),
-        const SizedBox(height: 14),
-        Text(
-          _runDescription(run, detail: true),
-          style: nrText(
-            context,
-            size: 15,
-            color: AppTheme.textSecondaryOf(context),
-          ),
-        ),
-        if (phase == 'failed' && lastStep.isNotEmpty) ...[
-          const SizedBox(height: 14),
-          InfoNotice(message: 'Last step: $lastStep'),
-          const SizedBox(height: 10),
-        ],
-        if (meta.isNotEmpty) ...[
-          const SizedBox(height: 4),
-          Text(
-            meta,
-            style: nrText(
-              context,
-              size: 13,
-              color: AppTheme.textMutedOf(context),
+          const SizedBox(height: s8),
+          Text(reason, style: nrType(context, NrType.text)),
+          if (fix != null) ...[
+            const SizedBox(height: s16),
+            NrButton(
+              label: fix.label,
+              onPressed: () =>
+                  fix.route.startsWith('/search') || fix.route == '/jobs'
+                  ? context.go(fix.route)
+                  : context.push(fix.route, extra: fix.extra),
             ),
-          ),
+          ],
         ],
-      ],
+      ),
     );
   }
 }
 
-/// The run's counts as large numbers, up to three beside each other.
+/// A task that ended by itself or was stopped, with its confirmed counts.
+class _FinishedRun extends StatelessWidget {
+  const _FinishedRun(this.run);
+  final Map<String, dynamic> run;
+
+  @override
+  Widget build(BuildContext context) {
+    final mode = _runModeLabel(run);
+    final at = nrParseDate(run['started']) ?? nrParseDate(run['finished']);
+    final day = nrDay(at);
+    final when = at == null
+        ? ''
+        : const {'Today', 'Yesterday'}.contains(day)
+        ? '${day.toLowerCase()} ${nrTime(at)}'
+        : '$day, ${nrTime(at)}';
+    final counts = runCounts(run);
+    final small = nrType(
+      context,
+      NrType.small,
+      color: AppTheme.textSecondaryOf(context),
+    );
+    final from = runOriginLabel(run);
+    return NrCard(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Text(
+            [
+              runPhaseLabel(runPhase(run)),
+              if (when.isNotEmpty) when,
+              ?_runTook(run),
+            ].join(', '),
+            style: nrType(context, NrType.text, strong: true),
+          ),
+          if (mode != null) Text(mode, style: small),
+          if (from.isNotEmpty) Text(from, style: small),
+          const SizedBox(height: s8),
+          Text(
+            _runDescription(run, detail: true),
+            style: nrType(context, NrType.small),
+          ),
+          if (counts.isNotEmpty) ...[
+            const SizedBox(height: s16),
+            _RunFigures(counts),
+          ],
+        ],
+      ),
+    );
+  }
+}
+
+/// The run's counts, up to three beside each other.
 class _RunFigures extends StatelessWidget {
   const _RunFigures(this.counts);
   final List<(String, int, String)> counts;
@@ -1806,48 +2196,28 @@ class _RunFigures extends StatelessWidget {
   @override
   Widget build(BuildContext context) => LayoutBuilder(
     builder: (context, box) {
-      final wide = MediaQuery.textScalerOf(context).scale(14) <= 18;
-      final columns = counts.length < 3 || !wide ? 2 : 3;
+      final columns = counts.length < 3 || nrLargeText(context) ? 2 : 3;
+      final width = (box.maxWidth - s16 * (columns - 1)) / columns;
       return Wrap(
-        runSpacing: 18,
+        spacing: s16,
+        runSpacing: s16,
         children: [
           for (final (key, n, label) in counts)
             SizedBox(
-              width: box.maxWidth / columns,
-              child: Padding(
-                padding: const EdgeInsets.only(right: 10),
-                child: NrStatFigure(
-                  value: n,
-                  label: label,
-                  size: 40,
-                  color: switch (key) {
-                    'applications_needing_review' => AppTheme.warnOf(context),
-                    'email_failures' => AppTheme.errorOf(context),
-                    _ => null,
-                  },
-                ),
+              width: width.floorToDouble(),
+              child: NrStatFigure(
+                value: n,
+                label: label,
+                color: switch (key) {
+                  'applications_needing_review' => AppTheme.warnOf(context),
+                  'email_failures' => AppTheme.errorOf(context),
+                  _ => null,
+                },
               ),
             ),
         ],
       );
     },
-  );
-}
-
-/// Rows straight on the page with hairlines between them.
-class _Rows extends StatelessWidget {
-  const _Rows(this.children);
-  final List<Widget> children;
-
-  @override
-  Widget build(BuildContext context) => Column(
-    crossAxisAlignment: CrossAxisAlignment.stretch,
-    children: [
-      for (final (i, child) in children.indexed) ...[
-        if (i > 0) Divider(height: 1, color: AppTheme.borderOf(context)),
-        child,
-      ],
-    ],
   );
 }
 
@@ -1871,68 +2241,39 @@ List<String> _detailStrings(Object? value) => value is List
     : const [];
 
 /// Why a run found, sent or applied to what it did, including why counts were 0.
-class _RunNotes extends StatelessWidget {
-  const _RunNotes({required this.notes, this.lookup});
+List<String> _noteLines(List<String> notes, Map<String, dynamic>? lookup) {
+  if (notes.isEmpty) return const [];
+  final showLookup =
+      lookup != null && !notes.any((n) => n.startsWith('Email:'));
+  final lookupText = [
+    for (final e in const {
+      'lookups': 'lookups',
+      'no_contact': 'no verified contact',
+      'deferred': 'deferred',
+    }.entries)
+      if (lookup?[e.key] is int && (lookup![e.key] as int) > 0)
+        '${lookup[e.key]} ${e.value}',
+  ].join(', ');
+  return [
+    ...notes,
+    if (showLookup && lookupText.isNotEmpty) 'Email: $lookupText',
+  ];
+}
 
-  final List<String> notes;
-  final Map<String, dynamic>? lookup;
+class _Notes extends StatelessWidget {
+  const _Notes(this.lines);
+  final List<String> lines;
 
   @override
-  Widget build(BuildContext context) {
-    final showLookup =
-        lookup != null && !notes.any((n) => n.startsWith('Email:'));
-    final lookupText = [
-      for (final e in const {
-        'lookups': 'lookups',
-        'no_contact': 'no verified contact',
-        'deferred': 'deferred',
-      }.entries)
-        if (lookup?[e.key] is int && (lookup![e.key] as int) > 0)
-          '${lookup![e.key]} ${e.value}',
-    ].join(' · ');
-    final lines = [
-      ...notes,
-      if (showLookup && lookupText.isNotEmpty) 'Email: $lookupText',
-    ];
-    return NrSection(
-      title: 'What happened',
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          for (final line in lines)
-            Padding(
-              padding: const EdgeInsets.only(bottom: 10),
-              child: Row(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Padding(
-                    padding: const EdgeInsets.only(top: 8, right: 12),
-                    child: Container(
-                      width: 6,
-                      height: 6,
-                      decoration: BoxDecoration(
-                        color: AppTheme.primaryOf(context),
-                        shape: BoxShape.circle,
-                      ),
-                    ),
-                  ),
-                  Expanded(
-                    child: Text(
-                      line,
-                      style: nrText(
-                        context,
-                        size: 15,
-                        color: AppTheme.textSecondaryOf(context),
-                      ),
-                    ),
-                  ),
-                ],
-              ),
-            ),
-        ],
-      ),
-    );
-  }
+  Widget build(BuildContext context) => Column(
+    crossAxisAlignment: CrossAxisAlignment.stretch,
+    children: [
+      for (final (i, line) in lines.indexed) ...[
+        if (i > 0) const SizedBox(height: s8),
+        Text(line, style: nrType(context, NrType.text)),
+      ],
+    ],
+  );
 }
 
 /// Matched hiring posts from a `posts` run: who posted, how to apply and
@@ -1952,7 +2293,7 @@ class _PostFindings extends StatelessWidget {
   static (String, NrTone)? _status(String raw) => switch (raw) {
     'applied' => ('Applied', NrTone.success),
     'already_applied' => ('Applied earlier', NrTone.success),
-    'running' => ('Applying…', NrTone.info),
+    'running' => ('Applying now', NrTone.info),
     'emailed' => ('Emailed HR', NrTone.success),
     'form_unconfirmed' => ('Check if sent', NrTone.needsYou),
     'closed' => ('Job closed', NrTone.neutral),
@@ -1960,7 +2301,7 @@ class _PostFindings extends StatelessWidget {
     'failed' => ('Failed', NrTone.danger),
     'dry_run' => ('Practice, not sent', NrTone.neutral),
     'queued' || 'email_queued' => ('Waiting', NrTone.info),
-    'needs_review' => ('Needs review', NrTone.needsYou),
+    'needs_review' => ('Needs you', NrTone.needsYou),
     'no_link' => ('No link', NrTone.neutral),
     _ => null,
   };
@@ -1969,7 +2310,7 @@ class _PostFindings extends StatelessWidget {
   Widget build(BuildContext context) => NrSection(
     key: const ValueKey('post-findings-card'),
     title: 'Matched posts (${findings.length})',
-    child: _Rows([for (final f in findings) _finding(context, f)]),
+    child: NrGroup(children: [for (final f in findings) _finding(context, f)]),
   );
 
   Widget _finding(BuildContext context, Map<String, dynamic> f) {
@@ -1989,47 +2330,31 @@ class _PostFindings extends StatelessWidget {
       for (final l in (f['links'] as List? ?? const []))
         if ('$l'.startsWith('https://')) '$l',
     ];
-    final small = nrText(
+    final small = nrType(
       context,
-      size: 13,
-      color: AppTheme.textMutedOf(context),
+      NrType.small,
+      color: AppTheme.textSecondaryOf(context),
     );
     return Padding(
-      padding: const EdgeInsets.symmetric(vertical: 14),
+      padding: const EdgeInsets.all(s16),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Text(
             role.isEmpty ? 'Hiring post' : role,
-            style: nrText(context, size: 15, weight: FontWeight.w600),
+            style: nrType(context, NrType.text, strong: true),
           ),
           if (who.isNotEmpty || where.isNotEmpty)
             Text(
-              [who, where].where((p) => p.isNotEmpty).join(' · '),
+              [who, where].where((p) => p.isNotEmpty).join(', '),
               style: small,
             ),
-          if (channel.isNotEmpty || status != null) ...[
-            const SizedBox(height: 8),
-            Wrap(
-              spacing: 6,
-              runSpacing: 6,
-              children: [
-                if (status != null) NrStatusPill(status.$1, tone: status.$2),
-                if (channel.isNotEmpty) NrStatusPill(channel),
-              ],
-            ),
-          ],
+          if (channel.isNotEmpty) Text(channel, style: small),
+          if (status != null) NrStatusPill(status.$1, tone: status.$2),
           if (reason.isNotEmpty)
             Padding(
-              padding: const EdgeInsets.only(top: 6),
-              child: Text(
-                reason,
-                style: nrText(
-                  context,
-                  size: 14,
-                  color: AppTheme.textSecondaryOf(context),
-                ),
-              ),
+              padding: const EdgeInsets.only(top: s4),
+              child: Text(reason, style: nrType(context, NrType.small)),
             ),
           if (s('email_status') == 'not_sent')
             Text('Email delivery was not confirmed.', style: small),
@@ -2037,17 +2362,17 @@ class _PostFindings extends StatelessWidget {
             Text('HR email sent', style: small),
           for (final e in emails)
             Padding(
-              padding: const EdgeInsets.only(top: 6),
+              padding: const EdgeInsets.only(top: s8),
               child: SelectableText(e, style: small),
             ),
           for (final l in links)
             Semantics(
               link: true,
               child: InkWell(
-                borderRadius: BorderRadius.circular(8),
+                borderRadius: BorderRadius.circular(AppTheme.radiusTile),
                 onTap: () => openJobPosting(context, l),
                 child: Container(
-                  constraints: const BoxConstraints(minHeight: 48),
+                  constraints: const BoxConstraints(minHeight: s48),
                   alignment: AlignmentDirectional.centerStart,
                   child: Text(
                     l,
@@ -2063,11 +2388,10 @@ class _PostFindings extends StatelessWidget {
             ),
           if (childRun.isNotEmpty)
             Padding(
-              padding: const EdgeInsets.only(top: 8),
+              padding: const EdgeInsets.only(top: s8),
               child: NrButton(
                 label: 'View application progress',
                 kind: NrButtonKind.tonal,
-                height: 48,
                 expand: false,
                 onPressed: () =>
                     context.push('/runs/${Uri.encodeComponent(childRun)}'),
@@ -2080,84 +2404,92 @@ class _PostFindings extends StatelessWidget {
 }
 
 class _SentEmails extends StatelessWidget {
-  const _SentEmails({required this.emails});
+  const _SentEmails({super.key, required this.emails, required this.total});
 
   final List<Map<String, dynamic>> emails;
 
+  /// What the server counted. The list can be shorter.
+  final int total;
+
   @override
-  Widget build(BuildContext context) => NrSection(
-    title: 'Emails sent (${emails.length})',
-    child: _Rows([
-      for (final e in emails)
-        Padding(
-          padding: const EdgeInsets.symmetric(vertical: 12),
-          child: Row(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              NrMonogram(
+  Widget build(BuildContext context) {
+    final some = total > emails.length;
+    final small = nrType(
+      context,
+      NrType.small,
+      color: AppTheme.textSecondaryOf(context),
+    );
+    return NrSection(
+      title: some ? 'Emails sent' : 'Emails sent (${emails.length})',
+      trailing: some
+          ? Text('Showing ${emails.length} of $total', style: small)
+          : null,
+      child: NrGroup(
+        children: [
+          for (final e in emails)
+            NrListRow(
+              leading: NrMonogram(
                 '${e['company'] ?? ''}'.isEmpty
                     ? '${e['to_email'] ?? ''}'
                     : '${e['company']}',
               ),
-              const SizedBox(width: 14),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    SelectableText(
-                      '${e['to_email'] ?? ''}',
-                      style: nrText(context, size: 15, weight: FontWeight.w600),
-                    ),
-                    if ([
-                          if ('${e['title'] ?? ''}'.isNotEmpty) '${e['title']}',
-                          if ('${e['company'] ?? ''}'.isNotEmpty)
-                            '${e['company']}',
-                        ].join(' · ')
-                        case final about when about.isNotEmpty)
-                      Text(
-                        about,
-                        style: nrText(
-                          context,
-                          size: 13,
-                          color: AppTheme.textSecondaryOf(context),
-                        ),
-                      ),
-                    if ('${e['subject'] ?? ''}'.isNotEmpty)
-                      Text(
-                        '${e['subject']}',
-                        maxLines: 2,
-                        overflow: TextOverflow.ellipsis,
-                        style: nrText(
-                          context,
-                          size: 13,
-                          color: AppTheme.textMutedOf(context),
-                        ),
-                      ),
-                  ],
-                ),
-              ),
-            ],
-          ),
-        ),
-    ]),
-  );
+              title: '${e['company'] ?? ''}'.isEmpty
+                  ? '${e['title'] ?? ''}'.isEmpty
+                        ? 'Email'
+                        : '${e['title']}'
+                  : '${e['company']}',
+              lines: [
+                SelectableText('${e['to_email'] ?? ''}', style: small),
+                if ('${e['title'] ?? ''}'.isNotEmpty &&
+                    '${e['company'] ?? ''}'.isNotEmpty)
+                  Text('${e['title']}', style: small),
+                if ('${e['subject'] ?? ''}'.isNotEmpty)
+                  Text(
+                    '${e['subject']}',
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                    style: small,
+                  ),
+              ],
+            ),
+        ],
+      ),
+    );
+  }
 }
 
-/// One application of the run. Opens the job, where its actions are.
-class _RunApplicationRow extends StatelessWidget {
-  const _RunApplicationRow({
-    required this.item,
-    required this.status,
-    this.failed = false,
-  });
+/// The state word of an application, the same as in Jobs.
+String _applicationState(
+  Map<String, dynamic> job,
+  String fallback, {
+  bool answerable = false,
+}) {
+  final display = jobDisplay(job);
+  final state = '${display?['state'] ?? fallback}';
+  return state == 'requires_input' &&
+          display != null &&
+          editableQuestions(job).isEmpty &&
+          !answerable
+      ? 'company_site'
+      : state;
+}
 
-  /// A live per-application result.
-  factory _RunApplicationRow.outcome(Map<String, dynamic> outcome) {
-    final raw = '${outcome['status'] ?? outcome['state'] ?? 'unknown'}';
-    final code = '${outcome['reason_code'] ?? ''}';
-    final missing = outcome['missing_questions'] as List? ?? const [];
+/// One application of the run. Opens the job, where its actions are. [live] is
+/// a result per application, otherwise an entry of the saved summary.
+Widget _applicationRow(
+  BuildContext context,
+  Map<String, dynamic> item, {
+  required bool live,
+}) {
+  String s(String key) => '${item[key] ?? ''}'.trim();
+  final String status;
+  var failed = false;
+  if (live) {
+    final raw = '${item['status'] ?? item['state'] ?? 'unknown'}';
+    final code = '${item['reason_code'] ?? ''}';
+    final missing = item['missing_questions'] as List? ?? const [];
     final needsAnswer =
-        outcome['needs_answer'] == true ||
+        item['needs_answer'] == true ||
         missing.isNotEmpty ||
         const {
           'ats_unanswered',
@@ -2165,279 +2497,137 @@ class _RunApplicationRow extends StatelessWidget {
           'naukri_question',
           'answer_pending',
         }.contains(code);
-    return _RunApplicationRow(
-      item: outcome,
-      // B46: the backend's state, the same words as Jobs.
-      status: _chip(
-        outcome,
-        needsAnswer
-            ? 'requires_input'
-            : (raw == 'unresolved' ? 'needs_review' : raw),
-        answerable: missing.isNotEmpty,
-      ),
-      failed: !needsAnswer && outcome['state'] == 'error',
+    // B46: the backend's state, the same words as Jobs.
+    status = _applicationState(
+      item,
+      needsAnswer
+          ? 'requires_input'
+          : (raw == 'unresolved' ? 'needs_review' : raw),
+      answerable: missing.isNotEmpty,
     );
+    failed = !needsAnswer && item['state'] == 'error';
+  } else {
+    final raw = s('status').isNotEmpty ? s('status') : s('state');
+    status = raw.isEmpty
+        ? ''
+        : _applicationState(item, raw == 'unresolved' ? 'needs_review' : raw);
   }
-
-  /// An entry of the run's saved summary.
-  factory _RunApplicationRow.item(Map<String, dynamic> item) {
-    final raw = '${item['status'] ?? ''}'.isNotEmpty
-        ? '${item['status']}'
-        : '${item['state'] ?? ''}';
-    return _RunApplicationRow(
-      item: item,
-      status: raw.isEmpty
-          ? ''
-          : _chip(item, raw == 'unresolved' ? 'needs_review' : raw),
-    );
-  }
-
-  static String _chip(
-    Map<String, dynamic> job,
-    String fallback, {
-    bool answerable = false,
-  }) {
-    final display = jobDisplay(job);
-    final state = '${display?['state'] ?? fallback}';
-    return state == 'requires_input' &&
-            display != null &&
-            editableQuestions(job).isEmpty &&
-            !answerable
-        ? 'company_site'
-        : state;
-  }
-
-  final Map<String, dynamic> item;
-  final String status;
-  final bool failed;
-
-  @override
-  Widget build(BuildContext context) {
-    String s(String key) => '${item[key] ?? ''}'.trim();
-    final reason = s('reason').isNotEmpty ? s('reason') : s('message');
-    final title = s('title').isEmpty
-        ? 'Application ${s('job_id')}'.trim()
-        : s('title');
-    final company = s('company');
-    final platform = s('platform');
-    final muted = nrText(
-      context,
-      size: 13,
-      color: AppTheme.textMutedOf(context),
-    );
-    return Semantics(
-      button: true,
-      hint: 'Open job',
-      child: InkWell(
-        onTap: () => showJobDetails(context, _runJobMap(item)),
-        child: Padding(
-          padding: const EdgeInsets.symmetric(vertical: 14),
-          child: Row(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              NrMonogram(company.isEmpty ? title : company),
-              const SizedBox(width: 14),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      title,
-                      style: nrText(
-                        context,
-                        size: 15,
-                        weight: FontWeight.w600,
-                        height: 1.35,
-                      ),
-                    ),
-                    if (company.isNotEmpty || platform.isNotEmpty)
-                      Text(
-                        [
-                          if (company.isNotEmpty) company,
-                          if (platform.isNotEmpty)
-                            friendlyPlatformName(platform),
-                        ].join(' · '),
-                        style: muted,
-                      ),
-                    if (status.isNotEmpty || failed) ...[
-                      const SizedBox(height: 8),
-                      Wrap(
-                        spacing: 6,
-                        runSpacing: 6,
-                        children: [
-                          if (status.isNotEmpty) StatusChip(status),
-                          if (failed && status != 'error')
-                            const StatusChip('error'),
-                        ],
-                      ),
-                    ],
-                    if (reason.isNotEmpty) ...[
-                      const SizedBox(height: 6),
-                      Text(
-                        reason,
-                        style: nrText(
-                          context,
-                          size: 14,
-                          color: AppTheme.textSecondaryOf(context),
-                        ),
-                      ),
-                    ],
-                    if (s('evidence').isNotEmpty) ...[
-                      const SizedBox(height: 6),
-                      Text('Confirmation: ${s('evidence')}', style: muted),
-                    ],
-                  ],
-                ),
-              ),
-              Padding(
-                padding: const EdgeInsets.only(left: 8, top: 12),
-                child: LucideIcon(
-                  'chevron-right',
-                  size: 18,
-                  color: AppTheme.textMutedOf(context),
-                ),
-              ),
-            ],
-          ),
-        ),
-      ),
-    );
-  }
-}
-
-class _DiscoveredJobRow extends StatelessWidget {
-  const _DiscoveredJobRow(this.job);
-  final Map<String, dynamic> job;
-
-  @override
-  Widget build(BuildContext context) {
-    final title = '${job['title'] ?? 'Untitled role'}';
-    final company = '${job['company'] ?? ''}';
-    final skipped = job['status'] == 'skip';
-    final muted = nrText(
-      context,
-      size: 13,
-      color: AppTheme.textMutedOf(context),
-    );
-    return InkWell(
-      onTap: () => showJobDetails(context, _runJobMap(job)),
-      child: Padding(
-        padding: const EdgeInsets.symmetric(vertical: 12),
-        child: Row(
-          children: [
-            NrMonogram(company.isEmpty ? title : company),
-            const SizedBox(width: 14),
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    title,
-                    style: nrText(
-                      context,
-                      size: 15,
-                      weight: FontWeight.w600,
-                      height: 1.35,
-                    ),
-                  ),
-                  Text(
-                    [
-                      if (company.isNotEmpty) company,
-                      if ('${job['location'] ?? ''}'.isNotEmpty)
-                        '${job['location']}',
-                      if (jobSource(job).isNotEmpty) jobSource(job),
-                    ].join(' · '),
-                    maxLines: 2,
-                    overflow: TextOverflow.ellipsis,
-                    style: muted,
-                  ),
-                  if (skipped) ...[
-                    const SizedBox(height: 6),
-                    Wrap(
-                      spacing: 8,
-                      runSpacing: 4,
-                      crossAxisAlignment: WrapCrossAlignment.center,
-                      children: [
-                        const StatusChip('skip'),
-                        if ('${job['reason'] ?? ''}'.isNotEmpty)
-                          Text('${job['reason']}', style: muted),
-                      ],
-                    ),
-                  ],
-                ],
-              ),
-            ),
-            if (job['score'] is num) ...[
-              const SizedBox(width: 12),
-              Text(
-                '${(job['score'] as num).round()}%',
-                semanticsLabel: '${(job['score'] as num).round()}% match',
-                style: nrText(
-                  context,
-                  size: 16,
-                  weight: FontWeight.w800,
-                  color: skipped
-                      ? AppTheme.textMutedOf(context)
-                      : AppTheme.primaryTextOf(context),
-                ),
-              ),
-            ],
-          ],
-        ),
-      ),
-    );
-  }
-}
-
-class _HeldJobs extends StatelessWidget {
-  const _HeldJobs({required this.count, required this.jobs});
-
-  final int count;
-  final List<Map<String, dynamic>> jobs;
-
-  @override
-  Widget build(BuildContext context) => NrDisclosure(
-    title: 'Held jobs ($count)',
-    subtitle: 'Paused until the reason is fixed',
-    icon: 'circle-pause',
-    childrenPadding: const EdgeInsets.only(bottom: 12),
-    children: [
-      for (final j in jobs)
-        NrListRow(
-          title: '${j['title'] ?? ''}'.isEmpty
-              ? 'Job ${j['job_id'] ?? ''}'
-              : '${j['title']}',
-          subtitle: [
-            [
-              if ('${j['company'] ?? ''}'.isNotEmpty) '${j['company']}',
-              if ('${j['platform'] ?? ''}'.isNotEmpty) '${j['platform']}',
-            ].join(' · '),
-            '${j['reason'] ?? ''}',
-          ].where((line) => line.isNotEmpty).join('\n'),
-          subtitleMaxLines: 6,
-          onTap: () => showJobDetails(context, _runJobMap(j)),
-        ),
-      if (count > jobs.length)
-        Padding(
-          padding: const EdgeInsets.fromLTRB(16, 4, 16, 4),
-          child: Text(
-            jobs.isEmpty
-                ? 'The list was too long to send. Open Jobs to see them.'
-                : 'Showing ${jobs.length} of $count',
-            style: nrText(
-              context,
-              size: 13,
-              color: AppTheme.textMutedOf(context),
-            ),
-          ),
-        ),
+  final reason = s('reason').isNotEmpty ? s('reason') : s('message');
+  final title = s('title').isEmpty
+      ? 'Application ${s('job_id')}'.trim()
+      : s('title');
+  final company = s('company');
+  final platform = s('platform');
+  final small = nrType(
+    context,
+    NrType.small,
+    color: AppTheme.textSecondaryOf(context),
+  );
+  return NrListRow(
+    leading: NrMonogram(company.isEmpty ? title : company),
+    title: title,
+    subtitle: [
+      if (company.isNotEmpty) company,
+      if (platform.isNotEmpty) siteWord(friendlyPlatformName(platform)),
+    ].join(', '),
+    onTap: () => showJobDetails(context, _runJobMap(item)),
+    lines: [
+      if (status.isNotEmpty) StatusChip(status),
+      if (failed && status != 'error') const StatusChip('error'),
+      if (reason.isNotEmpty) Text(reason, style: small),
+      if (s('evidence').isNotEmpty)
+        Text('Confirmation: ${s('evidence')}', style: small),
     ],
   );
 }
 
+Widget _discoveredRow(BuildContext context, Map<String, dynamic> job) {
+  final title = '${job['title'] ?? 'Untitled role'}';
+  final company = '${job['company'] ?? ''}';
+  final skipped = job['status'] == 'skip';
+  final score = job['score'];
+  return NrListRow(
+    leading: NrMonogram(company.isEmpty ? title : company),
+    title: title,
+    subtitle: [
+      if (company.isNotEmpty) company,
+      if ('${job['location'] ?? ''}'.isNotEmpty) '${job['location']}',
+      if (jobSource(job) case final from when from.isNotEmpty) siteWord(from),
+    ].join(', '),
+    onTap: () => showJobDetails(context, _runJobMap(job)),
+    lines: [
+      if (skipped) const StatusChip('skip'),
+      if (skipped && '${job['reason'] ?? ''}'.isNotEmpty)
+        Text(
+          '${job['reason']}',
+          style: nrType(
+            context,
+            NrType.small,
+            color: AppTheme.textSecondaryOf(context),
+          ),
+        ),
+    ],
+    trailing: score is num
+        ? Text(
+            '${score.round()}%',
+            semanticsLabel: '${score.round()}% match',
+            style: nrType(
+              context,
+              NrType.title,
+              color: skipped
+                  ? AppTheme.textSecondaryOf(context)
+                  : AppTheme.primaryTextOf(context),
+            ),
+          )
+        : null,
+  );
+}
+
+NrDisclosure _heldJobs(
+  BuildContext context,
+  int count,
+  List<Map<String, dynamic>> jobs,
+) => NrDisclosure(
+  title: 'Held jobs ($count)',
+  subtitle: 'Paused until the reason is fixed',
+  icon: 'circle-pause',
+  childrenPadding: const EdgeInsets.only(bottom: s8),
+  children: [
+    for (final j in jobs)
+      NrListRow(
+        title: '${j['title'] ?? ''}'.isEmpty
+            ? 'Job ${j['job_id'] ?? ''}'
+            : '${j['title']}',
+        subtitle: [
+          [
+            if ('${j['company'] ?? ''}'.isNotEmpty) '${j['company']}',
+            if ('${j['platform'] ?? ''}'.isNotEmpty)
+              siteWord(friendlyPlatformName('${j['platform']}')),
+          ].join(', '),
+          '${j['reason'] ?? ''}',
+        ].where((line) => line.isNotEmpty).join('\n'),
+        onTap: () => showJobDetails(context, _runJobMap(j)),
+      ),
+    if (count > jobs.length)
+      Padding(
+        padding: const EdgeInsets.symmetric(horizontal: s16, vertical: s8),
+        child: Text(
+          jobs.isEmpty
+              ? 'The list was too long to send. Open Jobs to see them.'
+              : 'Showing ${jobs.length} of $count',
+          style: nrType(
+            context,
+            NrType.small,
+            color: AppTheme.textSecondaryOf(context),
+          ),
+        ),
+      ),
+  ],
+);
+
 /// Under a finished practice run: says nothing was sent and, while the saved
-/// profile keeps the scheduled autopilot in practice mode, links to the switch
-/// that changes it.
+/// profile keeps automatic runs in practice, links to the switch that changes
+/// it.
 class _PracticeNote extends ConsumerWidget {
   const _PracticeNote();
 
@@ -2449,17 +2639,14 @@ class _PracticeNote extends ConsumerWidget {
     final practiceDefault =
         profile is Map &&
         (safety is! Map || safety['dry_run_default'] != false);
-    return Padding(
-      padding: const EdgeInsets.only(top: 20),
-      child: InfoNotice(
-        message: 'Practice mode: nothing was sent to employers.',
-        action: practiceDefault
-            ? TextButton(
-                onPressed: () => context.push('/settings/profile'),
-                child: const Text('Turn on sending'),
-              )
-            : null,
-      ),
+    return InfoNotice(
+      message: 'Practice mode: nothing was sent to employers.',
+      action: practiceDefault
+          ? TextButton(
+              onPressed: () => context.push('/settings/profile'),
+              child: const Text('Turn on sending'),
+            )
+          : null,
     );
   }
 }
@@ -2479,33 +2666,19 @@ class _RunLinkedAccounts extends ConsumerWidget {
       title: 'Linked accounts',
       child: NrGroup(
         children: [
-          for (final platform in homePlatforms)
-            if (sessions[platform.$1] == true)
-              NrListRow(
-                title: platform.$2,
-                subtitle: platform.$1 == 'naukri' ? 'Phone apply' : null,
-                leading: LucideIcon(
-                  'circle-check',
-                  size: 21,
-                  color: AppTheme.successOf(context),
-                ),
-                trailing: const LinkState(true),
-              )
-            else
-              NrListRow(
-                title: platform.$2,
-                subtitle: platform.$1 == 'naukri' ? 'Phone apply' : null,
-                leading: LucideIcon(
-                  'circle-alert',
-                  size: 21,
-                  color: AppTheme.warnOf(context),
-                ),
-                trailing: const LinkState(false),
-                onTap: () => context.push(
-                  '/tools/login_platform',
-                  extra: {'platform': platform.$1},
-                ),
-              ),
+          for (final MapEntry(key: id, value: name) in _siteNames.entries)
+            NrListRow(
+              title: name,
+              icon: 'globe',
+              subtitle: id == 'naukri' ? 'Phone apply' : null,
+              lines: [LinkState(sessions[id] == true)],
+              onTap: sessions[id] == true
+                  ? null
+                  : () => context.push(
+                      '/tools/login_platform',
+                      extra: {'platform': id},
+                    ),
+            ),
         ],
       ),
     );

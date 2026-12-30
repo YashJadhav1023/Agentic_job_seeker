@@ -47,7 +47,7 @@ void main() {
         ),
       );
       expect(line('Blocked', '2'), findsWidgets);
-      expect(line('Needs review', '1'), findsWidgets);
+      expect(line('Need you', '1'), findsWidgets);
       expect(line('Not confirmed', '1'), findsWidgets);
       expect(find.textContaining('12 of 20'), findsOneWidget);
       expect(find.textContaining('2 activity unknown'), findsOneWidget);

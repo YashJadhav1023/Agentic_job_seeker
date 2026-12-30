@@ -212,10 +212,29 @@ void _expectAt(
 }
 
 Future<void> _tapChip(WidgetTester tester, String label) async {
+  await _showKeys(tester);
   final chip = find.text(label);
   await tester.ensureVisible(chip);
   await tester.pump();
   await tester.tap(chip);
+  await tester.pump();
+}
+
+/// Taps one entry of the page menu.
+Future<void> _fromMenu(WidgetTester tester, String entry) async {
+  await tester.tap(find.byKey(const ValueKey('remote-view-menu')));
+  await tester.pump();
+  await tester.pump(const Duration(milliseconds: 400));
+  await tester.tap(find.text(entry));
+  await tester.pump();
+  await tester.pump(const Duration(milliseconds: 400));
+}
+
+/// Shows the page keys when they are folded away.
+Future<void> _showKeys(WidgetTester tester) async {
+  final show = find.byTooltip('Show page keys');
+  if (show.evaluate().isEmpty) return;
+  await tester.tap(show);
   await tester.pump();
 }
 
@@ -363,6 +382,7 @@ void main() {
     ) async {
       final server = _Server();
       await _open(tester, server);
+      await _showKeys(tester);
       final r = tester.getRect(_canvas);
       final a = r.center + const Offset(-60, 20);
       final b = r.center + const Offset(70, -30);
@@ -560,7 +580,7 @@ void main() {
     await tester.pump();
     expect(server.applied.last, {'type': 'paste', 'text': '123456'});
     expect(find.textContaining('123456'), findsNothing);
-    await tester.tap(find.byTooltip('Page forward'));
+    await _fromMenu(tester, 'Page forward');
     await tester.pump();
     expect(server.applied.last, {'type': 'nav', 'action': 'forward'});
     await _close(tester, server);
@@ -582,8 +602,15 @@ void main() {
     ]) {
       expect(find.text(label), findsNothing, reason: label);
     }
-    expect(find.byTooltip('Page forward'), findsNothing);
-    expect(find.byTooltip('Picture quality'), findsNothing);
+    await tester.tap(find.byKey(const ValueKey('remote-view-menu')));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 400));
+    expect(find.text('Page back'), findsOneWidget);
+    expect(find.text('Page forward'), findsNothing);
+    expect(find.text('Picture quality'), findsNothing);
+    await tester.tapAt(const Offset(4, 4)); // closes the menu
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 400));
     final g = await tester.startGesture(tester.getCenter(_canvas));
     await g.moveBy(const Offset(0, -40));
     await tester.pump(const Duration(milliseconds: 50));
@@ -592,6 +619,7 @@ void main() {
     await g.up();
     await tester.pump(const Duration(milliseconds: 100));
     await tester.tapAt(tester.getCenter(_canvas));
+    await _showKeys(tester);
     await tester.tap(find.text('Tab'));
     await tester.pump(const Duration(milliseconds: 100));
     expect(server.posts.map((p) => p['type']).toSet(), {
@@ -628,6 +656,7 @@ void main() {
     testWidgets('a busy server is asked again', (tester) async {
       final server = _Server()..busyReplies = 2;
       await _open(tester, server);
+      await _showKeys(tester);
       await tester.tap(find.text('Enter'));
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 350));
@@ -661,6 +690,7 @@ void main() {
     ) async {
       final server = _Server();
       await _open(tester, server);
+      await _showKeys(tester);
       server.dropFrames = true;
       await tester.tap(find.text('Enter')); // releases the held request
       await tester.pump(const Duration(milliseconds: 100));
@@ -735,7 +765,7 @@ void main() {
     final server = _Server();
     await _open(tester, server);
     expect(server.frameQueries.last['q'], 'auto');
-    await tester.tap(find.byTooltip('Picture quality'));
+    await tester.tap(find.byKey(const ValueKey('remote-view-menu')));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 400));
     await tester.tap(find.text('Fast'));

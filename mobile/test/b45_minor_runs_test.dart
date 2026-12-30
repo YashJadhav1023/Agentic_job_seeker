@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 
+import 'search_activity_helpers.dart';
 import 'ui_regression_test.dart' show testClient;
 
 void main() {
@@ -48,7 +49,7 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    await tester.tap(find.byKey(const ValueKey('runs-filter:active')));
+    await pickRunFilter(tester, 'active');
     await tester.pumpAndSettle();
 
     expect(find.byKey(const ValueKey('runs-live:r-1')), findsNothing);

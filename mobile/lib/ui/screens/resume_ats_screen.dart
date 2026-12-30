@@ -12,14 +12,13 @@ class ResumeAtsScreen extends StatelessWidget {
   const ResumeAtsScreen({super.key});
 
   @override
-  Widget build(BuildContext context) => Scaffold(
-    appBar: AppBar(title: const Text('Resume ATS score')),
-    body: ContentFrame(
-      maxWidth: 720,
-      child: ListView(
-        padding: nrPagePadding(context),
-        children: const [ResumeAtsPanel()],
+  Widget build(BuildContext context) => const Scaffold(
+    body: NrPage(
+      header: NrHeader(
+        title: 'Resume ATS score',
+        hint: 'See how well software can read your resume, what to fix first, and roles that fit it.',
       ),
+      children: [ResumeAtsPanel()],
     ),
   );
 }
@@ -176,8 +175,8 @@ class _ResumeAtsPanelState extends ConsumerState<ResumeAtsPanel> {
     return NrSection(
       title: title,
       child: Wrap(
-        spacing: 6,
-        runSpacing: 6,
+        spacing: s16,
+        runSpacing: s8,
         children: [for (final word in words) NrStatusPill('$word', icon: icon)],
       ),
     );
@@ -191,29 +190,23 @@ class _ResumeAtsPanelState extends ConsumerState<ResumeAtsPanel> {
     return NrSection(
       title: 'Top fixes',
       child: NrGroup(
-        dividerIndent: 48,
         children: [
           for (final (i, fix) in fixes.indexed)
             Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+              padding: const EdgeInsets.all(s16),
               child: Row(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   ConstrainedBox(
-                    constraints: const BoxConstraints(minWidth: 20),
+                    constraints: const BoxConstraints(minWidth: s24),
                     child: Text(
                       '${i + 1}',
-                      style: nrText(
-                        context,
-                        size: 15,
-                        weight: FontWeight.w800,
-                        color: AppTheme.primaryTextOf(context),
-                      ),
+                      style: nrType(context, NrType.text, strong: true),
                     ),
                   ),
-                  const SizedBox(width: 12),
+                  const SizedBox(width: s8),
                   Expanded(
-                    child: Text('$fix', style: nrText(context, size: 15)),
+                    child: Text('$fix', style: nrType(context, NrType.text)),
                   ),
                 ],
               ),
@@ -240,12 +233,11 @@ class _ResumeAtsPanelState extends ConsumerState<ResumeAtsPanel> {
                 NrListRow(
                   title: '${role['title'] ?? ''}',
                   subtitle: '${role['why'] ?? ''}'.trim(),
-                  subtitleMaxLines: 5,
                 ),
             ],
           ),
           if (refined) ...[
-            const SizedBox(height: 8),
+            const SizedBox(height: s8),
             _quiet('Refined using your local model'),
           ],
         ],
@@ -260,14 +252,16 @@ class _ResumeAtsPanelState extends ConsumerState<ResumeAtsPanel> {
     if (items.isEmpty) return const SizedBox.shrink();
     return NrSection(
       title: 'Score breakdown',
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          for (final item in items) ...[
-            if (item != items.first) const SizedBox(height: 18),
-            _part(item),
+      child: NrCard(
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            for (final item in items) ...[
+              if (item != items.first) const SizedBox(height: s16),
+              _part(item),
+            ],
           ],
-        ],
+        ),
       ),
     );
   }
@@ -284,33 +278,36 @@ class _ResumeAtsPanelState extends ConsumerState<ResumeAtsPanel> {
             Expanded(
               child: Text(
                 '${item['part'] ?? ''}',
-                style: nrText(context, size: 15, weight: FontWeight.w600),
+                style: nrType(context, NrType.text, strong: true),
               ),
             ),
-            const SizedBox(width: 12),
+            const SizedBox(width: s16),
             Text(
               '${points.round()} / ${maxPts.round()}',
-              style: nrText(context, size: 14, weight: FontWeight.w600),
+              style: nrType(context, NrType.text, strong: true),
             ),
           ],
         ),
-        const SizedBox(height: 6),
+        const SizedBox(height: s8),
         ExcludeSemantics(
-          child: LinearProgressIndicator(
+          child: NrProgressBar(
             value: maxPts > 0
                 ? (points / maxPts).clamp(0.0, 1.0).toDouble()
                 : 0,
-            minHeight: 8,
           ),
         ),
-        if (reason.isNotEmpty) ...[const SizedBox(height: 6), _quiet(reason)],
+        if (reason.isNotEmpty) ...[const SizedBox(height: s8), _quiet(reason)],
       ],
     );
   }
 
   Widget _quiet(String text) => Text(
     text,
-    style: nrText(context, size: 13, color: AppTheme.textMutedOf(context)),
+    style: nrType(
+      context,
+      NrType.small,
+      color: AppTheme.textSecondaryOf(context),
+    ),
   );
 
   Widget _source({
@@ -344,78 +341,46 @@ class _ResumeAtsPanelState extends ConsumerState<ResumeAtsPanel> {
     ].join(', ');
     return [
       if (!readable) ...[
-        const SizedBox(height: 24),
+        const SizedBox(height: nrBlockGap),
         const InfoNotice(
           message: 'No text could be read from this PDF. It may be a scan. Save it again as a text PDF and try once more.',
           attention: true,
         ),
       ],
       if (score is num) ...[
-        const SizedBox(height: 24),
-        NrHeroCard(
+        const SizedBox(height: nrBlockGap),
+        NrCard(
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              FittedBox(
-                fit: BoxFit.scaleDown,
-                alignment: Alignment.centerLeft,
-                child: Text.rich(
-                  TextSpan(
-                    text: '${score.round()}',
-                    children: [
-                      TextSpan(
-                        text: ' / 100',
-                        style: nrText(
-                          context,
-                          size: 18,
-                          weight: FontWeight.w600,
-                          color: Colors.white,
-                        ),
-                      ),
-                    ],
-                  ),
-                  style: nrText(
-                    context,
-                    size: 48,
-                    weight: FontWeight.w800,
-                    height: 1.05,
-                    color: Colors.white,
-                  ),
-                ),
+              Text(
+                '${score.round()} / 100',
+                style: nrType(context, NrType.display),
               ),
-              const SizedBox(height: 14),
+              const SizedBox(height: s4),
+              _quiet(_notEmployer),
+              const SizedBox(height: s16),
               ExcludeSemantics(
-                child: LinearProgressIndicator(
+                child: NrProgressBar(
                   value: (score / 100).clamp(0.0, 1.0).toDouble(),
-                  minHeight: 8,
-                  color: Colors.white,
-                  backgroundColor: AppTheme.primaryPressed,
                 ),
               ),
               if (readable && coverage is num) ...[
-                const SizedBox(height: 14),
+                const SizedBox(height: s16),
                 Text(
                   '${coverage.round()}% keyword match',
-                  style: nrText(
-                    context,
-                    size: 16,
-                    weight: FontWeight.w700,
-                    color: Colors.white,
-                  ),
+                  style: nrType(context, NrType.text, strong: true),
                 ),
               ],
               if (size.isNotEmpty) ...[
-                const SizedBox(height: 6),
-                Text(
-                  size,
-                  style: nrText(context, size: 13, color: Colors.white),
-                ),
+                const SizedBox(height: s8),
+                _quiet(size),
               ],
             ],
           ),
         ),
       ] else if (size.isNotEmpty) ...[
-        const SizedBox(height: 12),
+        const SizedBox(height: nrBlockGap),
         _quiet(size),
       ],
       _fixesSection(report['fixes']),
@@ -426,7 +391,7 @@ class _ResumeAtsPanelState extends ConsumerState<ResumeAtsPanel> {
         _keywordGroup('Missing keywords', report['missing_keywords'], 'plus'),
       ],
       if (report['note'] != null) ...[
-        const SizedBox(height: 20),
+        const SizedBox(height: nrBlockGap),
         _quiet('${report['note']}'),
       ],
     ];
@@ -448,26 +413,25 @@ class _ResumeAtsPanelState extends ConsumerState<ResumeAtsPanel> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        Text(
-          widget.showDetails ? 'Check your whole resume' : 'Resume ATS score',
-          style: nrText(
-            context,
-            size: widget.showDetails ? 24 : 20,
-            weight: FontWeight.w800,
+        // On its own page the header says this.
+        if (!widget.showDetails) ...[
+          Text(
+            'Resume ATS score',
+            style: nrType(
+              context,
+              NrType.text,
+              strong: true,
+              color: AppTheme.textSecondaryOf(context),
+            ),
           ),
-        ),
-        const SizedBox(height: 6),
-        Text(
-          'See how well software can read your resume, what to fix first, and roles that fit it.',
-          style: nrText(
-            context,
-            size: 15,
-            color: AppTheme.textSecondaryOf(context),
+          const SizedBox(height: s8),
+          _quiet(
+            'See how well software can read your resume, what to fix first, and roles that fit it.',
           ),
-        ),
-        const SizedBox(height: 20),
+          const SizedBox(height: s8),
+        ],
         NrGroup(
-          dividerIndent: 54,
+          dividerIndent: 72,
           children: [
             _source(
               selected: _useSaved,
@@ -489,47 +453,51 @@ class _ResumeAtsPanelState extends ConsumerState<ResumeAtsPanel> {
             ),
           ],
         ),
-        const SizedBox(height: 16),
-        TextField(
-          controller: _keywords,
-          enabled: !_disabled,
-          minLines: 1,
-          maxLines: widget.showDetails ? 3 : 2,
-          decoration: const InputDecoration(
-            labelText: 'Job keywords',
-            hintText: 'Python, AWS, Docker, Terraform',
-            helperMaxLines: 5,
-            helperText: 'Optional. Copy a few from a job posting to see how well you match it.',
-            alignLabelWithHint: true,
+        const SizedBox(height: nrBlockGap),
+        NrLabelled(
+          'Job keywords',
+          child: TextField(
+            controller: _keywords,
+            enabled: !_disabled,
+            minLines: 1,
+            maxLines: widget.showDetails ? 3 : 2,
+            decoration: const InputDecoration(
+              hintText: 'Python, AWS, Docker, Terraform',
+              helperMaxLines: 5,
+              helperText: 'Optional. Copy a few from a job posting to see how well you match it.',
+            ),
+            onChanged: (_) {
+              if (_report != null || _error != null) {
+                setState(() {
+                  _report = null;
+                  _error = null;
+                });
+              }
+            },
           ),
-          onChanged: (_) {
-            if (_report != null || _error != null) {
-              setState(() {
-                _report = null;
-                _error = null;
-              });
-            }
-          },
         ),
-        const SizedBox(height: 16),
+        const SizedBox(height: nrBlockGap),
         NrButton(
-          label: _busy ? 'Checking resume' : 'Check resume',
+          label: _busy ? 'Checking resume' : 'Check my resume score',
           busy: _busy,
           onPressed: _disabled ? null : _check,
         ),
-        const SizedBox(height: 10),
-        _quiet("This is not an employer's ATS score or hiring decision."),
+        // Under the score once there is one.
+        if (report?['score'] is! num) ...[
+          const SizedBox(height: s8),
+          _quiet(_notEmployer),
+        ],
         if (_error != null) ...[
-          const SizedBox(height: 16),
+          const SizedBox(height: nrBlockGap),
           InfoNotice(message: _error!, attention: true),
         ],
         if (_busy) ...[
-          const SizedBox(height: 24),
-          const NrSkeleton(height: 132, radius: AppTheme.radiusField),
+          const SizedBox(height: nrBlockGap),
+          const NrSkeleton(height: 136, radius: AppTheme.radiusObject),
           const NrSkeletonList(
             rows: 3,
             leading: false,
-            padding: EdgeInsets.symmetric(vertical: 16),
+            padding: EdgeInsets.symmetric(vertical: s16),
           ),
         ],
         if (report != null) ..._reportSections(report),
@@ -538,6 +506,8 @@ class _ResumeAtsPanelState extends ConsumerState<ResumeAtsPanel> {
   }
 }
 
+const _notEmployer = "This is not an employer's ATS score or hiring decision.";
+
 class _RadioDot extends StatelessWidget {
   const _RadioDot({required this.selected});
   final bool selected;
@@ -545,8 +515,9 @@ class _RadioDot extends StatelessWidget {
   @override
   Widget build(BuildContext context) => AnimatedContainer(
     duration: nrMotion(context, 160),
-    width: 24,
-    height: 24,
+    width: s24,
+    height: s24,
+    margin: const EdgeInsets.symmetric(horizontal: s8),
     decoration: BoxDecoration(
       shape: BoxShape.circle,
       color: AppTheme.surfaceOf(context),
@@ -554,7 +525,7 @@ class _RadioDot extends StatelessWidget {
         color: selected
             ? AppTheme.primaryOf(context)
             : AppTheme.fieldBorderOf(context),
-        width: selected ? 7 : 1.6,
+        width: selected ? s8 : 2,
       ),
     ),
   );

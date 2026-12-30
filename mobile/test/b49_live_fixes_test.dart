@@ -2,9 +2,9 @@ import 'dart:convert';
 
 import 'package:agentic_job_seeker/models/application_launch.dart';
 import 'package:agentic_job_seeker/ui/screens/global_search_screen.dart';
-import 'package:agentic_job_seeker/ui/widgets/common.dart';
 import 'package:agentic_job_seeker/ui/widgets/job_widgets.dart';
 import 'package:agentic_job_seeker/ui/widgets/review_widgets.dart';
+import 'package:agentic_job_seeker/ui/widgets/nextrole.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
@@ -153,8 +153,10 @@ void main() {
 
       await tester.tap(find.text('Skipped'));
       await tester.pumpAndSettle();
-      expect(find.widgetWithText(StatusChip, 'Skipped'), findsOneWidget);
-      expect(find.widgetWithText(StatusChip, 'Cancelled'), findsNothing);
+      Finder inSheet(String text) =>
+          find.descendant(of: find.byType(NrSheet), matching: find.text(text));
+      expect(inSheet('Skipped'), findsOneWidget);
+      expect(inSheet('Cancelled'), findsNothing);
       await tester.scrollUntilVisible(
         find.text('Result: Skipped'),
         200,

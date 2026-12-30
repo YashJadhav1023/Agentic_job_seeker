@@ -73,7 +73,16 @@ void main() {
       );
       await tester.pumpAndSettle();
     });
+    // The page range stands under the list, between Previous and Next.
+    Future<void> toEnd(String range) => tester.dragUntilVisible(
+      find.text(range),
+      find.byType(Scrollable).last,
+      const Offset(0, -600),
+    );
+    await toEnd('1–30 of 1000 jobs');
     expect(find.text('1–30 of 1000 jobs'), findsOneWidget);
+    await tester.drag(find.byType(Scrollable).last, const Offset(0, 9000));
+    await tester.pumpAndSettle();
     final filter = await _timed(() async {
       final applied = find.byKey(const ValueKey('jobs-stage:applied'));
       await tester.ensureVisible(applied);
@@ -81,6 +90,7 @@ void main() {
       await tester.tap(applied);
       await tester.pumpAndSettle();
     });
+    await toEnd('1–30 of 500 jobs');
     expect(find.text('1–30 of 500 jobs'), findsOneWidget);
     final scroll = await _timed(() async {
       for (var i = 0; i < 10; i++) {
@@ -181,9 +191,10 @@ void main() {
         'runs-filter:active',
         'runs-filter:all',
       ]) {
+        await tester.tap(find.byKey(const ValueKey('runs-filter-pills')));
+        await tester.pumpAndSettle(const Duration(milliseconds: 50));
         final f = find.byKey(ValueKey(key));
         expect(f, findsOneWidget, reason: key);
-        await tester.ensureVisible(f);
         await tester.tap(f);
         await tester.pumpAndSettle(const Duration(milliseconds: 50));
       }
@@ -327,7 +338,7 @@ void main() {
       // An unreachable server is explained first; the cause is one tap away.
       final details = find.text('Technical details');
       if (details.evaluate().isNotEmpty) {
-        expect(find.text('Server not reachable'), findsOneWidget);
+        expect(find.text('Could not reach your server'), findsOneWidget);
         await tester.ensureVisible(details);
         await tester.tap(details);
         await tester.pump();

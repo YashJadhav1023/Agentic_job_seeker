@@ -11,6 +11,7 @@ import '../widgets/common.dart';
 import '../widgets/lucide_icon.dart';
 import '../widgets/multi_item_input.dart';
 import '../widgets/nextrole.dart';
+import 'site_logins_screen.dart' show WaitingLine;
 import 'tool_run_screen.dart' show requireClientFrom;
 
 typedef _FormDraft = ({
@@ -69,13 +70,14 @@ class ProfileEditorScreen extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final client = ref.watch(clientProvider);
     if (client == null) {
-      return Scaffold(
-        appBar: AppBar(title: const Text('Profile')),
-        body: const SingleChildScrollView(
-          padding: EdgeInsets.all(nrGutter),
-          child: NotConnectedCard(
-            message: 'Connect your server to load and edit your profile.',
-          ),
+      return const Scaffold(
+        body: NrPage(
+          header: NrHeader(title: 'Profile'),
+          children: [
+            NotConnectedCard(
+              message: 'Connect your server to load and edit your profile.',
+            ),
+          ],
         ),
       );
     }
@@ -104,6 +106,10 @@ class _ProfileEditorScreenState extends ConsumerState<_ConnectedProfile> {
       ? _Page.answers
       : _Page.overview;
   late _Page _page = _entry;
+
+  /// Opened at the switches for real sending; done once they have been shown.
+  late bool _showSending = widget.initialSection == 'sending';
+  final _sendingAnchor = GlobalKey();
   final _focusNodes = <TextEditingController, FocusNode>{};
   bool _loading = true;
   bool _loadFailed = false;
@@ -624,6 +630,18 @@ class _ProfileEditorScreenState extends ConsumerState<_ConnectedProfile> {
     } finally {
       if (mounted) {
         setState(() => _loading = false);
+        if (_showSending && !_loadFailed) {
+          _showSending = false;
+          WidgetsBinding.instance.addPostFrameCallback((_) {
+            final target = _sendingAnchor.currentContext;
+            if (target == null || !target.mounted) return;
+            Scrollable.ensureVisible(
+              target,
+              alignment: .2, // Clear of the header.
+              duration: nrMotion(target),
+            );
+          });
+        }
       }
     }
   }
@@ -688,7 +706,7 @@ class _ProfileEditorScreenState extends ConsumerState<_ConnectedProfile> {
               ),
               for (final (i, entry) in values.entries.indexed)
                 if ('${entry.value ?? ''}'.trim().isNotEmpty) ...[
-                  const SizedBox(height: 14),
+                  const SizedBox(height: s16),
                   _quiet(
                     entry.key.text.trim().isEmpty
                         ? labels[i]
@@ -696,11 +714,7 @@ class _ProfileEditorScreenState extends ConsumerState<_ConnectedProfile> {
                   ),
                   Text(
                     '${entry.value}',
-                    style: nrText(
-                      dialogContext,
-                      size: 15,
-                      weight: FontWeight.w600,
-                    ),
+                    style: nrType(dialogContext, NrType.text, strong: true),
                   ),
                 ],
             ],
@@ -1053,7 +1067,7 @@ class _ProfileEditorScreenState extends ConsumerState<_ConnectedProfile> {
             'Full Autopilot will send real applications $every, $limit. '
             'This changes your shared default, so scheduled emails and '
             'scheduled application alarms that use the default also become real. '
-            'You can stop it any time with the Autopilot switch on Home.',
+            'You can stop it any time with the Automatic mode switch on Home.',
           ),
           actions: [
             TextButton(
@@ -1363,59 +1377,65 @@ class _ProfileEditorScreenState extends ConsumerState<_ConnectedProfile> {
         if (!didPop) _back();
       },
       child: Scaffold(
-        appBar: AppBar(
-          leading: sub ? BackButton(onPressed: _back) : null,
-          title: NrPageTitle(_pageTitle(_page)),
-          actions: [
-            if (_page == _Page.answers && !_loading && !_loadFailed)
-              IconButton(
-                key: const ValueKey('add-saved-answer'),
-                tooltip: 'Add an answer',
-                onPressed: _showAddCustomQaModal,
-                icon: LucideIcon(
-                  'plus',
-                  size: 22,
-                  color: AppTheme.textOf(context),
+        extendBody: true,
+        body: NrPage(
+          key: ValueKey(_page),
+          header: NrHeader(
+            title: _pageTitle(_page),
+            onBack: sub ? _back : null,
+            actions: [
+              if (_page == _Page.answers && !_loading && !_loadFailed)
+                NrIconButton(
+                  key: const ValueKey('add-saved-answer'),
+                  icon: 'plus',
+                  tooltip: 'Add an answer',
+                  onPressed: _showAddCustomQaModal,
+                ),
+            ],
+          ),
+          onRefresh: _loadFailed
+              ? null
+              : switch (_page) {
+                  _Page.overview => _refresh,
+                  _Page.answers => _loadQa,
+                  _ => null,
+                },
+          children: _loadFailed
+              ? [
+                  ErrorPanel(
+                    error: _loadError ?? 'Could not load your profile.',
+                    onRetry: _load,
+                  ),
+                ]
+              : _loading && _initialFormDraft == null
+              ? const [
+                  NrSkeleton(height: 72, radius: AppTheme.radiusObject),
+                  SizedBox(height: nrBlockGap),
+                  NrSkeletonList(padding: EdgeInsets.zero),
+                ]
+              : _page == _Page.answers
+              ? _answersPage()
+              : [
+                  // One block, so that every field is there to be focused.
+                  Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: _fields(),
+                  ),
+                ],
+        ),
+        bottomNavigationBar: _loadFailed || _initialFormDraft == null
+            ? null
+            : ListenableBuilder(
+                listenable: Listenable.merge([
+                  ..._formControllers,
+                  for (final r in _skillRows) ...[r.$1, r.$2],
+                ]),
+                builder: (context, _) => Padding(
+                  // Above the keyboard.
+                  padding: MediaQuery.viewInsetsOf(context),
+                  child: _saveBar(),
                 ),
               ),
-            const SizedBox(width: 8),
-          ],
-        ),
-        body: ContentFrame(
-          maxWidth: 720,
-          child: _loadFailed
-              ? ErrorPanel(
-                  error: _loadError ?? 'Could not load your profile.',
-                  onRetry: _load,
-                )
-              : _loading && _initialFormDraft == null
-              ? const _ProfileSkeleton()
-              : Column(
-                  children: [
-                    Expanded(
-                      child: AnimatedSwitcher(
-                        duration: nrMotion(context),
-                        // Short pages start at the top, not in the middle.
-                        layoutBuilder: (current, previous) => Stack(
-                          fit: StackFit.expand,
-                          children: [...previous, ?current],
-                        ),
-                        child: KeyedSubtree(
-                          key: ValueKey(_page),
-                          child: _pageBody(),
-                        ),
-                      ),
-                    ),
-                    ListenableBuilder(
-                      listenable: Listenable.merge([
-                        ..._formControllers,
-                        for (final r in _skillRows) ...[r.$1, r.$2],
-                      ]),
-                      builder: (context, _) => _saveBar(),
-                    ),
-                  ],
-                ),
-        ),
       ),
     );
   }
@@ -1433,31 +1453,18 @@ class _ProfileEditorScreenState extends ConsumerState<_ConnectedProfile> {
     _Page.yaml => 'Raw profile file',
   };
 
-  Widget _pageBody() => switch (_page) {
-    _Page.overview => RefreshIndicator(
-      onRefresh: _refresh,
-      child: _form(_overview(), refreshable: true),
-    ),
-    _Page.answers => _answersPage(),
-    _Page.master => _form(_masterFields()),
-    _Page.contact => _form(_contactFields()),
-    _Page.role => _form(_roleFields()),
-    _Page.pay => _form(_payFields()),
-    _Page.education => _form(_educationFields()),
-    _Page.links => _form(_linkFields()),
-    _Page.screening => _form(_screeningFields()),
-    _Page.yaml => _form(_yamlFields()),
+  List<Widget> _fields() => switch (_page) {
+    _Page.overview => _overview(),
+    _Page.answers => const [],
+    _Page.master => _masterFields(),
+    _Page.contact => _contactFields(),
+    _Page.role => _roleFields(),
+    _Page.pay => _payFields(),
+    _Page.education => _educationFields(),
+    _Page.links => _linkFields(),
+    _Page.screening => _screeningFields(),
+    _Page.yaml => _yamlFields(),
   };
-
-  Widget _form(List<Widget> children, {bool refreshable = false}) =>
-      SingleChildScrollView(
-        physics: refreshable ? const AlwaysScrollableScrollPhysics() : null,
-        padding: nrPagePadding(context),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: children,
-        ),
-      );
 
   /// Pinned result and Save. Absent while there is nothing to say or save.
   Widget _saveBar() {
@@ -1484,31 +1491,25 @@ class _ProfileEditorScreenState extends ConsumerState<_ConnectedProfile> {
                         children: [
                           LucideIcon(
                             _isError ? 'circle-alert' : 'info',
-                            size: 20,
+                            size: s24,
                             color: ink,
                           ),
-                          const SizedBox(width: 10),
+                          const SizedBox(width: s8),
                           Expanded(
                             child: Text(
                               msg,
-                              maxLines: 6,
-                              overflow: TextOverflow.ellipsis,
-                              style: nrText(
+                              style: nrType(
                                 context,
-                                size: 14,
-                                weight: FontWeight.w600,
+                                NrType.text,
+                                strong: true,
                                 color: ink,
                               ),
                             ),
                           ),
-                          IconButton(
+                          NrIconButton(
+                            icon: 'x',
                             tooltip: 'Dismiss',
                             onPressed: () => setState(() => _msg = null),
-                            icon: LucideIcon(
-                              'x',
-                              size: 18,
-                              color: AppTheme.textMutedOf(context),
-                            ),
                           ),
                         ],
                       ),
@@ -1517,13 +1518,14 @@ class _ProfileEditorScreenState extends ConsumerState<_ConnectedProfile> {
                       _prefilledExpFromResume &&
                       _page == _Page.overview)
                     Padding(
-                      padding: const EdgeInsets.only(bottom: 10),
-                      child: _quiet(
+                      padding: const EdgeInsets.only(bottom: s8),
+                      child: Text(
                         'Years of experience came from your resume. Save to keep it.',
+                        style: nrType(context, NrType.small),
                       ),
                     ),
                   if (msg != null && (unsaved || _saving))
-                    const SizedBox(height: 8),
+                    const SizedBox(height: s8),
                   if (unsaved || _saving)
                     NrButton(
                       key: const ValueKey('save-profile'),
@@ -1545,56 +1547,38 @@ class _ProfileEditorScreenState extends ConsumerState<_ConnectedProfile> {
     final missing = facts.where((f) => !f.filled).toList();
     final waiting = _waitingQuestions.length;
     final prompt = _masterPromptCtrl.text.trim();
+    final described = prompt.isNotEmpty;
     return [
-      _progress(facts.length - missing.length, facts.length),
-      if (missing.isNotEmpty) ...[
-        const SizedBox(height: 12),
-        _missingBlock(missing),
-      ],
-      const SizedBox(height: 12),
-      NrCard(
-        key: const ValueKey('master-profile-prompt'),
-        padding: const EdgeInsets.all(20),
-        onTap: () => _open(_Page.master),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
+      if (missing.isEmpty)
+        NrGroup(
           children: [
-            Text(
-              'Master profile',
-              style: nrText(
-                context,
-                size: 18,
-                weight: FontWeight.w700,
-                letterSpacing: -.2,
+            NrListRow(
+              leading: NrIconTile(
+                'circle-check',
+                bare: true,
+                foreground: AppTheme.successOf(context),
               ),
-            ),
-            const SizedBox(height: 6),
-            Text(
-              prompt.isEmpty
-                  ? 'Describe your experience, skills and preferences once. The agent answers questions and writes emails from it.'
-                  : prompt,
-              maxLines: 4,
-              overflow: TextOverflow.ellipsis,
-              style: nrText(
-                context,
-                size: 15,
-                color: AppTheme.textSecondaryOf(context),
-              ),
-            ),
-            const SizedBox(height: 14),
-            NrButton(
-              label: prompt.isEmpty ? 'Write it' : 'Edit or test it',
-              icon: prompt.isEmpty ? 'square-pen' : 'pencil',
-              kind: NrButtonKind.tonal,
-              height: 48,
-              onPressed: () => _open(_Page.master),
+              title: 'All ${facts.length} details filled in',
+              subtitle: _nameCtrl.text.trim(),
             ),
           ],
-        ),
-      ),
-      const SizedBox(height: 12),
+        )
+      else
+        _missingBlock(missing, facts.length),
+      const SizedBox(height: nrBlockGap),
       NrGroup(
+        dividerIndent: _rowIndent,
         children: [
+          NrListRow(
+            key: const ValueKey('master-profile-prompt'),
+            icon: 'square-pen',
+            tint: NrTint.profile,
+            title: 'Master profile',
+            subtitle: described ? prompt : 'Describe your experience, skills and preferences once. The agent answers questions and writes emails from it.',
+            // The owner's own text, whole on its page.
+            subtitleMaxLines: described ? 2 : null,
+            onTap: () => _open(_Page.master),
+          ),
           _navRow(
             key: _savedAnswersKey,
             icon: 'brain',
@@ -1611,42 +1595,11 @@ class _ProfileEditorScreenState extends ConsumerState<_ConnectedProfile> {
           ),
         ],
       ),
-      NrSection(
-        key: _sendingKey,
-        title: 'Sending for real',
-        child: NrGroup(
-          children: [
-            NrSwitchRow(
-              title: 'Enable live emails and applications',
-              subtitle: _liveConfirmed != _initialFormDraft?.liveConfirmed
-                  ? 'Save your profile to turn this ${_liveConfirmed ? 'on' : 'off'}.'
-                  : _liveConfirmed
-                  ? 'On. The agent may send for real.'
-                  : 'Off. Nothing real is sent. Check your details first.',
-              value: _liveConfirmed,
-              onChanged: _saving || _loading ? null : _changeLivePermission,
-            ),
-            NrSwitchRow(
-              title: 'Scheduled autopilot sends real applications',
-              subtitle: !_liveConfirmed
-                  ? 'Turn on live emails and applications first.'
-                  : _autopilotSends != _initialFormDraft?.autopilotSends
-                  ? 'Save your profile to turn this ${_autopilotSends ? 'on' : 'off'}.'
-                  : _autopilotSends
-                  ? 'On. Full Autopilot applies for real on its schedule.'
-                  : 'Practice mode. Full Autopilot sends nothing.',
-              value: _autopilotSends,
-              onChanged: _saving || _loading || !_liveConfirmed
-                  ? null
-                  : _changeAutopilotSends,
-            ),
-          ],
-        ),
-      ),
+      KeyedSubtree(key: _sendingAnchor, child: _sendingBlock()),
       NrSection(
         title: 'Your details',
         child: NrGroup(
-          dividerIndent: 51,
+          dividerIndent: _rowIndent,
           children: [
             for (final page in const [
               _Page.contact,
@@ -1660,7 +1613,7 @@ class _ProfileEditorScreenState extends ConsumerState<_ConnectedProfile> {
           ],
         ),
       ),
-      const SizedBox(height: 12),
+      const SizedBox(height: nrBlockGap),
       NrButton(
         label: _syncingResume
             ? 'Reading your resume'
@@ -1669,7 +1622,7 @@ class _ProfileEditorScreenState extends ConsumerState<_ConnectedProfile> {
         busy: _syncingResume,
         onPressed: _loading || _saving ? null : _syncResume,
       ),
-      const SizedBox(height: 28),
+      const SizedBox(height: nrBlockGap),
       NrGroup(
         children: [
           NrListRow(
@@ -1684,43 +1637,42 @@ class _ProfileEditorScreenState extends ConsumerState<_ConnectedProfile> {
     ];
   }
 
-  Widget _progress(int filled, int total) {
-    final name = _nameCtrl.text.trim();
-    return NrHeroCard(
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          Text(
-            name.isEmpty ? 'Your profile' : name,
-            style: nrText(
-              context,
-              size: 24,
-              weight: FontWeight.w800,
-              color: Colors.white,
-            ),
-          ),
-          const SizedBox(height: 4),
-          Text(
-            filled == total
-                ? 'All $total key details are filled in'
-                : '$filled of $total key details filled in',
-            style: nrText(context, size: 15, color: Colors.white),
-          ),
-          const SizedBox(height: 16),
-          ExcludeSemantics(
-            child: LinearProgressIndicator(
-              value: filled / total,
-              minHeight: 8,
-              color: Colors.white,
-              backgroundColor: AppTheme.primaryPressed,
-            ),
-          ),
-        ],
-      ),
-    );
-  }
+  /// Start of the words in a row with a tile.
+  double get _rowIndent => nrVeryLargeText(context) ? s16 : 72;
 
-  Widget _missingBlock(List<_Fact> missing) {
+  Widget _sendingBlock() => NrSection(
+    key: _sendingKey,
+    title: 'Sending for real',
+    child: NrGroup(
+      children: [
+        NrSwitchRow(
+          title: 'Enable live emails and applications',
+          subtitle: _liveConfirmed != _initialFormDraft?.liveConfirmed
+              ? 'Save your profile to turn this ${_liveConfirmed ? 'on' : 'off'}.'
+              : _liveConfirmed
+              ? 'On. The agent may send for real.'
+              : 'Off. Nothing real is sent. Check your details first.',
+          value: _liveConfirmed,
+          onChanged: _saving || _loading ? null : _changeLivePermission,
+        ),
+        NrSwitchRow(
+          title: 'Scheduled autopilot sends real applications',
+          subtitle: !_liveConfirmed
+              ? 'Turn on live emails and applications first.'
+              : _autopilotSends != _initialFormDraft?.autopilotSends
+              ? 'Save your profile to turn this ${_autopilotSends ? 'on' : 'off'}.'
+              : _autopilotSends
+              ? 'On. Full Autopilot applies for real on its schedule.'
+              : 'Practice mode. Full Autopilot sends nothing.',
+          value: _autopilotSends,
+          onChanged: _saving || _loading || !_liveConfirmed
+              ? null
+              : _changeAutopilotSends,
+        ),
+      ],
+    ),
+  );
+  Widget _missingBlock(List<_Fact> missing, int total) {
     const shown = 6;
     final first = missing.first;
     final rest = missing.length - shown;
@@ -1734,7 +1686,9 @@ class _ProfileEditorScreenState extends ConsumerState<_ConnectedProfile> {
       title: missing.length == 1
           ? '1 detail is missing'
           : '${missing.length} details are missing',
-      message: 'Job forms often ask for these.',
+      titleType: NrType.title,
+      message:
+          '${total - missing.length} of $total filled in. Job forms often ask for these.',
       actionLabel: useResume
           ? 'Fill in from my resume'
           : 'Add ${first.label.toLowerCase()}',
@@ -1742,29 +1696,28 @@ class _ProfileEditorScreenState extends ConsumerState<_ConnectedProfile> {
       onAction: useResume
           ? _syncResume
           : () => _open(first.page, focus: first.field),
-      child: Wrap(
-        spacing: 8,
-        runSpacing: 4,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          for (final fact in missing.take(shown))
-            ActionChip(
-              label: Text(fact.label),
-              backgroundColor: AppTheme.surfaceOf(context),
-              labelStyle: nrText(context, size: 14, weight: FontWeight.w600),
-              onPressed: () => _open(fact.page, focus: fact.field),
-            ),
-          if (rest > 0)
-            Padding(
-              padding: const EdgeInsets.symmetric(vertical: 13),
-              child: Text(
-                'and $rest more',
-                style: nrText(
-                  context,
-                  size: 14,
-                  color: AppTheme.textSecondaryOf(context),
+          ExcludeSemantics(
+            child: NrProgressBar(value: (total - missing.length) / total),
+          ),
+          const SizedBox(height: s8),
+          Wrap(
+            spacing: s8,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            children: [
+              for (final fact in missing.take(shown))
+                ActionChip(
+                  label: Text(fact.label),
+                  backgroundColor: AppTheme.surfaceOf(context),
+                  labelStyle: nrType(context, NrType.text, strong: true),
+                  onPressed: () => _open(fact.page, focus: fact.field),
                 ),
-              ),
-            ),
+              if (rest > 0)
+                Text('and $rest more', style: nrType(context, NrType.text)),
+            ],
+          ),
         ],
       ),
     );
@@ -1778,28 +1731,13 @@ class _ProfileEditorScreenState extends ConsumerState<_ConnectedProfile> {
     required VoidCallback onTap,
     String? need,
   }) {
-    // With large text the count joins the second line instead of a pill.
-    final roomy = MediaQuery.textScalerOf(context).scale(10) <= 13;
     return NrListRow(
       key: key,
       icon: icon,
+      tint: NrTint.profile,
       title: title,
-      subtitle: need == null || roomy ? subtitle : '$subtitle. $need',
-      subtitleMaxLines: 2,
-      trailing: need == null || !roomy
-          ? null
-          : Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                NrStatusPill(need, tone: NrTone.needsYou),
-                const SizedBox(width: 6),
-                LucideIcon(
-                  'chevron-right',
-                  size: 18,
-                  color: AppTheme.textMutedOf(context),
-                ),
-              ],
-            ),
+      subtitle: need == null ? subtitle : null,
+      lines: [if (need != null) WaitingLine('$subtitle, ', need)],
       onTap: onTap,
     );
   }
@@ -1873,7 +1811,7 @@ class _ProfileEditorScreenState extends ConsumerState<_ConnectedProfile> {
   // ---------------------------------------------------------------------
   // Detail pages
 
-  static const _gap = SizedBox(height: 16);
+  static const _gap = SizedBox(height: s16);
 
   List<Widget> _payFields() => [
     _buildTextField(
@@ -1909,7 +1847,7 @@ class _ProfileEditorScreenState extends ConsumerState<_ConnectedProfile> {
       hint: 'e.g. 15, 30, 60, 90',
       keyboardType: TextInputType.number,
     ),
-    const SizedBox(height: 24),
+    const SizedBox(height: s24),
     _buildChoice(
       label: 'Currently serving notice?',
       value: _servingNotice,
@@ -1936,7 +1874,7 @@ class _ProfileEditorScreenState extends ConsumerState<_ConnectedProfile> {
             hint: 'e.g. DevOps Engineer',
           ),
         ),
-        const SizedBox(width: 12),
+        const SizedBox(width: s16),
         Expanded(
           child: _buildTextField(
             controller: _currentCompanyCtrl,
@@ -1980,7 +1918,7 @@ class _ProfileEditorScreenState extends ConsumerState<_ConnectedProfile> {
       maxLines: 6,
       minLines: 1,
     ),
-    const SizedBox(height: 24),
+    const SizedBox(height: s24),
     _buildJobYearsSection(context),
   ];
 
@@ -2015,7 +1953,7 @@ class _ProfileEditorScreenState extends ConsumerState<_ConnectedProfile> {
             hint: 'Your city',
           ),
         ),
-        const SizedBox(width: 12),
+        const SizedBox(width: s16),
         Expanded(
           child: _buildTextField(
             controller: _stateCtrl,
@@ -2035,7 +1973,7 @@ class _ProfileEditorScreenState extends ConsumerState<_ConnectedProfile> {
             hint: 'Your country',
           ),
         ),
-        const SizedBox(width: 12),
+        const SizedBox(width: s16),
         Expanded(
           child: _buildTextField(
             controller: _postalCodeCtrl,
@@ -2054,7 +1992,7 @@ class _ProfileEditorScreenState extends ConsumerState<_ConnectedProfile> {
       maxLines: 3,
       minLines: 1,
     ),
-    const SizedBox(height: 24),
+    const SizedBox(height: s24),
     _buildChoice(
       label: 'Willing to relocate?',
       value: _willingToRelocate,
@@ -2073,7 +2011,7 @@ class _ProfileEditorScreenState extends ConsumerState<_ConnectedProfile> {
             hint: 'B.Tech, B.E., BCA or M.S.',
           ),
         ),
-        const SizedBox(width: 12),
+        const SizedBox(width: s16),
         Expanded(
           child: _buildTextField(
             controller: _branchCtrl,
@@ -2100,7 +2038,7 @@ class _ProfileEditorScreenState extends ConsumerState<_ConnectedProfile> {
             keyboardType: TextInputType.number,
           ),
         ),
-        const SizedBox(width: 12),
+        const SizedBox(width: s16),
         Expanded(
           child: _buildTextField(
             controller: _gpaCtrl,
@@ -2176,28 +2114,19 @@ class _ProfileEditorScreenState extends ConsumerState<_ConnectedProfile> {
   List<Widget> _yamlFields() => [
     Text(
       'This is the file on your server. A mistake here can stop the agent from reading your profile.',
-      style: nrText(
-        context,
-        size: 15,
-        color: AppTheme.textSecondaryOf(context),
-      ),
+      style: nrType(context, NrType.text),
     ),
     _gap,
     TextField(
       controller: _yamlCtrl,
       maxLines: 18,
       minLines: 8,
-      style: TextStyle(
-        fontFamily: 'monospace',
-        fontSize: 13,
-        height: 1.4,
-        color: AppTheme.textOf(context),
-      ),
+      style: nrType(context, NrType.small).copyWith(fontFamily: 'monospace'),
       decoration: const InputDecoration(hintText: '# Profile file contents'),
     ),
     _gap,
     NrButton(label: 'Save raw file', busy: _saving, onPressed: _saveRawYaml),
-    const SizedBox(height: 8),
+    const SizedBox(height: s8),
     NrButton(
       label: 'Save form changes and reload this file',
       kind: NrButtonKind.plain,
@@ -2206,13 +2135,17 @@ class _ProfileEditorScreenState extends ConsumerState<_ConnectedProfile> {
   ];
 
   Widget _heading(String text) => Padding(
-    padding: const EdgeInsets.only(top: 32, bottom: 14),
+    padding: const EdgeInsets.only(top: s24, bottom: s16),
     child: NrSectionTitle(text),
   );
 
   Widget _quiet(String text) => Text(
     text,
-    style: nrText(context, size: 13, color: AppTheme.textMutedOf(context)),
+    style: nrType(
+      context,
+      NrType.small,
+      color: AppTheme.textSecondaryOf(context),
+    ),
   );
 
   static String? _yearly(String text) {
@@ -2330,11 +2263,7 @@ class _ProfileEditorScreenState extends ConsumerState<_ConnectedProfile> {
       Text(
         'The agent answers forms and writes emails from this text. '
         'Put one fact on each line, such as “AWS: 1 year” or “Notice period: 30 days”.',
-        style: nrText(
-          context,
-          size: 15,
-          color: AppTheme.textSecondaryOf(context),
-        ),
+        style: nrType(context, NrType.text),
       ),
       _gap,
       _buildTextField(
@@ -2352,7 +2281,7 @@ class _ProfileEditorScreenState extends ConsumerState<_ConnectedProfile> {
         }),
       ),
       if (_missingMasterItems.isNotEmpty) ...[
-        const SizedBox(height: 12),
+        const SizedBox(height: s16),
         _panel(
           NrTone.needsYou,
           title: 'Worth adding',
@@ -2364,7 +2293,11 @@ class _ProfileEditorScreenState extends ConsumerState<_ConnectedProfile> {
         empty
             ? 'The agent reads your resume and saved answers and writes a first draft. Nothing is kept until you save.'
             : 'The agent merges your resume and saved answers into the text above. Nothing is kept until you save.',
-        style: nrText(context, size: 14, color: AppTheme.textMutedOf(context)),
+        style: nrType(
+          context,
+          NrType.small,
+          color: AppTheme.textSecondaryOf(context),
+        ),
       ),
       _gap,
       _buildTextField(
@@ -2375,7 +2308,7 @@ class _ProfileEditorScreenState extends ConsumerState<_ConnectedProfile> {
         minLines: 1,
         maxLines: 3,
       ),
-      const SizedBox(height: 12),
+      const SizedBox(height: s16),
       NrButton(
         key: const ValueKey('generate-master-prompt'),
         label: _generatingMaster
@@ -2391,22 +2324,28 @@ class _ProfileEditorScreenState extends ConsumerState<_ConnectedProfile> {
       _heading('Try a question'),
       Text(
         'See what the agent would answer from the text above, before you save it.',
-        style: nrText(context, size: 14, color: AppTheme.textMutedOf(context)),
-      ),
-      _gap,
-      TextField(
-        controller: _previewQuestionCtrl,
-        minLines: 1,
-        maxLines: 5,
-        onChanged: (_) => setState(() => _previewResult = null),
-        enabled: !_previewingQa,
-        style: nrText(context, size: 15),
-        decoration: const InputDecoration(
-          labelText: 'Test a question',
-          hintText: 'e.g. How many years of AWS?',
+        style: nrType(
+          context,
+          NrType.small,
+          color: AppTheme.textSecondaryOf(context),
         ),
       ),
-      const SizedBox(height: 12),
+      _gap,
+      NrLabelled(
+        'Test a question',
+        child: TextField(
+          controller: _previewQuestionCtrl,
+          minLines: 1,
+          maxLines: 5,
+          onChanged: (_) => setState(() => _previewResult = null),
+          enabled: !_previewingQa,
+          style: nrType(context, NrType.text),
+          decoration: const InputDecoration(
+            hintText: 'e.g. How many years of AWS?',
+          ),
+        ),
+      ),
+      const SizedBox(height: s16),
       NrButton(
         key: const ValueKey('preview-master-prompt'),
         label: _previewingQa ? 'Thinking' : 'Show the answer',
@@ -2417,7 +2356,7 @@ class _ProfileEditorScreenState extends ConsumerState<_ConnectedProfile> {
             : _previewMasterPrompt,
       ),
       if (preview != null) ...[
-        const SizedBox(height: 12),
+        const SizedBox(height: s16),
         _panel(
           key: const ValueKey('master-preview-result'),
           answered ? NrTone.info : NrTone.needsYou,
@@ -2430,7 +2369,7 @@ class _ProfileEditorScreenState extends ConsumerState<_ConnectedProfile> {
           note: quote.isEmpty ? null : 'Based on $quote',
         ),
       ],
-      const SizedBox(height: 28),
+      const SizedBox(height: nrBlockGap),
       NrGroup(
         children: [
           NrDisclosure(
@@ -2444,7 +2383,7 @@ class _ProfileEditorScreenState extends ConsumerState<_ConnectedProfile> {
             children: [
               if (_learnedAdditions.isEmpty)
                 Padding(
-                  padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
+                  padding: const EdgeInsets.fromLTRB(s16, 0, s16, s16),
                   child: _quiet(
                     'Answer questions for all companies and they appear here.',
                   ),
@@ -2456,7 +2395,7 @@ class _ProfileEditorScreenState extends ConsumerState<_ConnectedProfile> {
                 ),
               if (_learnedAdditions.length > 15)
                 Padding(
-                  padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+                  padding: const EdgeInsets.fromLTRB(s16, 0, s16, s8),
                   child: TextButton(
                     onPressed: () => _open(_Page.answers),
                     child: const Text('See all saved answers'),
@@ -2484,7 +2423,7 @@ class _ProfileEditorScreenState extends ConsumerState<_ConnectedProfile> {
       key: key,
       liveRegion: true,
       child: Container(
-        padding: const EdgeInsets.all(16),
+        padding: const EdgeInsets.all(s16),
         decoration: BoxDecoration(
           color: fill,
           borderRadius: BorderRadius.circular(AppTheme.radiusObject),
@@ -2494,27 +2433,15 @@ class _ProfileEditorScreenState extends ConsumerState<_ConnectedProfile> {
           children: [
             Text(
               title,
-              style: nrText(
-                context,
-                size: 13,
-                weight: FontWeight.w700,
-                color: ink,
-              ),
+              style: nrType(context, NrType.small, strong: true, color: ink),
             ),
             for (final line in lines) ...[
-              const SizedBox(height: 4),
-              Text(line, style: nrText(context, size: 15)),
+              const SizedBox(height: s4),
+              Text(line, style: nrType(context, NrType.text)),
             ],
             if (note != null) ...[
-              const SizedBox(height: 6),
-              Text(
-                note,
-                style: nrText(
-                  context,
-                  size: 13,
-                  color: AppTheme.textSecondaryOf(context),
-                ),
-              ),
+              const SizedBox(height: s8),
+              Text(note, style: nrType(context, NrType.small)),
             ],
           ],
         ),
@@ -2541,50 +2468,51 @@ class _ProfileEditorScreenState extends ConsumerState<_ConnectedProfile> {
     }
 
     final enabled = !_saving && !_syncingResume;
-    return TextField(
-      controller: controller,
-      focusNode: _focusFor(controller),
-      enabled: enabled,
-      onChanged: changed,
-      keyboardType:
-          keyboardType ?? (maxLines > 1 ? TextInputType.multiline : null),
-      minLines: minLines,
-      maxLines: maxLines,
-      style: nrText(context, size: 15),
-      decoration: InputDecoration(
-        labelText: label,
-        errorText: _fieldErrors[controller],
-        errorMaxLines: 3,
-        hintText: hint,
-        hintMaxLines: maxLines > 1 ? 3 : 1,
-        helperText: helperText,
-        helperMaxLines: 3,
-        alignLabelWithHint: maxLines > 1,
-        suffixIcon: !pickDate
-            ? null
-            : IconButton(
-                tooltip: 'Pick a date',
-                onPressed: enabled
-                    ? () async {
-                        final today = DateTime.now();
-                        final picked = await showDatePicker(
-                          context: context,
-                          initialDate:
-                              DateTime.tryParse(controller.text.trim()) ??
-                              today,
-                          firstDate: DateTime(today.year - 10),
-                          lastDate: DateTime(today.year + 10),
-                        );
-                        if (picked == null || !mounted) return;
-                        controller.text = picked.toIso8601String().substring(
-                          0,
-                          10,
-                        );
-                        changed(controller.text);
-                      }
-                    : null,
-                icon: const LucideIcon('calendar', size: 20),
-              ),
+    return NrLabelled(
+      label,
+      child: TextField(
+        controller: controller,
+        focusNode: _focusFor(controller),
+        enabled: enabled,
+        onChanged: changed,
+        keyboardType:
+            keyboardType ?? (maxLines > 1 ? TextInputType.multiline : null),
+        minLines: minLines,
+        maxLines: maxLines,
+        style: nrType(context, NrType.text),
+        decoration: InputDecoration(
+          errorText: _fieldErrors[controller],
+          errorMaxLines: 3,
+          hintText: hint,
+          hintMaxLines: maxLines > 1 ? 3 : 1,
+          helperText: helperText,
+          helperMaxLines: 3,
+          suffixIcon: !pickDate
+              ? null
+              : IconButton(
+                  tooltip: 'Pick a date',
+                  onPressed: enabled
+                      ? () async {
+                          final today = DateTime.now();
+                          final picked = await showDatePicker(
+                            context: context,
+                            initialDate:
+                                DateTime.tryParse(controller.text.trim()) ??
+                                today,
+                            firstDate: DateTime(today.year - 10),
+                            lastDate: DateTime(today.year + 10),
+                          );
+                          if (picked == null || !mounted) return;
+                          controller.text = picked.toIso8601String().substring(
+                            0,
+                            10,
+                          );
+                          changed(controller.text);
+                        }
+                      : null,
+                  icon: const LucideIcon('calendar', size: s24),
+                ),
+        ),
       ),
     );
   }
@@ -2620,28 +2548,30 @@ class _ProfileEditorScreenState extends ConsumerState<_ConnectedProfile> {
         : '';
     if (_prefilledExpFromResume && _experienceYearsCtrl.text.trim() == est) {
       return [
-        const SizedBox(height: 6),
+        const SizedBox(height: s8),
         _quiet(
           'Pre-filled from your resume$internNote. Not saved until you tap Save profile.',
         ),
       ];
     }
     return [
-      const SizedBox(height: 2),
       Wrap(
         crossAxisAlignment: WrapCrossAlignment.center,
         spacing: 8,
         children: [
           _quiet(resumeExperienceLabel(est, internNote)),
-          TextButton(
-            onPressed: (_saving || _syncingResume)
-                ? null
-                : () => setState(() {
-                    _experienceYearsCtrl.text = est;
-                    _prefilledExpFromResume = false;
-                  }),
-            child: const Text('Use this'),
-          ),
+          // Nothing to take over when the field already says the same.
+          if (_experienceYearsCtrl.text.trim() != est)
+            TextButton(
+              style: TextButton.styleFrom(padding: EdgeInsets.zero),
+              onPressed: (_saving || _syncingResume)
+                  ? null
+                  : () => setState(() {
+                      _experienceYearsCtrl.text = est;
+                      _prefilledExpFromResume = false;
+                    }),
+              child: const Text('Use this'),
+            ),
         ],
       ),
     ];
@@ -2659,48 +2589,38 @@ class _ProfileEditorScreenState extends ConsumerState<_ConnectedProfile> {
       children: [
         Text(
           'Experience of jobs you want',
-          style: nrText(context, size: 15, weight: FontWeight.w600),
+          style: nrType(context, NrType.text, strong: true),
         ),
-        const SizedBox(height: 4),
-        Wrap(
-          spacing: 8,
-          children: [
-            NrChip(
-              label: 'Auto (from your years)',
-              selected: _jobYearsMode == 'auto',
-              onTap: locked
-                  ? null
-                  : () => setState(() {
-                      _jobYearsMode = 'auto';
-                      _fieldErrors.remove(_minJobYearsCtrl);
-                      _fieldErrors.remove(_maxJobYearsCtrl);
-                    }),
-            ),
-            NrChip(
-              label: 'Pick a range',
-              selected: isRange,
-              onTap: locked
-                  ? null
-                  : () => setState(() {
-                      _jobYearsMode = 'range';
-                      if (_minJobYearsCtrl.text.trim().isEmpty &&
-                          _maxJobYearsCtrl.text.trim().isEmpty) {
-                        _minJobYearsCtrl.text = '0';
-                        final years =
-                            curYears != null &&
-                                curYears.isFinite &&
-                                curYears >= 0
-                            ? curYears
-                            : 0;
-                        _maxJobYearsCtrl.text = _fmtExpValue(
-                          (years + 2).clamp(0, 30),
-                        );
-                      }
-                    }),
-            ),
+        const SizedBox(height: s8),
+        NrChoiceGrid<String>(
+          choices: const [
+            NrChoice('auto', 'Auto (from your years)'),
+            NrChoice('range', 'Pick a range'),
           ],
+          selected: {_jobYearsMode},
+          onSelected: locked
+              ? null
+              : (mode) => setState(() {
+                  _jobYearsMode = mode;
+                  if (mode == 'auto') {
+                    _fieldErrors.remove(_minJobYearsCtrl);
+                    _fieldErrors.remove(_maxJobYearsCtrl);
+                    return;
+                  }
+                  if (_minJobYearsCtrl.text.trim().isEmpty &&
+                      _maxJobYearsCtrl.text.trim().isEmpty) {
+                    _minJobYearsCtrl.text = '0';
+                    final years =
+                        curYears != null && curYears.isFinite && curYears >= 0
+                        ? curYears
+                        : 0;
+                    _maxJobYearsCtrl.text = _fmtExpValue(
+                      (years + 2).clamp(0, 30),
+                    );
+                  }
+                }),
         ),
-        const SizedBox(height: 4),
+        const SizedBox(height: s8),
         if (!isRange)
           _quiet(
             _jobYearsMode == 'legacy'
@@ -2711,7 +2631,7 @@ class _ProfileEditorScreenState extends ConsumerState<_ConnectedProfile> {
           )
         else ...[
           _quiet('Leave one limit blank for an open-ended range.'),
-          const SizedBox(height: 12),
+          const SizedBox(height: s16),
           Row(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
@@ -2725,7 +2645,7 @@ class _ProfileEditorScreenState extends ConsumerState<_ConnectedProfile> {
                   ),
                 ),
               ),
-              const SizedBox(width: 12),
+              const SizedBox(width: s16),
               Expanded(
                 child: _buildTextField(
                   controller: _maxJobYearsCtrl,
@@ -2769,13 +2689,9 @@ class _ProfileEditorScreenState extends ConsumerState<_ConnectedProfile> {
     return [
       Text(
         'Forms ask these again and again. Leave anything you are unsure of blank and the agent will ask you instead.',
-        style: nrText(
-          context,
-          size: 15,
-          color: AppTheme.textSecondaryOf(context),
-        ),
+        style: nrType(context, NrType.text),
       ),
-      const SizedBox(height: 24),
+      const SizedBox(height: s24),
       _buildChoice(
         label: 'Preferred work mode',
         helperText: "Any lets the agent pick the job's own work mode.",
@@ -2819,7 +2735,7 @@ class _ProfileEditorScreenState extends ConsumerState<_ConnectedProfile> {
               flex: 3,
               child: _buildTextField(controller: row.$1, label: 'Skill'),
             ),
-            const SizedBox(width: 8),
+            const SizedBox(width: s8),
             Expanded(
               flex: 2,
               child: _buildTextField(
@@ -2840,20 +2756,19 @@ class _ProfileEditorScreenState extends ConsumerState<_ConnectedProfile> {
                     }),
               icon: LucideIcon(
                 'x',
-                size: 20,
-                color: AppTheme.textMutedOf(context),
+                size: s24,
+                color: AppTheme.textSecondaryOf(context),
               ),
             ),
           ],
         ),
-        const SizedBox(height: 12),
+        const SizedBox(height: s16),
       ],
       NrButton(
         key: const ValueKey('add-screening-skill'),
         label: 'Add skill',
         icon: 'plus',
         kind: NrButtonKind.tonal,
-        height: 48,
         onPressed: _saving
             ? null
             : () => setState(
@@ -2866,7 +2781,8 @@ class _ProfileEditorScreenState extends ConsumerState<_ConnectedProfile> {
     ];
   }
 
-  /// One question with its answers as chips. An unanswered one stays unknown,
+  /// One question with its answers: Yes and No at its right, others below it.
+  /// With large text all stand below. An unanswered one stays unknown,
   /// and a set one can be cleared again.
   Widget _buildChoice({
     required String label,
@@ -2882,45 +2798,75 @@ class _ProfileEditorScreenState extends ConsumerState<_ConnectedProfile> {
       _ when v.isEmpty => v,
       _ => v[0].toUpperCase() + v.substring(1).replaceAll(' Only', ' only'),
     };
+    final words = Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(label, style: nrType(context, NrType.text, strong: true)),
+        if (helperText != null) _quiet(helperText),
+      ],
+    );
+    final grid = NrChoiceGrid<String>(
+      choices: [
+        for (final item in [
+          ...items,
+          if (value.isNotEmpty && saved.isEmpty) value,
+        ])
+          NrChoice(item, shown(item)),
+      ],
+      selected: {if (value.isNotEmpty) saved.isEmpty ? value : saved.first},
+      columns: items.length == 2 && saved.length == (value.isEmpty ? 0 : 1)
+          ? 2
+          : null,
+      onSelected: enabled ? onChanged : null,
+    );
+    final clear = value.isEmpty
+        ? null
+        : Transform.translate(
+            offset: const Offset(-s8, 0),
+            child: TextButton(
+              style: TextButton.styleFrom(
+                padding: const EdgeInsets.symmetric(horizontal: s8),
+              ),
+              onPressed: enabled ? () => onChanged('') : null,
+              child: Text('Clear', semanticsLabel: 'Clear $label'),
+            ),
+          );
     return Semantics(
       key: ValueKey('choice:$label'),
       container: true,
       explicitChildNodes: true,
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          Text(
-            label,
-            style: nrText(context, size: 15, weight: FontWeight.w600),
-          ),
-          if (helperText != null) ...[
-            const SizedBox(height: 2),
-            _quiet(helperText),
-          ],
-          const SizedBox(height: 4),
-          Wrap(
-            spacing: 8,
-            crossAxisAlignment: WrapCrossAlignment.center,
+      child: LayoutBuilder(
+        builder: (context, box) {
+          final beside =
+              items.length == 2 &&
+              (value.isEmpty || saved.isNotEmpty) &&
+              !nrLargeText(context) &&
+              box.maxWidth >= 320;
+          if (beside) {
+            return Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [words, ?clear],
+                  ),
+                ),
+                const SizedBox(width: s16),
+                SizedBox(width: 184, child: grid),
+              ],
+            );
+          }
+          return Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              for (final item in [
-                ...items,
-                if (value.isNotEmpty && saved.isEmpty) value,
-              ])
-                NrChip(
-                  label: shown(item),
-                  selected:
-                      item == value ||
-                      (saved.isNotEmpty && item == saved.first),
-                  onTap: enabled ? () => onChanged(item) : null,
-                ),
-              if (value.isNotEmpty)
-                TextButton(
-                  onPressed: enabled ? () => onChanged('') : null,
-                  child: Text('Clear', semanticsLabel: 'Clear $label'),
-                ),
+              words,
+              const SizedBox(height: s8),
+              grid,
+              ?clear,
             ],
-          ),
-        ],
+          );
+        },
       ),
     );
   }
@@ -3035,7 +2981,7 @@ class _ProfileEditorScreenState extends ConsumerState<_ConnectedProfile> {
         : 'Asked $seen times';
   }
 
-  Widget _answersPage() {
+  List<Widget> _answersPage() {
     final all = _questions;
     final waitingAll = _waitingQuestions.length;
     final query = _qaQuery.trim().toLowerCase();
@@ -3069,106 +3015,88 @@ class _ProfileEditorScreenState extends ConsumerState<_ConnectedProfile> {
             ? 1
             : a.toLowerCase().compareTo(b.toLowerCase()),
       );
-    const side = EdgeInsets.symmetric(horizontal: nrGutter);
-    if (_loadingQa && all.isEmpty) return const NrSkeletonList(leading: false);
-    if (_qaFailed && all.isEmpty) {
-      return ErrorPanel(error: _qaError ?? '', onRetry: _loadQa);
+    if (_loadingQa && all.isEmpty) {
+      return const [NrSkeletonList(leading: false, padding: EdgeInsets.zero)];
     }
-    return RefreshIndicator(
-      onRefresh: _loadQa,
-      child: ListView(
-        physics: const AlwaysScrollableScrollPhysics(),
-        padding: EdgeInsets.only(top: 4, bottom: nrBottomInset(context)),
-        children: all.isEmpty
-            ? [
-                Padding(
-                  padding: side,
-                  child: NrEmpty(
-                    kind: NrIllustrationKind.done,
-                    title: 'No saved answers yet',
-                    message: 'When a form asks something new, it appears here. Answer once and the agent reuses it.',
-                    actionLabel: 'Add an answer',
-                    onAction: _showAddCustomQaModal,
-                  ),
-                ),
-              ]
-            : [
-                Padding(
-                  padding: side,
-                  child: NrSearchField(
-                    fieldKey: const ValueKey('qa-search-field'),
-                    controller: _qaSearchCtrl,
-                    hint: 'Search questions or companies',
-                    onChanged: (v) => setState(() => _qaQuery = v),
-                  ),
-                ),
-                const SizedBox(height: 8),
-                NrChipBar<String>(
-                  selected: _qaFilter,
-                  onSelected: (v) => setState(() => _qaFilter = v),
-                  items: [
-                    NrChipItem(
-                      'all',
-                      'All',
-                      count: all.length,
-                      key: const ValueKey('qa-filter-all'),
-                    ),
-                    NrChipItem(
-                      'unresolved',
-                      'Waiting',
-                      count: waitingAll,
-                      needsYou: true,
-                      key: const ValueKey('qa-filter-unresolved'),
-                    ),
-                    NrChipItem(
-                      'answered',
-                      'Answered',
-                      count: all.length - waitingAll,
-                      key: const ValueKey('qa-filter-answered'),
-                    ),
-                  ],
-                ),
-                if (waiting.isEmpty && groups.isEmpty)
-                  Padding(
-                    padding: side,
-                    child: NrEmpty(
-                      kind: query.isEmpty
-                          ? NrIllustrationKind.done
-                          : NrIllustrationKind.search,
-                      title: query.isEmpty
-                          ? 'Nothing here'
-                          : 'No question matches that',
-                      message: query.isEmpty && _qaFilter == 'unresolved'
-                          ? 'Every question has an answer.'
-                          : 'Try another word or choose All.',
-                    ),
-                  ),
-                if (waiting.isNotEmpty) ...[
-                  const Padding(
-                    padding: EdgeInsets.fromLTRB(nrGutter, 20, nrGutter, 4),
-                    child: NrSectionTitle('Waiting for you'),
-                  ),
-                  for (final (i, q) in waiting.indexed) ...[
-                    if (i > 0)
-                      const Divider(indent: nrGutter, endIndent: nrGutter),
-                    _waitingRow(q),
-                  ],
-                ],
-                if (companies.isNotEmpty) ...[
-                  const Padding(
-                    padding: EdgeInsets.fromLTRB(nrGutter, 24, nrGutter, 4),
-                    child: NrSectionTitle('Answered'),
-                  ),
-                  for (final company in companies)
-                    ..._companyRows(
-                      company,
-                      groups[company]!,
-                      forceOpen: query.isNotEmpty,
-                    ),
-                ],
-              ],
+    if (_qaFailed && all.isEmpty) {
+      return [ErrorPanel(error: _qaError ?? '', onRetry: _loadQa)];
+    }
+    if (all.isEmpty) {
+      return [
+        NrEmpty(
+          kind: NrIllustrationKind.done,
+          title: 'No saved answers yet',
+          message: 'When a form asks something new, it appears here. Answer once and the agent reuses it.',
+          actionLabel: 'Add an answer',
+          onAction: _showAddCustomQaModal,
+        ),
+      ];
+    }
+    return [
+      NrSearchField(
+        fieldKey: const ValueKey('qa-search-field'),
+        controller: _qaSearchCtrl,
+        hint: 'Search questions or companies',
+        onChanged: (v) => setState(() => _qaQuery = v),
       ),
-    );
+      const SizedBox(height: s8),
+      NrChipBar<String>(
+        padding: EdgeInsets.zero,
+        selected: _qaFilter,
+        onSelected: (v) => setState(() => _qaFilter = v),
+        items: [
+          NrChipItem(
+            'all',
+            'All',
+            count: all.length,
+            key: const ValueKey('qa-filter-all'),
+          ),
+          NrChipItem(
+            'unresolved',
+            'Waiting',
+            count: waitingAll,
+            needsYou: true,
+            key: const ValueKey('qa-filter-unresolved'),
+          ),
+          NrChipItem(
+            'answered',
+            'Answered',
+            count: all.length - waitingAll,
+            key: const ValueKey('qa-filter-answered'),
+          ),
+        ],
+      ),
+      if (waiting.isEmpty && groups.isEmpty)
+        NrEmpty(
+          kind: query.isEmpty
+              ? NrIllustrationKind.done
+              : NrIllustrationKind.search,
+          title: query.isEmpty ? 'Nothing here' : 'No question matches that',
+          message: query.isEmpty && _qaFilter == 'unresolved'
+              ? 'Every question has an answer.'
+              : 'Try another word or choose All.',
+        ),
+      if (waiting.isNotEmpty)
+        NrSection(
+          title: 'Waiting for you',
+          child: NrGroup(children: [for (final q in waiting) _waitingRow(q)]),
+        ),
+      if (companies.isNotEmpty)
+        NrSection(
+          title: 'Answered',
+          child: NrGroup(
+            dividerIndent: _rowIndent,
+            children: [
+              for (final company in companies)
+                ..._companyRows(
+                  company,
+                  groups[company]!,
+                  forceOpen: query.isNotEmpty,
+                ),
+            ],
+          ),
+        ),
+    ];
   }
 
   Widget _waitingRow(Map<String, dynamic> q) {
@@ -3182,7 +3110,7 @@ class _ProfileEditorScreenState extends ConsumerState<_ConnectedProfile> {
         options.every((o) => o.length <= 24);
     return Padding(
       key: ValueKey('saved-question-${q['id']}'),
-      padding: const EdgeInsets.fromLTRB(nrGutter, 12, nrGutter, 12),
+      padding: const EdgeInsets.all(s16),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
@@ -3190,69 +3118,65 @@ class _ProfileEditorScreenState extends ConsumerState<_ConnectedProfile> {
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               Expanded(
-                child: Padding(
-                  padding: const EdgeInsets.only(top: 10),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        questionLabel(q),
-                        style: nrText(
-                          context,
-                          size: 16,
-                          weight: FontWeight.w600,
-                          height: 1.35,
-                        ),
-                      ),
-                      const SizedBox(height: 2),
-                      _quiet(
-                        [
-                          _scopeLine(q),
-                          if (asked.isNotEmpty) asked.toLowerCase(),
-                        ].join(', '),
-                      ),
-                    ],
-                  ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      questionLabel(q),
+                      style: nrType(context, NrType.text, strong: true),
+                    ),
+                    const SizedBox(height: s4),
+                    _quiet(
+                      [
+                        _scopeLine(q),
+                        if (asked.isNotEmpty) asked.toLowerCase(),
+                      ].join(', '),
+                    ),
+                  ],
                 ),
               ),
-              IconButton(
-                tooltip: 'Delete',
-                onPressed: _qaBusy
-                    ? null
-                    : () => _deleteQa(q['id'] as int, questionLabel(q)),
-                icon: LucideIcon(
+              Transform.translate(
+                offset: const Offset(s8, -s8),
+                child: _qaButton(
                   'trash-2',
-                  size: 19,
-                  color: AppTheme.textMutedOf(context),
+                  'Delete',
+                  () => _deleteQa(q['id'] as int, questionLabel(q)),
                 ),
               ),
             ],
           ),
-          const SizedBox(height: 6),
-          Wrap(
-            spacing: 8,
-            crossAxisAlignment: WrapCrossAlignment.center,
-            children: [
-              if (quick)
-                for (final option in options)
-                  NrChip(
-                    label: option,
-                    onTap: _qaBusy ? null : () => _editQa(q, choice: option),
-                  )
-              else
-                NrButton(
+          const SizedBox(height: s8),
+          if (quick)
+            NrChoiceGrid<String>(
+              choices: [for (final option in options) NrChoice(option, option)],
+              selected: const {},
+              onSelected: _qaBusy
+                  ? null
+                  : (option) => _editQa(q, choice: option),
+            )
+          else
+            Align(
+              alignment: Alignment.centerLeft,
+              child: Transform.translate(
+                offset: const Offset(-s8, 0),
+                child: NrButton(
                   label: 'Answer',
-                  kind: NrButtonKind.needsYou,
-                  height: 48,
+                  kind: NrButtonKind.needsYouPlain,
                   expand: false,
                   onPressed: _qaBusy ? null : () => _editQa(q),
                 ),
-            ],
-          ),
+              ),
+            ),
         ],
       ),
     );
   }
+
+  Widget _qaButton(String icon, String tooltip, VoidCallback run) => IconButton(
+    tooltip: tooltip,
+    onPressed: _qaBusy ? null : run,
+    icon: LucideIcon(icon, size: s24, color: AppTheme.textSecondaryOf(context)),
+  );
 
   List<Widget> _companyRows(
     String company,
@@ -3266,19 +3190,9 @@ class _ProfileEditorScreenState extends ConsumerState<_ConnectedProfile> {
         button: true,
         expanded: open,
         child: NrListRow(
-          padding: const EdgeInsets.symmetric(
-            horizontal: nrGutter,
-            vertical: 8,
-          ),
           leading: company == _everyCompany
-              ? NrIconTile(
-                  'globe',
-                  size: 40,
-                  iconSize: 20,
-                  background: AppTheme.primarySoftOf(context),
-                  foreground: AppTheme.primaryTextOf(context),
-                )
-              : NrMonogram(company, size: 40),
+              ? const NrIconTile('globe', tint: NrTint.profile)
+              : NrMonogram(company),
           title: company,
           subtitle: '${rows.length} ${rows.length == 1 ? 'answer' : 'answers'}',
           trailing: AnimatedRotation(
@@ -3286,8 +3200,8 @@ class _ProfileEditorScreenState extends ConsumerState<_ConnectedProfile> {
             duration: nrMotion(context),
             child: LucideIcon(
               'chevron-down',
-              size: 20,
-              color: AppTheme.textMutedOf(context),
+              size: s16,
+              color: AppTheme.textSecondaryOf(context),
             ),
           ),
           onTap: () => setState(
@@ -3298,52 +3212,38 @@ class _ProfileEditorScreenState extends ConsumerState<_ConnectedProfile> {
         ),
       ),
       if (open)
-        for (final (i, q) in rows.indexed) ...[
-          if (i > 0) const Divider(indent: nrGutter + 54, endIndent: nrGutter),
-          _savedRow(q),
-        ],
+        for (final q in rows) _savedRow(q),
     ];
   }
 
   Widget _savedRow(Map<String, dynamic> q) {
     final question = questionLabel(q);
     final asked = _asked(q);
-    final muted = AppTheme.textMutedOf(context);
     return InkWell(
       key: ValueKey('saved-question-${q['id']}'),
       onTap: _qaBusy ? null : () => _editQa(q),
       child: Padding(
-        padding: const EdgeInsets.fromLTRB(nrGutter + 54, 8, 8, 8),
+        padding: EdgeInsets.fromLTRB(_rowIndent, s8, s8, s8),
         child: Row(
           children: [
             Expanded(
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Text(
-                    question,
-                    style: nrText(context, size: 14, color: muted),
-                  ),
-                  const SizedBox(height: 1),
+                  _quiet(question),
                   Text(
                     _readableAnswer('${q['answer'] ?? ''}'),
-                    style: nrText(context, size: 15, weight: FontWeight.w600),
+                    style: nrType(context, NrType.text, strong: true),
                   ),
                   if (asked.isNotEmpty) _quiet(asked),
                 ],
               ),
             ),
-            IconButton(
-              tooltip: 'Edit',
-              onPressed: _qaBusy ? null : () => _editQa(q),
-              icon: LucideIcon('pencil', size: 18, color: muted),
-            ),
-            IconButton(
-              tooltip: 'Delete',
-              onPressed: _qaBusy
-                  ? null
-                  : () => _deleteQa(q['id'] as int, question),
-              icon: LucideIcon('trash-2', size: 18, color: muted),
+            _qaButton('pencil', 'Edit', () => _editQa(q)),
+            _qaButton(
+              'trash-2',
+              'Delete',
+              () => _deleteQa(q['id'] as int, question),
             ),
           ],
         ),
@@ -3388,25 +3288,6 @@ String profileFieldName(String field) {
     'phone' => 'phone number',
     _ => key.replaceAll('_', ' '),
   };
-}
-
-class _ProfileSkeleton extends StatelessWidget {
-  const _ProfileSkeleton();
-
-  @override
-  Widget build(BuildContext context) => SingleChildScrollView(
-    physics: const NeverScrollableScrollPhysics(),
-    padding: nrPagePadding(context),
-    child: const Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        NrSkeleton(height: 122, radius: AppTheme.radiusField),
-        SizedBox(height: 12),
-        NrSkeleton(height: 190, radius: AppTheme.radiusObject),
-        NrSkeletonList(padding: EdgeInsets.symmetric(vertical: 12)),
-      ],
-    ),
-  );
 }
 
 /// Answer one saved or waiting question.
@@ -3492,45 +3373,50 @@ class _AnswerSheetState extends State<_AnswerSheet> {
           if (_options.isNotEmpty) ...[
             ListenableBuilder(
               listenable: _text,
-              builder: (context, _) => Wrap(
-                spacing: 8,
-                children: [
-                  for (final option in _options)
-                    NrChip(
-                      label: option,
-                      selected: _text.text.trim() == option,
-                      onTap: () => _text.text = option,
-                    ),
+              builder: (context, _) => NrChoiceGrid<String>(
+                choices: [
+                  for (final option in _options) NrChoice(option, option),
                 ],
+                selected: {_text.text.trim()},
+                onSelected: (option) => _text.text = option,
               ),
             ),
-            const SizedBox(height: 12),
+            const SizedBox(height: s16),
           ],
-          TextField(
-            controller: _text,
-            autofocus: _options.isEmpty,
-            minLines: 1,
-            maxLines: 6,
-            style: nrText(context, size: 15),
-            decoration: InputDecoration(labelText: 'Answer', errorText: _error),
+          NrLabelled(
+            'Answer',
+            child: TextField(
+              controller: _text,
+              autofocus: _options.isEmpty,
+              minLines: 1,
+              maxLines: 6,
+              style: nrType(context, NrType.text),
+              decoration: InputDecoration(errorText: _error),
+            ),
           ),
         ],
         if (_isList && _error != null) ...[
-          const SizedBox(height: 8),
+          const SizedBox(height: s8),
           Text(
             _error!,
-            style: nrText(context, size: 13, color: AppTheme.errorOf(context)),
+            style: nrType(
+              context,
+              NrType.small,
+              color: AppTheme.errorOf(context),
+            ),
           ),
         ],
         if (_needsCountry) ...[
-          const SizedBox(height: 12),
-          TextField(
-            controller: _country,
-            style: nrText(context, size: 15),
-            decoration: InputDecoration(
-              labelText: 'Country of employment',
-              helperText: 'The right answer depends on the country.',
-              errorText: _countryError,
+          const SizedBox(height: s16),
+          NrLabelled(
+            'Country of employment',
+            child: TextField(
+              controller: _country,
+              style: nrType(context, NrType.text),
+              decoration: InputDecoration(
+                helperText: 'The right answer depends on the country.',
+                errorText: _countryError,
+              ),
             ),
           ),
         ],
@@ -3587,33 +3473,37 @@ class _AddCustomQaSheetState extends State<_AddCustomQaSheet> {
     child: Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        TextField(
-          controller: _qCtrl,
-          autofocus: true,
-          textInputAction: TextInputAction.next,
-          style: nrText(context, size: 15),
-          onChanged: (_) {
-            if (_qError != null) setState(() => _qError = null);
-          },
-          decoration: InputDecoration(
-            labelText: 'Question',
-            hintText: 'e.g. Notice period (days)',
-            errorText: _qError,
+        NrLabelled(
+          'Question',
+          child: TextField(
+            controller: _qCtrl,
+            autofocus: true,
+            textInputAction: TextInputAction.next,
+            style: nrType(context, NrType.text),
+            onChanged: (_) {
+              if (_qError != null) setState(() => _qError = null);
+            },
+            decoration: InputDecoration(
+              hintText: 'e.g. Notice period (days)',
+              errorText: _qError,
+            ),
           ),
         ),
-        const SizedBox(height: 16),
-        TextField(
-          controller: _aCtrl,
-          minLines: 1,
-          maxLines: 5,
-          style: nrText(context, size: 15),
-          onChanged: (_) {
-            if (_aError != null) setState(() => _aError = null);
-          },
-          decoration: InputDecoration(
-            labelText: 'Your answer',
-            hintText: 'e.g. 30',
-            errorText: _aError,
+        const SizedBox(height: s16),
+        NrLabelled(
+          'Your answer',
+          child: TextField(
+            controller: _aCtrl,
+            minLines: 1,
+            maxLines: 5,
+            style: nrType(context, NrType.text),
+            onChanged: (_) {
+              if (_aError != null) setState(() => _aError = null);
+            },
+            decoration: InputDecoration(
+              hintText: 'e.g. 30',
+              errorText: _aError,
+            ),
           ),
         ),
       ],
@@ -3641,7 +3531,7 @@ class _ResponsiveFields extends StatelessWidget {
             if (child is Expanded)
               child.child
             else if (child is SizedBox)
-              const SizedBox(height: 16)
+              const SizedBox(height: s16)
             else
               child,
         ],

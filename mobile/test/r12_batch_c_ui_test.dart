@@ -56,7 +56,7 @@ void main() {
 
       expect(find.text('Discovered jobs (1)'), findsOneWidget);
       expect(find.text('Platform SRE'), findsOneWidget);
-      expect(find.text('View jobs from this run'), findsOneWidget);
+      expect(find.text('View jobs'), findsOneWidget);
     },
   );
 
@@ -91,8 +91,9 @@ void main() {
 
       expect(find.text('Linked accounts'), findsOneWidget);
       for (final (id, state) in [
-        ('linkedin', 'Linked'),
-        ('naukri', 'Not linked'),
+        // The server only knows that a sign-in was saved.
+        ('linkedin', 'Saved, not checked yet'),
+        ('naukri', 'Not signed in'),
       ]) {
         expect(
           find.descendant(

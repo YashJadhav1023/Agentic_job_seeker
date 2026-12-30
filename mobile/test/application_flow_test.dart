@@ -134,13 +134,17 @@ void main() {
           await tester.ensureVisible(find.text('Find jobs'));
           await tester.tap(find.text('Find jobs'));
           await tester.pumpAndSettle();
-          await tester.tap(find.text('Select available'));
+          await tester.tap(find.text('Select several'));
           await tester.pumpAndSettle();
-          await tester.tap(find.text('Review selected (2)'));
+          await tester.tap(find.text('Select all'));
+          await tester.pumpAndSettle();
+          expect(find.text('2 selected'), findsOneWidget);
+          await tester.tap(find.text('Review selected'));
         } else {
-          await tester.tap(find.byType(Checkbox).first);
+          // A long press starts selecting; then the whole row is the target.
+          await tester.longPress(find.byType(JobCard).first);
           await tester.pumpAndSettle();
-          await tester.tap(find.byType(Checkbox).last);
+          await tester.tap(find.byType(JobCard).last);
           await tester.pumpAndSettle();
           await tester.tap(find.text('Review selected'));
         }
@@ -339,6 +343,8 @@ void main() {
         ),
       );
       await tester.pumpAndSettle();
+      await tester.tap(find.text('Select several'));
+      await tester.pumpAndSettle();
       await tester.tap(find.text('Select all'));
       await tester.pumpAndSettle();
       expect(find.text('2 selected'), findsOneWidget);
@@ -354,10 +360,11 @@ void main() {
       expect(find.textContaining('Practice run started.'), findsOneWidget);
       expect(find.text('Review skipped'), findsOneWidget);
       expect(find.text('1 selected'), findsOneWidget);
-      expect(find.text('Clear').hitTestable(), findsOneWidget);
+      final cancel = find.byKey(const ValueKey('jobs-cancel-select'));
+      expect(cancel.hitTestable(), findsOneWidget);
       expect(find.text('Review selected').hitTestable(), findsOneWidget);
 
-      await tester.tap(find.text('Clear'));
+      await tester.tap(cancel);
       await tester.pumpAndSettle();
       expect(find.text('1 selected'), findsNothing);
       await tester.pumpWidget(const SizedBox());
@@ -447,7 +454,7 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    await tester.tap(find.byType(Checkbox).first);
+    await tester.longPress(find.byType(JobCard).first);
     await tester.pumpAndSettle();
     expect(find.text('1 selected'), findsOneWidget);
 

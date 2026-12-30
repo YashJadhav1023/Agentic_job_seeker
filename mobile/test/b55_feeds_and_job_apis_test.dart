@@ -10,7 +10,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 
-import 'screen_regressions_test.dart' show openBoards;
+import 'search_activity_helpers.dart';
 
 class _MemStore extends SettingsStore {
   @override
@@ -53,7 +53,7 @@ void main() {
       ),
     );
     await tester.pumpAndSettle();
-    await openBoards(tester);
+    await openBoardSheet(tester);
     expect(find.text('Free Feeds'), findsOneWidget);
     expect(find.textContaining('often block the server'), findsNothing);
     expect(find.textContaining('OpenWeb Ninja'), findsOneWidget);

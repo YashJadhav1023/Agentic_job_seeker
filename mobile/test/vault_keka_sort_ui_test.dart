@@ -5,7 +5,6 @@ import 'package:agentic_job_seeker/ui/screens/jobs_screen.dart';
 import 'package:agentic_job_seeker/ui/screens/recruiter_inbox_screen.dart';
 import 'package:agentic_job_seeker/ui/screens/settings_screen.dart';
 import 'package:agentic_job_seeker/ui/theme.dart';
-import 'package:agentic_job_seeker/ui/widgets/common.dart';
 import 'package:agentic_job_seeker/ui/widgets/conversion.dart';
 import 'package:agentic_job_seeker/ui/widgets/job_widgets.dart';
 import 'package:agentic_job_seeker/ui/widgets/review_widgets.dart';
@@ -22,9 +21,6 @@ void _phone(WidgetTester t, {double width = 320}) {
   addTearDown(t.view.resetPhysicalSize);
   addTearDown(t.view.resetDevicePixelRatio);
 }
-
-Finder _chip(String label) =>
-    find.byWidgetPredicate((w) => w is StatusChip && w.label == label);
 
 void main() {
   group('JobFilter sort', () {
@@ -141,11 +137,11 @@ void main() {
         ),
       );
       await t.pumpAndSettle();
-      expect(find.bySemanticsLabel('Needs review, 12'), findsOneWidget);
+      expect(find.bySemanticsLabel('Need you, 12'), findsOneWidget);
       await t.tap(find.byKey(const ValueKey('jobs-stage:review')));
       await t.pumpAndSettle();
-      expect(find.bySemanticsLabel('Needs review, 12'), findsOneWidget);
-      expect(find.bySemanticsLabel('Needs review, 260'), findsNothing);
+      expect(find.bySemanticsLabel('Need you, 12'), findsOneWidget);
+      expect(find.bySemanticsLabel('Need you, 260'), findsNothing);
       expect(find.text('12 jobs need you'), findsOneWidget);
       expect(find.text('Newest'), findsNothing);
     });
@@ -215,7 +211,7 @@ void main() {
           ),
         ),
       );
-      expect(find.textContaining('Today'), findsOneWidget);
+      expect(find.textContaining('today'), findsOneWidget);
       expect(t.takeException(), isNull);
     });
   });
@@ -289,8 +285,7 @@ void main() {
         },
       ]);
       expect(find.text('Dup'), findsOneWidget);
-      expect(_chip('ignored'), findsOneWidget);
-      expect(_chip('Ignored'), findsNothing);
+      expect(find.textContaining(RegExp('ignored', caseSensitive: false)), findsOneWidget);
       expect(t.takeException(), isNull);
     });
 
@@ -303,8 +298,8 @@ void main() {
           'classification': 'interview',
         },
       ]);
-      expect(_chip('pending_review'), findsOneWidget);
-      expect(_chip('Interview'), findsOneWidget);
+      expect(find.text('Reply needed'), findsOneWidget);
+      expect(find.textContaining('Interview'), findsOneWidget);
       expect(t.takeException(), isNull);
     });
   });

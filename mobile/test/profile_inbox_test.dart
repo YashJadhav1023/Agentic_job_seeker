@@ -10,6 +10,7 @@ import 'package:http/http.dart' as http;
 
 import 'profile_details_helper.dart';
 import 'ui_regression_test.dart' show testApp, testClient;
+import 'field_finder.dart';
 
 void main() {
   testWidgets('failed profile read shows retry and cannot save empty profile', (
@@ -135,8 +136,8 @@ void main() {
       );
       await tester.pumpAndSettle();
       await openProfileDetails(tester);
-      final salary = find.widgetWithText(TextField, 'Current CTC (INR)');
-      final notice = find.widgetWithText(TextField, 'Notice period (days)');
+      final salary = fieldLabelled('Current CTC (INR)');
+      final notice = fieldLabelled('Notice period (days)');
       expect(tester.widget<TextField>(salary).controller!.text, isEmpty);
       expect(tester.widget<TextField>(notice).controller!.text, isEmpty);
       await tester.enterText(salary, 'not a salary');
@@ -259,7 +260,13 @@ void main() {
       await tester.pump(const Duration(milliseconds: 400));
       expect(sent, isEmpty);
       expect(find.text('To: recruiter@example.invalid'), findsOneWidget);
-      expect(find.text('No attachment'), findsOneWidget);
+      expect(
+        find.descendant(
+          of: find.byType(AlertDialog),
+          matching: find.text('No attachment'),
+        ),
+        findsOneWidget,
+      );
       await tester.tap(find.text('Confirm send'));
       await tester.pumpAndSettle();
       expect(sent.single.url.path, '/api/v1/emails/replies/9/send');

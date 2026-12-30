@@ -64,7 +64,12 @@ void main() {
 
     expect(find.text('Attached when a form asks'), findsOneWidget);
     expect(find.text('Asks you first'), findsOneWidget);
-    expect(find.text('Saved: cover.pdf (2 KB)'), findsOneWidget);
+    expect(find.text('Saved, 2 KB'), findsOneWidget);
+    // Replace and Remove open with a tap on the saved file.
+    final saved = find.byKey(const ValueKey('doc:cover_letter'));
+    await tester.tap(saved);
+    await tester.pumpAndSettle();
+    expect(find.text('cover.pdf'), findsOneWidget);
     expect(
       find.byKey(const ValueKey('doc-upload:cover_letter')),
       findsOneWidget,
@@ -73,6 +78,8 @@ void main() {
       find.byKey(const ValueKey('doc-delete:cover_letter')),
       findsOneWidget,
     );
+    await tester.tap(find.byTooltip('Close'));
+    await tester.pumpAndSettle();
     expect(find.byKey(const ValueKey('doc-upload:payslips')), findsOneWidget);
     await tester.scrollUntilVisible(
       find.text('PAN Card'),
@@ -87,10 +94,12 @@ void main() {
     // Removing a file asks first.
     final remove = find.byKey(const ValueKey('doc-delete:cover_letter'));
     await tester.scrollUntilVisible(
-      remove,
+      saved,
       -200,
       scrollable: find.byType(Scrollable).first,
     );
+    await tester.pumpAndSettle();
+    await tester.tap(saved);
     await tester.pumpAndSettle();
     await tester.tap(remove);
     await tester.pumpAndSettle();
@@ -99,6 +108,8 @@ void main() {
     await tester.tap(find.text('Keep it'));
     await tester.pumpAndSettle();
     expect(deletes, 0);
+    await tester.tap(saved);
+    await tester.pumpAndSettle();
     await tester.tap(remove);
     await tester.pumpAndSettle();
     await tester.tap(find.widgetWithText(FilledButton, 'Remove'));

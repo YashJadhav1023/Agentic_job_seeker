@@ -89,8 +89,8 @@ void main() {
       expect(find.text('Upload a PDF'), findsOneWidget);
       expect(find.text('resume path'), findsNothing);
       expect(find.text('expected pages'), findsNothing);
-      // Keywords are optional: tapping Check resume with an empty box submits.
-      await tester.tap(find.text('Check resume'));
+      // Keywords are optional: tapping it with an empty box submits.
+      await tester.tap(find.text('Check my resume score'));
       await tester.pumpAndSettle();
       expect(calls, 1);
       expect(find.text('78 / 100'), findsOneWidget);
@@ -150,7 +150,7 @@ void main() {
     );
     await tester.pumpAndSettle();
     await tester.enterText(find.byType(TextField), 'devops');
-    await tester.tap(find.text('Check resume'));
+    await tester.tap(find.text('Check my resume score'));
     await tester.pumpAndSettle();
     expect(calls, 1);
     expect(find.text('48 / 100'), findsOneWidget);
@@ -202,7 +202,7 @@ void main() {
       await tester.tap(find.text('Upload a PDF'));
       await tester.pumpAndSettle();
       await tester.enterText(find.byType(TextField), 'AWS');
-      await tester.tap(find.text('Check resume'));
+      await tester.tap(find.text('Check my resume score'));
       await tester.pumpAndSettle();
       expect(requests.single.body, contains('temporary.pdf'));
       expect(find.text('82 / 100'), findsOneWidget);
@@ -210,7 +210,7 @@ void main() {
       await tester.tap(find.text('Use saved resume'));
       await tester.pumpAndSettle();
       expect(find.text('82 / 100'), findsNothing);
-      await tester.tap(find.text('Check resume'));
+      await tester.tap(find.text('Check my resume score'));
       await tester.pumpAndSettle();
       expect(requests.length, 2);
       expect(requests.last.body, isNot(contains('filename=')));

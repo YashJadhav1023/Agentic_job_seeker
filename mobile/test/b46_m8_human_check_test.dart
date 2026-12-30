@@ -71,7 +71,7 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(
-        find.text('Some applications need your review before continuing.'),
+        find.text('Some applications need you before they can go on.'),
         findsOneWidget,
       );
       expect(find.text('Human check on site'), findsOneWidget);

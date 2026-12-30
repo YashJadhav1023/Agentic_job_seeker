@@ -48,7 +48,10 @@ void main() {
     await t.pumpAndSettle();
 
     Future<void> askToDisconnect() async {
-      await t.tap(find.byKey(const ValueKey('settings-linkedin')));
+      final row = find.byKey(const ValueKey('settings-linkedin'));
+      await Scrollable.ensureVisible(t.element(row), alignment: .5);
+      await t.pumpAndSettle();
+      await t.tap(row);
       await t.pumpAndSettle();
       expect(find.text('Sign in again'), findsOneWidget);
       await t.tap(find.text('Disconnect'));

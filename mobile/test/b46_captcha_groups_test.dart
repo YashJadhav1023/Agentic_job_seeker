@@ -5,6 +5,7 @@ import 'package:agentic_job_seeker/api/client.dart';
 import 'package:agentic_job_seeker/state/providers.dart';
 import 'package:agentic_job_seeker/ui/screens/pending_questions_screen.dart';
 import 'package:agentic_job_seeker/ui/widgets/attention_banner.dart';
+import 'package:agentic_job_seeker/ui/widgets/nextrole.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -165,12 +166,15 @@ void main() {
       );
       await tester.pump();
 
-      expect(find.byType(FilterChip), findsNWidgets(3));
+      final grid = tester.widget<NrChoiceGrid<String>>(
+        find.byType(NrChoiceGrid<String>),
+      );
+      expect(grid.choices, hasLength(3));
       expect(find.text('Select one or more'), findsOneWidget);
 
-      await tester.tap(find.widgetWithText(FilterChip, opt1));
+      await tester.tap(find.text(opt1));
       await tester.pump();
-      await tester.tap(find.widgetWithText(FilterChip, opt3));
+      await tester.tap(find.text(opt3));
       await tester.pump();
       await tester.tap(find.text('Send'));
       await tester.pump();
@@ -222,10 +226,12 @@ void main() {
       );
       await tester.pumpAndSettle();
 
-      expect(find.byType(FilterChip), findsNWidgets(3));
-      await tester.tap(find.widgetWithText(FilterChip, opt1));
+      for (final option in [opt1, opt2, opt3]) {
+        expect(find.byKey(ValueKey('pending-option-9-$option')), findsOneWidget);
+      }
+      await tester.tap(find.byKey(const ValueKey('pending-option-9-$opt1')));
       await tester.pump();
-      await tester.tap(find.widgetWithText(FilterChip, opt3));
+      await tester.tap(find.byKey(const ValueKey('pending-option-9-$opt3')));
       await tester.pump();
       await tester.tap(find.text('Save answer'));
       await tester.pump();

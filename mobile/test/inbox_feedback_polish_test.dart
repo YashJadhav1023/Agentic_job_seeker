@@ -9,6 +9,13 @@ import 'package:http/http.dart' as http;
 
 import 'ui_regression_test.dart' show testApp, testClient;
 
+/// Dismiss is in the menu of the row; it still asks before it does anything.
+Future<void> _openDismiss(WidgetTester tester) async {
+  await tester.tap(find.byTooltip('More for this message'));
+  await tester.pumpAndSettle();
+  await tester.tap(find.text('Dismiss'));
+}
+
 void main() {
   group('whatsappGatewayMessage', () {
     test('activation problems get the license copy', () {
@@ -159,7 +166,7 @@ void main() {
     testWidgets('shows Dismiss only for open replies', (tester) async {
       await pump(tester);
       expect(find.text('Open reply'), findsOneWidget);
-      expect(find.byTooltip('Dismiss'), findsOneWidget);
+      expect(find.byTooltip('More for this message'), findsOneWidget);
     });
 
     testWidgets('confirm posts the ignore and refreshes the list', (
@@ -170,7 +177,7 @@ void main() {
           calls.where((c) => c == 'GET /api/v1/emails/replies').length;
       final before = listCalls();
 
-      await tester.tap(find.byTooltip('Dismiss'));
+      await _openDismiss(tester);
       await tester.pumpAndSettle();
       await tester.tap(
         find.descendant(
@@ -187,7 +194,7 @@ void main() {
 
     testWidgets('cancel sends nothing', (tester) async {
       final calls = await pump(tester);
-      await tester.tap(find.byTooltip('Dismiss'));
+      await _openDismiss(tester);
       await tester.pumpAndSettle();
       await tester.tap(find.text('Keep'));
       await tester.pumpAndSettle();
@@ -204,7 +211,7 @@ void main() {
           409,
         ),
       );
-      await tester.tap(find.byTooltip('Dismiss'));
+      await _openDismiss(tester);
       await tester.pumpAndSettle();
       await tester.tap(
         find.descendant(

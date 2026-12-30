@@ -604,6 +604,10 @@ void main() {
       expect(jsonDecode(requests.last.body)['answer'], 'Remote');
       expect(find.text('Your answer'), findsNothing);
       expect(s.page!.filled, 2);
+      // Nothing is left for the owner: the list folds away, one tap opens it.
+      expect(find.text('Filled 2 fields'), findsNothing);
+      await tester.tap(find.text('Everything we can fill is filled.'));
+      await tester.pumpAndSettle();
       expect(find.text('Filled 2 fields'), findsOneWidget);
       closed.add(s);
       s.dispose(); // Stops its timer inside the test.

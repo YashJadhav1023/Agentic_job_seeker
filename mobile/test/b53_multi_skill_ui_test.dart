@@ -5,6 +5,7 @@ import 'package:agentic_job_seeker/ui/screens/pending_questions_screen.dart';
 import 'package:agentic_job_seeker/ui/theme.dart';
 import 'package:agentic_job_seeker/ui/widgets/attention_banner.dart';
 import 'package:agentic_job_seeker/ui/widgets/multi_item_input.dart';
+import 'package:agentic_job_seeker/ui/widgets/nextrole.dart' show NrChoiceGrid;
 import 'package:agentic_job_seeker/ui/widgets/review_widgets.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -84,6 +85,16 @@ Future<void> _add(WidgetTester tester, String text) async {
   await tester.pumpAndSettle();
   expect(find.widgetWithText(InputChip, text), findsOneWidget);
 }
+
+bool _isChosen(WidgetTester tester, String option) => tester
+    .widget<NrChoiceGrid<String>>(
+      find.ancestor(
+        of: find.text(option),
+        matching: find.byType(NrChoiceGrid<String>),
+      ),
+    )
+    .selected
+    .contains(option);
 
 Future<void> _saveAndApply(WidgetTester tester) async {
   await tester.tap(find.text('Save and apply'));
@@ -178,11 +189,16 @@ void main() {
         },
       ]),
     );
-    expect(find.byType(FilterChip), findsNWidgets(3));
-    expect(find.byType(ChoiceChip), findsNothing);
-    await tester.tap(find.widgetWithText(FilterChip, 'GCP'));
+    final grid = tester.widget<NrChoiceGrid<String>>(
+      find.byType(NrChoiceGrid<String>),
+    );
+    expect(grid.multi, isTrue);
+    expect(grid.choices.map((c) => c.label), ['AWS', 'Azure', 'GCP']);
+    expect(_isChosen(tester, 'GCP'), isFalse);
+    await tester.tap(find.text('GCP'));
     await tester.pumpAndSettle();
-    await tester.tap(find.widgetWithText(FilterChip, 'AWS'));
+    expect(_isChosen(tester, 'GCP'), isTrue);
+    await tester.tap(find.text('AWS'));
     await tester.pumpAndSettle();
     await _saveAndApply(tester);
     expect(answers, [
@@ -207,9 +223,13 @@ void main() {
       ], retry: false),
     );
     expect(find.byType(InputChip), findsNWidgets(2));
-    final remote = find.widgetWithText(FilterChip, 'Remote');
-    expect(tester.widget<FilterChip>(remote).selected, isTrue);
-    await tester.tap(remote);
+    expect(_isChosen(tester, 'Remote'), isTrue);
+    await tester.tap(
+      find.descendant(
+        of: find.byType(NrChoiceGrid<String>),
+        matching: find.text('Remote'),
+      ),
+    );
     await tester.pumpAndSettle();
     await tester.enterText(find.byType(TextField), 'AWS; GCP');
     await tester.tap(find.text('Save answers'));
@@ -245,7 +265,7 @@ void main() {
     await tester.enterText(find.byType(TextField), 'Flutter');
     refreshed.value = true;
     await tester.pumpAndSettle();
-    await tester.tap(find.widgetWithText(FilterChip, 'Linux'));
+    await tester.tap(find.text('Linux'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('Save answers'));
     await tester.pumpAndSettle();

@@ -26,7 +26,8 @@ String jobExperienceLine(Map<String, dynamic> job) {
   return '';
 }
 
-/// "Strong fit", "Maybe" or "Low fit": the server's band, else the score.
+/// "Strong match", "Possible match" or "Low match": the server's band, else the
+/// score.
 String jobFitLabel(Map<String, dynamic> job) {
   final score = job['score'] is num ? (job['score'] as num).round() : 0;
   final band =
@@ -36,9 +37,9 @@ String jobFitLabel(Map<String, dynamic> job) {
               ? 'maybe'
               : 'low')}';
   return switch (band) {
-    'strong' => 'Strong fit',
-    'maybe' => 'Maybe a fit',
-    _ => 'Low fit',
+    'strong' => 'Strong match',
+    'maybe' => 'Possible match',
+    _ => 'Low match',
   };
 }
 
@@ -434,7 +435,7 @@ List<String> groupedSkipReasons(List<Map<String, dynamic>> skipped) {
   final counts = <String, int>{};
   for (final item in skipped) {
     final reason = '${item['reason'] ?? ''}'.trim();
-    final key = reason.isEmpty ? 'Needs review' : reason;
+    final key = reason.isEmpty ? 'Needs you' : reason;
     counts[key] = (counts[key] ?? 0) + 1;
   }
   final entries = counts.entries.toList()
@@ -464,10 +465,10 @@ void showApplicationLaunchFeedback(
               '${launch.skipped.length} selected job'
               '${launch.skipped.length == 1 ? '' : 's'} could not be started:',
             ),
-            const SizedBox(height: 8),
+            const SizedBox(height: s8),
             for (final line in groupedSkipReasons(launch.skipped))
               Padding(
-                padding: const EdgeInsets.only(bottom: 6),
+                padding: const EdgeInsets.only(bottom: s8),
                 child: Text(line),
               ),
           ],
@@ -523,13 +524,13 @@ void showApplicationLaunchFeedback(
                                     )
                                     .firstOrNull ??
                                 'Application',
-                            style: Theme.of(context).textTheme.titleMedium,
+                            style: nrType(context, NrType.text, strong: true),
                           ),
-                          const SizedBox(height: 6),
+                          const SizedBox(height: s8),
                           Text(
-                            '${skipped['reason'] ?? 'Needs review before continuing.'}',
+                            '${skipped['reason'] ?? 'Needs you before it can continue.'}',
                           ),
-                          const SizedBox(height: 18),
+                          const SizedBox(height: s16),
                         ],
                         const Text(
                           'Skipped jobs remain available to review. Opening this summary does not retry them.',
@@ -578,40 +579,46 @@ class ApplicationRunsNotice extends StatelessWidget {
     required this.runIds,
     required this.singleMessage,
     required this.singleActionLabel,
-    this.icon = Icons.info_outline_rounded,
   });
 
   final List<String> runIds;
   final String singleMessage;
   final String singleActionLabel;
-  final IconData icon;
 
   @override
   Widget build(BuildContext context) {
     final multi = runIds.length > 1;
-    return InfoNotice(
-      icon: icon,
-      message: multi
-          ? '${runIds.length} application tasks started. Follow each lane or open any job card.'
-          : singleMessage,
-      action: multi
-          ? Wrap(
-              spacing: 8,
-              runSpacing: 4,
-              children: [
-                for (var i = 0; i < runIds.length; i++)
-                  TextButton(
-                    onPressed: () =>
-                        context.push('/runs/${Uri.encodeComponent(runIds[i])}'),
-                    child: Text('View task ${i + 1}'),
-                  ),
-              ],
-            )
-          : TextButton(
-              onPressed: () =>
-                  context.push('/runs/${Uri.encodeComponent(runIds.single)}'),
-              child: Text(singleActionLabel),
-            ),
+    void open(String id) => context.push('/runs/${Uri.encodeComponent(id)}');
+    return NrCard(
+      padding: const EdgeInsets.fromLTRB(s16, s16, s16, s8),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            multi
+                ? '${runIds.length} application tasks started. Follow each lane or open any job card.'
+                : singleMessage,
+            style: nrType(context, NrType.small),
+          ),
+          Wrap(
+            spacing: s16,
+            children: multi
+                ? [
+                    for (var i = 0; i < runIds.length; i++)
+                      NrLink(
+                        'View task ${i + 1}',
+                        onPressed: () => open(runIds[i]),
+                      ),
+                  ]
+                : [
+                    NrLink(
+                      singleActionLabel,
+                      onPressed: () => open(runIds.single),
+                    ),
+                  ],
+          ),
+        ],
+      ),
     );
   }
 }
@@ -787,7 +794,10 @@ String readableReason(String reason) {
 ) {
   final state = jobState(job);
   final need = jobText(job, 'need');
-  final warn = (AppTheme.warnAccentOf(context), AppTheme.warnSoftOf(context));
+  final c = NrColors.of(context);
+  final warn = (c.needsYouText, c.needsYouSoft);
+  // Practice never looks like a result.
+  final practice = ('Practice, not sent', c.text2, c.soft);
   if (phoneHandoffUrl(job) != null) {
     return ('Apply on phone', warn.$1, warn.$2);
   }
@@ -800,11 +810,7 @@ String readableReason(String reason) {
       ? 'company_site'
       : '';
   if (shown == 'skipped') {
-    return (
-      applicationLabel(job),
-      AppTheme.textSecondaryOf(context),
-      AppTheme.softOf(context),
-    );
+    return (applicationLabel(job), c.text2, c.soft);
   }
   if (const {
     'requires_input',
@@ -818,30 +824,20 @@ String readableReason(String reason) {
     return (applicationLabel(job), warn.$1, warn.$2);
   }
   if (shown == 'previewed') {
-    return (
-      'Tested, not sent',
-      AppTheme.lavenderOf(context),
-      AppTheme.lavenderSoftOf(context),
-    );
+    return practice;
   }
   if (shown == 'failed') {
-    return (
-      applicationLabel(job),
-      AppTheme.errorOf(context),
-      AppTheme.errorSoftOf(context),
-    );
+    return (applicationLabel(job), c.failed, c.failedSoft);
   }
   if (need == 'answer' || state == 'requires_input') {
     return (
-      editableQuestions(job).isEmpty
-          ? 'Form needs review'
-          : 'Needs your answer',
+      editableQuestions(job).isEmpty ? 'Form needs you' : 'Needs your answer',
       warn.$1,
       warn.$2,
     );
   }
   if (const {'failed', 'error'}.contains(state) || need == 'error') {
-    return ('Failed', AppTheme.errorOf(context), AppTheme.errorSoftOf(context));
+    return ('Failed', c.failed, c.failedSoft);
   }
   if (need.isNotEmpty || jobNeedsReview(job)) {
     return (
@@ -851,7 +847,7 @@ String readableReason(String reason) {
         'human_check' => 'Needs a human check',
         'sign_in' => 'Needs sign-in',
         '' => statusLabel(state),
-        _ => 'Needs review',
+        _ => 'Needs you',
       },
       warn.$1,
       warn.$2,
@@ -867,26 +863,11 @@ String readableReason(String reason) {
     return ('Needs employer link', warn.$1, warn.$2);
   }
   return switch (state) {
-    'previewed' => (
-      'Tested, not sent',
-      AppTheme.lavenderOf(context),
-      AppTheme.lavenderSoftOf(context),
-    ),
-    'emailed' => (
-      'Emailed',
-      AppTheme.primaryTextOf(context),
-      AppTheme.primarySoftOf(context),
-    ),
-    'applied' || 'already_applied' => (
-      'Applied',
-      AppTheme.successOf(context),
-      AppTheme.successSoftOf(context),
-    ),
-    _ => (
-      statusLabel(state),
-      AppTheme.textSecondaryOf(context),
-      AppTheme.softOf(context),
-    ),
+    'previewed' => practice,
+    'running' || 'in_progress' => ('Applying now', c.link, c.selected),
+    'emailed' => ('Emailed', c.link, c.selected),
+    'applied' || 'already_applied' => ('Applied', c.confirmed, c.confirmedSoft),
+    _ => (statusLabel(state), c.text2, c.soft),
   };
 }
 
@@ -902,9 +883,9 @@ String jobStandingMessage(Map<String, dynamic> job) {
   }
   final reason = jobUsefulReason(job);
   return switch (state) {
-    'previewed' => 'Filled in as a test with your saved answers. Nothing was sent; apply to send it for real.',
+    'previewed' => 'Practice: filled in with your saved answers. Nothing was sent. Apply to send it for real.',
     'emailed' =>
-      'Autopilot emailed this application to a recruiter${jobText(job, 'contact').isEmpty ? '' : ' (${jobText(job, 'contact')})'}.',
+      'NextRole emailed this application to a recruiter${jobText(job, 'contact').isEmpty ? '' : ' (${jobText(job, 'contact')})'}.',
     'applied' || 'already_applied' =>
       reason.isNotEmpty ? reason : 'The site confirmed this application.',
     'queued' || 'running' => 'An application task is working on this job.',
@@ -924,27 +905,24 @@ String jobStandingMessage(Map<String, dynamic> job) {
   Map<String, dynamic> job,
 ) {
   final (label, ink, _) = jobStageBadge(context, job);
+  final c = NrColors.of(context);
   final state = jobState(job);
-  final quiet = ink == AppTheme.textSecondaryOf(context);
+  final quiet = ink == c.text2;
   if (quiet && const {'new', 'scored', 'ready'}.contains(state)) return null;
   final icon = switch (state) {
-    'applied' ||
-    'already_applied' when ink == AppTheme.successOf(context) => 'check',
+    'applied' || 'already_applied' when ink == c.confirmed => 'circle-check',
     'emailed' => 'mail',
     'running' || 'queued' => 'loader',
+    'previewed' => 'shield-check',
     _ => null,
   };
   return (label, ink, icon);
 }
 
-/// The one detail worth scanning for under the company line: the question to
-/// answer, what went wrong, or where and when the job was found.
-///
-/// The found date is left out beside a status, where "Applied · 2d ago" would
-/// read as the day it was applied. The details still give it.
-String _rowDetail(Map<String, dynamic> job, {required bool hasStatus}) {
-  final waiting = jobText(job, 'need').isNotEmpty || jobNeedsReview(job);
-  if (waiting) {
+/// What the owner has to do or to know on a waiting row: the question, or what
+/// went wrong. Empty when there is nothing to say beyond the status.
+String _rowReason(Map<String, dynamic> job) {
+  if (jobText(job, 'need').isNotEmpty || jobNeedsReview(job)) {
     final questions = editableQuestions(job)
         .map(questionLabel)
         .where((q) => q.isNotEmpty)
@@ -954,216 +932,262 @@ String _rowDetail(Map<String, dynamic> job, {required bool hasStatus}) {
           ? questions.first
           : '${questions.first} +${questions.length - 1} more';
     }
-    if (phoneHandoffUrl(job) == null) {
-      final why = jobUsefulReason(job);
-      if (why.isNotEmpty) return why;
-    }
+    if (phoneHandoffUrl(job) == null) return jobUsefulReason(job);
   }
-  if (jobState(job) == 'retryable') {
-    final why = readableReason(jobText(job, 'detail', jobUsefulReason(job)));
-    if (why.isNotEmpty) {
-      return [jobSource(job), why].where((s) => s.isNotEmpty).join(' · ');
-    }
-  }
-  return [
-    jobSource(job),
-    if (!hasStatus) jobRelativeDate(job),
-  ].where((s) => s.isNotEmpty).join(' · ');
+  return jobState(job) == 'retryable'
+      ? readableReason(jobText(job, 'detail', jobUsefulReason(job)))
+      : '';
 }
 
-/// One job in a list: tap for details and actions, tick or long-press to
-/// select. Sits straight on the page; the hairline below it is the separator.
+/// [jobRelativeDate] as part of a line: "today", "2 days ago", "Dec 21".
+String _foundDay(Map<String, dynamic> job) {
+  final day = jobRelativeDate(job);
+  if (day == 'Today') return 'today';
+  final days = RegExp(r'^(\d+)d ago$').firstMatch(day)?.group(1);
+  if (days == null) return day;
+  return days == '1' ? 'yesterday' : '$days days ago';
+}
+
+/// Where the job was found, in the words of a row. A job of a career page is
+/// one on the company's own site.
+String _rowSource(Map<String, dynamic> job) => siteWord(jobSource(job));
+
+/// The word for a job site in a list: a career page is the company's own site.
+String siteWord(String name) => name == 'Career' ? 'Company site' : name;
+
+/// "LinkedIn, today, 4 to 8 years".
+///
+/// The found date is left out beside a status, where "Applied, 2d ago" would
+/// read as the day it was applied. The details still give it.
+String _rowFacts(Map<String, dynamic> job, {required bool hasStatus}) => [
+  _rowSource(job),
+  if (!hasStatus) _foundDay(job),
+  jobExperienceLine(job),
+].where((s) => s.isNotEmpty).join(', ');
+
+/// One job in a list, for an [NrGroup]: match at the left, then title, company
+/// and place, then its facts or what it waits for. A tap opens the details, or
+/// ticks the job while [selecting]; a long press starts selecting.
 class JobCard extends StatelessWidget {
   const JobCard({
     super.key,
     required this.job,
+    this.selecting = false,
     this.selected = false,
+    this.inReviewGroup = false,
     this.onSelect,
     this.onReview,
     this.busy = false,
   });
   final Map<String, dynamic> job;
+
+  /// A tick box stands in the place of the word "match". No row changes its
+  /// height for it.
+  final bool selecting;
   final bool selected;
+
+  /// The heading of the group already says what kind of help it needs.
+  final bool inReviewGroup;
   final ValueChanged<bool>? onSelect;
   final VoidCallback? onReview;
   final bool busy;
 
+  /// Start of the words, for the hairline between two jobs.
+  static double indentOf(BuildContext context) => nrVeryLargeText(context)
+      ? s16
+      : nrLargeText(context)
+      ? s16 + s64 + s16
+      : s16 + s48 + s16;
+
   @override
   Widget build(BuildContext context) {
+    final c = NrColors.of(context);
+    final large = nrLargeText(context);
+    final veryLarge = nrVeryLargeText(context);
     final title = jobText(job, 'title', 'Untitled role');
     final company = jobText(job, 'company', 'Company not provided');
     final score = job['score'] as num?;
     final canSelect = onSelect != null && canSelectJob(job);
-    final status = _rowStatus(context, job);
-    final detail = [
-      _rowDetail(job, hasStatus: status != null),
-      jobExperienceLine(job),
-    ].where((s) => s.isNotEmpty).join(' · ');
-    final muted = AppTheme.textMutedOf(context);
-    final place = [
-      company,
-      jobText(job, 'location'),
-    ].where((s) => s.isNotEmpty).join(' · ');
+    final box = selecting && canSelect;
+    final reason = _rowReason(job);
+    final full = _rowStatus(context, job);
+    final status = inReviewGroup && reason.isNotEmpty ? null : full;
+    // In a group of waiting jobs the reason is what counts.
+    final facts = inReviewGroup && reason.isNotEmpty
+        ? ''
+        : _rowFacts(job, hasStatus: full != null);
+    final small = nrType(context, NrType.small);
     void details() => showJobDetails(
       context,
       job,
       onReview: canApplyToJob(job) && !busy ? onReview : null,
     );
-    Text line(
-      String text, {
-      Color? color,
-      FontWeight? weight,
-      int maxLines = 1,
-    }) => Text(
-      text,
-      maxLines: maxLines,
-      overflow: TextOverflow.ellipsis,
-      style: nrText(
-        context,
-        size: 13,
-        weight: weight ?? FontWeight.w400,
-        color: color ?? muted,
-      ),
-    );
-    final wrap = nrLargeText(context) ? 2 : 1;
-    final motion = nrMotion(context, 160);
-    return Stack(
-      clipBehavior: Clip.none,
+    void toggle() {
+      if (!busy) onSelect!(!selected);
+    }
+
+    final words = Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        // Runs a little into the page margin so the text keeps its line.
-        Positioned(
-          left: -10,
-          right: -10,
-          top: 0,
-          bottom: 1,
-          child: AnimatedContainer(
-            duration: motion,
-            decoration: BoxDecoration(
-              color: selected
-                  ? AppTheme.primarySoftOf(context)
-                  : AppTheme.primarySoftOf(context).withValues(alpha: 0),
-              borderRadius: BorderRadius.circular(AppTheme.radiusObject),
-            ),
-          ),
+        Text(
+          title,
+          maxLines: large ? null : 2,
+          overflow: large ? null : TextOverflow.ellipsis,
+          style: nrType(context, NrType.text, strong: true),
         ),
-        Material(
-          type: MaterialType.transparency,
-          child: InkWell(
-            borderRadius: BorderRadius.circular(AppTheme.radiusObject),
-            onTap: details,
-            onLongPress: canSelect && !busy ? () => onSelect!(!selected) : null,
-            child: DecoratedBox(
-              decoration: BoxDecoration(
-                border: Border(
-                  bottom: BorderSide(color: AppTheme.borderOf(context)),
-                ),
-              ),
-              child: Padding(
-                padding: const EdgeInsets.symmetric(vertical: 11),
-                child: Row(
-                  crossAxisAlignment: CrossAxisAlignment.start,
+        Text(
+          [
+            company,
+            jobText(job, 'location'),
+          ].where((s) => s.isNotEmpty).join(', '),
+          maxLines: large ? null : 1,
+          overflow: large ? null : TextOverflow.ellipsis,
+          style: small,
+        ),
+        if (status != null || facts.isNotEmpty)
+          Wrap(
+            spacing: s8,
+            children: [
+              if (status != null)
+                Row(
+                  mainAxisSize: MainAxisSize.min,
                   children: [
-                    Padding(
-                      padding: const EdgeInsets.only(top: 2),
-                      child: NrMonogram(company),
-                    ),
-                    const SizedBox(width: 12),
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                            title,
-                            maxLines: 2,
-                            overflow: TextOverflow.ellipsis,
-                            style: nrText(
-                              context,
-                              size: 15,
-                              weight: FontWeight.w700,
-                              height: 1.3,
-                            ),
-                          ),
-                          const SizedBox(height: 2),
-                          line(
-                            place,
-                            color: AppTheme.textSecondaryOf(context),
-                            maxLines: wrap,
-                          ),
-                          if (status != null || detail.isNotEmpty) ...[
-                            const SizedBox(height: 2),
-                            Wrap(
-                              spacing: 7,
-                              crossAxisAlignment: WrapCrossAlignment.center,
-                              children: [
-                                if (status != null)
-                                  Row(
-                                    mainAxisSize: MainAxisSize.min,
-                                    children: [
-                                      if (status.$3 != null) ...[
-                                        LucideIcon(
-                                          status.$3!,
-                                          size: 14,
-                                          color: status.$2,
-                                        ),
-                                        const SizedBox(width: 4),
-                                      ],
-                                      Flexible(
-                                        child: line(
-                                          status.$1,
-                                          maxLines: 2,
-                                          color: status.$2,
-                                          weight: FontWeight.w700,
-                                        ),
-                                      ),
-                                    ],
-                                  ),
-                                if (detail.isNotEmpty)
-                                  line(detail, maxLines: wrap),
-                              ],
-                            ),
-                          ],
-                        ],
+                    if (status.$3 != null) ...[
+                      LucideIcon(status.$3!, size: s16, color: status.$2),
+                      const SizedBox(width: s4),
+                    ],
+                    Flexible(
+                      child: Text(
+                        status.$1,
+                        style: nrType(
+                          context,
+                          NrType.small,
+                          strong: true,
+                          color: status.$2,
+                        ),
                       ),
-                    ),
-                    const SizedBox(width: 4),
-                    Column(
-                      children: [
-                        if (score != null) MatchPercent(score: score),
-                        if (canSelect)
-                          Checkbox(
-                            semanticLabel: 'Select $title at $company',
-                            value: selected,
-                            onChanged: busy
-                                ? null
-                                : (value) => onSelect!(value ?? false),
-                          ),
-                      ],
                     ),
                   ],
                 ),
+              if (facts.isNotEmpty)
+                Text(facts, style: small.copyWith(color: c.text2)),
+            ],
+          ),
+        if (reason.isNotEmpty)
+          Text(
+            reason,
+            style: small.copyWith(
+              color: full != null && full.$2 == c.failed
+                  ? c.failed
+                  : c.needsYouText,
+            ),
+          ),
+      ],
+    );
+    final percent = score?.clamp(0, 100).round();
+    final Widget row;
+    if (veryLarge) {
+      // The box takes the place of the word "match", so nothing moves.
+      final match = nrType(context, NrType.title);
+      row = Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          if (percent != null || onSelect != null)
+            ConstrainedBox(
+              constraints: const BoxConstraints(minHeight: s24),
+              child: Wrap(
+                spacing: s8,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                children: [
+                  if (percent != null)
+                    Text(
+                      '$percent%',
+                      style: match.copyWith(
+                        color: MatchPercent.colorFor(context, percent),
+                      ),
+                    ),
+                  if (box)
+                    NrCheck(value: selected)
+                  else if (percent != null)
+                    Text('match', style: match.copyWith(color: c.text2)),
+                ],
               ),
+            ),
+          words,
+        ],
+      );
+    } else {
+      row = Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          SizedBox(
+            width: large ? s64 : s48,
+            child: Column(
+              children: [
+                if (percent != null)
+                  Semantics(
+                    label: '$percent% match',
+                    excludeSemantics: true,
+                    child: MatchPercent(score: percent),
+                  ),
+                if (box)
+                  Padding(
+                    padding: EdgeInsets.only(top: percent == null ? 0 : s8),
+                    child: NrCheck(value: selected),
+                  )
+                else if (percent != null)
+                  ExcludeSemantics(
+                    child: Text(
+                      'match',
+                      textAlign: TextAlign.center,
+                      style: small.copyWith(color: c.text2),
+                    ),
+                  ),
+              ],
+            ),
+          ),
+          const SizedBox(width: s16),
+          Expanded(child: words),
+        ],
+      );
+    }
+    return MergeSemantics(
+      child: Semantics(
+        button: true,
+        checked: box ? selected : null,
+        hint: box ? 'Select $title at $company' : null,
+        child: Material(
+          type: MaterialType.transparency,
+          child: InkWell(
+            onTap: box ? toggle : details,
+            onLongPress: canSelect && !busy && !selecting ? toggle : null,
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(minHeight: 88),
+              child: Padding(padding: const EdgeInsets.all(s16), child: row),
             ),
           ),
         ),
-      ],
+      ),
     );
   }
 }
 
+/// A job that needs the owner but came without what is needed: looks it up in
+/// the review list, else says what is known.
 class _JobReviewBridge extends ConsumerWidget {
   const _JobReviewBridge({
     required this.job,
     required this.messenger,
     required this.router,
     required this.onActionDone,
-    required this.onOpenReview,
+    required this.layout,
   });
 
   final Map<String, dynamic> job;
   final ScaffoldMessengerState? messenger;
   final GoRouter? router;
   final VoidCallback onActionDone;
-  final VoidCallback? onOpenReview;
+  final ReviewLayout layout;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -1182,6 +1206,7 @@ class _JobReviewBridge extends ConsumerWidget {
         messenger: messenger,
         router: router,
         onActionDone: onActionDone,
+        layout: layout,
       );
     }
     final primary = jobPrimaryAction(job);
@@ -1192,31 +1217,43 @@ class _JobReviewBridge extends ConsumerWidget {
         Uri.tryParse(url)?.hasScheme == true &&
         const {'http', 'https'}.contains(Uri.tryParse(url)?.scheme) &&
         (Uri.tryParse(url)?.host ?? '').isNotEmpty;
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        if (reviewAsync.isLoading) ...[
-          const LinearProgressIndicator(),
-          const SizedBox(height: 12),
-        ],
-        if (jobText(job, 'reason').isNotEmpty) ...[
-          InfoNotice(message: jobText(job, 'reason'), attention: true),
-          const SizedBox(height: 12),
-        ] else if (!reviewAsync.isLoading && !reviewAsync.hasError) ...[
-          const InfoNotice(message: 'Nothing is waiting for you on this job.'),
-          const SizedBox(height: 12),
-        ],
-        if (reviewAsync.hasError) ...[
-          OutlinedButton.icon(
-            onPressed: () => ref.invalidate(reviewProvider),
-            icon: const LucideIcon('refresh-cw', size: 18),
-            label: const Text('Try loading again'),
+    final reason = jobText(job, 'reason');
+    final asksResult = hasUrl && primary.action == 'open_site';
+    return layout(context, (
+      body: [
+        SheetBand(
+          title: applicationLabel(job),
+          text: reason.isNotEmpty
+              ? reason
+              : reviewAsync.isLoading || reviewAsync.hasError
+              ? ''
+              : 'Nothing is waiting for you on this job.',
+          tone: reason.isEmpty ? NrTone.neutral : NrTone.needsYou,
+        ),
+        if (reviewAsync.isLoading)
+          const Padding(
+            padding: EdgeInsets.all(s16),
+            child: LinearProgressIndicator(),
           ),
-          const SizedBox(height: 10),
-        ],
-        if (hasUrl) ...[
-          if (jobId(job) != null) ...[
-            FilledButton.icon(
+        if (reviewAsync.hasError)
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: s16, vertical: s8),
+            child: NrPartError(
+              'What this job needs could not be loaded.',
+              onRetry: () => ref.invalidate(reviewProvider),
+            ),
+          ),
+        if (hasUrl && !asksResult)
+          NrListRow(
+            icon: 'external-link',
+            title: 'Open company site',
+            onTap: () => openJobPosting(context, url),
+          ),
+      ],
+      note: null,
+      main: hasUrl && jobId(job) != null
+          ? NrButton(
+              label: 'Open and autofill',
               onPressed: () => context.push(
                 '/copilot',
                 extra: {
@@ -1227,29 +1264,19 @@ class _JobReviewBridge extends ConsumerWidget {
                   'company': jobText(job, 'company'),
                 },
               ),
-              icon: const LucideIcon('square-pen', size: 18),
-              label: const Text('Open and autofill'),
-            ),
-            const SizedBox(height: 8),
-          ],
-          // The owner finishes this one on the site, so ask for the result.
-          if (primary.action == 'open_site')
-            _CompanySiteActions(
+            )
+          : null,
+      // The owner finishes this one on the site, so ask for the result.
+      second: asksResult
+          ? _CompanySiteActions(
               job: job,
               url: url,
               messenger: messenger,
               onRecorded: onActionDone,
               kind: NrButtonKind.tonal,
             )
-          else
-            OutlinedButton.icon(
-              onPressed: () => openJobPosting(context, url),
-              icon: const LucideIcon('external-link', size: 18),
-              label: const Text('Open company site'),
-            ),
-        ],
-      ],
-    );
+          : null,
+    ));
   }
 }
 
@@ -1281,34 +1308,6 @@ Future<bool> openJobPosting(BuildContext context, String url) async {
   }
   return false;
 }
-
-/// Sheet above the whole app, so its pinned buttons never sit under the
-/// floating navigation.
-Future<T?> _showJobSheet<T>(BuildContext context, WidgetBuilder builder) =>
-    showModalBottomSheet<T>(
-      context: context,
-      useRootNavigator: true,
-      isScrollControlled: true,
-      showDragHandle: true,
-      useSafeArea: true,
-      // Always leaves a strip of the list showing, to tap and go back.
-      constraints: BoxConstraints(
-        maxWidth: 640,
-        maxHeight: MediaQuery.sizeOf(context).height * 0.94,
-      ),
-      sheetAnimationStyle: MediaQuery.disableAnimationsOf(context)
-          ? AnimationStyle.noAnimation
-          : const AnimationStyle(
-              duration: Duration(milliseconds: 240),
-              reverseDuration: Duration(milliseconds: 180),
-            ),
-      builder: builder,
-    );
-
-Widget _sheetTitle(BuildContext context, String text) => Padding(
-  padding: const EdgeInsets.only(top: 24, bottom: 8),
-  child: NrSectionTitle(text, size: 16),
-);
 
 /// Opens the company site, then asks for the result. Only the owner's own
 /// answer records the job as applied.
@@ -1396,29 +1395,22 @@ class _CompanySiteActionsState extends ConsumerState<_CompanySiteActions> {
       children: [
         Text(
           'Did you send this application?',
-          style: nrText(context, size: 16, weight: FontWeight.w700),
+          textAlign: TextAlign.center,
+          style: nrType(context, NrType.text, strong: true),
         ),
-        const SizedBox(height: 10),
-        Row(
-          children: [
-            Expanded(
-              child: NrButton(
-                label: 'I applied',
-                busy: _saving,
-                onPressed: _markApplied,
-              ),
-            ),
-            const SizedBox(width: 8),
-            Expanded(
-              child: NrButton(
-                label: 'Not yet',
-                kind: NrButtonKind.tonal,
-                onPressed: _saving
-                    ? null
-                    : () => setState(() => _opened = false),
-              ),
-            ),
-          ],
+        const SizedBox(height: s16),
+        NrPair(
+          NrButton(
+            label: 'I applied',
+            height: s48,
+            busy: _saving,
+            onPressed: _markApplied,
+          ),
+          NrButton(
+            label: 'Not yet',
+            kind: NrButtonKind.outlined,
+            onPressed: _saving ? null : () => setState(() => _opened = false),
+          ),
         ),
       ],
     );
@@ -1433,29 +1425,188 @@ Future<void> showJobDetails(
   FocusManager.instance.primaryFocus?.unfocus();
   final messenger = ScaffoldMessenger.maybeOf(context);
   final router = GoRouter.maybeOf(context);
-  return _showJobSheet<void>(context, (sheetContext) {
-    void close() => Navigator.pop(sheetContext);
+  return showNrSheet<void>(
+    context,
+    builder: (_) => _JobSheet(
+      job: job,
+      messenger: messenger,
+      router: router,
+      onReview: onReview,
+    ),
+  );
+}
+
+/// What the owner can do about one job, then why it was found.
+class _JobSheet extends StatelessWidget {
+  const _JobSheet({
+    required this.job,
+    required this.messenger,
+    required this.router,
+    required this.onReview,
+  });
+  final Map<String, dynamic> job;
+  final ScaffoldMessengerState? messenger;
+  final GoRouter? router;
+  final VoidCallback? onReview;
+
+  @override
+  Widget build(BuildContext context) {
+    void close() => Navigator.pop(context);
     final isReviewJob =
         jobText(job, 'need').isNotEmpty || phoneHandoffUrl(job) != null;
     final needsReview = jobNeedsReview(job);
     final settled = !isReviewJob && !needsReview;
-    final score = job['score'];
-    final matched = job['matched'] as List? ?? const [];
-    final source = jobSource(job);
-    final found = jobRelativeDate(job);
-    final experience = jobExperienceLine(job);
-    final standing = settled ? jobStandingMessage(job) : '';
+    final uncertain = const {
+      'form_unconfirmed',
+      'form_submitted',
+    }.contains(jobState(job));
+    final extra = <Widget>[
+      if (!isReviewJob && jobState(job) == 'retryable')
+        const SheetBand(
+          title: 'Not sent yet',
+          text: 'Something went wrong before the application was sent, so nothing was confirmed. Wait for the site\'s pause to end, then retry.',
+          tone: NrTone.needsYou,
+        ),
+      if (!isReviewJob && uncertain)
+        const SheetBand(
+          title: 'Check if sent',
+          text: 'The site did not confirm this application. Check the employer site before applying again.',
+          tone: NrTone.needsYou,
+        ),
+      if (!isReviewJob &&
+          jobId(job) != null &&
+          int.tryParse(jobText(job, 'application_task_id')) != null &&
+          jobText(job, 'active_run_id').isEmpty &&
+          jobHasUncertainOutcome(job))
+        Padding(
+          padding: const EdgeInsets.all(s16),
+          child: ApplicationOutcomeReview(
+            jobId: jobId(job)!,
+            taskId: int.parse(jobText(job, 'application_task_id')),
+            messenger: messenger,
+            onRecorded: close,
+          ),
+        ),
+    ];
+    // Its own answers come first. Without a question the reasons are open.
+    final asks =
+        otherListing(job) == null &&
+        jobText(job, 'need') == 'answer' &&
+        editableQuestions(job).isNotEmpty;
+    Widget sheet(BuildContext context, ReviewParts parts) {
+      final veryLarge = nrVeryLargeText(context);
+      final second = parts.second;
+      final run = jobText(job, 'active_run_id');
+      // A waiting job that is being worked on right now.
+      final running =
+          !settled &&
+          run.isNotEmpty &&
+          jobPrimaryAction(job).action == 'progress';
+      void openRun() {
+        close();
+        router?.push('/runs/${Uri.encodeComponent(run)}');
+      }
+
+      final main = running && parts.main == null
+          ? NrButton(label: 'View progress', onPressed: openRun)
+          : parts.main;
+      // Only the main button stays with very large text.
+      final below = second != null && veryLarge && main != null;
+      final place = [
+        jobText(job, 'company'),
+        jobText(job, 'location'),
+      ].where((s) => s.isNotEmpty).join(', ');
+      return NrSheet(
+        title: jobText(job, 'title', 'Untitled role'),
+        subtitle: place.isEmpty ? null : place,
+        bodyPadding: EdgeInsets.zero,
+        footerNote: parts.note == null || !veryLarge
+            ? parts.note
+            : Padding(
+                padding: const EdgeInsets.fromLTRB(s16, 0, s16, s16),
+                child: parts.note,
+              ),
+        footer: main == null && second == null
+            ? null
+            : Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                spacing: s8,
+                children: [?main, if (!below) ?second],
+              ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            ...parts.body,
+            if (running && parts.main != null)
+              NrListRow(icon: 'loader', title: 'View progress', onTap: openRun),
+            ...extra,
+            if (parts.body.isNotEmpty || extra.isNotEmpty)
+              const Divider(indent: s16, endIndent: s16),
+            _WhyRow(
+              job: job,
+              open: !asks,
+              settled: settled,
+              isReviewJob: isReviewJob,
+              onLeave: close,
+            ),
+            if (below)
+              Padding(
+                padding: const EdgeInsets.fromLTRB(s16, s8, s16, s8),
+                child: second,
+              ),
+          ],
+        ),
+      );
+    }
+
+    if (isReviewJob) {
+      return ReviewWhatsNeededSection(
+        job: job,
+        messenger: messenger,
+        router: router,
+        onActionDone: close,
+        layout: sheet,
+      );
+    }
+    if (needsReview && jobId(job) != null) {
+      return _JobReviewBridge(
+        job: job,
+        messenger: messenger,
+        router: router,
+        onActionDone: close,
+        layout: sheet,
+      );
+    }
+    return sheet(context, _settledParts(context, settled, close));
+  }
+
+  ReviewParts _settledParts(
+    BuildContext context,
+    bool settled,
+    VoidCallback close,
+  ) {
     final activeRun = jobText(job, 'active_run_id');
     final primary = jobPrimaryAction(job);
     final opensSite = primary.action == 'open_site' && primary.url.isNotEmpty;
     final posting = jobText(job, 'url');
-
-    // One main button, the next step for this job, pinned under the details.
-    final Widget? main =
-        activeRun.isNotEmpty && (settled || primary.action == 'progress')
+    final standing = settled ? jobStandingMessage(job) : '';
+    final state = effectiveJobState(job);
+    final outcome = job['application_outcome'];
+    // Only a result the site confirmed is green.
+    final confirmed = const {'applied', 'already_applied'}.contains(state);
+    final at = outcome is Map && confirmed ? nrWhen(outcome['at']) : '';
+    final evidence = outcome is Map && confirmed
+        ? '${outcome['evidence'] ?? ''}'.trim()
+        : '';
+    final site = [
+      _rowSource(job),
+      if (_foundDay(job) case final found when found.isNotEmpty) 'found $found',
+    ].where((s) => s.isNotEmpty).join(', ');
+    final plain = const {'new', 'scored', 'ready'}.contains(state);
+    final main = activeRun.isNotEmpty
         ? NrButton(
             label: 'View progress',
-            icon: 'activity',
             onPressed: () {
               close();
               router?.push('/runs/${Uri.encodeComponent(activeRun)}');
@@ -1473,218 +1624,288 @@ Future<void> showJobDetails(
         : onReview != null
         ? NrButton(
             label: 'Apply',
-            icon: 'send',
             onPressed: () {
               close();
-              onReview();
+              onReview!();
             },
           )
         : null;
     final showPosting = settled && !opensSite && posting.isNotEmpty;
-    final postingButton = NrButton(
-      label: 'Open company site',
-      icon: 'external-link',
-      kind: NrButtonKind.tonal,
-      onPressed: () => openJobPosting(context, posting),
-    );
-    return NrSheet(
-      title: jobText(job, 'title', 'Untitled role'),
-      subtitle: [
-        jobText(job, 'company'),
-        jobText(job, 'location'),
-      ].where((s) => s.isNotEmpty).join(' · '),
-      footer: main == null && !showPosting
-          ? null
-          : Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.stretch,
+    void openPosting() => openJobPosting(context, posting);
+    final beside = main != null && showPosting && !nrLargeText(context);
+    return (
+      body: [
+        SheetBand(
+          title: jobDisplay(job) == null
+              ? statusLabel(state)
+              : applicationLabel(job),
+          text: [
+            if (standing.isNotEmpty) standing,
+            if (evidence.isNotEmpty && !standing.contains(evidence)) evidence,
+            if (at.isNotEmpty) at,
+          ].join('\n'),
+          note: site,
+          tone: confirmed
+              ? NrTone.success
+              : const {'failed', 'error'}.contains(state)
+              ? NrTone.danger
+              : const {'retryable', 'company_site', 'sign_in'}.contains(state)
+              ? NrTone.needsYou
+              : NrTone.neutral,
+          icon: confirmed
+              ? 'circle-check'
+              : state == 'previewed'
+              ? 'shield-check'
+              : const {'running', 'queued', 'in_progress'}.contains(state)
+              ? 'loader'
+              : null,
+          quiet: plain,
+        ),
+      ],
+      note: null,
+      main: beside
+          ? Row(
+              spacing: s8,
               children: [
-                ?main,
-                if (main != null && showPosting) const SizedBox(height: 8),
-                if (showPosting) postingButton,
+                Expanded(child: main),
+                NrIconButton(
+                  icon: 'external-link',
+                  tooltip: 'Open company site',
+                  onPressed: openPosting,
+                ),
               ],
-            ),
+            )
+          : main,
+      second: showPosting && !beside
+          ? NrButton(
+              label: 'Open company site',
+              kind: main == null ? NrButtonKind.tonal : NrButtonKind.plain,
+              onPressed: openPosting,
+            )
+          : null,
+    );
+  }
+}
+
+/// How the job stands, as a band at the top of the sheet's card. Without a
+/// colour of its own it is plain text on the card.
+class SheetBand extends StatelessWidget {
+  const SheetBand({
+    super.key,
+    required this.title,
+    required this.text,
+    this.note = '',
+    this.tone = NrTone.neutral,
+    this.icon,
+    this.quiet = false,
+    this.children = const [],
+  });
+
+  /// More lines that belong to the same message.
+  final List<Widget> children;
+  final String title;
+
+  /// The words of the site or the server, in full.
+  final String text;
+
+  /// Where and when the job was found.
+  final String note;
+  final NrTone tone;
+  final String? icon;
+
+  /// No status worth a heading, such as a job that is only ready.
+  final bool quiet;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = NrColors.of(context);
+    final (fill, ink) = nrToneColors(context, tone);
+    final flat = tone == NrTone.neutral;
+    final body = nrType(context, NrType.text);
+    return Container(
+      color: flat ? null : fill,
+      padding: const EdgeInsets.all(s16),
       child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
+        crossAxisAlignment: CrossAxisAlignment.start,
+        spacing: s4,
         children: [
-          Wrap(
-            spacing: 6,
-            runSpacing: 6,
-            crossAxisAlignment: WrapCrossAlignment.center,
-            children: [
-              StatusChip(effectiveJobState(job)),
-              if (source.isNotEmpty) NrStatusPill(source),
-              if (found.isNotEmpty)
-                NrStatusPill('Found ${found.toLowerCase()}'),
-            ],
-          ),
-          if (isReviewJob) ...[
-            const SizedBox(height: 20),
-            ReviewWhatsNeededSection(
-              job: job,
-              messenger: messenger,
-              router: router,
-              onActionDone: close,
-            ),
-          ] else if (needsReview && jobId(job) != null) ...[
-            const SizedBox(height: 20),
-            _JobReviewBridge(
-              job: job,
-              messenger: messenger,
-              router: router,
-              onActionDone: close,
-              onOpenReview: null,
-            ),
-          ] else if (standing.isNotEmpty) ...[
-            const SizedBox(height: 16),
-            Text(standing, style: nrText(context, size: 15)),
-          ],
-          if (score is num || experience.isNotEmpty) ...[
-            const SizedBox(height: 24),
+          if (!quiet)
             Row(
               children: [
-                if (score is num) ...[
-                  MatchRing(score: score, size: 60),
-                  const SizedBox(width: 14),
+                if (icon != null) ...[
+                  LucideIcon(icon!, size: s24, color: ink),
+                  const SizedBox(width: s8),
                 ],
                 Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      if (score is num)
-                        Text(
-                          jobFitLabel(job),
-                          style: nrText(
-                            context,
-                            size: 16,
-                            weight: FontWeight.w700,
-                          ),
-                        ),
-                      if (experience.isNotEmpty)
-                        Text(
-                          experience,
-                          style: nrText(
-                            context,
-                            size: 14,
-                            weight: FontWeight.w600,
-                            color: AppTheme.textSecondaryOf(context),
-                          ),
-                        ),
-                      if (score is num)
-                        Text(
-                          'A guide to what to read first, not a promise that you qualify.',
-                          style: nrText(
-                            context,
-                            size: 13,
-                            color: AppTheme.textMutedOf(context),
-                          ),
-                        ),
-                    ],
+                  child: Text(
+                    title,
+                    style: nrType(
+                      context,
+                      NrType.text,
+                      strong: true,
+                      color: flat ? c.text : ink,
+                    ),
                   ),
                 ),
               ],
             ),
-          ],
-          if (matched.isNotEmpty) ...[
-            _sheetTitle(context, 'Matching skills'),
-            Wrap(
-              spacing: 6,
-              runSpacing: 6,
-              children: [for (final skill in matched) NrStatusPill('$skill')],
-            ),
-          ],
-          if (settled) ...[
-            _sheetTitle(context, 'How it applies'),
+          if (text.isNotEmpty) Text(text, style: body),
+          ...children,
+          if (note.isNotEmpty)
             Text(
-              jobMethod(job),
-              style: nrText(
+              note,
+              style: nrType(
                 context,
-                size: 15,
-                color: AppTheme.textSecondaryOf(context),
+                NrType.small,
+                color: flat ? c.text2 : c.text,
               ),
             ),
-          ],
-          if (!isReviewJob && job['application_outcome'] is Map) ...[
-            _sheetTitle(context, 'Latest attempt'),
-            if (job['application_dry_run'] is bool)
-              Text(
-                job['application_dry_run'] == true
-                    ? 'Practice attempt: nothing was sent'
-                    : 'Real attempt',
-              ),
-            for (final line in latestAttemptLines(job))
-              Padding(
-                padding: const EdgeInsets.only(top: 4),
-                child: Text(line),
-              ),
-          ],
-          if (!isReviewJob && jobState(job) == 'retryable') ...[
-            const SizedBox(height: 16),
-            const InfoNotice(
-              message: 'Something went wrong before the application was sent, so nothing was confirmed. Wait for the site\'s pause to end, then retry.',
-              attention: true,
-            ),
-          ],
-          if (!isReviewJob &&
-              (jobState(job) == 'form_unconfirmed' ||
-                  jobState(job) == 'form_submitted')) ...[
-            const SizedBox(height: 16),
-            const InfoNotice(
-              attention: true,
-              message: 'The site did not confirm this application. Check the employer site before applying again.',
-            ),
-          ],
-          if (!isReviewJob &&
-              jobId(job) != null &&
-              int.tryParse(jobText(job, 'application_task_id')) != null &&
-              activeRun.isEmpty &&
-              jobHasUncertainOutcome(job)) ...[
-            const SizedBox(height: 24),
-            ApplicationOutcomeReview(
-              jobId: jobId(job)!,
-              taskId: int.parse(jobText(job, 'application_task_id')),
-              messenger: messenger,
-              onRecorded: close,
-            ),
-          ],
-          if (jobId(job) != null) ResumeMatchPanel(jobId: jobId(job)!),
-          const SizedBox(height: 24),
-          NrGroup(
-            children: [
-              NrDisclosure(
-                title: 'More ways to reach out',
-                icon: 'mail-plus',
-                children: [
-                  for (final (tool, label, icon) in const [
-                    ('compose_email', 'Draft application email', 'mail'),
-                    ('find_contact', 'Find a contact', 'user-search'),
-                    (
-                      'generate_linkedin_pitch',
-                      'Draft LinkedIn introduction',
-                      'message-circle',
-                    ),
-                  ])
-                    NrListRow(
-                      title: label,
-                      icon: icon,
-                      onTap: jobId(job) == null
-                          ? null
-                          : () {
-                              close();
-                              context.push(
-                                '/tools/$tool',
-                                extra: {'job_id': jobId(job)},
-                              );
-                            },
-                    ),
-                ],
-              ),
-            ],
-          ),
         ],
       ),
     );
+  }
+}
+
+/// "93%, Strong match": opens to what the score is made of and to more ways to
+/// use the job.
+class _WhyRow extends StatefulWidget {
+  const _WhyRow({
+    required this.job,
+    required this.open,
+    required this.settled,
+    required this.isReviewJob,
+    required this.onLeave,
   });
+  final Map<String, dynamic> job;
+  final bool open;
+  final bool settled;
+  final bool isReviewJob;
+  final VoidCallback onLeave;
+
+  @override
+  State<_WhyRow> createState() => _WhyRowState();
+}
+
+class _WhyRowState extends State<_WhyRow> {
+  late bool _open = widget.open;
+
+  @override
+  Widget build(BuildContext context) {
+    final job = widget.job;
+    final c = NrColors.of(context);
+    final score = job['score'];
+    final percent = score is num ? score.clamp(0, 100).round() : null;
+    final motion = nrMotion(context);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Semantics(
+          expanded: _open,
+          child: NrListRow(
+            leading: percent == null
+                ? null
+                : ConstrainedBox(
+                    constraints: const BoxConstraints(minWidth: 40),
+                    child: Text(
+                      '$percent%',
+                      semanticsLabel: '$percent% match',
+                      style: nrType(
+                        context,
+                        NrType.text,
+                        strong: true,
+                        color: MatchPercent.colorFor(context, percent),
+                      ),
+                    ),
+                  ),
+            title: percent == null ? 'About this job' : jobFitLabel(job),
+            subtitle: _open ? null : 'Tap to see why',
+            onTap: () => setState(() => _open = !_open),
+            trailing: AnimatedRotation(
+              turns: _open ? .5 : 0,
+              duration: motion,
+              child: LucideIcon('chevron-down', size: s16, color: c.text2),
+            ),
+          ),
+        ),
+        if (_open) ..._reasons(context, percent != null),
+      ],
+    );
+  }
+
+  List<Widget> _reasons(BuildContext context, bool scored) {
+    final job = widget.job;
+    final c = NrColors.of(context);
+    final matched = job['matched'] as List? ?? const [];
+    final experience = jobExperienceLine(job);
+    Widget fact(String title, List<String> lines) => Padding(
+      padding: const EdgeInsets.fromLTRB(s16, 0, s16, s16),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            title,
+            style: nrType(context, NrType.small, strong: true, color: c.text2),
+          ),
+          for (final line in lines)
+            Text(line, style: nrType(context, NrType.text)),
+        ],
+      ),
+    );
+    return [
+      if (experience.isNotEmpty) fact('Experience', [experience]),
+      if (matched.isNotEmpty) fact('Matching skills', [matched.join(', ')]),
+      if (widget.settled) fact('How it applies', [jobMethod(job)]),
+      if (!widget.isReviewJob && job['application_outcome'] is Map)
+        fact('Latest attempt', [
+          if (job['application_dry_run'] is bool)
+            job['application_dry_run'] == true
+                ? 'Practice attempt: nothing was sent'
+                : 'Real attempt',
+          ...latestAttemptLines(job),
+        ]),
+      if (scored)
+        Padding(
+          padding: const EdgeInsets.fromLTRB(s16, 0, s16, s16),
+          child: Text(
+            'The match is a guide to what to read first, not a promise that you qualify.',
+            style: nrType(context, NrType.small, color: c.text2),
+          ),
+        ),
+      if (jobId(job) != null) ...[
+        const Divider(indent: s16, endIndent: s16),
+        ResumeMatchPanel(jobId: jobId(job)!),
+      ],
+      const Divider(indent: s16, endIndent: s16),
+      NrDisclosure(
+        title: 'More ways to reach out',
+        icon: 'mail-plus',
+        children: [
+          for (final (tool, label, icon) in const [
+            ('compose_email', 'Draft application email', 'mail'),
+            ('find_contact', 'Find a contact', 'user-search'),
+            (
+              'generate_linkedin_pitch',
+              'Draft LinkedIn introduction',
+              'message-circle',
+            ),
+          ])
+            NrListRow(
+              title: label,
+              icon: icon,
+              onTap: jobId(job) == null
+                  ? null
+                  : () {
+                      widget.onLeave();
+                      context.push(
+                        '/tools/$tool',
+                        extra: {'job_id': jobId(job)},
+                      );
+                    },
+            ),
+        ],
+      ),
+    ];
+  }
 }
 
 String applicationRouteSummary(List<Map<String, dynamic>> jobs) {
@@ -1711,87 +1932,105 @@ String applicationRouteSummary(List<Map<String, dynamic>> jobs) {
   ].join(' · ');
 }
 
-/// Returns `false` for "Apply now", `true` for "Test first (sends nothing)",
-/// or `null` when dismissed.
+/// Returns `false` for "Apply now", `true` for "Practice first (sends
+/// nothing)", or `null` when dismissed.
 Future<bool?> reviewApplications(
   BuildContext context,
   List<Map<String, dynamic>> jobs, {
   bool preview = true,
-}) => _showJobSheet<bool>(
+}) => showNrSheet<bool>(
   context,
-  (sheetContext) => NrSheet(
-    title: 'Apply to ${jobs.length == 1 ? 'this job' : '${jobs.length} jobs'}',
-    subtitle: jobs.length > 1 ? applicationRouteSummary(jobs) : null,
-    footer: Column(
-      mainAxisSize: MainAxisSize.min,
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        // Stays in view next to the button that really sends.
-        Text(
-          'Apply now submits using your saved resume and answers. Test first fills the form without sending anything.',
-          style: nrText(
-            sheetContext,
-            size: 13,
-            color: AppTheme.textSecondaryOf(sheetContext),
+  builder: (sheetContext) {
+    final others = [
+      NrButton(
+        key: const ValueKey('test-first-button'),
+        onPressed: () => Navigator.pop(sheetContext, true),
+        kind: NrButtonKind.tonal,
+        label: 'Practice first (sends nothing)',
+      ),
+      NrButton(
+        onPressed: () => Navigator.pop(sheetContext),
+        kind: NrButtonKind.plain,
+        label: 'Cancel',
+      ),
+    ];
+    final veryLarge = nrVeryLargeText(sheetContext);
+    return NrSheet(
+      title:
+          'Apply to ${jobs.length == 1 ? 'this job' : '${jobs.length} jobs'}',
+      subtitle: jobs.length > 1 ? applicationRouteSummary(jobs) : null,
+      bodyPadding: EdgeInsets.zero,
+      // Stays in view next to the button that really sends.
+      footerNote: Padding(
+        padding: veryLarge
+            ? const EdgeInsets.fromLTRB(s16, 0, s16, s16)
+            : EdgeInsets.zero,
+        child: Text(
+          'Apply now submits using your saved resume and answers. Practice first fills the form without sending anything.',
+          textAlign: veryLarge ? null : TextAlign.center,
+          style: nrType(sheetContext, NrType.small),
+        ),
+      ),
+      footer: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        spacing: s8,
+        children: [
+          NrButton(
+            key: const ValueKey('apply-now-button'),
+            onPressed: () => Navigator.pop(sheetContext, false),
+            label: 'Apply now',
           ),
-        ),
-        const SizedBox(height: 12),
-        NrButton(
-          key: const ValueKey('apply-now-button'),
-          onPressed: () => Navigator.pop(sheetContext, false),
-          icon: 'send',
-          label: 'Apply now',
-        ),
-        const SizedBox(height: 8),
-        NrButton(
-          key: const ValueKey('test-first-button'),
-          onPressed: () => Navigator.pop(sheetContext, true),
-          icon: 'eye',
-          kind: NrButtonKind.tonal,
-          height: 48,
-          label: 'Test first (sends nothing)',
-        ),
-        NrButton(
-          onPressed: () => Navigator.pop(sheetContext),
-          kind: NrButtonKind.plain,
-          height: 48,
-          label: 'Cancel',
-        ),
-      ],
-    ),
-    child: Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        for (final (i, job) in jobs.indexed) ...[
-          if (i > 0) const Divider(),
-          NrListRow(
-            padding: const EdgeInsets.symmetric(vertical: 10),
-            leading: NrMonogram(jobText(job, 'company')),
-            title: jobText(job, 'title', 'Untitled role'),
-            subtitleMaxLines: 8,
-            subtitle: [
-              [
-                jobText(job, 'company', 'Company not provided'),
-                if (jobText(job, 'location').isNotEmpty)
-                  jobText(job, 'location'),
-              ].join(' · '),
-              if (phoneHandoffUrl(job) != null)
-                'Finish on your phone'
-              else if (jobText(job, 'route_issue').isNotEmpty)
-                jobText(job, 'route_issue')
-              else
-                jobMethod(job),
-              if (const {
-                    'failed',
-                    'error',
-                    'retryable',
-                  }.contains(jobState(job)) &&
-                  jobUsefulReason(job, detailFirst: true).isNotEmpty)
-                'Last failure: ${jobUsefulReason(job, detailFirst: true)}',
-            ].join('\n'),
-          ),
+          // Only the button that sends stays with very large text; practice
+          // is the first thing to see above it.
+          if (!veryLarge) ...others,
         ],
-      ],
-    ),
-  ),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          for (final (i, job) in jobs.indexed) ...[
+            if (i > 0)
+              Divider(
+                indent: nrVeryLargeText(sheetContext) ? s16 : 72,
+                endIndent: s16,
+              ),
+            NrListRow(
+              leading: NrMonogram(jobText(job, 'company')),
+              title: jobText(job, 'title', 'Untitled role'),
+              subtitle: [
+                [
+                  jobText(job, 'company', 'Company not provided'),
+                  if (jobText(job, 'location').isNotEmpty)
+                    jobText(job, 'location'),
+                ].join(', '),
+                if (phoneHandoffUrl(job) != null)
+                  'Finish on your phone'
+                else if (jobText(job, 'route_issue').isNotEmpty)
+                  jobText(job, 'route_issue')
+                else
+                  jobMethod(job),
+                if (const {
+                      'failed',
+                      'error',
+                      'retryable',
+                    }.contains(jobState(job)) &&
+                    jobUsefulReason(job, detailFirst: true).isNotEmpty)
+                  'Last failure: ${jobUsefulReason(job, detailFirst: true)}',
+              ].join('\n'),
+            ),
+          ],
+          if (veryLarge)
+            Padding(
+              padding: const EdgeInsets.all(s16),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                spacing: s8,
+                children: others,
+              ),
+            ),
+        ],
+      ),
+    );
+  },
 );

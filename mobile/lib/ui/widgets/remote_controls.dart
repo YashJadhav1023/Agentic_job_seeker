@@ -25,6 +25,15 @@ enum RemoteTouch {
   final String? hint;
 }
 
+/// Colours of the picture area, which is dark in every theme: the page in it
+/// belongs to someone else.
+NrColors remoteStage(BuildContext context) {
+  final now = NrColors.of(context);
+  return now == NrColors.plumCreamLight || now == NrColors.plumCreamDark
+      ? NrColors.plumCreamDark
+      : NrColors.morningBlueDark;
+}
+
 /// Shows frames without a blank between them. Decodes one at a time, skips frames that are already out of date, and
 /// frees the previous picture, so page pictures never pile up in Flutter's image cache.
 class RemoteFrameImage extends StatefulWidget {
@@ -440,6 +449,7 @@ class _RemoteCanvasState extends State<RemoteCanvas> {
                           painter: _DragPainter(
                             _layout.toView(from),
                             _layout.toView(to),
+                            remoteStage(context),
                           ),
                         ),
                       ),
@@ -472,7 +482,7 @@ class _RemoteCanvasState extends State<RemoteCanvas> {
                         () => _layout.zoomTo(1, view.center(Offset.zero)),
                       ),
                     ),
-                    const SizedBox(width: 6),
+                    const SizedBox(width: s8),
                   ],
                   _CanvasButton(
                     tooltip: 'Zoom in',
@@ -491,9 +501,10 @@ class _RemoteCanvasState extends State<RemoteCanvas> {
 }
 
 class _DragPainter extends CustomPainter {
-  _DragPainter(this.from, this.to);
+  _DragPainter(this.from, this.to, this.colors);
   final Offset from;
   final Offset to;
+  final NrColors colors;
 
   @override
   void paint(Canvas canvas, Size size) {
@@ -505,16 +516,16 @@ class _DragPainter extends CustomPainter {
       canvas.drawLine(from, to, p);
     }
 
-    line(Colors.white, 7);
-    line(AppTheme.primary, 4);
+    line(colors.text, 7);
+    line(colors.button, 4);
     for (final (at, radius) in [(from, 7.0), (to, 12.0)]) {
-      canvas.drawCircle(at, radius + 2, Paint()..color = Colors.white);
-      canvas.drawCircle(at, radius, Paint()..color = AppTheme.primary);
+      canvas.drawCircle(at, radius + 2, Paint()..color = colors.text);
+      canvas.drawCircle(at, radius, Paint()..color = colors.button);
     }
   }
 
   @override
-  bool shouldRepaint(_DragPainter old) => old.from != from || old.to != to;
+  bool shouldRepaint(_DragPainter old) => old.from != from || old.to != to || old.colors != colors;
 }
 
 class _TouchMark extends StatelessWidget {
@@ -524,8 +535,9 @@ class _TouchMark extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final still = MediaQuery.disableAnimationsOf(context);
+    final c = remoteStage(context);
     return SizedBox.square(
-      dimension: 56,
+      dimension: s56,
       child: TweenAnimationBuilder<double>(
         tween: Tween(begin: still ? 1 : 0, end: 1),
         duration: Duration(milliseconds: still ? 0 : 320),
@@ -534,13 +546,13 @@ class _TouchMark extends StatelessWidget {
           alignment: Alignment.center,
           children: [
             Container(
-              width: 20 + 36 * t,
-              height: 20 + 36 * t,
+              width: s24 + s32 * t,
+              height: s24 + s32 * t,
               decoration: BoxDecoration(
                 shape: BoxShape.circle,
-                color: AppTheme.primary.withValues(alpha: .3 * (1 - t)),
+                color: c.button.withValues(alpha: .3 * (1 - t)),
                 border: Border.all(
-                  color: AppTheme.primary.withValues(alpha: 1 - .6 * t),
+                  color: c.button.withValues(alpha: 1 - .6 * t),
                   width: 2,
                 ),
               ),
@@ -549,12 +561,12 @@ class _TouchMark extends StatelessWidget {
           ],
         ),
         child: Container(
-          width: touch == RemoteTouch.tap ? 18 : 24,
-          height: touch == RemoteTouch.tap ? 18 : 24,
+          width: touch == RemoteTouch.tap ? s16 : s24,
+          height: touch == RemoteTouch.tap ? s16 : s24,
           decoration: BoxDecoration(
             shape: BoxShape.circle,
-            color: AppTheme.primary,
-            border: Border.all(color: Colors.white, width: 2.5),
+            color: c.button,
+            border: Border.all(color: c.text, width: 2),
           ),
         ),
       ),
@@ -569,38 +581,39 @@ class RemoteBubble extends StatelessWidget {
   final IconData? icon;
 
   @override
-  Widget build(BuildContext context) => Semantics(
-    liveRegion: true,
-    child: Container(
-      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
-      decoration: BoxDecoration(
-        color: const Color(0xE6101319),
-        borderRadius: BorderRadius.circular(14),
-      ),
-      child: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          if (icon != null) ...[
-            Icon(icon, size: 16, color: Colors.white),
-            const SizedBox(width: 7),
-          ],
-          Flexible(
-            child: Text(
-              text,
-              maxLines: 2,
-              overflow: TextOverflow.ellipsis,
-              style: const TextStyle(
-                color: Colors.white,
-                fontSize: 12.5,
-                height: 1.3,
-                fontWeight: FontWeight.w600,
+  Widget build(BuildContext context) {
+    final c = remoteStage(context);
+    return Semantics(
+      liveRegion: true,
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: s16, vertical: s8),
+        decoration: BoxDecoration(
+          color: c.ground.withValues(alpha: .9),
+          borderRadius: BorderRadius.circular(AppTheme.radiusObject),
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            if (icon != null) ...[
+              Icon(icon, size: s16, color: c.text),
+              const SizedBox(width: s8),
+            ],
+            Flexible(
+              child: Text(
+                text,
+                style: nrType(
+                  context,
+                  NrType.small,
+                  strong: true,
+                  color: c.text,
+                ),
               ),
             ),
-          ),
-        ],
+          ],
+        ),
       ),
-    ),
-  );
+    );
+  }
 }
 
 class _CanvasButton extends StatelessWidget {
@@ -614,18 +627,21 @@ class _CanvasButton extends StatelessWidget {
   final VoidCallback? onTap;
 
   @override
-  Widget build(BuildContext context) => IconButton(
-    tooltip: tooltip,
-    onPressed: onTap,
-    style: IconButton.styleFrom(
-      backgroundColor: const Color(0xE6101319),
-      disabledBackgroundColor: const Color(0x80101319),
-      foregroundColor: Colors.white,
-      disabledForegroundColor: Colors.white38,
-      fixedSize: const Size.square(48),
-    ),
-    icon: Icon(icon, size: 21),
-  );
+  Widget build(BuildContext context) {
+    final c = remoteStage(context);
+    return IconButton(
+      tooltip: tooltip,
+      onPressed: onTap,
+      style: IconButton.styleFrom(
+        backgroundColor: c.ground.withValues(alpha: .9),
+        disabledBackgroundColor: c.ground.withValues(alpha: .5),
+        foregroundColor: c.text,
+        disabledForegroundColor: c.text.withValues(alpha: .4),
+        fixedSize: const Size.square(s48),
+      ),
+      icon: Icon(icon, size: s24),
+    );
+  }
 }
 
 /// Buttons over the picture in full screen.
@@ -653,7 +669,7 @@ class RemoteFullScreenButtons extends StatelessWidget {
             : Icons.keyboard_rounded,
         onTap: onControls,
       ),
-      const SizedBox(width: 6),
+      const SizedBox(width: s8),
       _CanvasButton(
         tooltip: 'Exit full screen',
         icon: Icons.fullscreen_exit_rounded,
@@ -685,26 +701,27 @@ class RemoteLinkPill extends StatelessWidget {
   }
 }
 
-/// Back, forward, reload, connection, picture quality and full screen.
-class RemoteBrowserBar extends StatelessWidget {
-  const RemoteBrowserBar({
+/// What is needed less often: back, forward and reload of the page, picture
+/// quality, and the way to the owner's own browser.
+class RemotePageMenu extends StatelessWidget {
+  const RemotePageMenu({
     super.key,
-    required this.link,
     required this.features,
     required this.quality,
     required this.onQuality,
     required this.onNav,
-    required this.onFullScreen,
+    this.onOpenBrowser,
   });
 
-  final RemoteLink link;
   final RemoteFeatures features;
   final RemoteQuality quality;
   final ValueChanged<RemoteQuality> onQuality;
 
   /// `back`, `forward` or `reload`; null while the page cannot take it.
   final ValueChanged<String>? onNav;
-  final VoidCallback? onFullScreen;
+
+  /// Null when there is no address to open.
+  final VoidCallback? onOpenBrowser;
 
   static const _qualityText = {
     RemoteQuality.auto: ('Automatic', 'Follows your connection'),
@@ -714,81 +731,86 @@ class RemoteBrowserBar extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final c = NrColors.of(context);
     final nav = onNav;
-    Widget button(String tooltip, String icon, String action) => IconButton(
-      tooltip: tooltip,
-      icon: LucideIcon(
-        icon,
-        size: 20,
-        color: nav == null
-            ? AppTheme.textMutedOf(context).withValues(alpha: .5)
-            : AppTheme.textOf(context),
-      ),
-      onPressed: nav == null ? null : () => nav(action),
-    );
-    final pill = RemoteLinkPill(link: link);
-    Widget bar(bool ownLine) => Row(
-      children: [
-        button('Page back', 'arrow-left', 'back'),
-        if (features.forward) button('Page forward', 'arrow-right', 'forward'),
-        button('Reload page', 'refresh-cw', 'reload'),
-        const SizedBox(width: 4),
-        Expanded(
-          child: ownLine
-              ? const SizedBox()
-              : Align(alignment: Alignment.centerLeft, child: pill),
-        ),
-        if (features.quality)
-          PopupMenuButton<RemoteQuality>(
-            tooltip: 'Picture quality',
-            icon: LucideIcon(
-              'sliders-horizontal',
-              size: 20,
-              color: AppTheme.textOf(context),
-            ),
-            initialValue: quality,
-            onSelected: onQuality,
-            itemBuilder: (_) => [
-              for (final q in RemoteQuality.values)
-                PopupMenuItem(
-                  value: q,
-                  child: ListTile(
-                    contentPadding: EdgeInsets.zero,
-                    title: Text(_qualityText[q]!.$1),
-                    subtitle: Text(_qualityText[q]!.$2),
-                    trailing: q == quality
-                        ? const Icon(Icons.check_rounded, size: 20)
-                        : null,
+    PopupMenuItem<VoidCallback> item(
+      String label,
+      String icon,
+      VoidCallback? run, {
+      String? detail,
+      bool chosen = false,
+    }) => PopupMenuItem(
+      value: run,
+      enabled: run != null,
+      child: Row(
+        children: [
+          LucideIcon(
+            icon,
+            size: s24,
+            color: run == null ? c.text2.withValues(alpha: .5) : c.text2,
+          ),
+          const SizedBox(width: s16),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Text(
+                  label,
+                  style: nrType(
+                    context,
+                    NrType.text,
+                    strong: chosen,
+                    color: run == null ? c.text2.withValues(alpha: .5) : null,
                   ),
                 ),
-            ],
-          ),
-        IconButton(
-          tooltip: 'Full screen',
-          icon: const Icon(Icons.fullscreen_rounded, size: 23),
-          onPressed: onFullScreen,
-        ),
-      ],
-    );
-    return LayoutBuilder(
-      builder: (context, constraints) {
-        final buttons =
-            3 + (features.forward ? 1 : 0) + (features.quality ? 1 : 0);
-        final need =
-            buttons * 48 + 12 + MediaQuery.textScalerOf(context).scale(84);
-        if (constraints.maxWidth >= need) return bar(false);
-        return Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            bar(true),
-            Padding(
-              padding: const EdgeInsets.fromLTRB(10, 0, 10, 6),
-              child: pill,
+                if (detail != null)
+                  Text(
+                    detail,
+                    style: nrType(context, NrType.small, color: c.text2),
+                  ),
+              ],
             ),
+          ),
+          if (chosen) ...[
+            const SizedBox(width: s8),
+            LucideIcon('check', size: s16, color: c.link),
           ],
-        );
-      },
+        ],
+      ),
+    );
+    VoidCallback? go(String action) => nav == null ? null : () => nav(action);
+    return PopupMenuButton<VoidCallback>(
+      key: const ValueKey('remote-view-menu'),
+      tooltip: 'Page menu',
+      icon: LucideIcon('ellipsis-vertical', size: s24, color: c.text),
+      onSelected: (run) => run(),
+      itemBuilder: (_) => [
+        item('Page back', 'arrow-left', go('back')),
+        if (features.forward) item('Page forward', 'arrow-right', go('forward')),
+        item('Reload page', 'refresh-cw', go('reload')),
+        if (onOpenBrowser != null)
+          item('Open in browser', 'external-link', onOpenBrowser),
+        if (features.quality) ...[
+          const PopupMenuDivider(),
+          PopupMenuItem(
+            enabled: false,
+            height: s32,
+            child: Text(
+              'Picture quality',
+              style: nrType(context, NrType.small, strong: true, color: c.text2),
+            ),
+          ),
+          for (final q in RemoteQuality.values)
+            item(
+              _qualityText[q]!.$1,
+              'sliders-horizontal',
+              () => onQuality(q),
+              detail: _qualityText[q]!.$2,
+              chosen: q == quality,
+            ),
+        ],
+      ],
     );
   }
 }
@@ -826,7 +848,7 @@ class RemoteKeyPanel extends StatelessWidget {
 
   Widget _line(List<Widget> children) => wrap
       ? Wrap(
-          spacing: 6,
+          spacing: s8,
           children: [
             // Very large text must shrink rather than leave the narrow panel.
             for (final child in children)
@@ -838,7 +860,7 @@ class RemoteKeyPanel extends StatelessWidget {
           child: Row(
             children: [
               for (final child in children)
-                Padding(padding: const EdgeInsets.only(right: 6), child: child),
+                Padding(padding: const EdgeInsets.only(right: s8), child: child),
             ],
           ),
         );
@@ -917,6 +939,8 @@ class RemoteTypeBox extends StatelessWidget {
     required this.obscure,
     required this.onObscure,
     required this.onSend,
+    this.keysShown = false,
+    this.onKeys,
   });
 
   final TextEditingController controller;
@@ -924,6 +948,10 @@ class RemoteTypeBox extends StatelessWidget {
   final bool obscure;
   final ValueChanged<bool> onObscure;
   final VoidCallback onSend;
+
+  /// Shows or hides the page keys. Null where they are always there.
+  final bool keysShown;
+  final VoidCallback? onKeys;
 
   @override
   Widget build(BuildContext context) => Row(
@@ -943,20 +971,33 @@ class RemoteTypeBox extends StatelessWidget {
           onSubmitted: (_) => onSend(),
           decoration: InputDecoration(
             hintText: 'Tap a field, then type here',
+            prefixIcon: onKeys == null
+                ? null
+                : IconButton(
+                    key: const ValueKey('remote-view-keys'),
+                    tooltip: keysShown ? 'Hide page keys' : 'Show page keys',
+                    icon: Icon(
+                      keysShown
+                          ? Icons.keyboard_hide_rounded
+                          : Icons.keyboard_rounded,
+                      size: s24,
+                    ),
+                    onPressed: onKeys,
+                  ),
             suffixIcon: IconButton(
               tooltip: obscure ? 'Show text' : 'Hide text',
               icon: Icon(
                 obscure
                     ? Icons.visibility_outlined
                     : Icons.visibility_off_outlined,
-                size: 20,
+                size: s24,
               ),
               onPressed: () => onObscure(!obscure),
             ),
           ),
         ),
       ),
-      const SizedBox(width: 8),
+      const SizedBox(width: s8),
       FilledButton(
         key: const ValueKey('remote-view-send'),
         style: FilledButton.styleFrom(
@@ -986,40 +1027,29 @@ class RemoteFinishRow extends StatelessWidget {
   @override
   Widget build(BuildContext context) => LayoutBuilder(
     builder: (context, constraints) {
-      final skip = OutlinedButton(
+      final skip = NrButton(
+        label: 'Skip job',
+        kind: NrButtonKind.plain,
         onPressed: busy ? null : onSkip,
-        child: const Text(
-          'Skip job',
-          maxLines: 1,
-          overflow: TextOverflow.ellipsis,
-        ),
       );
-      final done = FilledButton.icon(
+      final done = NrButton(
         key: const ValueKey('remote-view-done'),
-        icon: busy
-            ? const SizedBox.square(
-                dimension: 18,
-                child: CircularProgressIndicator(strokeWidth: 2.2),
-              )
-            : const LucideIcon('check', size: 19, color: Colors.white),
-        label: const Text(
-          "I'm done",
-          maxLines: 1,
-          overflow: TextOverflow.ellipsis,
-        ),
+        label: "I'm done",
+        icon: 'check',
+        busy: busy,
         onPressed: busy ? null : onDone,
       );
-      if (constraints.maxWidth < 310 ||
+      if (constraints.maxWidth < 304 ||
           MediaQuery.textScalerOf(context).scale(1) > 1.3) {
         return Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [done, const SizedBox(height: 8), skip],
+          children: [done, skip],
         );
       }
       return Row(
         children: [
           Expanded(child: skip),
-          const SizedBox(width: 8),
+          const SizedBox(width: s8),
           Expanded(flex: 2, child: done),
         ],
       );

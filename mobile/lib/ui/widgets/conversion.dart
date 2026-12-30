@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../state/providers.dart';
+import '../theme.dart';
 import 'nextrole.dart';
 
 final conversionProvider = FutureProvider.autoDispose<Map<String, dynamic>>(
@@ -20,7 +21,7 @@ class ConversionPanel extends StatelessWidget {
         title: 'Application results',
         subtitle: 'How many jobs from each site you applied to',
         icon: 'chart-column',
-        childrenPadding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+        childrenPadding: const EdgeInsets.fromLTRB(s16, 0, s16, s8),
         children: [
           Consumer(
             builder: (context, ref, _) => Column(
@@ -79,36 +80,36 @@ class ConversionResults extends StatelessWidget {
   Widget build(BuildContext context) {
     final rows = (data['platforms'] as List? ?? const []).whereType<Map>();
     final phone = data['phone'] as Map? ?? const {};
-    final small = Theme.of(context).textTheme.bodySmall;
-    final strong = nrText(context, size: 15, weight: FontWeight.w600);
+    final small = nrType(context, NrType.small);
+    final strong = nrType(context, NrType.text, strong: true);
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         const Text('Applied, out of all saved jobs'),
         if (rows.isEmpty) const Text('No saved jobs yet.'),
         for (final row in rows) ...[
-          const SizedBox(height: 10),
+          const SizedBox(height: s8),
           Wrap(
             alignment: WrapAlignment.spaceBetween,
-            spacing: 12,
+            spacing: s16,
             children: [
               Text(_source('${row['source'] ?? ''}'), style: strong),
               Text(
-                '${row['applied']} of ${row['jobs']}${row['applied_pct'] == null ? '' : ' · ${row['applied_pct']}%'}',
+                '${row['applied']} of ${row['jobs']}${row['applied_pct'] == null ? '' : ', ${row['applied_pct']}%'}',
               ),
             ],
           ),
         ],
-        const Divider(height: 28),
+        const Divider(height: s32),
         Text('Finished on your phone (Naukri and Indeed)', style: strong),
         if (phone['completion_pct'] == null)
           const Text('No phone handoffs yet.')
         else ...[
           Text(
-            '${phone['confirmed']} of ${phone['offered']} confirmed · ${phone['completion_pct']}%',
+            '${phone['confirmed']} of ${phone['offered']} confirmed, ${phone['completion_pct']}%',
           ),
           Text('${phone['opened']} opened in the app', style: small),
-          const SizedBox(height: 6),
+          const SizedBox(height: s8),
           Text(
             'Each posting counts once. Openings and confirmations are recorded from this update onward. You can confirm without opening the link here.',
             style: small,

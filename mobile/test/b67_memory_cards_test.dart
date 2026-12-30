@@ -173,7 +173,7 @@ void main() {
     // The row counts the logins; each one is listed on its own screen, which
     // site_logins_screen_test covers.
     expect(find.text('Site logins'), findsOneWidget);
-    expect(find.textContaining('2 company sites'), findsOneWidget);
+    expect(find.text('1 saved, not checked yet'), findsOneWidget);
     expect(find.textContaining('secret-pw-123'), findsNothing);
     expect(find.textContaining('hidden@example.invalid'), findsNothing);
   });
@@ -219,7 +219,7 @@ void main() {
       scrollable: listScroll,
     );
     expect(find.text('Site logins'), findsOneWidget);
-    expect(find.textContaining('0 company sites'), findsOneWidget);
+    expect(find.text('No sign-in saved yet'), findsOneWidget);
   });
 
   testWidgets('Menu shows retry rows on API error', (tester) async {

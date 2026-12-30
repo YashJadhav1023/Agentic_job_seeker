@@ -14,13 +14,15 @@ import 'package:agentic_job_seeker/ui/screens/settings_screen.dart';
 import 'package:agentic_job_seeker/ui/screens/whatsapp_screen.dart';
 import 'package:agentic_job_seeker/ui/theme.dart';
 import 'package:agentic_job_seeker/ui/widgets/review_widgets.dart';
+import 'package:agentic_job_seeker/ui/widgets/nextrole.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 
-import 'screen_regressions_test.dart' show openBoards;
+import 'search_activity_helpers.dart';
+import 'field_finder.dart';
 
 class _MemoryStore implements SettingsStore {
   _MemoryStore([this.current = const ServerSettings()]);
@@ -137,7 +139,7 @@ void main() {
         expect(find.textContaining('No resume on the server'), findsNothing);
         await tester.tap(connect);
         await tester.pumpAndSettle();
-        expect(find.widgetWithText(AppBar, 'Settings'), findsOneWidget);
+        expect(find.widgetWithText(NrHeader, 'Settings'), findsOneWidget);
         expect(
           router.routerDelegate.currentConfiguration.last.matchedLocation,
           '/settings',
@@ -315,9 +317,11 @@ void main() {
           ),
         );
         await tester.pumpAndSettle();
+        await tester.tap(find.byKey(const ValueKey('settings-server')));
+        await tester.pumpAndSettle();
 
         final tokenField = tester.widget<TextField>(
-          find.widgetWithText(TextField, 'API Token'),
+          fieldLabelled('Access code'),
         );
         expect(tokenField.decoration?.helperMaxLines, greaterThanOrEqualTo(2));
         expect(tokenField.decoration?.helperText, isNotNull);
@@ -375,21 +379,22 @@ void main() {
         expect(
           find.descendant(
             of: find.byKey(const ValueKey('settings-linkedin')),
-            matching: find.text('Linked'),
+            // A saved sign-in is not proof that it still works.
+            matching: find.text('Saved, not checked yet'),
           ),
           findsOneWidget,
         );
         expect(
           find.descendant(
             of: find.byKey(const ValueKey('settings-naukri')),
-            matching: find.text('Link'),
+            matching: find.text('Not signed in'),
           ),
           findsOneWidget,
         );
         expect(
           find.descendant(
             of: find.byKey(const ValueKey('settings-indeed')),
-            matching: find.text('Link'),
+            matching: find.text('Not signed in'),
           ),
           findsOneWidget,
         );
@@ -460,22 +465,22 @@ void main() {
         scrollable: find.byType(Scrollable).first,
       );
       expect(find.text('Job sites'), findsOneWidget);
-      for (final (id, short) in const [
-        ('linkedin', 'In'),
-        ('naukri', 'N'),
-        ('indeed', 'Id'),
-        ('glassdoor', 'G'),
-        ('gmail', 'M'),
-        ('whatsapp', 'W'),
-        ('telegram', 'T'),
+      for (final id in const [
+        'linkedin',
+        'naukri',
+        'indeed',
+        'glassdoor',
+        'gmail',
+        'whatsapp',
+        'telegram',
       ]) {
+        final row = find.byKey(ValueKey('settings-$id'));
         await tester.scrollUntilVisible(
-          find.text(short),
+          row,
           150,
           scrollable: find.byType(Scrollable).first,
         );
-        expect(find.text(short), findsOneWidget);
-        final row = find.byKey(ValueKey('settings-$id'));
+        expect(row, findsOneWidget);
         expect(
           tester
               .widget<InkWell>(
@@ -489,6 +494,12 @@ void main() {
           find.descendant(of: row, matching: find.text('Linked')),
           findsNothing,
         );
+        for (final claim in ['Signed in', 'Saved, not checked yet']) {
+          expect(
+            find.descendant(of: row, matching: find.text(claim)),
+            findsNothing,
+          );
+        }
       }
       await tester.scrollUntilVisible(
         find.text('AI and search keys'),
@@ -517,15 +528,25 @@ void main() {
           ),
         );
         await tester.pumpAndSettle();
-        expect(find.text('Job sites'), findsOneWidget);
-        expect(find.text('LinkedIn'), findsOneWidget);
-        expect(find.text('Naukri'), findsOneWidget);
-        expect(find.text('You finish applying on your phone'), findsOneWidget);
-        expect(find.text('Indeed'), findsOneWidget);
-        expect(find.text('Glassdoor'), findsOneWidget);
-        expect(find.text('Gmail'), findsOneWidget);
-        expect(find.text('WhatsApp'), findsOneWidget);
-        expect(find.text('Telegram'), findsOneWidget);
+        // One after the other: rows far below the screen are not built.
+        for (final words in const [
+          'Job sites',
+          'LinkedIn',
+          'Naukri',
+          'You finish applying on your phone',
+          'Indeed',
+          'Glassdoor',
+          'Gmail',
+          'WhatsApp',
+          'Telegram',
+        ]) {
+          await tester.scrollUntilVisible(
+            find.text(words),
+            150,
+            scrollable: find.byType(Scrollable).first,
+          );
+          expect(find.text(words), findsOneWidget);
+        }
         expect(tester.takeException(), isNull);
       }
     });
@@ -536,11 +557,21 @@ void main() {
       'Home header keeps Start a run and Find jobs with or without questions, without Test Alert',
       (tester) async {
         _size(tester, const Size(390, 844));
-        Widget home(int qCount) => ProviderScope(
+        Widget home(int qCount, {bool signedIn = true}) => ProviderScope(
           key: UniqueKey(),
           overrides: [
             clientProvider.overrideWithValue(_mockClient()),
-            statusProvider.overrideWith((ref) async => _connectedStatus),
+            statusProvider.overrideWith(
+              (ref) async => {
+                ..._connectedStatus,
+                if (!signedIn)
+                  'login_sessions_saved': {
+                    'linkedin': false,
+                    'naukri': false,
+                    'indeed': false,
+                  },
+              },
+            ),
             runsProvider.overrideWith((ref) async => const []),
             attentionProvider.overrideWith((ref) async => const []),
             queueProvider.overrideWith(
@@ -568,11 +599,18 @@ void main() {
         await tester.pumpWidget(home(2));
         await tester.pumpAndSettle();
         expect(find.text('Test Alert'), findsNothing);
-        expect(find.text('Start a run'), findsOneWidget);
+        expect(find.text('Start applying'), findsOneWidget);
         expect(find.text('Find jobs'), findsOneWidget);
-        expect(find.text('2 questions to answer'), findsOneWidget);
+        expect(find.text('2 questions for you'), findsOneWidget);
+        expect(tester.takeException(), isNull);
+
+        // The step to sign in to a job site says where Naukri and Indeed end.
+        await tester.pumpWidget(home(2, signedIn: false));
+        await tester.pumpAndSettle();
         await tester.scrollUntilVisible(
-          find.textContaining('finished on your phone'),
+          find.textContaining(
+            'With Naukri and Indeed you finish applying on your phone.',
+          ),
           200,
           scrollable: find.byType(Scrollable).first,
         );
@@ -580,8 +618,8 @@ void main() {
 
         await tester.pumpWidget(home(0));
         await tester.pumpAndSettle();
-        expect(find.text('Find jobs'), findsOneWidget);
-        expect(find.text('All caught up'), findsOneWidget);
+        expect(find.text('Only find jobs'), findsOneWidget);
+        expect(find.text('Nothing needs you'), findsOneWidget);
         expect(find.text('Test Alert'), findsNothing);
         expect(tester.takeException(), isNull);
       },
@@ -647,10 +685,12 @@ void main() {
           expect(find.text('Boards'), findsOneWidget);
           expect(find.text('Hiring posts'), findsOneWidget);
           expect(find.text('HR emails'), findsOneWidget);
-          await openBoards(tester);
-          expect(find.text('Career'), findsOneWidget);
+          await openBoardSheet(tester);
+          expect(find.text('Company sites'), findsOneWidget);
           expect(find.text('Google Jobs'), findsOneWidget);
           expect(find.text('Glassdoor'), findsOneWidget);
+          expect(tester.takeException(), isNull);
+          await closeSheet(tester);
           expect(
             find.byKey(const ValueKey('search-mode:career')),
             findsNothing,
@@ -678,8 +718,13 @@ void main() {
           );
           await tester.tap(find.byKey(const ValueKey('search-mode:hr')));
           await tester.pumpAndSettle();
+          await tester.scrollUntilVisible(
+            find.byKey(const ValueKey('search-hr:whatsapp')),
+            100,
+            scrollable: find.byType(Scrollable).first,
+          );
           expect(find.text('Not set up'), findsOneWidget);
-          final waTap = tester.widget<InkWell>(
+          final waTap = tester.widget<NrListRow>(
             find.byKey(const ValueKey('search-hr:whatsapp')),
           );
           expect(waTap.onTap, isNull);
@@ -712,7 +757,7 @@ void main() {
         expect(find.text('Not linked'), findsOneWidget);
         expect(
           tester
-              .widget<InkWell>(find.byKey(const ValueKey('search-hr:whatsapp')))
+              .widget<NrListRow>(find.byKey(const ValueKey('search-hr:whatsapp')))
               .onTap,
           isNotNull,
         );
@@ -721,10 +766,10 @@ void main() {
         await tester.pumpAndSettle();
         await tester.tap(find.byKey(const ValueKey('search-mode:hr')));
         await tester.pumpAndSettle();
-        expect(find.text('Ready'), findsOneWidget);
+        expect(find.text('Linked'), findsOneWidget);
         expect(
           tester
-              .widget<InkWell>(find.byKey(const ValueKey('search-hr:whatsapp')))
+              .widget<NrListRow>(find.byKey(const ValueKey('search-hr:whatsapp')))
               .onTap,
           isNotNull,
         );
@@ -828,7 +873,7 @@ void main() {
 
         for (final (stage, label, count) in const [
           ('to_apply', 'To apply', '3'),
-          ('review', 'Needs review', '0'),
+          ('review', 'Need you', '0'),
           ('applied', 'Applied', '3'),
           ('skipped', 'Skipped', '3'),
         ]) {
@@ -896,7 +941,7 @@ void main() {
         expect(uri.queryParameters['stage'], 'review');
         expect(uri.queryParameters['job_id'], '42');
         expect(uri.queryParameters['task_id'], '9');
-        expect(find.bySemanticsLabel('Needs review, 0'), findsOneWidget);
+        expect(find.bySemanticsLabel('Need you, 0'), findsOneWidget);
         await tester.pumpWidget(const SizedBox());
       },
     );

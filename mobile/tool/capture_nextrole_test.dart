@@ -7,7 +7,13 @@
 // Optional --dart-define values:
 //   CAPTURE_DIR=<folder>      output folder (default build/review/nextrole)
 //   CAPTURE_ONLY=home,jobs*   names to render; a trailing * matches a prefix
-//   CAPTURE_THEMES=light      light, dark or both (default light,dark)
+//   CAPTURE_THEMES=A-light,C-dark   A is Morning Blue, C is Plum and Cream
+//                             (default A-light,A-dark,C-light,C-dark); light and
+//                             dark alone mean A
+//   CAPTURE_BARS=solid        glass (default), solid (switched off) or contrast
+//                             (the phone asks for high contrast)
+//   CAPTURE_SCROLL=200        scroll the page this far first, to see what the
+//                             glass bars do over content
 //   CAPTURE_WIDTH=320         logical width (default 390)
 //   CAPTURE_HEIGHT=2400       logical height (default 844); tall = whole page
 //   CAPTURE_TEXT_SCALE=1.5    system font scale (default 1)
@@ -33,6 +39,8 @@ import 'package:agentic_job_seeker/state/providers.dart';
 import 'package:agentic_job_seeker/ui/app.dart';
 import 'package:agentic_job_seeker/ui/screens/phone_alerts_screen.dart';
 import 'package:agentic_job_seeker/ui/screens/site_logins_screen.dart';
+import 'package:agentic_job_seeker/ui/theme.dart';
+import 'package:agentic_job_seeker/ui/widgets/nextrole.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
@@ -53,8 +61,10 @@ const _outDir = String.fromEnvironment(
 const _only = String.fromEnvironment('CAPTURE_ONLY');
 const _themes = String.fromEnvironment(
   'CAPTURE_THEMES',
-  defaultValue: 'light,dark',
+  defaultValue: 'A-light,A-dark,C-light,C-dark',
 );
+const _bars = String.fromEnvironment('CAPTURE_BARS', defaultValue: 'glass');
+const _scrollText = String.fromEnvironment('CAPTURE_SCROLL', defaultValue: '0');
 // Text defines, because Dart has no double.fromEnvironment.
 const _widthText = String.fromEnvironment('CAPTURE_WIDTH', defaultValue: '390');
 const _heightText = String.fromEnvironment(
@@ -85,7 +95,16 @@ class _World {
     this.whatsappLinked = true,
     this.updateOffered = false,
     this.indeedLinked = true,
+    this.noRuns = false,
+    this.runningCalm = false,
+    this.practice = false,
+    this.noQueue = false,
   });
+
+  final bool noRuns;
+  final bool runningCalm;
+  final bool practice;
+  final bool noQueue;
 
   final _Net net;
 
@@ -148,8 +167,40 @@ const _tabPaths = {
   '/documents',
 };
 
+const _copilotExtra = {
+  'job_id': 204,
+  'task_id': 2004,
+  'url': 'https://careers.fernhill.example/jobs/204',
+  'title': 'DevOps Engineer',
+  'company': 'Fernhill Software',
+};
 final _shots = <_Shot>[
+  // The shared parts by themselves, to compare with the design.
+  _Shot('parts', '/', page: _Parts.new),
+  _Shot(
+    'parts-sheet',
+    '/',
+    page: _Parts.new,
+    steps: (t) => _tapText(t, 'Open a sheet'),
+  ),
   // Home
+  const _Shot('home-normal', '/', world: _World(noQueue: true)),
+  const _Shot(
+    'home-first',
+    '/',
+    world: _World(newUser: true, quiet: true, noRuns: true),
+  ),
+  const _Shot(
+    'home-running',
+    '/',
+    world: _World(runningCalm: true, quiet: true),
+  ),
+  const _Shot(
+    'home-practice',
+    '/',
+    world: _World(practice: true, noQueue: true),
+  ),
+  const _Shot('home-off-quiet', '/', world: _World(paused: true, quiet: true)),
   const _Shot('home', '/'),
   const _Shot('home-quiet', '/', world: _World(quiet: true)),
   const _Shot(
@@ -212,6 +263,49 @@ final _shots = <_Shot>[
   const _Shot('run-detail-emails', '/runs/fx-email-today'),
   const _Shot('run-detail-search', '/runs/fx-search-yesterday'),
   const _Shot('run-detail-failed', '/runs/fx-indeed-failed'),
+  const _Shot('failed', '/runs/fx-linkedin-failed'),
+  const _Shot('failed-unknown', '/runs/fx-unknown-failed'),
+  _Shot('runs-menu', '/runs', steps: (t) => _tap(t, _key('runs-filter-pills'))),
+  _Shot('runs-stop', '/runs', steps: (t) => _tap(t, _key('runs-stop:fx-live'))),
+  _Shot(
+    'alarm-sheet',
+    '/runs?view=schedule',
+    steps: (t) => _tap(
+      t,
+      find.byWidgetPredicate(
+        (w) =>
+            w.key is ValueKey<String> &&
+            (w.key! as ValueKey<String>).value.startsWith('alarm-menu:'),
+      ),
+    ),
+  ),
+  const _Shot('start-off', '/tools/autopilot_run', world: _World(paused: true)),
+  _Shot(
+    'start-real',
+    '/tools/autopilot_run',
+    steps: (t) => _tap(t, _key('start-mode:real')),
+  ),
+  _Shot(
+    'search-boards',
+    '/search',
+    steps: (t) => _tap(t, _key('search-boards')),
+  ),
+  _Shot('search-where', '/search', steps: (t) => _tap(t, _key('search-where'))),
+  _Shot(
+    'search-hr-menu',
+    '/search?mode=hr',
+    steps: (t) => _tap(t, _key('search-hr:more')),
+  ),
+  _Shot(
+    'search-select',
+    '/search',
+    steps: (t) async {
+      await _startSearch(t);
+      await _tap(t, find.text('Select several'));
+      await _tap(t, find.text('Select all'));
+    },
+  ),
+  _Shot('wa-unlink', '/whatsapp', steps: (t) => _tap(t, _key('wa-unlink'))),
   const _Shot('runs-schedule', '/runs?view=schedule'),
   _Shot(
     'schedule-editor',
@@ -228,11 +322,44 @@ final _shots = <_Shot>[
   const _Shot('settings-server', '/settings?focus=server'),
   _Shot('phone-alerts', '/menu', page: () => const PhoneAlertsScreen()),
   const _Shot('profile', '/settings/profile'),
+  const _Shot('profile-sending', '/settings/profile?section=sending'),
+  const _Shot('settings-appearance', '/settings?focus=appearance'),
+  _Shot(
+    'settings-sheet',
+    '/settings',
+    steps: (t) => _tap(t, find.byKey(const ValueKey('settings-server'))),
+  ),
+  _Shot(
+    'copilot-list',
+    '/copilot',
+    extra: _copilotExtra,
+    steps: (t) => _tapText(t, 'answer needed'),
+  ),
+  _Shot(
+    'copilot-answer',
+    '/copilot',
+    extra: _copilotExtra,
+    steps: (t) => _tap(t, _buttons(RegExp('^Answer'))),
+  ),
+  _Shot(
+    'remote-view-menu',
+    '/attention/41/view',
+    world: const _World(attention: true),
+    images: true,
+    steps: (t) => _tap(t, find.byKey(const ValueKey('remote-view-menu'))),
+  ),
+  _Shot(
+    'remote-view-keys',
+    '/attention/41/view',
+    world: const _World(attention: true),
+    images: true,
+    steps: (t) => _tap(t, find.byKey(const ValueKey('remote-view-keys'))),
+  ),
   const _Shot('profile-answers', '/settings/profile?section=answers'),
   _Shot(
     'profile-master',
     '/settings/profile',
-    steps: (t) => _tapText(t, 'Edit or test it'),
+    steps: (t) => _tapText(t, 'Master profile'),
   ),
   _Shot(
     'profile-contact',
@@ -285,6 +412,7 @@ final _shots = <_Shot>[
     'menu-search',
     '/menu',
     steps: (t) async {
+      await _tap(t, find.byKey(const ValueKey('menu-search')));
       await t.enterText(find.byType(TextField).first, 'email');
       await _settle(t);
     },
@@ -293,7 +421,7 @@ final _shots = <_Shot>[
   _Shot(
     'resume-report',
     '/tools/verify_resume_pdf',
-    steps: (t) => _tap(t, _buttons(RegExp('^Check resume'))),
+    steps: (t) => _tap(t, _buttons(RegExp('^Check my resume score'))),
   ),
   const _Shot('naukri-alerts', '/naukri-alerts'),
 
@@ -559,7 +687,15 @@ void main() {
   });
 
   for (final shot in _selectedShots()) {
-    for (final theme in _themes.split(',').map((t) => t.trim())) {
+    for (final name in _themes.split(',').map((t) => t.trim())) {
+      final theme = name.contains('-') ? name : 'A-$name';
+      if (!RegExp(r'^[AC]-(light|dark)$').hasMatch(theme)) {
+        test(
+          'theme $name',
+          () => fail('Themes: A-light, A-dark, C-light, C-dark'),
+        );
+        continue;
+      }
       testWidgets(
         '${shot.name} $theme',
         (tester) => _render(tester, shot, theme),
@@ -575,12 +711,14 @@ Future<void> _render(WidgetTester tester, _Shot shot, String theme) async {
   tester.view.devicePixelRatio = scale;
   tester.view.physicalSize = Size(width, height) * scale;
   // A phone with a status bar and gesture navigation.
-  final bars = FakeViewPadding(top: 32 * scale, bottom: 20 * scale);
+  final bars = FakeViewPadding(top: 32 * scale, bottom: 24 * scale);
   tester.view.padding = bars;
   tester.view.viewPadding = bars;
   tester.platformDispatcher.textScaleFactorTestValue = double.parse(
     _textScaleText,
   );
+  tester.platformDispatcher.accessibilityFeaturesTestValue =
+      FakeAccessibilityFeatures(highContrast: _bars == 'contrast');
   addTearDown(tester.view.reset);
   addTearDown(tester.platformDispatcher.clearAllTestValues);
 
@@ -620,7 +758,7 @@ Future<void> _render(WidgetTester tester, _Shot shot, String theme) async {
       settingsStoreProvider.overrideWithValue(
         _MemorySettings(
           connected: shot.world.net != _Net.disconnected,
-          dark: theme == 'dark',
+          theme: theme,
         ),
       ),
     ],
@@ -672,6 +810,7 @@ Future<void> _render(WidgetTester tester, _Shot shot, String theme) async {
         await tester.pump(const Duration(milliseconds: 80));
       }
     }
+    await _scrollBy(tester, double.parse(_scrollText));
     await _save(tester, boundary, '${shot.name}-$theme.png', scale);
   } catch (error) {
     problems.add('Could not render: ${'$error'.trim().split('\n').first}');
@@ -696,6 +835,24 @@ Future<void> _render(WidgetTester tester, _Shot shot, String theme) async {
     ..parent.createSync(recursive: true)
     ..writeAsStringSync('${_report.join('\n')}\n');
   if (problems.isNotEmpty) fail(line);
+}
+
+/// Scrolls the topmost page, not a sheet over it, down by [distance].
+Future<void> _scrollBy(WidgetTester tester, double distance) async {
+  if (distance <= 0) return;
+  for (final scrollable in tester.stateList<ScrollableState>(
+    find.byType(Scrollable).hitTestable(),
+  )) {
+    final position = scrollable.position;
+    if (position.axis != Axis.vertical || position.maxScrollExtent <= 0) {
+      continue;
+    }
+    position.jumpTo(
+      distance.clamp(position.minScrollExtent, position.maxScrollExtent),
+    );
+    break;
+  }
+  await _settle(tester);
 }
 
 Future<void> _save(
@@ -748,12 +905,17 @@ Future<void> _loadFonts() async {
 }
 
 class _MemorySettings implements SettingsStore {
-  _MemorySettings({required bool connected, required bool dark})
+  _MemorySettings({required bool connected, required String theme})
     : _value = ServerSettings(
         baseUrl: connected ? 'https://jobs.example.com' : '',
         token: connected ? 'x' * 40 : '',
         fcmPermissionPrompted: true,
-        themeMode: dark ? ThemeMode.dark : ThemeMode.light,
+        themeMode: theme.endsWith('dark') ? ThemeMode.dark : ThemeMode.light,
+        palette: theme.startsWith('C') ? NrPalette.plum : NrPalette.blue,
+        // Never auto: the time a test needs to draw says nothing about a phone.
+        seeThroughBars: _bars == 'solid'
+            ? SeeThroughBars.off
+            : SeeThroughBars.on,
       );
   ServerSettings _value;
 
@@ -761,6 +923,215 @@ class _MemorySettings implements SettingsStore {
   Future<ServerSettings> load() async => _value;
   @override
   Future<void> save(ServerSettings s) async => _value = s;
+}
+
+/// Every shared part of `nr_kit.dart` once, with invented words.
+class _Parts extends StatelessWidget {
+  const _Parts();
+
+  void _openSheet(BuildContext context) => showNrSheet<void>(
+    context,
+    builder: (context) => NrSheet(
+      title: 'DevOps Engineer',
+      subtitle: 'Bluepeak Health, Remote, India',
+      footerNote: Text(
+        '1 question still open.',
+        style: nrType(
+          context,
+          NrType.small,
+          strong: true,
+          color: NrColors.of(context).needsYouText,
+        ),
+      ),
+      footer: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          NrButton(
+            label: 'Save and apply',
+            onPressed: () {},
+            kind: NrButtonKind.primaryOutlined,
+          ),
+          if (!nrVeryLargeText(context))
+            NrButton(
+              label: 'Skip this job',
+              onPressed: () {},
+              kind: NrButtonKind.plain,
+            ),
+        ],
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Text(
+            'What is your notice period?',
+            style: nrType(context, NrType.title),
+          ),
+          const SizedBox(height: s16),
+          NrChoiceGrid<int>(
+            choices: const [
+              NrChoice(0, 'Immediate'),
+              NrChoice(15, '15 days'),
+              NrChoice(30, '30 days'),
+              NrChoice(60, '60 days'),
+            ],
+            selected: const {30},
+            onSelected: (_) {},
+          ),
+          const SizedBox(height: s24),
+          Text(
+            'Are you comfortable with weekend on-call shifts?',
+            style: nrType(context, NrType.title),
+          ),
+          const SizedBox(height: s16),
+          NrChoiceGrid<bool>(
+            choices: const [NrChoice(true, 'Yes'), NrChoice(false, 'No')],
+            selected: const {},
+            onSelected: (_) {},
+          ),
+        ],
+      ),
+    ),
+  );
+
+  @override
+  Widget build(BuildContext context) => Scaffold(
+    extendBody: true,
+    bottomNavigationBar: NrActionBar(
+      child: NrButton(label: 'Review selected', onPressed: () {}),
+    ),
+    body: NrPage(
+      light: NrLight.home,
+      onRefresh: () async {},
+      header: NrHeader(
+        overline: 'NextRole',
+        title: 'Hi Asha',
+        mark: true,
+        scrolledSubtitle: '12 to apply',
+        actions: [
+          NrIconButton(
+            icon: 'bell',
+            tooltip: 'Alerts',
+            badge: true,
+            onPressed: () {},
+          ),
+        ],
+      ),
+      children: [
+        NrNeedsYou(
+          title: '7 jobs need you',
+          message: '2 to answer, 1 to sign in, 1 not confirmed, 3 others',
+          actionLabel: 'Show the jobs',
+          onAction: () {},
+          secondaryLabel: 'Answer 3 questions',
+          onSecondary: () {},
+        ),
+        const SizedBox(height: nrBlockGap),
+        NrTabs<int>(
+          numbers: true,
+          selected: 0,
+          onSelected: (_) {},
+          items: const [
+            NrChipItem(0, 'To apply', count: 12),
+            NrChipItem(1, 'Need you', count: 7, needsYou: true),
+            NrChipItem(2, 'Applied', count: 7),
+            NrChipItem(3, 'Skipped', count: 3),
+          ],
+        ),
+        const SizedBox(height: nrBlockGap),
+        NrTabs<int>(
+          selected: 0,
+          onSelected: (_) {},
+          items: const [NrChipItem(0, 'History'), NrChipItem(1, 'Start times')],
+        ),
+        const SizedBox(height: nrBlockGap),
+        NrSearchField(
+          controller: TextEditingController(),
+          hint: 'All roles in my profile',
+        ),
+        const SizedBox(height: nrBlockGap),
+        NrPair(
+          NrButton(
+            label: 'Open a sheet',
+            onPressed: () => _openSheet(context),
+            kind: NrButtonKind.tonal,
+          ),
+          NrButton(
+            label: 'Stop',
+            onPressed: () {},
+            kind: NrButtonKind.outlined,
+          ),
+        ),
+        NrSection(
+          title: 'Today',
+          trailing: NrLink('All tasks', icon: 'chevron-down', onPressed: () {}),
+          child: NrGroup(
+            children: [
+              NrListRow(
+                icon: 'mail',
+                tint: NrTint.people,
+                title: 'Recruiter emails',
+                subtitle: '14 emails sent',
+                meta: '4:45 PM',
+                onTap: () {},
+              ),
+              NrListRow(
+                icon: 'circle-alert',
+                tint: NrTint.failed,
+                title: 'Indeed applications',
+                subtitle: 'Failed. Indeed asked for a new sign-in.',
+                subtitleColor: NrColors.of(context).failed,
+                meta: '8:06 AM',
+                onTap: () {},
+              ),
+              const NrListRow(
+                leading: NrMonogram('Kestrel Systems'),
+                title: 'Kestrel Systems',
+                lines: [
+                  NrStatusPill('Applied', icon: 'check', tone: NrTone.success),
+                  NrStatusPill('Practice, not sent', icon: 'shield'),
+                  NrStatusPill('Check if sent', tone: NrTone.needsYou),
+                ],
+              ),
+              NrSwitchRow(
+                icon: 'clock',
+                tint: NrTint.times,
+                title: 'Automatic mode',
+                subtitle: 'On. Next: tomorrow, 9:30 AM',
+                value: true,
+                onChanged: (_) {},
+              ),
+              NrListRow(
+                leading: const NrRing(value: .25, icon: 'send'),
+                title: '9 of 40',
+                subtitle: 'Applied today',
+                trailing: NrSwitch(value: false, onChanged: (_) {}),
+              ),
+            ],
+          ),
+        ),
+        const SizedBox(height: nrBlockGap),
+        NrPartError('Your emails could not be loaded.', onRetry: () {}),
+        NrCard(
+          child: NrBarChart(
+            showAll: true,
+            bars: const [
+              NrBar('Thu', 4),
+              NrBar('Fri', 7),
+              NrBar('Sat', 0),
+              NrBar('Sun', 3),
+              NrBar('Today', 9, highlight: true),
+            ],
+          ),
+        ),
+        const NrEmpty(
+          title: 'No jobs yet',
+          message: 'Jobs you find show up here.',
+          actionLabel: 'Find jobs',
+          onAction: nrHaptic,
+        ),
+      ],
+    ),
+  );
 }
 
 Future<Uint8List> _paintPng(
@@ -1718,6 +2089,54 @@ List<Map<String, dynamic>> _runs(bool quiet) => [
     summary: {'applications_submitted': 11, 'applications_needing_review': 1},
   ),
   _run(
+    'fx-linkedin-failed',
+    'apply-linkedin',
+    _past(1, 9, 12),
+    finished: _past(1, 9, 24),
+    state: 'failed',
+    summary: {'applications_submitted': 3, 'applications_cancelled': 6},
+    more: {
+      'application_outcomes': [
+        for (var i = 0; i < 3; i++)
+          _outcome(
+            _applied[i],
+            'applied',
+            evidence: 'LinkedIn showed "Application sent".',
+          ),
+        {
+          ..._outcome(
+            _toApply[0],
+            'retryable',
+            reason: 'LinkedIn did not confirm it.',
+          ),
+          'state': 'form_unconfirmed',
+          'status': 'form_unconfirmed',
+          'display': _display('check_sent', 'Check if sent', 'confirm_sent'),
+        },
+        for (var i = 1; i < 7; i++)
+          {
+            ..._outcome(_toApply[i], 'skipped'),
+            'state': 'cancelled',
+            'status': 'cancelled',
+          },
+      ],
+      'log_tail': [
+        'Applying on LinkedIn',
+        'LinkedIn login required: the session expired',
+      ],
+    },
+  ),
+  _run(
+    'fx-unknown-failed',
+    'search-global',
+    _past(1, 8, 40),
+    finished: _past(1, 8, 41),
+    state: 'failed',
+    more: {
+      'log_tail': ['exit code 1'],
+    },
+  ),
+  _run(
     'fx-indeed-failed',
     'login-indeed',
     _past(1, 8, 12),
@@ -2043,6 +2462,17 @@ final _tools = [
       'default': _boards,
       'description': 'Job boards',
     },
+    'discover': {
+      'type': 'boolean',
+      'default': true,
+      'description': 'Find new jobs',
+    },
+    'apply': {'type': 'boolean', 'default': true, 'description': 'Apply'},
+    'email': {
+      'type': 'boolean',
+      'default': true,
+      'description': 'Email recruiters',
+    },
     'max_applications': _count(25, 100),
     'max_emails': _count(20, 100),
     'dry_run': _practice,
@@ -2181,7 +2611,19 @@ class _FakeServer {
     return _json(switch (path) {
       '/health' => {'ok': true, 'version': '1.0.91', 'commit': 'f1x7ure00000'},
       '/tools' => {'tools': _tools},
-      '/runs' => {'runs': _empty ? const [] : _runs(world.quiet)},
+      '/runs' => {
+        'runs': _empty || world.noRuns
+            ? const []
+            : [
+                for (final r in _runs(world.quiet && !world.runningCalm))
+                  if (r['run_id'] != 'fx-queued' ||
+                      !(world.noQueue || world.runningCalm))
+                    if (r['run_id'] == 'fx-live' && world.practice)
+                      {...r, 'dry_run': true}
+                    else
+                      r,
+              ],
+      },
       '/queue' => _queue(),
       '/review' => _reviewData(),
       '/profile' => {
@@ -2400,8 +2842,8 @@ class _FakeServer {
       'alarms': _empty || world.newUser ? const [] : _alarmList()['alarms'],
     },
     'runs': {
-      'running': _calm ? const [] : ['fx-live'],
-      'queued': _calm ? const [] : ['fx-queued'],
+      'running': _calm && !world.runningCalm ? const [] : ['fx-live'],
+      'queued': _calm || world.noQueue ? const [] : ['fx-queued'],
       'max_parallel': 4,
     },
     'login_sessions_saved': _sessions,
@@ -2431,12 +2873,12 @@ class _FakeServer {
   };
 
   Map<String, dynamic> _queue() => {
-    'running': _calm
+    'running': _calm && !world.runningCalm
         ? const []
         : [
             {'run_id': 'fx-live', 'kind': 'apply-linkedin'},
           ],
-    'queued': _calm
+    'queued': _calm || world.noQueue
         ? const []
         : [
             {

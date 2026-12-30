@@ -43,29 +43,43 @@ class _ToolsScreenState extends ConsumerState<ToolsScreen> {
   Widget build(BuildContext context) {
     final tools = ref.watch(toolsProvider);
     return Scaffold(
-      appBar: AppBar(
-        title: const Text('All tools'),
-        actions: [
-          IconButton(
-            tooltip: 'Refresh tools',
-            icon: const LucideIcon('refresh-cw', size: 20),
-            onPressed: () => ref.invalidate(toolsProvider),
-          ),
-          const SizedBox(width: 8),
-        ],
-      ),
-      body: ContentFrame(
+      body: NrPage(
         maxWidth: 960,
-        child: AsyncBody<List<ToolSpec>>(
-          value: tools,
-          onRetry: () => ref.invalidate(toolsProvider),
-          data: (list) => _catalogue(context, list),
+        header: NrHeader(
+          title: 'All tools',
+          actions: [
+            NrIconButton(
+              icon: 'refresh-cw',
+              tooltip: 'Refresh tools',
+              onPressed: () => ref.invalidate(toolsProvider),
+            ),
+          ],
+        ),
+        onRefresh: () async {
+          try {
+            await ref.refresh(toolsProvider.future).then<void>((_) {});
+          } catch (_) {
+            // The page shows the failure and a way to try again.
+          }
+        },
+        children: tools.when(
+          skipLoadingOnRefresh: true,
+          loading: () => const [
+            NrSkeletonList(rows: 6, padding: EdgeInsets.zero),
+          ],
+          error: (error, _) => [
+            ErrorPanel(
+              error: error,
+              onRetry: () => ref.invalidate(toolsProvider),
+            ),
+          ],
+          data: _catalogue,
         ),
       ),
     );
   }
 
-  Widget _catalogue(BuildContext context, List<ToolSpec> list) {
+  List<Widget> _catalogue(List<ToolSpec> list) {
     final categories = categoryOrder
         .where((c) => list.any((t) => t.category == c))
         .toList();
@@ -75,74 +89,54 @@ class _ToolsScreenState extends ConsumerState<ToolsScreen> {
         t.title.toLowerCase().contains(_q) ||
         t.description.toLowerCase().contains(_q) ||
         t.plainDescription.toLowerCase().contains(_q);
-    // A heading is a String, a tool is a ToolSpec.
-    final entries = <Object>[
+    final groups = [
       for (final c in categories)
         if (_selectedCategory == null || _selectedCategory == c)
           if (list.where((t) => t.category == c && matches(t)).toList()
-              case final group when group.isNotEmpty) ...[
-            c,
-            ...group,
-          ],
+              case final group when group.isNotEmpty)
+            (c, group),
     ];
-    return Column(
-      children: [
-        Padding(
-          padding: const EdgeInsets.fromLTRB(nrGutter, 4, nrGutter, 8),
-          child: NrSearchField(
-            controller: _searchCtl,
-            hint: 'Search ${list.length} tools',
-            onChanged: (v) => setState(() => _q = v.trim().toLowerCase()),
-          ),
+    return [
+      NrSearchField(
+        controller: _searchCtl,
+        hint: 'Search ${list.length} tools',
+        onChanged: (v) => setState(() => _q = v.trim().toLowerCase()),
+      ),
+      const SizedBox(height: s8),
+      NrChipBar<String?>(
+        padding: EdgeInsets.zero,
+        items: [
+          NrChipItem(null, 'All', count: list.length),
+          for (final c in categories) NrChipItem(c, c),
+        ],
+        selected: _selectedCategory,
+        onSelected: (c) => setState(
+          () => _selectedCategory = c == _selectedCategory ? null : c,
         ),
-        NrChipBar<String?>(
-          items: [
-            NrChipItem(null, 'All', count: list.length),
-            for (final c in categories) NrChipItem(c, c),
-          ],
-          selected: _selectedCategory,
-          onSelected: (c) => setState(
-            () => _selectedCategory = c == _selectedCategory ? null : c,
+      ),
+      if (groups.isEmpty) ...[
+        const SizedBox(height: s8),
+        NrCard(
+          child: NrEmpty(
+            kind: NrIllustrationKind.search,
+            title: 'No tool matches',
+            message: _q.isEmpty
+                ? 'Pick another group to see its tools.'
+                : 'Nothing found for "$_q". Try a shorter word.',
           ),
-        ),
-        Expanded(
-          child: entries.isEmpty
-              ? SingleChildScrollView(
-                  padding: nrPagePadding(context),
-                  child: NrEmpty(
-                    kind: NrIllustrationKind.search,
-                    title: 'No tool matches',
-                    message: _q.isEmpty
-                        ? 'Pick another group to see its tools.'
-                        : 'Nothing found for "$_q". Try a shorter word.',
-                  ),
-                )
-              : RefreshIndicator(
-                  onRefresh: () => ref.refresh(toolsProvider.future),
-                  child: ListView.builder(
-                    physics: const AlwaysScrollableScrollPhysics(),
-                    padding: EdgeInsets.only(bottom: nrBottomInset(context)),
-                    itemCount: entries.length,
-                    itemBuilder: (_, i) => switch (entries[i]) {
-                      final ToolSpec t => _ToolRow(
-                        t,
-                        icon: _icons[t.category] ?? 'layout-grid',
-                      ),
-                      final heading => Padding(
-                        padding: const EdgeInsets.fromLTRB(
-                          nrGutter,
-                          20,
-                          nrGutter,
-                          4,
-                        ),
-                        child: NrSectionTitle('$heading'),
-                      ),
-                    },
-                  ),
-                ),
         ),
       ],
-    );
+      for (final (name, group) in groups)
+        NrSection(
+          title: name,
+          child: NrGroup(
+            children: [
+              for (final t in group)
+                _ToolRow(t, icon: _icons[t.category] ?? 'layout-grid'),
+            ],
+          ),
+        ),
+    ];
   }
 }
 
@@ -153,34 +147,36 @@ class _ToolRow extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => NrListRow(
-    padding: const EdgeInsets.symmetric(horizontal: nrGutter, vertical: 10),
-    leading: Container(
-      width: 42,
-      height: 42,
-      alignment: Alignment.center,
-      decoration: BoxDecoration(
-        color: AppTheme.softOf(context),
-        borderRadius: BorderRadius.circular(13),
-      ),
-      child: LucideIcon(
-        icon,
-        size: 20,
-        color: AppTheme.textSecondaryOf(context),
-      ),
-    ),
+    icon: icon,
     title: t.title,
     subtitle: t.plainDescription,
-    subtitleMaxLines: 2,
+    subtitleMaxLines: nrLargeText(context) ? null : 2,
+    lines: [if (t.destructive) const ActsOnAccounts()],
     onTap: () => context.push('/tools/${t.name}'),
-    trailing: t.destructive
-        ? Semantics(
-            label: 'Can act on your accounts',
-            child: LucideIcon(
-              'zap',
-              size: 18,
-              color: AppTheme.primaryOf(context),
-            ),
-          )
-        : null,
+  );
+}
+
+/// Says that a tool can send, apply or change something for real.
+class ActsOnAccounts extends StatelessWidget {
+  const ActsOnAccounts({super.key});
+
+  @override
+  Widget build(BuildContext context) => Row(
+    crossAxisAlignment: CrossAxisAlignment.start,
+    children: [
+      LucideIcon('zap', size: s16, color: AppTheme.textSecondaryOf(context)),
+      const SizedBox(width: s4),
+      Expanded(
+        child: Text(
+          'Can act on your accounts',
+          style: nrType(
+            context,
+            NrType.small,
+            strong: true,
+            color: AppTheme.textSecondaryOf(context),
+          ),
+        ),
+      ),
+    ],
   );
 }

@@ -29,86 +29,70 @@ class PendingQuestionsScreen extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final questions = ref.watch(pendingQuestionsProvider);
+    final items = questions.value;
+    void again() => ref.invalidate(pendingQuestionsProvider);
     return Scaffold(
-      appBar: AppBar(
-        title: const Text('Questions'),
-        actions: [
-          IconButton(
-            key: const ValueKey('questions-refresh'),
-            tooltip: 'Refresh',
-            icon: const LucideIcon('refresh-cw', size: 20),
-            onPressed: () => ref.invalidate(pendingQuestionsProvider),
-          ),
-          const SizedBox(width: 8),
-        ],
-      ),
-      body: ContentFrame(
-        maxWidth: 720,
-        child: RefreshIndicator(
-          onRefresh: () => _refresh(ref),
-          child: questions.when(
-            skipLoadingOnRefresh: true,
-            loading: () => const NrSkeletonList(leading: false),
-            error: (e, _) => ListView(
-              physics: const AlwaysScrollableScrollPhysics(),
-              padding: nrPagePadding(context, top: 8),
-              children: [
-                ErrorPanel(
-                  error: e,
-                  onRetry: () => ref.invalidate(pendingQuestionsProvider),
-                ),
-              ],
+      body: NrPage(
+        header: NrHeader(
+          title: 'Questions',
+          actions: [
+            NrIconButton(
+              key: const ValueKey('questions-refresh'),
+              icon: 'refresh-cw',
+              tooltip: 'Refresh',
+              onPressed: again,
             ),
-            data: (items) => items.isEmpty
-                ? ListView(
-                    physics: const AlwaysScrollableScrollPhysics(),
-                    padding: nrPagePadding(context, top: 8),
-                    children: [
-                      NrEmpty(
-                        kind: NrIllustrationKind.done,
-                        title: 'All caught up',
-                        message: 'No form is waiting for an answer right now.',
-                        actionKey: const ValueKey('questions-back'),
-                        actionLabel: 'Back to Jobs',
-                        onAction: () => context.go('/jobs'),
-                      ),
-                    ],
-                  )
-                : ListView(
-                    physics: const AlwaysScrollableScrollPhysics(),
-                    padding: nrPagePadding(context, top: 8),
-                    children: [
-                      Text(
-                        '${items.length} question${items.length == 1 ? '' : 's'} to answer',
-                        key: const ValueKey('questions-count'),
-                        style: nrText(
-                          context,
-                          size: 22,
-                          weight: FontWeight.w800,
-                        ),
-                      ),
-                      const SizedBox(height: 4),
-                      Text(
-                        'Answer once. Your answer is reused only for the company or country shown, or everywhere when it says All companies.',
-                        style: nrText(
-                          context,
-                          size: 14,
-                          color: AppTheme.textMutedOf(context),
-                        ),
-                      ),
-                      const SizedBox(height: 20),
-                      for (final q in items)
-                        Padding(
-                          padding: const EdgeInsets.only(bottom: 12),
-                          child: _QuestionCard(
-                            key: ValueKey('pending-question-${q['id']}'),
-                            question: q,
-                          ),
-                        ),
-                    ],
-                  ),
-          ),
+          ],
         ),
+        onRefresh: () => _refresh(ref),
+        children: [
+          if (questions.hasError)
+            ErrorPanel(error: questions.error!, onRetry: again)
+          else if (items == null)
+            const NrSkeletonList(leading: false, padding: EdgeInsets.zero)
+          else if (items.isEmpty)
+            NrEmpty(
+              kind: NrIllustrationKind.done,
+              title: 'All caught up',
+              message: 'No form is waiting for an answer right now.',
+              actionKey: const ValueKey('questions-back'),
+              actionLabel: 'Back to Jobs',
+              onAction: () => context.go('/jobs'),
+            )
+          else ...[
+            Semantics(
+              header: true,
+              child: Text(
+                '${items.length} question${items.length == 1 ? '' : 's'} to answer',
+                key: const ValueKey('questions-count'),
+                style: nrType(
+                  context,
+                  NrType.text,
+                  strong: true,
+                  color: AppTheme.warnOf(context),
+                ),
+              ),
+            ),
+            const SizedBox(height: s4),
+            Text(
+              'Answer once. Your answer is reused only for the company or country shown, or everywhere when it says All companies.',
+              style: nrType(
+                context,
+                NrType.small,
+                color: AppTheme.textSecondaryOf(context),
+              ),
+            ),
+            for (final q in items)
+              Padding(
+                key: ValueKey('question-card-${q['id']}'),
+                padding: const EdgeInsets.only(top: nrBlockGap),
+                child: _QuestionCard(
+                  key: ValueKey('pending-question-${q['id']}'),
+                  question: q,
+                ),
+              ),
+          ],
+        ],
       ),
     );
   }
@@ -276,21 +260,47 @@ class _QuestionCardState extends ConsumerState<_QuestionCard> {
   Widget build(BuildContext context) {
     final q = widget.question;
     final postingUri = _postingUri(q['source_job_url']);
-    final sourceTitle = '${q['source_job_title'] ?? ''}'.trim();
+    // Without a real posting its name is not shown either.
+    final sourceTitle = postingUri == null
+        ? ''
+        : '${q['source_job_title'] ?? ''}'.trim();
     final id = q['id'];
     final text = '${q['question'] ?? ''}'.trim();
     final group = '${q['context'] ?? ''}'.trim();
     final location = '${q['location'] ?? ''}'.trim();
     final seen = q['seen'] is num ? (q['seen'] as num).toInt() : 0;
     final options = _options;
-    final muted = AppTheme.textMutedOf(context);
-    final quiet = nrText(context, size: 13, color: muted);
+    final muted = AppTheme.textSecondaryOf(context);
+    final quiet = nrType(context, NrType.small, color: muted);
     final where = [
       questionScopeLabel(q),
       if (!_needsCountry && location.isNotEmpty) location,
-    ];
+      if (seen > 1) 'asked on $seen applications',
+    ].join(', ');
+    const gap = SizedBox(height: s16);
+    PopupMenuItem<VoidCallback> action(
+      String key,
+      String label,
+      String icon,
+      VoidCallback run, {
+      Color? color,
+    }) => PopupMenuItem(
+      key: ValueKey(key),
+      value: run,
+      child: Row(
+        children: [
+          LucideIcon(icon, size: s24, color: color ?? muted),
+          const SizedBox(width: s16),
+          Flexible(
+            child: Text(
+              label,
+              style: nrType(context, NrType.text, color: color),
+            ),
+          ),
+        ],
+      ),
+    );
     return NrCard(
-      padding: const EdgeInsets.fromLTRB(16, 2, 16, 16),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
@@ -298,128 +308,81 @@ class _QuestionCardState extends ConsumerState<_QuestionCard> {
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               Expanded(
-                child: Padding(
-                  padding: const EdgeInsets.only(top: 12),
-                  child: Wrap(
-                    spacing: 10,
-                    runSpacing: 2,
-                    children: [
-                      for (final part in where)
-                        Text(
-                          part,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: nrText(
-                            context,
-                            size: 13,
-                            weight: part == where.first
-                                ? FontWeight.w700
-                                : FontWeight.w400,
-                            color: part == where.first
-                                ? AppTheme.primaryTextOf(context)
-                                : muted,
-                          ),
-                        ),
-                      if (seen > 1)
-                        Text(
-                          'Asked on $seen applications',
-                          maxLines: nrLargeText(context) ? 2 : 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: quiet,
-                        ),
-                    ],
-                  ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    if (group.isNotEmpty) Text(group, style: quiet),
+                    Text(text, style: nrType(context, NrType.title)),
+                    const SizedBox(height: s4),
+                    Text(where, style: quiet),
+                    if (sourceTitle.isNotEmpty) Text(sourceTitle, style: quiet),
+                  ],
                 ),
               ),
-              IconButton(
-                key: ValueKey('pending-remove-$id'),
-                tooltip: 'Remove question',
-                icon: LucideIcon('trash-2', size: 18, color: muted),
-                onPressed: _saving ? null : _remove,
+              Transform.translate(
+                offset: const Offset(s8, -s8),
+                child: PopupMenuButton<VoidCallback>(
+                  key: ValueKey('pending-more-$id'),
+                  tooltip: 'More for this question',
+                  enabled: !_saving,
+                  icon: LucideIcon(
+                    'ellipsis-vertical',
+                    size: s24,
+                    color: muted,
+                  ),
+                  onSelected: (run) => run(),
+                  itemBuilder: (_) => [
+                    if (postingUri != null)
+                      action(
+                        'pending-open-$id',
+                        'Open posting',
+                        'external-link',
+                        () => openJobPosting(context, postingUri.toString()),
+                      ),
+                    action(
+                      'pending-remove-$id',
+                      'Remove question',
+                      'trash-2',
+                      _remove,
+                      color: AppTheme.errorOf(context),
+                    ),
+                  ],
+                ),
               ),
             ],
           ),
-          if (group.isNotEmpty) Text(group, style: quiet),
-          Text(
-            text,
-            style: nrText(
-              context,
-              size: 17,
-              weight: FontWeight.w700,
-              height: 1.35,
-            ),
-          ),
-          if (postingUri != null)
-            Wrap(
-              spacing: 4,
-              crossAxisAlignment: WrapCrossAlignment.center,
-              children: [
-                if (sourceTitle.isNotEmpty)
-                  Text(
-                    sourceTitle,
-                    maxLines: 2,
-                    overflow: TextOverflow.ellipsis,
-                    style: quiet,
-                  ),
-                TextButton.icon(
-                  key: ValueKey('pending-open-$id'),
-                  style: TextButton.styleFrom(
-                    padding: const EdgeInsets.symmetric(horizontal: 4),
-                  ),
-                  icon: const LucideIcon('external-link', size: 16),
-                  label: const Text('Open posting'),
-                  onPressed: () =>
-                      openJobPosting(context, postingUri.toString()),
-                ),
-              ],
-            ),
           if (_needsCountry) ...[
-            const SizedBox(height: 12),
+            gap,
             Text(
               'Check the posting first. This answer will be used only for this employer in the country you enter.',
-              style: nrText(
-                context,
-                size: 14,
-                color: AppTheme.textSecondaryOf(context),
-              ),
+              style: nrType(context, NrType.text),
             ),
-            const SizedBox(height: 10),
-            TextField(
-              key: ValueKey('pending-country-$id'),
-              controller: _country,
-              enabled: !_saving,
-              decoration: const InputDecoration(
-                labelText: 'Country of employment',
+            gap,
+            NrLabelled(
+              'Country of employment',
+              child: TextField(
+                key: ValueKey('pending-country-$id'),
+                controller: _country,
+                enabled: !_saving,
               ),
             ),
           ],
-          const SizedBox(height: 10),
+          gap,
           if (options.isNotEmpty && _isMulti) ...[
             Text('Select one or more', style: quiet),
-            const SizedBox(height: 4),
-            Wrap(
-              spacing: 8,
-              children: [
+            const SizedBox(height: s8),
+            NrChoiceGrid<String>(
+              multi: true,
+              choices: [
                 for (final o in options)
-                  FilterChip(
-                    key: ValueKey('pending-option-$id-$o'),
-                    label: Text(
-                      o,
-                      maxLines: 2,
-                      overflow: TextOverflow.ellipsis,
-                    ),
-                    selected: _selected.contains(o),
-                    onSelected: _saving
-                        ? null
-                        : (on) => setState(() {
-                            if (on) {
-                              _selected.add(o);
-                            } else {
-                              _selected.remove(o);
-                            }
-                          }),
-                  ),
+                  NrChoice(o, o, key: ValueKey('pending-option-$id-$o')),
               ],
+              selected: _selected,
+              onSelected: _saving
+                  ? null
+                  : (o) => setState(() {
+                      if (!_selected.remove(o)) _selected.add(o);
+                    }),
             ),
           ] else if (_isChipList)
             MultiItemChipField(
@@ -429,52 +392,50 @@ class _QuestionCardState extends ConsumerState<_QuestionCard> {
               onChanged: (items) => setState(() => _chipItems = items),
             )
           else ...[
-            if (options.isNotEmpty)
-              Wrap(
-                spacing: 8,
-                children: [
+            if (options.isNotEmpty) ...[
+              NrChoiceGrid<String>(
+                choices: [
                   for (final o in options)
-                    ChoiceChip(
-                      key: ValueKey('pending-option-$id-$o'),
-                      label: Text(
-                        o,
-                        maxLines: 2,
-                        overflow: TextOverflow.ellipsis,
-                      ),
-                      selected: _controller.text.trim() == o,
-                      onSelected: _saving
-                          ? null
-                          : (_) => setState(() {
-                              _typing = false;
-                              _controller.text = o;
-                            }),
-                    ),
-                  if (!_typing)
-                    TextButton(
-                      key: ValueKey('pending-type-$id'),
-                      onPressed: _saving
-                          ? null
-                          : () => setState(() {
-                              _typing = true;
-                              _controller.clear();
-                            }),
-                      child: const Text('Something else'),
-                    ),
+                    NrChoice(o, o, key: ValueKey('pending-option-$id-$o')),
                 ],
+                selected: {_controller.text.trim()},
+                onSelected: _saving
+                    ? null
+                    : (o) => setState(() {
+                        _typing = false;
+                        _controller.text = o;
+                      }),
               ),
+              if (!_typing)
+                Align(
+                  alignment: Alignment.centerLeft,
+                  child: NrLink(
+                    'Something else',
+                    key: ValueKey('pending-type-$id'),
+                    onPressed: _saving
+                        ? null
+                        : () => setState(() {
+                            _typing = true;
+                            _controller.clear();
+                          }),
+                  ),
+                ),
+            ],
             if (options.isEmpty || _typing)
               Padding(
-                padding: EdgeInsets.only(top: options.isEmpty ? 0 : 8),
-                child: TextField(
-                  key: ValueKey('pending-answer-$id'),
-                  controller: _controller,
-                  autofocus: _typing,
-                  enabled: !_saving,
-                  minLines: 1,
-                  maxLines: 3,
-                  textInputAction: TextInputAction.done,
-                  onSubmitted: (_) => _save(),
-                  decoration: const InputDecoration(labelText: 'Your answer'),
+                padding: EdgeInsets.only(top: options.isEmpty ? 0 : s8),
+                child: NrLabelled(
+                  'Your answer',
+                  child: TextField(
+                    key: ValueKey('pending-answer-$id'),
+                    controller: _controller,
+                    autofocus: _typing,
+                    enabled: !_saving,
+                    minLines: 1,
+                    maxLines: 3,
+                    textInputAction: TextInputAction.done,
+                    onSubmitted: (_) => _save(),
+                  ),
                 ),
               ),
           ],
@@ -486,20 +447,15 @@ class _QuestionCardState extends ConsumerState<_QuestionCard> {
               builder: (context, opacity, child) =>
                   Opacity(opacity: opacity, child: child),
               child: Padding(
-                padding: const EdgeInsets.only(top: 12),
-                child: FilledButton(
+                padding: const EdgeInsets.only(top: s16),
+                child: NrButton(
                   key: ValueKey('pending-save-$id'),
+                  label: 'Save answer',
+                  busy: _saving,
                   onPressed:
                       _saving || (_needsCountry && _country.text.trim().isEmpty)
                       ? null
                       : _save,
-                  child: _saving
-                      ? const SizedBox(
-                          width: 18,
-                          height: 18,
-                          child: CircularProgressIndicator(strokeWidth: 2),
-                        )
-                      : const Text('Save answer'),
                 ),
               ),
             ),

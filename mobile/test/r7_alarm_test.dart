@@ -45,8 +45,11 @@ Future<void> openEditor(WidgetTester tester) async {
   await tester.pumpAndSettle();
   await tester.tap(find.text('New alarm'));
   await tester.pumpAndSettle();
-  await tester.tap(find.byKey(const ValueKey('alarm-day:thu')));
-  await tester.pumpAndSettle();
+  // All seven days are marked at first; leave only Thursday.
+  for (final day in ['mon', 'tue', 'wed', 'fri', 'sat', 'sun']) {
+    await tester.tap(find.byKey(ValueKey('alarm-day:$day')));
+    await tester.pumpAndSettle();
+  }
   await tester.ensureVisible(find.text('Save alarm'));
   await tester.pumpAndSettle();
 }

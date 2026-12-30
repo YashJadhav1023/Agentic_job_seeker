@@ -2,6 +2,7 @@ import 'dart:convert';
 
 import 'package:agentic_job_seeker/ui/screens/pending_questions_screen.dart';
 import 'package:agentic_job_seeker/ui/widgets/review_widgets.dart';
+import 'package:agentic_job_seeker/ui/widgets/job_widgets.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
@@ -78,7 +79,10 @@ void main() {
       'Saved for Veeam Software only — location unknown, so this answer will not be reused on other countries.',
     );
     expect(
-      answerScopeSummary([_q(''), _q('veeam software@__unknown_location__')], job),
+      answerScopeSummary([
+        _q(''),
+        _q('veeam software@__unknown_location__'),
+      ], job),
       'Each answer is saved only for its matching company, country, or general field.',
     );
     expect(
@@ -101,22 +105,35 @@ void main() {
     );
   });
 
-  testWidgets('answer sheet shows location and exact scope (one company link button)', (
-    tester,
-  ) async {
-    await _pumpSection(tester, _job());
-    expect(find.text('San Jose, Costa Rica'), findsOneWidget);
-    expect(find.text('Open posting'), findsNothing);
-    expect(
-      find.text('Saved only for Veeam Software · Costa Rica.'),
-      findsOneWidget,
-    );
-    expect(
-      find.text('Saved for every later form that asks the same thing.'),
-      findsNothing,
-    );
-    expect(tester.takeException(), isNull);
-  });
+  testWidgets(
+    'answer sheet shows location and exact scope (one company link button)',
+    (tester) async {
+      _narrow(tester);
+      await tester.pumpWidget(
+        testApp(
+          Scaffold(
+            body: Builder(
+              builder: (context) => TextButton(
+                onPressed: () => showJobDetails(context, _job()),
+                child: const Text('Open sheet'),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.tap(find.text('Open sheet'));
+      await tester.pumpAndSettle();
+      // The sheet names company and place once, at its top.
+      expect(find.text('Veeam Software, San Jose, Costa Rica'), findsOneWidget);
+      expect(find.text('Open posting'), findsNothing);
+      expect(
+        find.textContaining('Saved only for Veeam Software · Costa Rica.'),
+        findsOneWidget,
+      );
+      expect(find.textContaining('Saved for every later form'), findsNothing);
+      expect(tester.takeException(), isNull);
+    },
+  );
 
   testWidgets('answer sheet flags a missing location', (tester) async {
     await _pumpSection(tester, _job(location: ''));
@@ -128,7 +145,9 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('answer sheet hides Open posting for malformed url', (tester) async {
+  testWidgets('answer sheet hides Open posting for malformed url', (
+    tester,
+  ) async {
     final bad = _job(location: '');
     bad['apply_url'] = 'https://bad url';
     await _pumpSection(tester, bad);
@@ -166,10 +185,14 @@ void main() {
         return http.Response('{}', 200);
       },
     );
-    await tester.pumpWidget(testApp(const PendingQuestionsScreen(), client: client));
+    await tester.pumpWidget(
+      testApp(const PendingQuestionsScreen(), client: client),
+    );
     await tester.pumpAndSettle();
-    expect(find.text('Veeam Software · Costa Rica'), findsOneWidget);
-    expect(find.text('San Jose, Costa Rica'), findsOneWidget);
+    expect(
+      find.text('Veeam Software · Costa Rica, San Jose, Costa Rica'),
+      findsOneWidget,
+    );
     expect(tester.takeException(), isNull);
   });
 }

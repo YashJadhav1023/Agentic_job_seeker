@@ -7,6 +7,7 @@ import 'package:agentic_job_seeker/ui/screens/jobs_screen.dart';
 import 'package:agentic_job_seeker/ui/screens/pending_questions_screen.dart';
 import 'package:agentic_job_seeker/ui/screens/runs_screen.dart';
 import 'package:agentic_job_seeker/ui/theme.dart';
+import 'package:agentic_job_seeker/ui/widgets/nextrole.dart';
 import 'package:agentic_job_seeker/ui/widgets/review_widgets.dart'
     show reviewProvider;
 import 'package:flutter/material.dart';
@@ -200,22 +201,26 @@ void main() {
         await tester.pumpAndSettle();
 
         expect(find.text('2 questions to answer'), findsOneWidget);
-        expect(find.text('Acme Corp'), findsOneWidget);
+        expect(
+          find.text('Acme Corp, asked on 3 applications'),
+          findsOneWidget,
+        );
         expect(find.text('All companies'), findsOneWidget);
-        expect(find.text('Asked on 3 applications'), findsOneWidget);
         expect(find.text('Expected salary range'), findsOneWidget);
-        expect(find.byType(ChoiceChip), findsNWidgets(3));
+        final choices = find.byType(NrChoiceGrid<String>);
+        expect(
+          tester.widget<NrChoiceGrid<String>>(choices).choices,
+          hasLength(3),
+        );
         expect(tester.takeException(), isNull);
 
         // Nothing can be saved until something is chosen or typed.
         expect(find.byKey(const ValueKey('pending-save-1')), findsNothing);
-        await tester.tap(find.widgetWithText(ChoiceChip, '30 days'));
+        await tester.tap(find.byKey(const ValueKey('pending-option-1-30 days')));
         await tester.pumpAndSettle();
         expect(
-          tester
-              .widget<ChoiceChip>(find.widgetWithText(ChoiceChip, '30 days'))
-              .selected,
-          isTrue,
+          tester.widget<NrChoiceGrid<String>>(choices).selected,
+          {'30 days'},
         );
         await tester.tap(find.byKey(const ValueKey('pending-save-1')));
         await tester.pumpAndSettle();
@@ -289,10 +294,10 @@ void main() {
       );
       await tester.pumpWidget(_app(server, initial: '/questions'));
       await tester.pumpAndSettle();
-      await tester.tap(find.widgetWithText(ChoiceChip, 'No'));
+      await tester.tap(find.byKey(const ValueKey('pending-option-7-No')));
       await tester.pumpAndSettle();
       final button = find.byKey(const ValueKey('pending-save-7'));
-      expect(tester.widget<FilledButton>(button).onPressed, isNull);
+      expect(tester.widget<NrButton>(button).onPressed, isNull);
       await tester.enterText(
         find.byKey(const ValueKey('pending-country-7')),
         'India',
@@ -317,7 +322,7 @@ void main() {
         );
         await tester.pumpAndSettle();
         expect(find.text('Find jobs'), findsOneWidget);
-        expect(find.text('4 jobs need review'), findsOneWidget);
+        expect(find.text('4 jobs need you'), findsOneWidget);
         expect(tester.takeException(), isNull);
       },
     );
@@ -386,7 +391,7 @@ void main() {
         await pump('ready');
         expect(find.bySemanticsLabel('To apply, 5'), findsOneWidget);
         await pump('failed');
-        expect(find.bySemanticsLabel('Needs review, 0'), findsOneWidget);
+        expect(find.bySemanticsLabel('Need you, 0'), findsOneWidget);
         expect(tester.takeException(), isNull);
       },
     );
@@ -494,7 +499,7 @@ void main() {
 
         await _tapKey(tester, 'cap:applications');
         expect(find.text('Staff SRE'), findsOneWidget);
-        expect(find.text('Acme · LinkedIn'), findsOneWidget);
+        expect(find.text('Acme, LinkedIn'), findsOneWidget);
         expect(find.text('Hello from Asha'), findsNothing);
         expect(tester.takeException(), isNull);
 
@@ -619,7 +624,7 @@ void main() {
       );
       expect(find.text('Matched posts (3)'), findsOneWidget);
       expect(find.text('Site Reliability Engineer'), findsOneWidget);
-      expect(find.text('Acme · Pune'), findsOneWidget);
+      expect(find.text('Acme, Pune'), findsOneWidget);
       expect(find.text('Ravi'), findsOneWidget);
       expect(find.text('Email or link'), findsOneWidget);
       expect(find.text('Apply by email'), findsOneWidget);

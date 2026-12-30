@@ -6,6 +6,7 @@ import 'package:agentic_job_seeker/ui/screens/jobs_screen.dart';
 import 'package:agentic_job_seeker/ui/screens/resume_ats_screen.dart';
 import 'package:agentic_job_seeker/ui/theme.dart';
 import 'package:agentic_job_seeker/ui/widgets/review_widgets.dart';
+import 'package:agentic_job_seeker/ui/widgets/nextrole.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -85,12 +86,13 @@ void main() {
     await tester.pumpAndSettle();
     // The mode is said once, in its own row, not again on the next run.
     await tester.scrollUntilVisible(
-      find.text('Real sending is on'),
+      find.text('Sending for real'),
       200,
       scrollable: find.byType(Scrollable).first,
     );
-    expect(find.textContaining('Full run, every'), findsOneWidget);
-    expect(find.text('Real sending is on'), findsOneWidget);
+    expect(find.textContaining('On. Next:'), findsOneWidget);
+    expect(find.text('This one sends for real'), findsNothing);
+    expect(find.text('Sending for real'), findsOneWidget);
     expect(find.textContaining('Real applications and emails'), findsNothing);
     expect(AutomationStatus(status).next, endsWith('Live sends on'));
   });
@@ -141,7 +143,7 @@ void main() {
       final button = find.ancestor(
         of: find.text('Open company site'),
         matching: find.byWidgetPredicate(
-          (widget) => widget is OutlinedButton || widget is FilledButton,
+          (widget) => widget is NrButton || widget is NrListRow,
         ),
       );
       final top = tester.getTopLeft(button).dy;
@@ -153,6 +155,8 @@ void main() {
     tester,
   ) async {
     await tester.pumpWidget(app(const JobsScreen(reviewOnly: true)));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('jobs-search')));
     await tester.pumpAndSettle();
     await tester.showKeyboard(find.byType(TextField));
     final focus = tester

@@ -3,8 +3,8 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../api/client.dart';
 import '../../state/providers.dart';
+import '../theme.dart';
 import 'common.dart';
-import 'lucide_icon.dart';
 import 'nextrole.dart';
 
 /// Records a user's verified outcome without starting a new application.
@@ -69,7 +69,7 @@ class _ApplicationOutcomeReviewState
                       ? 'Use this after you find the application in your employer account or a submission confirmation. It records the earlier attempt.'
                       : 'Use this only after you verify that the employer did not receive this application. You can review a fresh attempt separately.',
                 ),
-                const SizedBox(height: 16),
+                const SizedBox(height: s16),
                 CheckboxListTile(
                   contentPadding: EdgeInsets.zero,
                   title: const Text(
@@ -79,17 +79,17 @@ class _ApplicationOutcomeReviewState
                   onChanged: (value) =>
                       setDialogState(() => checked = value == true),
                 ),
-                const SizedBox(height: 12),
-                TextField(
-                  controller: _note,
-                  minLines: 2,
-                  maxLines: 4,
-                  maxLength: 2000,
-                  decoration: const InputDecoration(
-                    labelText: 'What did you verify? (optional)',
+                const SizedBox(height: s16),
+                NrLabelled(
+                  'What did you verify? (optional)',
+                  child: TextField(
+                    controller: _note,
+                    minLines: 2,
+                    maxLines: 4,
+                    maxLength: 2000,
                   ),
                 ),
-                const SizedBox(height: 8),
+                const SizedBox(height: s8),
                 const Text(
                   'This updates your record. It does not send or retry an application.',
                 ),
@@ -164,26 +164,27 @@ class _ApplicationOutcomeReviewState
   Widget build(BuildContext context) => Column(
     crossAxisAlignment: CrossAxisAlignment.stretch,
     children: [
-      const NrSectionTitle('What happened?', size: 16),
-      const SizedBox(height: 8),
-      const Text(
+      Text('What happened?', style: nrType(context, NrType.text, strong: true)),
+      const SizedBox(height: s4),
+      Text(
         'Open the original posting and check your application history before recording what happened.',
+        style: nrType(context, NrType.small),
       ),
       if (_error != null) ...[
-        const SizedBox(height: 12),
+        const SizedBox(height: s16),
         InfoNotice(message: _error!, attention: true),
       ],
-      const SizedBox(height: 12),
-      OutlinedButton.icon(
+      const SizedBox(height: s16),
+      NrButton(
+        kind: NrButtonKind.outlined,
         onPressed: _busy || _recorded ? null : () => _record('applied'),
-        icon: const LucideIcon('circle-check'),
-        label: const Text('I found a submitted application'),
+        label: 'I found a submitted application',
       ),
-      const SizedBox(height: 8),
-      OutlinedButton.icon(
+      const SizedBox(height: s8),
+      NrButton(
+        kind: NrButtonKind.outlined,
         onPressed: _busy || _recorded ? null : () => _record('not_submitted'),
-        icon: const LucideIcon('undo-2'),
-        label: const Text('I confirmed it was not submitted'),
+        label: 'I confirmed it was not submitted',
       ),
     ],
   );

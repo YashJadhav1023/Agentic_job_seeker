@@ -5,7 +5,7 @@ import 'package:go_router/go_router.dart';
 import '../../state/providers.dart';
 import '../theme.dart';
 import '../widgets/common.dart';
-import '../widgets/lucide_icon.dart';
+import '../widgets/match_ring.dart' show MatchPercent;
 import '../widgets/nextrole.dart';
 import '../widgets/queue_banner.dart';
 import 'runs_screen.dart' show NrActivityBars;
@@ -13,7 +13,7 @@ import 'runs_screen.dart' show NrActivityBars;
 int _n(dynamic v) => v is num ? v.round() : 0;
 
 TextStyle _small(BuildContext context) =>
-    nrText(context, size: 13, color: AppTheme.textMutedOf(context));
+    nrType(context, NrType.small, color: AppTheme.textSecondaryOf(context));
 
 /// Counts reflect live attempts only. A legacy or empty report must never imply success.
 class AutomationProgress extends StatelessWidget {
@@ -53,40 +53,38 @@ class AutomationProgress extends StatelessWidget {
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           if (total > 0) ...[
-            Row(
-              crossAxisAlignment: CrossAxisAlignment.baseline,
-              textBaseline: TextBaseline.alphabetic,
-              children: [
-                Text(
-                  '$percent%',
-                  style: nrText(
-                    context,
-                    size: 40,
-                    weight: FontWeight.w800,
-                    height: 1.1,
+            NrCard(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Wrap(
+                    spacing: s8,
+                    crossAxisAlignment: WrapCrossAlignment.center,
+                    children: [
+                      Text('$percent%', style: nrType(context, NrType.title)),
+                      Text('98% target', style: _small(context)),
+                    ],
                   ),
-                ),
-                const SizedBox(width: 10),
-                Expanded(child: Text('98% target', style: _small(context))),
-              ],
+                  const SizedBox(height: s8),
+                  NrProgressBar(value: ratio),
+                  const SizedBox(height: s8),
+                  Text(
+                    '$confirmed of $total jobs confirmed without a prompt for help',
+                    style: nrType(context, NrType.text),
+                  ),
+                ],
+              ),
             ),
-            const SizedBox(height: 10),
-            NrProgressBar(value: ratio, colors: [AppTheme.primaryOf(context)]),
-            const SizedBox(height: 10),
-            Text(
-              '$confirmed of $total jobs confirmed without a prompt for help',
-              style: nrText(context, size: 15),
-            ),
-            const SizedBox(height: 12),
+            const SizedBox(height: nrBlockGap),
             NrGroup(
               children: [
                 NrDisclosure(
                   title: 'What happened to the rest',
-                  childrenPadding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
+                  childrenPadding: const EdgeInsets.fromLTRB(s16, 0, s16, s16),
                   children: [
                     for (final (label, value) in [
                       ('Blocked', _n(data['blocked'])),
-                      ('Needs review', _n(data['review'])),
+                      ('Need you', _n(data['review'])),
                       ('Not confirmed', _n(data['unconfirmed'])),
                       ('You helped', _n(data['assisted'])),
                       ('Unknown', _n(data['unknown'])),
@@ -94,10 +92,10 @@ class AutomationProgress extends StatelessWidget {
                       ...breakdown,
                     ])
                       _Line(label, value),
-                    const SizedBox(height: 10),
+                    const SizedBox(height: s8),
                     Text(
                       'AI answers recorded for ${_n(data['model_answered'])} of $total jobs. '
-                      '${activity.isEmpty ? (_n(data['model_answered']) < total ? 'Other AI activity was not recorded.' : '') : activity.join(' · ')}',
+                      '${activity.isEmpty ? (_n(data['model_answered']) < total ? 'Other AI activity was not recorded.' : '') : activity.join(', ')}',
                       style: _small(context),
                     ),
                   ],
@@ -105,17 +103,20 @@ class AutomationProgress extends StatelessWidget {
               ],
             ),
           ] else ...[
-            Text(
-              'No completed live attempts in the last 7 days.',
-              style: nrText(
-                context,
-                size: 15,
-                color: AppTheme.textSecondaryOf(context),
+            NrCard(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Text(
+                    'No completed live attempts in the last 7 days.',
+                    style: nrType(context, NrType.text),
+                  ),
+                  Text('98% target', style: _small(context)),
+                ],
               ),
             ),
-            Text('98% target', style: _small(context)),
           ],
-          const SizedBox(height: 8),
+          const SizedBox(height: s8),
           Text(
             'Jobs first tried for real in the last 7 days. Practice runs and repeat attempts are not counted.',
             style: _small(context),
@@ -134,25 +135,13 @@ class _Line extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => Padding(
-    padding: const EdgeInsets.symmetric(vertical: 5),
+    padding: const EdgeInsets.symmetric(vertical: s4),
     child: MergeSemantics(
       child: Row(
         children: [
-          Expanded(
-            child: Text(
-              label,
-              style: nrText(
-                context,
-                size: 14,
-                color: AppTheme.textSecondaryOf(context),
-              ),
-            ),
-          ),
-          const SizedBox(width: 12),
-          Text(
-            '$value',
-            style: nrText(context, size: 14, weight: FontWeight.w700),
-          ),
+          Expanded(child: Text(label, style: _small(context))),
+          const SizedBox(width: s16),
+          Text('$value', style: nrType(context, NrType.small, strong: true)),
         ],
       ),
     ),
@@ -185,28 +174,28 @@ class FunnelCard extends StatelessWidget {
         if (stages.isNotEmpty)
           NrSection(
             title: 'From found to reply',
-            child: Column(
-              children: [
-                for (final s in stages)
-                  Padding(
-                    padding: const EdgeInsets.only(bottom: 12),
-                    child: Column(
+            child: NrCard(
+              child: Column(
+                spacing: s8,
+                children: [
+                  for (final s in stages)
+                    Column(
                       children: [
                         _Line('${s['label'] ?? ''}', _n(s['count'])),
                         NrProgressBar(
                           value: (_n(s['count']) / maxCount).clamp(0.0, 1.0),
-                          colors: [AppTheme.primaryOf(context)],
                         ),
                       ],
                     ),
-                  ),
-              ],
+                ],
+              ),
             ),
           ),
         if (portals.isNotEmpty)
           NrSection(
             title: 'By job site',
             child: NrGroup(
+              dividerIndent: s16,
               children: [
                 for (final p in portals.take(10))
                   NrListRow(
@@ -220,11 +209,7 @@ class FunnelCard extends StatelessWidget {
                           )
                         : Text(
                             '${p['apply_pct'] ?? 0}%',
-                            style: nrText(
-                              context,
-                              size: 16,
-                              weight: FontWeight.w800,
-                            ),
+                            style: nrType(context, NrType.text, strong: true),
                           ),
                   ),
               ],
@@ -234,6 +219,7 @@ class FunnelCard extends StatelessWidget {
           NrSection(
             title: 'By match',
             child: NrGroup(
+              dividerIndent: s16,
               children: [
                 for (final b in bands)
                   NrListRow(
@@ -258,37 +244,51 @@ class ReportScreen extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final rep = ref.watch(trackerProvider);
-    final funnelAsync = ref.watch(funnelProvider);
+    final funnel = ref.watch(funnelProvider);
     return Scaffold(
-      appBar: AppBar(
-        title: const Text('Reports'),
-        actions: [
-          IconButton(
-            tooltip: 'Refresh tracker report',
-            icon: const LucideIcon('refresh-cw', size: 20),
-            onPressed: () {
-              ref.invalidate(trackerProvider);
-              ref.invalidate(funnelProvider);
-            },
-          ),
-          const SizedBox(width: 8),
-        ],
-      ),
-      body: ContentFrame(
+      body: NrPage(
         maxWidth: 960,
-        child: AsyncBody<Map<String, dynamic>>(
-          value: rep,
-          onRetry: () => ref.invalidate(trackerProvider),
-          data: (r) => RefreshIndicator(
-            onRefresh: () async {
-              ref.invalidate(funnelProvider);
-              await ref.refresh(trackerProvider.future).then<void>((_) {});
-            },
-            child: ListView(
-              physics: const AlwaysScrollableScrollPhysics(),
-              padding: nrPagePadding(context),
-              children: _content(context, r, funnelAsync.value),
+        header: NrHeader(
+          title: 'Reports',
+          actions: [
+            NrIconButton(
+              icon: 'refresh-cw',
+              tooltip: 'Refresh tracker report',
+              onPressed: () {
+                ref.invalidate(trackerProvider);
+                ref.invalidate(funnelProvider);
+              },
             ),
+          ],
+        ),
+        onRefresh: () async {
+          ref.invalidate(funnelProvider);
+          try {
+            await ref.refresh(trackerProvider.future).then<void>((_) {});
+          } catch (_) {
+            // The page shows the failure and a way to try again.
+          }
+        },
+        children: rep.when(
+          skipLoadingOnRefresh: true,
+          loading: () => const [
+            NrSkeleton(height: 192, radius: AppTheme.radiusObject),
+            SizedBox(height: nrBlockGap),
+            NrSkeletonList(rows: 5, padding: EdgeInsets.zero),
+          ],
+          error: (error, _) => [
+            ErrorPanel(
+              error: error,
+              onRetry: () => ref.invalidate(trackerProvider),
+            ),
+          ],
+          data: (r) => _content(
+            context,
+            r,
+            funnel.value,
+            funnel.hasError
+                ? () => ref.invalidate(funnelProvider)
+                : null,
           ),
         ),
       ),
@@ -299,6 +299,7 @@ class ReportScreen extends ConsumerWidget {
     BuildContext context,
     Map<String, dynamic> r,
     Map<String, dynamic>? funnel,
+    VoidCallback? retryFunnel,
   ) {
     Map<String, dynamic> map(String key) =>
         ((r[key] as Map?) ?? const {}).cast<String, dynamic>();
@@ -312,30 +313,33 @@ class ReportScreen extends ConsumerWidget {
     final emails = rows('recent_emails');
     const names = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
     return [
-      _TodayField(
+      if (week.isNotEmpty)
+        NrSection(
+          title: 'Last 7 days',
+          child: NrCard(
+            child: NrActivityBars(
+              days: [
+                for (final d in week)
+                  (
+                    label: switch (nrParseDate(d['day'])) {
+                      final DateTime at => names[at.weekday - 1],
+                      _ => '${d['day'] ?? ''}',
+                    },
+                    applied: _n(d['applications']),
+                    emails: _n(d['emails']),
+                    today: nrDay(d['day']) == 'Today',
+                  ),
+              ],
+            ),
+          ),
+        ),
+      const SizedBox(height: nrBlockGap),
+      _TodayCard(
         figures: [
           (_n(r['applications_today']), 'applied today', null),
           (_n(r['emails_sent_today']), 'emails today', null),
         ],
       ),
-      if (week.isNotEmpty)
-        NrSection(
-          title: 'Last 7 days',
-          child: NrActivityBars(
-            days: [
-              for (final d in week)
-                (
-                  label: switch (nrParseDate(d['day'])) {
-                    final DateTime at => names[at.weekday - 1],
-                    _ => '${d['day'] ?? ''}',
-                  },
-                  applied: _n(d['applications']),
-                  emails: _n(d['emails']),
-                  today: nrDay(d['day']) == 'Today',
-                ),
-            ],
-          ),
-        ),
       NrSection(
         title: 'All time',
         child: NrGroup(
@@ -347,7 +351,12 @@ class ReportScreen extends ConsumerWidget {
               ('users', 'HR contacts', 'hr_contacts'),
               ('circle-alert', 'Emails that failed', 'emails_failed'),
             ])
-              _FigureRow(icon, label, _n(totals[key])),
+              _FigureRow(
+                icon,
+                label,
+                _n(totals[key]),
+                failed: key == 'emails_failed',
+              ),
           ],
         ),
       ),
@@ -356,35 +365,34 @@ class ReportScreen extends ConsumerWidget {
           title: 'Best jobs still waiting',
           actionLabel: 'Open Jobs',
           onAction: () => context.go('/jobs'),
-          child: Column(
+          child: NrGroup(
             children: [
               for (final j in waiting)
                 NrListRow(
-                  padding: const EdgeInsets.symmetric(vertical: 10),
                   leading: NrMonogram('${j['company'] ?? ''}'),
                   title: '${j['title']}',
                   subtitle: '${j['company']}',
-                  trailing: Text(
-                    '${_n(j['score'])}%',
-                    semanticsLabel: '${_n(j['score'])}% match',
-                    style: nrText(
-                      context,
-                      size: 16,
-                      weight: FontWeight.w800,
-                      color: AppTheme.primaryTextOf(context),
-                    ),
-                  ),
+                  trailing: MatchPercent(score: _n(j['score'])),
                 ),
             ],
           ),
         ),
-      if (funnel != null) FunnelCard(funnel),
+      if (funnel != null)
+        FunnelCard(funnel)
+      else if (retryFunnel != null) ...[
+        const SizedBox(height: nrBlockGap),
+        NrPartError(
+          'The steps from found to reply could not be loaded.',
+          onRetry: retryFunnel,
+        ),
+      ],
       if (r['automation_7d'] is Map)
         AutomationProgress((r['automation_7d'] as Map).cast<String, dynamic>()),
       if (jobs.isNotEmpty)
         NrSection(
           title: 'Jobs by stage',
           child: NrGroup(
+            dividerIndent: s16,
             children: [
               for (final e in jobs.entries)
                 _FigureRow(null, statusLabel(e.key), _n(e.value)),
@@ -395,6 +403,7 @@ class ReportScreen extends ConsumerWidget {
         NrSection(
           title: 'Applied by job site',
           child: NrGroup(
+            dividerIndent: s16,
             children: [
               for (final e in apps.entries)
                 _FigureRow(null, friendlyPlatformName(e.key), _n(e.value)),
@@ -404,15 +413,19 @@ class ReportScreen extends ConsumerWidget {
       NrSection(
         title: 'Recent emails',
         child: emails.isEmpty
-            ? Text('No emails sent yet.', style: _small(context))
-            : Column(
+            ? NrCard(
+                child: Text(
+                  'No emails sent yet.',
+                  style: nrType(context, NrType.text),
+                ),
+              )
+            : NrGroup(
+                dividerIndent: s16,
                 children: [
                   for (final m in emails)
                     NrListRow(
-                      padding: const EdgeInsets.symmetric(vertical: 8),
                       title: '${m['to_email']}',
                       subtitle: '${m['subject']}',
-                      subtitleMaxLines: 1,
                       trailing: '${m['result']}'.startsWith('sent')
                           ? const NrStatusPill('Sent', tone: NrTone.success)
                           : const NrStatusPill('Failed', tone: NrTone.danger),
@@ -424,40 +437,24 @@ class ReportScreen extends ConsumerWidget {
   }
 }
 
-/// Today's figures on the cobalt field that opens a report.
-class _TodayField extends StatelessWidget {
-  const _TodayField({required this.figures});
+/// Today's figures side by side; large text gets fewer of them per line.
+class _TodayCard extends StatelessWidget {
+  const _TodayCard({required this.figures});
   final List<(int, String, String? detail)> figures;
 
   @override
-  Widget build(BuildContext context) => Container(
-    padding: const EdgeInsets.fromLTRB(20, 20, 12, 20),
-    decoration: BoxDecoration(
-      color: AppTheme.primary,
-      borderRadius: BorderRadius.circular(AppTheme.radiusField),
-    ),
+  Widget build(BuildContext context) => NrCard(
     child: LayoutBuilder(
       builder: (context, box) {
-        // Large text gets fewer figures per line instead of squeezed ones.
         final room = box.maxWidth / MediaQuery.textScalerOf(context).scale(96);
         final columns = room.floor().clamp(1, figures.length);
         return Wrap(
-          runSpacing: 16,
+          runSpacing: s16,
           children: [
             for (final (value, label, detail) in figures)
               SizedBox(
                 width: box.maxWidth / columns,
-                child: Padding(
-                  padding: const EdgeInsets.only(right: 8),
-                  child: NrStatFigure(
-                    value: value,
-                    label: label,
-                    detail: detail,
-                    size: figures.length > 2 ? 36 : 48,
-                    color: Colors.white,
-                    labelColor: Colors.white,
-                  ),
-                ),
+                child: NrStatFigure(value: value, label: label, detail: detail),
               ),
           ],
         );
@@ -467,19 +464,28 @@ class _TodayField extends StatelessWidget {
 }
 
 class _FigureRow extends StatelessWidget {
-  const _FigureRow(this.icon, this.label, this.value);
+  const _FigureRow(this.icon, this.label, this.value, {this.failed = false});
   final String? icon;
   final String label;
   final int value;
+
+  /// A number above zero is then red: something did not go out.
+  final bool failed;
 
   @override
   Widget build(BuildContext context) => MergeSemantics(
     child: NrListRow(
       icon: icon,
+      minHeight: 56,
       title: label,
       trailing: Text(
         '$value',
-        style: nrText(context, size: 17, weight: FontWeight.w800),
+        style: nrType(
+          context,
+          NrType.text,
+          strong: true,
+          color: failed && value > 0 ? AppTheme.errorOf(context) : null,
+        ),
       ),
     ),
   );
@@ -493,30 +499,37 @@ class StatusScreen extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final st = ref.watch(statusProvider);
     return Scaffold(
-      appBar: AppBar(
-        title: const Text('Server status'),
-        actions: [
-          IconButton(
-            tooltip: 'Refresh system status',
-            icon: const LucideIcon('refresh-cw', size: 20),
-            onPressed: () => ref.invalidate(statusProvider),
-          ),
-          const SizedBox(width: 8),
-        ],
-      ),
-      body: ContentFrame(
+      body: NrPage(
         maxWidth: 960,
-        child: AsyncBody<Map<String, dynamic>>(
-          value: st,
-          onRetry: () => ref.invalidate(statusProvider),
-          data: (s) => RefreshIndicator(
-            onRefresh: () => ref.refresh(statusProvider.future),
-            child: ListView(
-              physics: const AlwaysScrollableScrollPhysics(),
-              padding: nrPagePadding(context),
-              children: _content(context, s),
+        header: NrHeader(
+          title: 'Server status',
+          actions: [
+            NrIconButton(
+              icon: 'refresh-cw',
+              tooltip: 'Refresh system status',
+              onPressed: () => ref.invalidate(statusProvider),
             ),
-          ),
+          ],
+        ),
+        onRefresh: () async {
+          try {
+            await ref.refresh(statusProvider.future).then<void>((_) {});
+          } catch (_) {
+            // The page shows the failure and a way to try again.
+          }
+        },
+        children: st.when(
+          skipLoadingOnRefresh: true,
+          loading: () => const [
+            NrSkeletonList(rows: 6, padding: EdgeInsets.zero),
+          ],
+          error: (error, _) => [
+            ErrorPanel(
+              error: error,
+              onRetry: () => ref.invalidate(statusProvider),
+            ),
+          ],
+          data: (s) => _content(context, s),
         ),
       ),
     );
@@ -548,7 +561,7 @@ class StatusScreen extends ConsumerWidget {
         'Resume',
         resume['exists'] == true,
         resume['exists'] == true
-            ? '${resume['original_filename'] ?? 'resume.pdf'} · ${bytes >= 1024 ? '${(bytes / 1024).round()} KB' : '$bytes B'}'
+            ? '${resume['original_filename'] ?? 'resume.pdf'}, ${bytes >= 1024 ? '${(bytes / 1024).round()} KB' : '$bytes B'}'
             : 'Upload it in Settings',
         fix: settings,
       ),
@@ -561,8 +574,12 @@ class StatusScreen extends ConsumerWidget {
       _Check(
         'Gmail for sending',
         creds['gmail_app_password'] == true,
-        '${creds['gmail_user'] ?? ''}',
+        creds['gmail_app_password'] == true
+            ? 'Linked, ${creds['gmail_user'] ?? ''}'
+            : 'Not linked',
         fix: settings,
+        // The server saved a password; it did not try it just now.
+        proven: false,
       ),
       for (final (id, name, optional) in [
         ('linkedin', 'LinkedIn', false),
@@ -573,12 +590,13 @@ class StatusScreen extends ConsumerWidget {
           '$name sign-in',
           sessions[id] == true,
           sessions[id] == true
-              ? 'Linked'
+              ? 'Saved, not checked yet'
               : optional
-              ? 'Not linked (optional)'
-              : 'Not linked',
+              ? 'Not signed in (optional)'
+              : 'Not signed in',
           fix: link(id),
           optional: optional,
+          proven: false,
         ),
       _Check(
         'AI for reading posts',
@@ -587,7 +605,7 @@ class StatusScreen extends ConsumerWidget {
             ? [
                 '${llm['provider'] ?? ''}'.trim(),
                 '${llm['model'] ?? ''}'.trim(),
-              ].where((part) => part.isNotEmpty).join(' · ')
+              ].where((part) => part.isNotEmpty).join(', ')
             : '${llm['reason'] ?? 'off'}',
         fix: settings,
         optional: true,
@@ -607,9 +625,11 @@ class StatusScreen extends ConsumerWidget {
         s['chromium_installed'] == true ? 'Installed' : 'Missing on the server',
       ),
       _Check(
-        'Stop switch',
+        'Automatic mode',
         ap['stopped'] != true,
-        ap['stopped'] == true ? 'On: everything is stopped' : 'Off',
+        ap['stopped'] == true
+            ? 'Off. Everything is stopped. Turn it back on from Home.'
+            : 'On',
       ),
       _Check(
         'Job site wait timers',
@@ -628,20 +648,33 @@ class StatusScreen extends ConsumerWidget {
     ];
     final problems = checks.where((c) => !c.ok && !c.optional).toList();
     final options = checks.where((c) => !c.ok && c.optional).toList();
-    final fine = checks.where((c) => c.ok).toList();
+    final unproven = checks.where((c) => c.ok && !c.proven).toList();
+    final fine = checks.where((c) => c.ok && c.proven).toList();
     final slots = _n(runs['max_parallel']);
     String? of(Object? cap) => cap is num ? 'of ${_n(cap)}' : null;
     return [
       Text(
-        problems.isEmpty
-            ? 'Everything needed is working'
+        problems.length > 1
+            ? '${problems.length} things need fixing'
             : problems.length == 1
             ? '1 thing needs fixing'
-            : '${problems.length} things need fixing',
-        style: nrText(context, size: 28, weight: FontWeight.w800, height: 1.2),
+            : unproven.isEmpty
+            ? 'Everything needed is working'
+            : 'Nothing needs fixing',
+        style: nrType(context, NrType.display),
       ),
-      const SizedBox(height: 16),
-      _TodayField(
+      if (problems.isEmpty && unproven.isNotEmpty)
+        Text(
+          'Saved sign-ins were not checked just now.',
+          style: _small(context),
+        ),
+      if (problems.isNotEmpty)
+        NrSection(
+          title: 'Needs fixing',
+          child: NrGroup(children: problems),
+        ),
+      const SizedBox(height: nrBlockGap),
+      _TodayCard(
         figures: [
           (
             _n(today['applications']),
@@ -656,18 +689,29 @@ class StatusScreen extends ConsumerWidget {
           ),
         ],
       ),
-      const SizedBox(height: 12),
       const QueueBanner(),
       for (final (title, group) in [
-        ('Needs fixing', problems),
         ('Could be better', options),
-        ('Working', fine),
+        ('Saved, not checked yet', unproven),
       ])
         if (group.isNotEmpty)
           NrSection(
             title: title,
             child: NrGroup(children: group),
           ),
+      if (fine.isNotEmpty) ...[
+        const SizedBox(height: nrBlockGap),
+        NrGroup(
+          children: [
+            NrDisclosure(
+              key: const ValueKey('status-working'),
+              icon: 'circle-check',
+              title: '${fine.length} of ${checks.length} working',
+              children: fine,
+            ),
+          ],
+        ),
+      ],
     ];
   }
 }
@@ -679,6 +723,7 @@ class _Check extends StatelessWidget {
     this.detail, {
     this.fix,
     this.optional = false,
+    this.proven = true,
   });
   final String label;
   final bool ok;
@@ -686,25 +731,23 @@ class _Check extends StatelessWidget {
   final VoidCallback? fix;
   final bool optional;
 
+  /// False when the server only knows that something was saved.
+  final bool proven;
+
   @override
   Widget build(BuildContext context) => NrListRow(
-    leading: LucideIcon(
-      ok ? 'circle-check' : (optional ? 'info' : 'circle-alert'),
-      size: 22,
-      color: ok
-          ? AppTheme.successOf(context)
-          : optional
-          ? AppTheme.textMutedOf(context)
-          : AppTheme.errorOf(context),
-    ),
+    icon: ok
+        ? (proven ? 'circle-check' : 'info')
+        : optional
+        ? 'info'
+        : 'circle-alert',
+    tint: ok || optional ? NrTint.neutral : NrTint.failed,
     title: label,
     subtitle: detail,
-    subtitleMaxLines: 6,
     trailing: !ok && fix != null
         ? NrButton(
             label: 'Fix',
             kind: NrButtonKind.tonal,
-            height: 48,
             expand: false,
             onPressed: fix,
           )

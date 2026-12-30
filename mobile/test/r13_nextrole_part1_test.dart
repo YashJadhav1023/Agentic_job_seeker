@@ -8,7 +8,7 @@ import 'package:agentic_job_seeker/ui/screens/feature_menu_screen.dart';
 import 'package:agentic_job_seeker/ui/screens/home_screen.dart';
 import 'package:agentic_job_seeker/ui/theme.dart';
 import 'package:agentic_job_seeker/ui/widgets/common.dart';
-import 'package:agentic_job_seeker/ui/widgets/nextrole.dart' show NrSwitch;
+import 'package:agentic_job_seeker/ui/widgets/nextrole.dart' show NrButton;
 import 'package:agentic_job_seeker/ui/widgets/nextrole_nav.dart';
 import 'package:agentic_job_seeker/ui/widgets/review_widgets.dart';
 import 'package:flutter/material.dart';
@@ -194,6 +194,17 @@ void main() {
         tester.widget<MaterialApp>(find.byType(MaterialApp)).themeMode,
         ThemeMode.light,
       );
+      // The row in More opens the choice in Settings.
+      final row = find.byKey(const ValueKey('menu-appearance'));
+      await tester.scrollUntilVisible(
+        row,
+        300,
+        scrollable: find.byType(Scrollable).first,
+      );
+      await tester.ensureVisible(row);
+      await tester.pumpAndSettle();
+      await tester.tap(row);
+      await tester.pumpAndSettle();
       await tester.scrollUntilVisible(
         find.byKey(const ValueKey('theme:dark')),
         300,
@@ -251,12 +262,12 @@ void main() {
         scrollable: find.byType(Scrollable).first,
       );
       // The scheduled run uses the usual mode, so the warning is not repeated.
-      expect(find.text('Real sending is on'), findsOneWidget);
+      expect(find.text('Sending for real'), findsOneWidget);
       expect(
-        find.text('Applications and emails go out for real.'),
+        find.text('Applications and emails really go out'),
         findsOneWidget,
       );
-      expect(find.text('Full run, every 2 hours.'), findsOneWidget);
+      expect(find.text('This one sends for real'), findsNothing);
       expect(tester.takeException(), isNull);
     },
   );
@@ -268,37 +279,26 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.text('Hi Asha'), findsOneWidget);
-    expect(find.text('Autopilot'), findsOneWidget);
-    expect(find.text('Schedule unavailable'), findsOneWidget);
-    expect(find.text('Practice mode is on'), findsOneWidget);
-    expect(find.text('Start a run'), findsOneWidget);
+    expect(find.text('Automatic mode'), findsOneWidget);
+    expect(find.text('Your server did not report the times.'), findsOneWidget);
+    expect(find.text('Practice'), findsOneWidget);
+    expect(find.text('Start applying'), findsOneWidget);
     // Test alerts have one home: Settings -> Phone alerts.
     expect(find.text('Test Alert'), findsNothing);
     // Daily caps come from hub_status today/caps.
     expect(find.text('Applied today'), findsOneWidget);
     expect(find.text('of 40'), findsOneWidget);
-    expect(find.text('Emails sent'), findsOneWidget);
+    expect(find.text('Emails today'), findsOneWidget);
     expect(find.text('of 12'), findsOneWidget);
     // One-time setup and memory vault use the server's data.
     // No job needs review, but one form question is still open, so Home asks
-    // for it instead of saying "All caught up".
+    // for it instead of saying "Nothing needs you".
     expect(find.text('Find jobs'), findsOneWidget);
-    expect(find.text('1 question to answer'), findsOneWidget);
-    expect(find.text('All caught up'), findsNothing);
-    await tester.scrollUntilVisible(
-      find.byKey(const ValueKey('home-setup:answers')),
-      200,
-      scrollable: find.byType(Scrollable).first,
-    );
-    expect(find.text('Finish setting up'), findsOneWidget);
-    expect(find.text('2 of 3 done'), findsOneWidget);
-    expect(find.text('Asha_CV.pdf'), findsOneWidget);
-    expect(find.text('Link Indeed'), findsOneWidget);
-    expect(
-      find.textContaining('LinkedIn and Naukri linked already.'),
-      findsOneWidget,
-    );
-    expect(find.text('2 saved and reused on forms.'), findsOneWidget);
+    expect(find.text('1 question for you'), findsOneWidget);
+    expect(find.text('Nothing needs you'), findsNothing);
+    // One signed-in site is enough: setup no longer stands on Home. The resume
+    // and the saved answers are under More.
+    expect(find.byKey(const ValueKey('home-setup')), findsNothing);
     // Legacy quick links moved to Menu.
     expect(find.text('Quick actions'), findsNothing);
     expect(tester.takeException(), isNull);
@@ -343,24 +343,47 @@ void main() {
         ),
       );
       await tester.pumpAndSettle();
+      // First time: only the steps, no numbers and nothing to start.
+      expect(find.text('2 steps left'), findsOneWidget);
+      expect(find.text('Add your resume'), findsOneWidget);
+      expect(find.text('Start applying'), findsNothing);
+      expect(find.byKey(const ValueKey('cap:applications')), findsNothing);
+      // Not "nothing needs you" while there is no resume to work with.
+      expect(find.text('Nothing needs you'), findsNothing);
+      expect(find.byKey(const ValueKey('home-pending')), findsNothing);
+      expect(tester.takeException(), isNull);
+
+      // The same server once set up: off, and no daily limits.
+      await tester.pumpWidget(const SizedBox());
+      await tester.pumpWidget(
+        _app(
+          const HomeScreen(),
+          mode: ThemeMode.dark,
+          client: _client([]),
+          status: {
+            'candidate': '',
+            'resume': {'exists': true},
+            'autopilot': {'stopped': true, 'cooldowns': {}},
+            'today': {'applications': 0, 'emails_sent': 0, 'caps': {}},
+            'login_sessions_saved': {'linkedin': true},
+          },
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('Automatic mode is off'), findsOneWidget);
       expect(
-        find.text('Off. Scheduled searches and sending are paused.'),
+        find.text('Nothing is applied or emailed, even if you tap Apply.'),
         findsOneWidget,
       );
       expect(
         tester
-            .widget<NrSwitch>(
+            .widget<NrButton>(
               find.byKey(const ValueKey('home-autopilot-toggle')),
             )
-            .value,
-        isFalse,
+            .label,
+        'Turn on automatic mode',
       );
-      expect(find.text('Upload your resume'), findsOneWidget);
-      expect(find.text('0 of 3 done'), findsOneWidget);
-      expect(find.text('no daily limit'), findsNWidgets(2));
-      // Not "caught up" while there is no resume to work with.
-      expect(find.text('All caught up'), findsNothing);
-      expect(find.byKey(const ValueKey('home-pending')), findsNothing);
+      expect(find.text('no limit'), findsNWidgets(2));
       expect(tester.takeException(), isNull);
       await tester.pumpWidget(const SizedBox());
     },
@@ -378,14 +401,11 @@ void main() {
     expect(find.text('More'), findsOneWidget);
     expect(find.text('Saved form answers'), findsOneWidget);
     expect(find.text('AI Memory Vault'), findsNothing);
-    expect(find.text('2 saved, reused on later forms'), findsOneWidget);
+    expect(find.text('2 saved, 1 waiting'), findsOneWidget);
     expect(find.textContaining('Asha_CV.pdf'), findsOneWidget);
     expect(find.byKey(const ValueKey('menu-sync-naukri')), findsOneWidget);
-    final listScroll = find.descendant(
-      of: find.byType(ListView),
-      matching: find.byWidgetPredicate(
-        (w) => w is Scrollable && w.axisDirection == AxisDirection.down,
-      ),
+    final listScroll = find.byWidgetPredicate(
+      (w) => w is Scrollable && w.axisDirection == AxisDirection.down,
     );
     Future<void> show(Finder finder) =>
         tester.scrollUntilVisible(finder, 100, scrollable: listScroll.first);
@@ -464,14 +484,21 @@ void main() {
         ),
       );
       await tester.pumpAndSettle();
-      expect(find.text('Server not reachable'), findsOneWidget);
+      expect(find.text('Could not reach your server'), findsOneWidget);
+      // The address that was tried is one tap away.
+      final details = find.text('Technical details');
+      await tester.ensureVisible(details);
+      await tester.tap(details);
+      await tester.pumpAndSettle();
       expect(find.text('Tried: 170-23-67-113.sslip.io'), findsOneWidget);
       // Never contacts any other host on its own.
       expect(
         requested.every((u) => u.host == '170-23-67-113.sslip.io'),
         isTrue,
       );
-      await tester.tap(find.byKey(const ValueKey('change-server-address')));
+      final change = find.byKey(const ValueKey('change-server-address'));
+      await tester.ensureVisible(change);
+      await tester.tap(change);
       await tester.pumpAndSettle();
       final field = find.byKey(const ValueKey('server-url-field'));
       expect(field, findsOneWidget);
@@ -504,12 +531,14 @@ void main() {
         ),
       ),
     );
+    await tester.tap(find.text('Technical details'));
+    await tester.pump();
     expect(find.text('Tried: h.example'), findsOneWidget);
     expect(find.byKey(const ValueKey('change-server-address')), findsNothing);
     expect(find.text('Try again'), findsOneWidget);
   });
 
-  testWidgets('floating nav names all five tabs and labels the selected one', (
+  testWidgets('the nav shows all five names and marks the open one', (
     tester,
   ) async {
     final handle = tester.ensureSemantics();
@@ -527,7 +556,12 @@ void main() {
     );
     for (final label in ['Home', 'Search', 'Jobs', 'Activity', 'More']) {
       expect(find.bySemanticsLabel(label), findsOneWidget);
-      expect(find.text(label), label == 'Home' ? findsOneWidget : findsNothing);
+      expect(find.text(label), findsOneWidget);
+      // Grey and link text cannot be read on glass.
+      expect(
+        tester.widget<Text>(find.text(label)).style?.color,
+        NrColors.morningBlueLight.text,
+      );
     }
     for (final id in ['Home', 'Search', 'Jobs', 'Runs', 'Menu']) {
       final size = tester.getSize(find.byKey(ValueKey('nav:$id')));
@@ -538,7 +572,14 @@ void main() {
     expect(selected, 3);
     final label = tester.widget<Text>(find.text('Home'));
     expect(label.style?.fontSize, greaterThanOrEqualTo(12));
-    expect(label.style?.color, Colors.white);
+    expect(
+      tester.getSemantics(find.byKey(const ValueKey('nav:Home'))),
+      isSemantics(isSelected: true, isButton: true),
+    );
+    expect(
+      tester.getSemantics(find.byKey(const ValueKey('nav:Jobs'))),
+      isSemantics(isSelected: false, isButton: true),
+    );
     handle.dispose();
   });
 
@@ -642,7 +683,7 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.byKey(const ValueKey('home-caught-up')), findsNothing);
       expect(
-        find.text('Pending review items could not be loaded.'),
+        find.text('Jobs that need you could not be loaded.'),
         findsOneWidget,
       );
     });

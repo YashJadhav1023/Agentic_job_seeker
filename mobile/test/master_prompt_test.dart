@@ -6,6 +6,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 
 import 'ui_regression_test.dart' show testApp, testClient;
+import 'field_finder.dart';
 
 const _draft = 'AWS: 1 year';
 const _question = 'How many years of experience do you have in AWS?';
@@ -52,8 +53,8 @@ void main() {
     await tester.pumpAndSettle();
 
     final section = find.byKey(const ValueKey('master-profile-prompt'));
-    final editor = find.widgetWithText(TextField, 'Master profile');
-    final questionField = find.widgetWithText(TextField, 'Test a question');
+    final editor = fieldLabelled('Master profile');
+    final questionField = fieldLabelled('Test a question');
     final preview = find.byKey(const ValueKey('preview-master-prompt'));
     expect(editor, findsNothing);
     // It comes before the detail pages and the raw file.

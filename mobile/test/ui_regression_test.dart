@@ -10,6 +10,7 @@ import 'package:agentic_job_seeker/ui/screens/runs_screen.dart';
 import 'package:agentic_job_seeker/ui/theme.dart';
 import 'package:agentic_job_seeker/ui/widgets/common.dart';
 import 'package:agentic_job_seeker/ui/widgets/job_widgets.dart';
+import 'package:agentic_job_seeker/ui/widgets/nextrole.dart';
 import 'package:agentic_job_seeker/ui/widgets/schema_form.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -268,10 +269,11 @@ void main() {
         'dry_run': false,
       });
       // While the request is pending the job offers no second Apply and
-      // cannot be ticked.
-      expect(tester.widget<Checkbox>(find.byType(Checkbox)).onChanged, isNull);
-      await tester.tap(find.byType(JobCard));
+      // cannot be selected: a long press only opens its details.
+      await tester.longPress(find.byType(JobCard));
       await tester.pump(const Duration(milliseconds: 500));
+      expect(find.byType(NrCheck), findsNothing);
+      expect(find.textContaining('selected'), findsNothing);
       expect(find.byTooltip('Close'), findsOneWidget);
       expect(
         find.text('Apply'),
@@ -383,6 +385,8 @@ void main() {
         ),
       );
       await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('jobs-search')));
+      await tester.pumpAndSettle();
       await tester.enterText(find.byType(TextField), 'flutter');
       await tester.pump();
       await tester.tap(find.byTooltip('Clear search'));
@@ -392,12 +396,12 @@ void main() {
         isEmpty,
       );
       await tester.scrollUntilVisible(
-        find.text('Next page'),
+        find.text('Next'),
         250,
         scrollable: find.byType(Scrollable).last,
       );
       await tester.pumpAndSettle();
-      await tester.tap(find.text('Next page'));
+      await tester.tap(find.text('Next'));
       await tester.pumpAndSettle();
       expect(offsets, [0, 30]);
       expect(find.text('Mobile Engineer'), findsOneWidget);

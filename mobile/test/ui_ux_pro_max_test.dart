@@ -12,7 +12,7 @@ import 'package:agentic_job_seeker/ui/screens/tools_screen.dart';
 import 'package:agentic_job_seeker/ui/screens/whatsapp_screen.dart';
 import 'package:agentic_job_seeker/ui/theme.dart';
 import 'package:agentic_job_seeker/ui/widgets/attention_banner.dart';
-import 'package:agentic_job_seeker/ui/widgets/lucide_icon.dart';
+import 'package:agentic_job_seeker/ui/widgets/nextrole.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -54,15 +54,14 @@ void _setNarrowViewport(WidgetTester tester, {double textScale = 1.5}) {
 }
 
 void main() {
-  test(
-    'AppTheme.borderSubtle meets >= 3:1 boundary contrast vs AppTheme.card',
-    () {
-      expect(
-        _contrast(AppTheme.borderSubtle, AppTheme.card),
-        greaterThanOrEqualTo(3.0),
-      );
-    },
-  );
+  test('the edge of a control meets >= 3:1 contrast vs the card', () {
+    for (final palette in NrPalette.values) {
+      for (final brightness in Brightness.values) {
+        final c = NrColors.forTheme(palette, brightness);
+        expect(_contrast(c.controlEdge, c.card), greaterThanOrEqualTo(3.0));
+      }
+    }
+  });
 
   testWidgets(
     'ContactsScreen wraps actions without overflow at 360dp and 1.5x text scale',
@@ -219,15 +218,12 @@ void main() {
       expect(find.textContaining('🛡️'), findsNothing);
       expect(find.textContaining('⚡'), findsNothing);
       expect(find.textContaining('⚙️'), findsNothing);
-      expect(
-        find.byWidgetPredicate((w) => w is LucideIcon && w.name == 'shield'),
-        findsOneWidget,
-      );
+      expect(find.text('Practice, nothing is sent'), findsOneWidget);
       expect(tester.takeException(), isNull);
 
-      await tester.ensureVisible(find.byType(Switch));
+      await tester.ensureVisible(find.byType(NrSwitch));
       await tester.pumpAndSettle();
-      await tester.tap(find.byType(Switch));
+      await tester.tap(find.byType(NrSwitch));
       await tester.pumpAndSettle();
       expect(
         find.textContaining('Fixture alarm update rejected'),
@@ -266,6 +262,8 @@ void main() {
       );
       await tester.pumpAndSettle();
 
+      await tester.tap(find.text('Other ways'));
+      await tester.pumpAndSettle();
       await tester.tap(find.text('How it works'));
       await tester.pumpAndSettle();
       expect(find.byTooltip('Close'), findsOneWidget);
@@ -330,17 +328,27 @@ void main() {
       await tester.pumpAndSettle();
 
       // A working connection keeps its form folded away.
-      expect(find.byTooltip('Show API token'), findsNothing);
-      await tester.tap(find.byKey(const ValueKey('settings-server')));
+      expect(find.byTooltip('Show access code'), findsNothing);
+      final server = find.byKey(const ValueKey('settings-server'));
+      await tester.scrollUntilVisible(
+        server,
+        150,
+        scrollable: find.byType(Scrollable).first,
+      );
+      await Scrollable.ensureVisible(tester.element(server), alignment: .5);
       await tester.pumpAndSettle();
-      expect(find.byTooltip('Show API token'), findsOneWidget);
-      await tester.tap(find.byTooltip('Show API token'));
+      await tester.tap(server);
+      await tester.pumpAndSettle();
+      expect(find.byTooltip('Show access code'), findsOneWidget);
+      await tester.tap(find.byTooltip('Show access code'));
       await tester.pump();
-      expect(find.byTooltip('Hide API token'), findsOneWidget);
+      expect(find.byTooltip('Hide access code'), findsOneWidget);
+      await tester.tap(find.byTooltip('Close'));
+      await tester.pumpAndSettle();
 
       await tester.dragUntilVisible(
         find.text('Gmail'),
-        find.byType(ListView).first,
+        find.byType(Scrollable).first,
         const Offset(0, -300),
       );
       await tester.pumpAndSettle();
@@ -376,6 +384,9 @@ void main() {
                 'tool': 'whatsapp_status',
                 'is_error': false,
                 'result': {
+                  // The steps of an unlinked number stand alone.
+                  'configured': true,
+                  'linked': true,
                   'daily_cap': 20,
                   'sent_today': 2,
                   'counts': {},
@@ -422,14 +433,16 @@ void main() {
       await tester.pumpAndSettle();
       // NextRole Home: the bell and the pending card both open the review inbox.
       expect(find.byTooltip('Review pending actions'), findsOneWidget);
-      expect(find.text('Start a run'), findsOneWidget);
+      expect(find.text('Start applying'), findsOneWidget);
       await tester.dragUntilVisible(
-        find.byKey(const ValueKey('home-setup')),
+        find.byKey(const ValueKey('home-send-mode')),
         find.byType(ListView).first,
         const Offset(0, -300),
       );
       await tester.pumpAndSettle();
-      expect(find.byKey(const ValueKey('home-setup')), findsOneWidget);
+      expect(find.byKey(const ValueKey('home-send-mode')), findsOneWidget);
+      // Setup is complete here, so it no longer takes room on Home.
+      expect(find.byKey(const ValueKey('home-setup')), findsNothing);
       expect(tester.takeException(), isNull);
       await tester.pumpWidget(const SizedBox());
     },

@@ -8,6 +8,7 @@ import 'package:agentic_job_seeker/ui/screens/schedule_screen.dart';
 import 'package:agentic_job_seeker/ui/screens/whatsapp_screen.dart'
     show whatsappProvider;
 import 'package:agentic_job_seeker/ui/theme.dart';
+import 'package:agentic_job_seeker/ui/widgets/nextrole.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -114,19 +115,18 @@ void main() {
       final findRect = tester.getRect(
         find.byKey(const ValueKey('search-hr:find')),
       );
-      final sendRect = tester.getRect(
-        find.byKey(const ValueKey('search-hr:send')),
+      final more = find.descendant(
+        of: find.byKey(const ValueKey('search-hr:more')),
+        matching: find.byType(IconButton),
       );
+      final sendRect = tester.getRect(more);
       expect(findRect.overlaps(sendRect), isFalse);
       final findNode = tester.getSemantics(
         find.byKey(const ValueKey('search-hr:find')),
       );
-      final sendNode = tester.getSemantics(
-        find.byKey(const ValueKey('search-hr:send')),
-      );
+      final sendNode = tester.getSemantics(more);
       expect(findNode.id, isNot(sendNode.id));
       expect(findNode.label, contains('Find HR emails'));
-      expect(sendNode.label, contains('Send HR emails'));
       Rect globalRect(dynamic node) {
         var r = node.rect as Rect;
         dynamic cur = node;
@@ -140,6 +140,13 @@ void main() {
       }
 
       expect(globalRect(sendNode).overlaps(globalRect(findNode)), isFalse);
+      // Sending is one tap further, in the menu of the header.
+      await tester.tap(more);
+      await tester.pumpAndSettle();
+      expect(
+        tester.getSemantics(find.byKey(const ValueKey('search-hr:send'))).label,
+        contains('Send HR emails'),
+      );
       await tester.pumpWidget(const SizedBox());
     } finally {
       handle.dispose();
@@ -210,7 +217,7 @@ void main() {
 
         // The mode is said once, in the header field.
         expect(find.textContaining('Sends for real'), findsOneWidget);
-        final sw = tester.getSemantics(find.byType(Switch).first);
+        final sw = tester.getSemantics(find.byType(NrSwitch).first);
         expect(sw.label, contains('Morning run'));
         expect(sw.label, contains('9:00 AM'));
         await tester.pumpWidget(const SizedBox());

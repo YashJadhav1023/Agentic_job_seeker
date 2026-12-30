@@ -4,13 +4,15 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../../notifications/fcm_service.dart';
+import '../../state/providers.dart';
 import '../theme.dart';
 import '../widgets/account_widgets.dart';
-import '../widgets/common.dart';
 import '../widgets/device_registration_scope.dart';
 import '../widgets/lucide_icon.dart';
 import '../widgets/nextrole.dart';
+import 'settings_screen.dart' show linkTelegram;
 import 'tool_run_screen.dart' show requireClientFrom;
+import 'site_logins_screen.dart' show StateWords;
 
 Future<bool> _launch(Uri u) =>
     launchUrl(u, mode: LaunchMode.externalApplication);
@@ -107,10 +109,10 @@ class _PhoneAlertsScreenState extends ConsumerState<PhoneAlertsScreen>
     }
     if (!_on('fcm')) {
       return n > 0
-          ? 'Server key missing · $devices'
+          ? 'Server key missing, $devices'
           : 'Not configured on the server';
     }
-    return n > 0 ? 'Connected · $devices' : 'Waiting for device registration';
+    return n > 0 ? 'Connected, $devices' : 'Waiting for device registration';
   }
 
   Future<void> _setUp() async {
@@ -174,33 +176,58 @@ class _PhoneAlertsScreenState extends ConsumerState<PhoneAlertsScreen>
     }
   }
 
-  Widget _channel(String id, String icon, String name, String text, bool on) =>
-      MergeSemantics(
-        child: StatusRow(
-          key: ValueKey('alert-channel:$id'),
-          leading: LucideIcon(
-            icon,
-            size: 21,
-            color: AppTheme.textMutedOf(context),
-          ),
-          title: name,
-          subtitle: text,
-          trailing: NrStatusPill(
-            on ? 'On' : 'Off',
-            tone: on ? NrTone.success : NrTone.neutral,
+  Widget _channel(
+    String id,
+    String icon,
+    String name,
+    String text,
+    bool on, {
+    VoidCallback? onLink,
+  }) {
+    final row = NrListRow(
+      key: ValueKey('alert-channel:$id'),
+      icon: icon,
+      title: name,
+      // "On" says that it is set up, not that an alert has arrived.
+      lines: [
+        StateWords(
+          onLink != null
+              ? 'On, not linked yet'
+              : on
+              ? 'On'
+              : 'Off',
+          tone: onLink != null ? NrTone.needsYou : NrTone.neutral,
+        ),
+        Text(
+          text,
+          style: nrType(
+            context,
+            NrType.small,
+            color: AppTheme.textSecondaryOf(context),
           ),
         ),
-      );
+      ],
+      trailing: onLink == null
+          ? null
+          : NrButton(
+              label: 'Link',
+              kind: NrButtonKind.needsYouPlain,
+              expand: false,
+              onPressed: onLink,
+            ),
+    );
+    return onLink == null ? MergeSemantics(child: row) : row;
+  }
 
   Widget _setupCard(Map<String, dynamic> r) {
     final topic = '${r['topic']}';
-    final step = nrText(context, size: 15, weight: FontWeight.w600);
+    final step = nrType(context, NrType.text, strong: true);
     return NrCard(
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           Text('1. Install the free open-source app ntfy.', style: step),
-          const SizedBox(height: 12),
+          const SizedBox(height: s16),
           Wrap(
             spacing: 8,
             runSpacing: 8,
@@ -208,7 +235,6 @@ class _PhoneAlertsScreenState extends ConsumerState<PhoneAlertsScreen>
               NrButton(
                 label: 'Google Play',
                 kind: NrButtonKind.tonal,
-                height: 48,
                 expand: false,
                 onPressed: () =>
                     widget.openUrl(Uri.parse('${r['install_url']}')),
@@ -216,31 +242,30 @@ class _PhoneAlertsScreenState extends ConsumerState<PhoneAlertsScreen>
               NrButton(
                 label: 'F-Droid',
                 kind: NrButtonKind.tonal,
-                height: 48,
                 expand: false,
                 onPressed: () =>
                     widget.openUrl(Uri.parse('${r['fdroid_url']}')),
               ),
             ],
           ),
-          const SizedBox(height: 20),
+          const SizedBox(height: s24),
           Text(
             '2. Open ntfy, tap +, choose Subscribe to topic, paste this topic.',
             style: step,
           ),
-          const SizedBox(height: 12),
+          const SizedBox(height: s16),
           Container(
-            padding: const EdgeInsets.fromLTRB(14, 4, 4, 4),
+            padding: const EdgeInsets.fromLTRB(s16, s4, s4, s4),
             decoration: BoxDecoration(
               color: AppTheme.softOf(context),
-              borderRadius: BorderRadius.circular(12),
+              borderRadius: BorderRadius.circular(AppTheme.radiusTile),
             ),
             child: Row(
               children: [
                 Expanded(
                   child: SelectableText(
                     topic,
-                    style: nrText(context, size: 14),
+                    style: nrType(context, NrType.text),
                   ),
                 ),
                 const SizedBox(width: 8),
@@ -254,7 +279,7 @@ class _PhoneAlertsScreenState extends ConsumerState<PhoneAlertsScreen>
                   },
                   icon: LucideIcon(
                     'copy',
-                    size: 18,
+                    size: s16,
                     color: AppTheme.primaryTextOf(context),
                   ),
                   label: const Text('Copy'),
@@ -281,7 +306,7 @@ class _PhoneAlertsScreenState extends ConsumerState<PhoneAlertsScreen>
         NrTone.neutral,
       ),
       PushRegistration.rejected => (
-        'Server rejected registration. Check the server address and API token in Settings.',
+        'Server rejected registration. Check the web address and access code in Settings.',
         NrTone.danger,
       ),
       _ => (
@@ -299,7 +324,6 @@ class _PhoneAlertsScreenState extends ConsumerState<PhoneAlertsScreen>
           NrButton(
             label: 'Retry registration',
             kind: NrButtonKind.tonal,
-            height: 48,
             expand: false,
             onPressed: device.retry,
           ),
@@ -314,142 +338,128 @@ class _PhoneAlertsScreenState extends ConsumerState<PhoneAlertsScreen>
       DeviceRegistrationScope.maybeOf(context),
     );
     final anyOn = _appOn || _on('ntfy') || _on('telegram');
-    const gap = SizedBox(height: 12);
+    // The alert check only says that Telegram is not ready; the server status
+    // knows whether the bot is there and only the chat is missing.
+    final keys = ref.watch(statusProvider).value?['credentials'];
+    final chatMissing =
+        !_on('telegram') &&
+        keys is Map &&
+        keys['telegram_bot_token'] == true &&
+        keys['telegram_ready'] == false;
+    const gap = SizedBox(height: nrBlockGap);
     return Scaffold(
-      appBar: AppBar(title: const Text('Phone alerts')),
-      body: ContentFrame(
-        maxWidth: 720,
-        child: ListView(
-          padding: nrPagePadding(context, top: 8),
-          children: [
-            Text(
+      body: NrPage(
+        header: const NrHeader(
+          title: 'Phone alerts',
+          hint:
               'Get a pop-up on this phone when your assistant has a question.',
-              style: nrText(
-                context,
-                size: 15,
-                color: AppTheme.textSecondaryOf(context),
-              ),
-            ),
-            const SizedBox(height: 16),
-            if (_permission == NotificationPermission.denied) ...[
-              const NrNotice(
-                'Notifications are off for NextRole on this device. Turn them on in Android settings.',
-                tone: NrTone.needsYou,
-              ),
-              gap,
-            ],
-            if (_error != null) ...[
-              NrNotice(
-                _error!,
-                tone: NrTone.danger,
-                actions: [
-                  NrButton(
-                    label: 'Check again',
-                    kind: NrButtonKind.danger,
-                    height: 48,
-                    expand: false,
-                    onPressed: _busy ? null : _load,
-                  ),
-                ],
-              ),
-              gap,
-            ],
-            if (_status != null)
-              NrGroup(
-                dividerIndent: 51,
-                children: [
-                  _channel(
-                    'fcm',
-                    'smartphone',
-                    'NextRole app',
-                    _fcmText(),
-                    _appOn,
-                  ),
-                  _channel(
-                    'ntfy',
-                    'bell-ring',
-                    'ntfy',
-                    'Backup alerts through a free app',
-                    _on('ntfy'),
-                  ),
-                  _channel(
-                    'telegram',
-                    'send',
-                    'Telegram',
-                    'Works once a Telegram chat is linked',
-                    _on('telegram'),
-                  ),
-                ],
-              )
-            else if (_error == null)
-              const NrSkeletonList(rows: 3, padding: EdgeInsets.zero),
-            if (registration != null) ...[gap, registration],
-            const SizedBox(height: nrBlockGap),
-            NrButton(
-              label: 'Send test alert',
-              icon: 'bell-ring',
-              kind: anyOn ? NrButtonKind.primary : NrButtonKind.tonal,
-              onPressed: _busy ? null : _test,
-            ),
-            if (_testMsg != null) ...[
-              gap,
-              NrNotice(
-                _testMsg!,
-                tone: _testOk ? NrTone.success : NrTone.danger,
-              ),
-            ],
-            if (_testChannels != null) ...[
-              const SizedBox(height: 8),
-              Text(
-                _testChannels!,
-                style: nrText(
-                  context,
-                  size: 13,
-                  color: AppTheme.textMutedOf(context),
-                ),
-              ),
-            ],
-            NrSection(
-              title: 'If alerts arrive late',
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  Text(
-                    'Some phones, like Samsung and Xiaomi, delay background apps. '
-                    'ntfy is a free open-source app that adds backup pop-ups. It works on iPhone too.',
-                    style: nrText(
-                      context,
-                      size: 14.5,
-                      color: AppTheme.textSecondaryOf(context),
-                    ),
-                  ),
-                  const SizedBox(height: 16),
-                  NrButton(
-                    label: 'Set up alerts on this phone',
-                    icon: 'smartphone',
-                    kind: anyOn ? NrButtonKind.tonal : NrButtonKind.primary,
-                    onPressed: _busy ? null : _setUp,
-                  ),
-                  if (setup != null) ...[
-                    const SizedBox(height: 16),
-                    _setupCard(setup),
-                  ],
-                  const SizedBox(height: 16),
-                  Text(
-                    'On Android, set Battery → Unrestricted for NextRole and ntfy. '
-                    'Every channel that is on gets the same question at the same time.',
-                    style: nrText(
-                      context,
-                      size: 13,
-                      color: AppTheme.textMutedOf(context),
-                    ),
-                  ),
-                ],
-              ),
-            ),
-          ],
         ),
+        children: [
+          if (_permission == NotificationPermission.denied) ...[
+            const NrNotice(
+              'Notifications are off for NextRole on this device. Turn them on in Android settings.',
+              tone: NrTone.needsYou,
+            ),
+            gap,
+          ],
+          if (_error != null) ...[
+            NrNotice(
+              _error!,
+              tone: NrTone.danger,
+              actions: [
+                NrButton(
+                  label: 'Check again',
+                  kind: NrButtonKind.danger,
+                  expand: false,
+                  onPressed: _busy ? null : _load,
+                ),
+              ],
+            ),
+            gap,
+          ],
+          if (_status != null)
+            NrGroup(
+              dividerIndent: nrVeryLargeText(context) ? s16 : 72,
+              children: [
+                _channel(
+                  'fcm',
+                  'smartphone',
+                  'NextRole app',
+                  _fcmText(),
+                  _appOn,
+                ),
+                _channel(
+                  'ntfy',
+                  'bell-ring',
+                  'ntfy',
+                  'Backup alerts through a free app',
+                  _on('ntfy'),
+                ),
+                _channel(
+                  'telegram',
+                  'send',
+                  'Telegram',
+                  'Works once a Telegram chat is linked',
+                  _on('telegram'),
+                  onLink: chatMissing ? () => linkTelegram(context, ref) : null,
+                ),
+              ],
+            )
+          else if (_error == null)
+            const NrSkeletonList(rows: 3, padding: EdgeInsets.zero),
+          if (registration != null) ...[gap, registration],
+          gap,
+          NrButton(
+            label: 'Send test alert',
+            icon: 'bell-ring',
+            kind: anyOn ? NrButtonKind.primary : NrButtonKind.tonal,
+            onPressed: _busy ? null : _test,
+          ),
+          if (_testMsg != null) ...[
+            gap,
+            NrNotice(_testMsg!, tone: _testOk ? NrTone.success : NrTone.danger),
+          ],
+          if (_testChannels != null) ...[
+            const SizedBox(height: s8),
+            _quiet(_testChannels!),
+          ],
+          NrSection(
+            title: 'If alerts arrive late',
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Text(
+                  'Some phones, like Samsung and Xiaomi, delay background apps. '
+                  'ntfy is a free open-source app that adds backup pop-ups. It works on iPhone too.',
+                  style: nrType(context, NrType.text),
+                ),
+                gap,
+                NrButton(
+                  label: 'Set up alerts on this phone',
+                  icon: 'smartphone',
+                  kind: anyOn ? NrButtonKind.tonal : NrButtonKind.primary,
+                  onPressed: _busy ? null : _setUp,
+                ),
+                if (setup != null) ...[gap, _setupCard(setup)],
+                gap,
+                _quiet(
+                  'On Android, set Battery → Unrestricted for NextRole and ntfy. '
+                  'Every channel that is on gets the same question at the same time.',
+                ),
+              ],
+            ),
+          ),
+        ],
       ),
     );
   }
+
+  Widget _quiet(String text) => Text(
+    text,
+    style: nrType(
+      context,
+      NrType.small,
+      color: AppTheme.textSecondaryOf(context),
+    ),
+  );
 }

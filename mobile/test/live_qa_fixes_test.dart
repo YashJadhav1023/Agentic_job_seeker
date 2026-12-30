@@ -72,93 +72,66 @@ Finder _icon(String name) =>
     find.byWidgetPredicate((w) => w is LucideIcon && w.name == name);
 
 void main() {
-  group('Fix 1: Home setup readiness requires all platforms linked', () {
-    testWidgets(
-      'missing LinkedIn shows 2 / 3 Ready with warn badge and alert icon',
-      (tester) async {
+  group('Fix 1: Home asks for one signed-in job site, not for all three', () {
+    testWidgets('no site signed in leaves that step open, without a tick', (
+      tester,
+    ) async {
+      _phone(tester);
+      await tester.pumpWidget(
+        _homeApp(
+          _statusWithSessions({
+            'linkedin': false,
+            'naukri': false,
+            'indeed': false,
+          }),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('1 step left'), findsOneWidget);
+      final sites = find.byKey(const ValueKey('home-setup:sites'));
+      Finder inSites(Finder f) => find.descendant(of: sites, matching: f);
+      expect(inSites(find.text('Sign in to one job site')), findsOneWidget);
+      expect(
+        inSites(
+          find.textContaining(
+            'With Naukri and Indeed you finish applying on your phone.',
+          ),
+        ),
+        findsOneWidget,
+      );
+      // A step number, not the done tick.
+      expect(inSites(find.text('3')), findsOneWidget);
+      expect(inSites(_icon('circle-check')), findsNothing);
+      // The resume is there, so its step has the tick in the confirmed colour.
+      final resume = find.byKey(const ValueKey('home-setup:resume'));
+      final tick = tester.widget<LucideIcon>(
+        find.descendant(of: resume, matching: _icon('circle-check')),
+      );
+      expect(tick.color, NrColors.of(tester.element(resume)).confirmed);
+    });
+
+    for (final sessions in [
+      {'linkedin': false, 'naukri': true, 'indeed': false},
+      {'linkedin': true, 'naukri': true, 'indeed': true},
+    ]) {
+      testWidgets('setup leaves Home once a site is signed in: $sessions', (
+        tester,
+      ) async {
         _phone(tester);
-        await tester.pumpWidget(
-          _homeApp(
-            _statusWithSessions({
-              'linkedin': false,
-              'naukri': true,
-              'indeed': true,
-            }),
-          ),
-        );
+        await tester.pumpWidget(_homeApp(_statusWithSessions(sessions)));
         await tester.pumpAndSettle();
-
-        await tester.scrollUntilVisible(
-          find.byKey(const ValueKey('home-setup:answers')),
-          200,
-          scrollable: find.byType(Scrollable).first,
-        );
-        expect(find.text('2 of 3 done'), findsOneWidget);
-        expect(find.text('Setup complete'), findsNothing);
-        final sites = find.byKey(const ValueKey('home-setup:sites'));
-        Finder inSites(Finder f) => find.descendant(of: sites, matching: f);
-        expect(inSites(find.text('Link LinkedIn')), findsOneWidget);
-        expect(
-          inSites(find.textContaining('Naukri and Indeed linked already.')),
-          findsOneWidget,
-        );
-        expect(
-          inSites(find.textContaining('finished on your phone')),
-          findsOneWidget,
-        );
-        // A step number, not the done check.
-        expect(inSites(find.text('2')), findsOneWidget);
-        expect(inSites(_icon('check')), findsNothing);
-      },
-    );
-
-    testWidgets(
-      'all three platforms linked shows setup complete with check icon',
-      (tester) async {
-        _phone(tester);
-        await tester.pumpWidget(
-          _homeApp(
-            _statusWithSessions({
-              'linkedin': true,
-              'naukri': true,
-              'indeed': true,
-            }),
-          ),
-        );
-        await tester.pumpAndSettle();
-
-        await tester.scrollUntilVisible(
-          find.text('Setup complete'),
-          200,
-          scrollable: find.byType(Scrollable).first,
-        );
-        await tester.ensureVisible(find.text('Setup complete'));
-        await tester.pumpAndSettle();
-        await tester.tap(find.text('Setup complete'));
-        await tester.pumpAndSettle();
-        final platformRow = find.byKey(const ValueKey('home-setup:sites'));
-        final ctx = tester.element(platformRow);
-        expect(
-          find.descendant(
-            of: platformRow,
-            matching: find.text('LinkedIn, Naukri and Indeed linked'),
-          ),
-          findsOneWidget,
-        );
-        final icon = tester.widget<LucideIcon>(
-          find.descendant(of: platformRow, matching: _icon('check')),
-        );
-        expect(icon.color, AppTheme.successOf(ctx));
-      },
-    );
+        expect(find.byKey(const ValueKey('home-setup')), findsNothing);
+        expect(find.text('Start applying'), findsOneWidget);
+      });
+    }
   });
 
   group('Fix 2: Runs titles, mode chip, and login completion copy', () {
-    test('runTitle maps send HR email variants to Send HR emails', () {
-      expect(runTitle('task-send_hr_emails'), 'Send HR emails');
-      expect(runTitle('task_send_hr_emails'), 'Send HR emails');
-      expect(runTitle('send-hr-emails'), 'Send HR emails');
-      expect(runTitle('send_hr_emails'), 'Send HR emails');
+    test('runTitle maps send HR email variants to Recruiter emails', () {
+      expect(runTitle('task-send_hr_emails'), 'Recruiter emails');
+      expect(runTitle('task_send_hr_emails'), 'Recruiter emails');
+      expect(runTitle('send-hr-emails'), 'Recruiter emails');
+      expect(runTitle('send_hr_emails'), 'Recruiter emails');
     });
 
     testWidgets(
@@ -219,18 +192,18 @@ void main() {
         );
         await tester.pumpAndSettle();
 
-        expect(find.text('Send HR emails'), findsOneWidget);
+        expect(find.text('Recruiter emails'), findsOneWidget);
         expect(find.text('Sign-in saved on your server.'), findsNWidgets(2));
-        // Only the autopilot dry-run keeps the Practice badge and practice copy.
-        expect(find.text('Practice'), findsOneWidget);
+        // Only the autopilot dry-run says Practice, as the start of its line.
+        expect(find.textContaining('Practice'), findsOneWidget);
         expect(
           find.text('Practice finished. No emails or applications were sent.'),
           findsOneWidget,
         );
         // Failed login run does not claim sign-in was saved.
         expect(
-          find.text(
-            'This task could not finish. Open it to see what happened.',
+          find.textContaining(
+            'The sign-in to Naukri was not finished, so nothing was saved.',
           ),
           findsOneWidget,
         );

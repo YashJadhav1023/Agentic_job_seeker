@@ -12,6 +12,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:go_router/go_router.dart';
 import 'package:http/http.dart' as http;
 
+import 'search_activity_helpers.dart';
 import 'ui_regression_test.dart' show testClient;
 
 http.Response _toolResponse(String tool, Map<String, dynamic> result) =>
@@ -133,14 +134,12 @@ void main() {
 
       // No tall live cards for queued runs.
       expect(find.byKey(const ValueKey('runs-live:q-1')), findsNothing);
-      expect(find.text('5 waiting to start'), findsOneWidget);
-      expect(find.text('Show'), findsOneWidget);
+      expect(find.text('5 more tasks start after this'), findsOneWidget);
       expect(find.byKey(const ValueKey('runs-stop:q-1')), findsNothing);
 
       // Expand to see compact rows with title and Stop button.
       await tester.tap(find.byKey(const ValueKey('runs-queued-toggle')));
       await tester.pumpAndSettle();
-      expect(find.text('Hide'), findsOneWidget);
       for (var i = 1; i <= 5; i++) {
         expect(find.byKey(ValueKey('runs-stop:q-$i')), findsOneWidget);
       }
@@ -290,10 +289,10 @@ void main() {
       expect(find.text('Running'), findsNothing);
       expect(find.text('Waiting'), findsNothing);
       expect(find.text('Hiring post discovery'), findsOneWidget);
-      expect(find.text('Job discovery'), findsOneWidget);
+      expect(find.text('Job search'), findsOneWidget);
 
       // Under Running filter: behaves as today and lists active runs.
-      await tester.tap(find.byKey(const ValueKey('runs-filter:active')));
+      await pickRunFilter(tester, 'active');
       await tester.pumpAndSettle();
       expect(find.text('Running'), findsOneWidget);
       expect(find.text('Waiting'), findsOneWidget);
@@ -328,9 +327,9 @@ void main() {
       expect(showMore, findsNothing);
 
       // Changing filter resets visible count to 10.
-      await tester.tap(find.byKey(const ValueKey('runs-filter:failed')));
+      await pickRunFilter(tester, 'failed');
       await tester.pumpAndSettle();
-      await tester.tap(find.byKey(const ValueKey('runs-filter:all')));
+      await pickRunFilter(tester, 'all');
       await tester.pumpAndSettle();
       expect(_historyRows, findsNWidgets(10));
       expect(showMore, findsOneWidget);

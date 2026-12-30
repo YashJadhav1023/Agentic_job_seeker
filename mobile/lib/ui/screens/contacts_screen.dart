@@ -6,7 +6,6 @@ import 'package:go_router/go_router.dart';
 import '../../state/providers.dart';
 import '../theme.dart';
 import '../widgets/common.dart';
-import '../widgets/lucide_icon.dart';
 import '../widgets/nextrole.dart';
 
 /// HR and recruiter contacts: find, draft an email, copy, check or block.
@@ -23,6 +22,10 @@ class _ContactsScreenState extends ConsumerState<ContactsScreen> {
   String _confidence = _all;
 
   static const _all = 'all';
+
+  /// Hundreds of rows at once make the first frame slow.
+  static const _page = 50;
+  int _shown = _page;
 
   @override
   void dispose() {
@@ -44,96 +47,108 @@ class _ContactsScreenState extends ConsumerState<ContactsScreen> {
         )
         .length;
 
+    final large = nrLargeText(context);
+    final veryLarge = nrVeryLargeText(context);
+    final find = NrButton(
+      label: 'Find more',
+      kind: NrButtonKind.tonal,
+      expand: large,
+      onPressed: _find,
+    );
+    final email = NrButton(
+      label: 'Email best contacts',
+      height: s48,
+      onPressed: () =>
+          context.push('/tools/send_hr_emails', extra: {'dry_run': true}),
+    );
     return Scaffold(
-      appBar: AppBar(
-        title: const FittedBox(
-          fit: BoxFit.scaleDown,
-          child: Text('HR contacts'),
-        ),
-        actions: [
-          IconButton(
-            tooltip: 'Add contact manually',
-            icon: const LucideIcon('plus', size: 22),
-            onPressed: () => context.push('/tools/add_hr_contact'),
-          ),
-          IconButton(
-            tooltip: 'Refresh contacts',
-            icon: const LucideIcon('refresh-cw', size: 20),
-            onPressed: () => ref.invalidate(contactsProvider),
-          ),
-          const SizedBox(width: 8),
-        ],
-      ),
+      extendBody: true,
       bottomNavigationBar: NrActionBar(
-        child: LayoutBuilder(
-          builder: (context, box) {
-            final email = NrButton(
-              label: 'Email best contacts',
-              onPressed: () => context.push(
-                '/tools/send_hr_emails',
-                extra: {'dry_run': true},
+        // The longer name needs more than half of the width.
+        child: veryLarge
+            ? email
+            : large
+            ? NrPair(email, find)
+            : Row(
+                spacing: s8,
+                children: [
+                  find,
+                  Expanded(child: email),
+                ],
               ),
-            );
-            final find = NrButton(
-              label: 'Find more',
-              kind: NrButtonKind.tonal,
-              onPressed: _find,
-            );
-            final gap = MediaQuery.textScalerOf(context).scale(15) * 21;
-            return gap > box.maxWidth
-                ? Column(
-                    mainAxisSize: MainAxisSize.min,
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [email, const SizedBox(height: 8), find],
-                  )
-                : Row(
-                    children: [
-                      Expanded(flex: 3, child: email),
-                      const SizedBox(width: 8),
-                      Expanded(flex: 2, child: find),
-                    ],
-                  );
-          },
-        ),
       ),
-      body: ContentFrame(
-        maxWidth: 720,
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            Padding(
-              padding: const EdgeInsets.fromLTRB(nrGutter, 4, nrGutter, 8),
-              child: NrSearchField(
-                controller: _search,
-                hint: 'Email, company, role or place',
-                clearTooltip: 'Clear contact search',
-                onChanged: (v) =>
-                    setState(() => _query = v.trim().toLowerCase()),
-              ),
+      body: NrPage(
+        header: NrHeader(
+          title: 'HR contacts',
+          actions: [
+            NrIconButton(
+              icon: 'plus',
+              tooltip: 'Add contact manually',
+              onPressed: () => context.push('/tools/add_hr_contact'),
             ),
-            NrChipBar<String>(
-              items: [
-                NrChipItem(_all, 'All', count: count(_all)),
-                NrChipItem('high', 'High confidence', count: count('high')),
-                NrChipItem('low', 'Low confidence', count: count('low')),
-              ],
-              selected: _confidence,
-              onSelected: (v) => setState(() => _confidence = v),
-            ),
-            Expanded(
-              child: AsyncBody<List<Map<String, dynamic>>>(
-                value: contacts,
-                onRetry: () => ref.invalidate(contactsProvider),
-                data: _list,
-              ),
+            NrIconButton(
+              icon: 'refresh-cw',
+              tooltip: 'Refresh contacts',
+              onPressed: () => ref.invalidate(contactsProvider),
             ),
           ],
         ),
+        onRefresh: () async {
+          try {
+            await ref.refresh(contactsProvider.future).then<void>((_) {});
+          } catch (_) {
+            // The page shows the failure and a way to try again.
+          }
+        },
+        children: [
+          NrSearchField(
+            controller: _search,
+            hint: nrLargeText(context)
+                ? 'Search contacts'
+                : 'Email, company, role or place',
+            clearTooltip: 'Clear contact search',
+            onChanged: (v) => setState(() {
+              _query = v.trim().toLowerCase();
+              _shown = _page;
+            }),
+          ),
+          const SizedBox(height: s8),
+          NrChipBar<String>(
+            padding: EdgeInsets.zero,
+            items: [
+              NrChipItem(_all, 'All', count: count(_all)),
+              NrChipItem('high', 'High confidence', count: count('high')),
+              NrChipItem('low', 'Low confidence', count: count('low')),
+            ],
+            selected: _confidence,
+            onSelected: (v) => setState(() {
+              _confidence = v;
+              _shown = _page;
+            }),
+          ),
+          const SizedBox(height: s8),
+          if (veryLarge) ...[find, const SizedBox(height: nrBlockGap)],
+          if (contacts.hasError && !contacts.hasValue)
+            ErrorPanel(
+              error: contacts.error!,
+              onRetry: () => ref.invalidate(contactsProvider),
+            )
+          else if (known == null)
+            const NrSkeletonList(rows: 6, padding: EdgeInsets.zero)
+          else ...[
+            if (contacts.hasError)
+              NrPartError(
+                'This list may be old. It could not be refreshed.',
+                onRetry: () => ref.invalidate(contactsProvider),
+              ),
+            ..._list(known),
+          ],
+        ],
       ),
     );
   }
 
-  Widget _list(List<Map<String, dynamic>> all) {
+  List<Widget> _list(List<Map<String, dynamic>> all) {
     final list = all.where((c) {
       if (_confidence != _all &&
           '${c['confidence']}'.toLowerCase() != _confidence) {
@@ -147,45 +162,45 @@ class _ContactsScreenState extends ConsumerState<ContactsScreen> {
             'city',
           ].any((k) => '${c[k] ?? ''}'.toLowerCase().contains(_query));
     }).toList();
-    final filtered = _query.isNotEmpty || _confidence != _all;
-
-    return RefreshIndicator(
-      onRefresh: () => ref.refresh(contactsProvider.future),
-      child: list.isEmpty
-          ? ListView(
-              physics: const AlwaysScrollableScrollPhysics(),
-              padding: const EdgeInsets.symmetric(horizontal: nrGutter),
-              children: [
-                filtered
-                    ? NrEmpty(
-                        kind: NrIllustrationKind.search,
-                        title: 'No contacts match',
-                        message: 'Try fewer letters or show all contacts.',
-                        actionLabel: 'Show all',
-                        onAction: () => setState(() {
-                          _search.clear();
-                          _query = '';
-                          _confidence = _all;
-                        }),
-                      )
-                    : NrEmpty(
-                        title: 'No HR contacts yet',
-                        message: 'We can look for HR and recruiter emails by country, state or city, in one industry or all of them.',
-                        actionLabel: 'Find contacts',
-                        onAction: _find,
-                      ),
-              ],
-            )
-          : ListView.builder(
-              physics: const AlwaysScrollableScrollPhysics(),
-              padding: const EdgeInsets.only(top: 4, bottom: 24),
-              itemCount: list.length,
-              itemBuilder: (_, i) => HrContactRow(
-                contact: list[i],
-                showDivider: i < list.length - 1,
-              ),
-            ),
-    );
+    if (list.isEmpty) {
+      return [
+        NrCard(
+          child: _query.isNotEmpty || _confidence != _all
+              ? NrEmpty(
+                  kind: NrIllustrationKind.search,
+                  title: 'No contacts match',
+                  message: 'Try fewer letters or show all contacts.',
+                  actionLabel: 'Show all',
+                  onAction: () => setState(() {
+                    _search.clear();
+                    _query = '';
+                    _confidence = _all;
+                    _shown = _page;
+                  }),
+                )
+              : NrEmpty(
+                  title: 'No HR contacts yet',
+                  message: 'We can look for HR and recruiter emails by country, state or city, in one industry or all of them.',
+                  actionLabel: 'Find contacts',
+                  onAction: _find,
+                ),
+        ),
+      ];
+    }
+    return [
+      NrGroup(
+        children: [for (final c in list.take(_shown)) HrContactRow(contact: c)],
+      ),
+      if (list.length > _shown) ...[
+        const SizedBox(height: nrBlockGap),
+        NrButton(
+          key: const ValueKey('contacts-show-more'),
+          label: 'Show more (${list.length - _shown} left)',
+          kind: NrButtonKind.outlined,
+          onPressed: () => setState(() => _shown += _page),
+        ),
+      ],
+    ];
   }
 }
 
@@ -207,99 +222,50 @@ String _confidenceLabel(Map<String, dynamic> contact) {
 void _draftEmail(BuildContext context, String email) =>
     context.push('/tools/send_email', extra: {'to': email, 'dry_run': true});
 
-/// One HR contact. The row opens every action; the envelope drafts an email.
-/// Brings its own side margin.
+/// One HR contact, for an [NrGroup]. The row opens every action; the envelope
+/// drafts an email.
 class HrContactRow extends StatelessWidget {
-  const HrContactRow({
-    super.key,
-    required this.contact,
-    this.showDivider = true,
-  });
+  const HrContactRow({super.key, required this.contact});
 
   final Map<String, dynamic> contact;
-  final bool showDivider;
 
   @override
   Widget build(BuildContext context) {
     final email = _text(contact, 'email');
     final company = _text(contact, 'company');
-    final sent = _emailed(contact);
-    final who = [
-      company,
-      _text(contact, 'role'),
-    ].where((s) => s.isNotEmpty).join(' · ');
+    final person = _text(contact, 'name');
+    final name = person.isNotEmpty ? person : company;
+    final confidence = _text(contact, 'confidence').toLowerCase();
     final about = [
-      _confidenceLabel(contact),
+      if (person.isNotEmpty) company,
+      _text(contact, 'role'),
       _text(contact, 'city'),
-    ].where((s) => s.isNotEmpty).join(' · ');
-    // Large text needs a second line, or the address is unreadable.
-    final maxLines = MediaQuery.textScalerOf(context).scale(10) > 12 ? 2 : 1;
-    Text line(String text, Color color) => Text(
-      text,
-      maxLines: maxLines,
-      overflow: TextOverflow.ellipsis,
-      style: nrText(context, size: 13, color: color),
-    );
-    return InkWell(
-      onTap: () => _showContact(context, contact),
-      child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: nrGutter),
-        child: DecoratedBox(
-          decoration: BoxDecoration(
-            border: !showDivider
-                ? null
-                : Border(bottom: BorderSide(color: AppTheme.borderOf(context))),
-          ),
-          child: Padding(
-            padding: const EdgeInsets.symmetric(vertical: 11),
-            child: Row(
-              children: [
-                NrMonogram(company.isEmpty ? email : company),
-                const SizedBox(width: 12),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        email,
-                        maxLines: maxLines,
-                        overflow: TextOverflow.ellipsis,
-                        style: nrText(
-                          context,
-                          size: 15,
-                          weight: FontWeight.w600,
-                          height: 1.35,
-                        ),
-                      ),
-                      if (who.isNotEmpty)
-                        line(who, AppTheme.textSecondaryOf(context)),
-                      if (about.isNotEmpty)
-                        line(about, AppTheme.textMutedOf(context)),
-                    ],
-                  ),
-                ),
-                const SizedBox(width: 8),
-                if (sent)
-                  const NrStatusPill('Sent', tone: NrTone.success)
-                else
-                  IconButton(
-                    tooltip: 'Draft email',
-                    onPressed: () => _draftEmail(context, email),
-                    style: IconButton.styleFrom(
-                      backgroundColor: AppTheme.primarySoftOf(context),
-                      fixedSize: const Size.square(48),
-                    ),
-                    icon: LucideIcon(
-                      'mail',
-                      size: 20,
-                      color: AppTheme.primaryTextOf(context),
-                    ),
-                  ),
-              ],
+      // Said only when the match is less than sure.
+      if (confidence != 'high') _confidenceLabel(contact),
+    ].where((s) => s.isNotEmpty).join(', ');
+    return NrListRow(
+      leading: NrMonogram(company.isEmpty ? email : company),
+      title: name.isEmpty ? email : name,
+      subtitle: name.isEmpty ? null : email,
+      lines: [
+        if (about.isNotEmpty)
+          Text(
+            about,
+            style: nrType(
+              context,
+              NrType.small,
+              color: AppTheme.textSecondaryOf(context),
             ),
           ),
-        ),
-      ),
+      ],
+      trailing: _emailed(contact)
+          ? const NrStatusPill('Sent', tone: NrTone.success)
+          : NrIconButton(
+              icon: 'mail',
+              tooltip: 'Draft email',
+              onPressed: () => _draftEmail(context, email),
+            ),
+      onTap: () => _showContact(context, contact),
     );
   }
 }
@@ -325,6 +291,7 @@ Future<void> _showContact(BuildContext page, Map<String, dynamic> contact) {
           if (role.isNotEmpty) role,
           if (city.isNotEmpty) city,
         ].join('\n'),
+        card: false,
         footer: NrButton(
           label: _emailed(contact) ? 'Draft another email' : 'Draft email',
           icon: 'mail',
@@ -334,15 +301,16 @@ Future<void> _showContact(BuildContext page, Map<String, dynamic> contact) {
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             Wrap(
-              spacing: 8,
-              runSpacing: 8,
+              spacing: s16,
+              runSpacing: s4,
               children: [
                 if (_emailed(contact))
                   const NrStatusPill('Email sent', tone: NrTone.success),
                 if (confidence.isNotEmpty) NrStatusPill(confidence),
               ],
             ),
-            const SizedBox(height: 16),
+            if (_emailed(contact) || confidence.isNotEmpty)
+              const SizedBox(height: nrBlockGap),
             NrGroup(
               children: [
                 NrListRow(

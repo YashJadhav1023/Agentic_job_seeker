@@ -54,7 +54,7 @@ void main() {
     );
     // One line carries every count; there is no second copy.
     expect(
-      find.text('33 jobs found, 5 applied, 2 need review'),
+      find.text('33 jobs found, 5 applied, 2 need you'),
       findsOneWidget,
     );
   });

@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:math' as math;
 
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
@@ -13,8 +14,8 @@ import '../../copilot/resume_file.dart';
 import '../../state/providers.dart';
 import '../theme.dart';
 import '../widgets/copilot_panel.dart';
-import '../widgets/lucide_icon.dart';
 import '../widgets/nextrole.dart';
+import '../widgets/nr_glass.dart';
 import '../widgets/review_widgets.dart' show reviewProvider;
 import 'tool_run_screen.dart' show requireClientFrom;
 
@@ -310,127 +311,129 @@ class _CopilotScreenState extends ConsumerState<CopilotScreen> {
     final company = widget.company.isNotEmpty
         ? widget.company
         : '${_payload?['company'] ?? ''}';
-    return Scaffold(
-      appBar: AppBar(
-        toolbarHeight: 64,
-        title: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text(
-              title,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: nrText(
-                context,
-                size: 17,
-                weight: FontWeight.w700,
-                height: 1.25,
-              ),
-            ),
-            if (company.isNotEmpty)
+    // The page belongs to someone else: solid bars and no light over it.
+    return NrGlassScope(
+      glass: false,
+      child: Scaffold(
+        appBar: AppBar(
+          toolbarHeight: math.max(
+            s64,
+            MediaQuery.textScalerOf(context).scale(40) + s16,
+          ),
+          backgroundColor: NrColors.of(context).card,
+          title: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
               Text(
-                company,
+                title,
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
-                style: nrText(
-                  context,
-                  size: 13,
-                  height: 1.3,
-                  color: AppTheme.textMutedOf(context),
-                ),
+                style: nrType(context, NrType.text, strong: true),
               ),
+              if (company.isNotEmpty)
+                Text(
+                  company,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: nrType(context, NrType.small),
+                ),
+            ],
+          ),
+          actions: [
+            NrIconButton(
+              icon: 'external-link',
+              tooltip: 'Open in Chrome',
+              onPressed: _isSafeHttpUrl(_currentUrl) ? _openExternal : null,
+            ),
+            const SizedBox(width: s4),
           ],
         ),
-        actions: [
-          IconButton(
-            tooltip: 'Open in Chrome',
-            icon: LucideIcon(
-              'external-link',
-              size: 21,
-              color: AppTheme.textOf(context),
-            ),
-            onPressed: _isSafeHttpUrl(_currentUrl) ? _openExternal : null,
-          ),
-          const SizedBox(width: 8),
-        ],
-      ),
-      body: Column(
-        children: [
-          if (_session.loading && _loadError == null)
-            const LinearProgressIndicator(minHeight: 3),
-          CopilotPanel(session: _session),
-          Expanded(
-            child: _loadError != null
-                ? SingleChildScrollView(
-                    padding: const EdgeInsets.symmetric(horizontal: nrGutter),
-                    child: NrEmpty(
-                      kind: NrIllustrationKind.disconnected,
-                      title: 'This page did not open',
-                      message: _loadError!,
-                      actionLabel: 'Try again',
-                      onAction: _retry,
-                      secondary: _isSafeHttpUrl(_currentUrl)
-                          ? NrButton(
-                              label: 'Open in Chrome',
-                              kind: NrButtonKind.plain,
-                              expand: false,
-                              onPressed: _openExternal,
-                            )
-                          : null,
-                    ),
-                  )
-                : _controller == null
-                ? const NrSkeletonList(rows: 5, leading: false)
-                : WebViewWidget(controller: _controller!),
-          ),
-        ],
-      ),
-      // With no page there is nothing to check: Try again is the action.
-      bottomNavigationBar: _loadError != null
-          ? null
-          : NrActionBar(
-              child: LayoutBuilder(
-                builder: (context, constraints) {
-                  final check = NrButton(
-                    key: const ValueKey('copilot-autofill-btn'),
-                    label: _session.action,
-                    icon: page?.canOpen == true
-                        ? 'arrow-right'
-                        : _session.canAttachHere
-                        ? 'file-text'
-                        : page?.canFill == true
-                        ? 'sparkles'
-                        : 'refresh-cw',
-                    busy: _session.busy,
-                    onPressed: idle && !_session.busy ? _session.act : null,
-                  );
-                  if (page?.canRecord != true) return check;
-                  final record = NrButton(
-                    key: const ValueKey('copilot-submitted-btn'),
-                    label: 'I submitted',
-                    icon: 'check',
-                    kind: NrButtonKind.tonal,
-                    busy: _submitting,
-                    onPressed: idle && !_session.busy ? _markSubmitted : null,
-                  );
-                  final narrow =
-                      constraints.maxWidth <
-                      310 * MediaQuery.textScalerOf(context).scale(1);
-                  return narrow
-                      ? Column(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [check, const SizedBox(height: 8), record],
-                        )
-                      : Row(
-                          children: [
-                            Expanded(child: check),
-                            const SizedBox(width: 10),
-                            Expanded(child: record),
-                          ],
-                        );
-                },
+        body: LayoutBuilder(
+          builder: (context, box) => Column(
+            children: [
+              if (_session.loading && _loadError == null)
+                const LinearProgressIndicator(minHeight: s4),
+              // Half of the room at most, so the page is always there.
+              CopilotPanel(session: _session, maxHeight: box.maxHeight * .5),
+              Expanded(
+                child: _loadError != null
+                    ? SingleChildScrollView(
+                        padding: const EdgeInsets.symmetric(horizontal: s16),
+                        child: NrEmpty(
+                          kind: NrIllustrationKind.disconnected,
+                          title: 'This page did not open',
+                          message: _loadError!,
+                          actionLabel: 'Try again',
+                          onAction: _retry,
+                          secondary: _isSafeHttpUrl(_currentUrl)
+                              ? NrButton(
+                                  label: 'Open in Chrome',
+                                  kind: NrButtonKind.plain,
+                                  expand: false,
+                                  onPressed: _openExternal,
+                                )
+                              : null,
+                        ),
+                      )
+                    : _controller == null
+                    ? const NrSkeletonList(rows: 5, leading: false)
+                    : WebViewWidget(controller: _controller!),
               ),
-            ),
+            ],
+          ),
+        ),
+        // With no page there is nothing to check: Try again is the action.
+        bottomNavigationBar: _loadError != null
+            ? null
+            : ColoredBox(
+                // No page behind its round corners.
+                color: NrColors.of(context).card,
+                child: NrActionBar(
+                  child: LayoutBuilder(
+                    builder: (context, constraints) {
+                      final check = NrButton(
+                        key: const ValueKey('copilot-autofill-btn'),
+                        label: _session.action,
+                        icon: page?.canOpen == true
+                            ? 'arrow-right'
+                            : _session.canAttachHere
+                            ? 'file-text'
+                            : page?.canFill == true
+                            ? 'sparkles'
+                            : 'refresh-cw',
+                        busy: _session.busy,
+                        onPressed: idle && !_session.busy ? _session.act : null,
+                      );
+                      if (page?.canRecord != true) return check;
+                      final record = NrButton(
+                        key: const ValueKey('copilot-submitted-btn'),
+                        label: 'I submitted',
+                        kind: NrButtonKind.plain,
+                        busy: _submitting,
+                        onPressed: idle && !_session.busy
+                            ? _markSubmitted
+                            : null,
+                      );
+                      final narrow =
+                          constraints.maxWidth <
+                          312 * MediaQuery.textScalerOf(context).scale(1);
+                      return narrow
+                          ? Column(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [check, record],
+                            )
+                          : Row(
+                              children: [
+                                Expanded(flex: 3, child: check),
+                                const SizedBox(width: s8),
+                                Expanded(flex: 2, child: record),
+                              ],
+                            );
+                    },
+                  ),
+                ),
+              ),
+      ),
     );
   }
 }

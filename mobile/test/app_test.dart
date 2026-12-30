@@ -9,6 +9,8 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 
+import 'field_finder.dart';
+
 void main() {
   group('ApiClient', () {
     test('sends bearer token and parses tool result', () async {
@@ -138,16 +140,16 @@ void main() {
     expect(key.currentState!.validate(), isFalse); // email missing
 
     await tester.enterText(
-      find.widgetWithText(TextFormField, 'Email *'),
+      fieldLabelled('Email *'),
       'hr@acme.in',
     );
-    await tester.enterText(find.widgetWithText(TextFormField, 'Limit'), '99');
+    await tester.enterText(fieldLabelled('Limit'), '99');
     await tester.pump();
     expect(key.currentState!.validate(), isFalse); // limit above maximum
 
-    await tester.enterText(find.widgetWithText(TextFormField, 'Limit'), '5');
+    await tester.enterText(fieldLabelled('Limit'), '5');
     await tester.enterText(
-      find.widgetWithText(TextFormField, 'Names'),
+      fieldLabelled('Names'),
       'A B, C D',
     );
     await tester.tap(find.text('Indeed'));

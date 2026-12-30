@@ -11,7 +11,10 @@ import '../widgets/common.dart';
 import '../widgets/lucide_icon.dart';
 import '../widgets/nextrole.dart';
 import '../widgets/schema_form.dart';
+import 'feature_menu_screen.dart' show setAutomatedRuns;
 import 'resume_ats_screen.dart';
+import 'site_logins_screen.dart'
+    show SiteLoginState, StateWords, siteLoginWords;
 
 /// Generic runner for any hub tool: form generated from its schema, safety confirmation, result viewer.
 class ToolRunScreen extends ConsumerStatefulWidget {
@@ -27,6 +30,7 @@ class _ToolRunScreenState extends ConsumerState<ToolRunScreen> {
   final _form = GlobalKey<SchemaFormState>();
   final _advancedForm = GlobalKey<SchemaFormState>();
   final _errorCard = GlobalKey();
+  final _scroll = ScrollController();
   Map<String, dynamic> _args = {};
   Map<String, dynamic> _advancedArgs = {};
   bool _busy = false;
@@ -34,7 +38,15 @@ class _ToolRunScreenState extends ConsumerState<ToolRunScreen> {
   Object? _error;
   bool _platformsPreselected = false;
   bool _platformsTouched = false;
-  List<String>? _initialPlatformsOverride;
+
+  /// "Start applying" has its own page for this tool. Fields, defaults, checks
+  /// and the request are the same as in the generated form.
+  bool get _starting => widget.name == 'autopilot_run';
+
+  /// What is chosen on that page. Null until the tool is known.
+  Map<String, dynamic>? _start;
+  bool _moreOpen = false;
+  bool _turningOn = false;
 
   bool get _hasInitialPlatforms => widget.initial['platforms'] != null;
 
@@ -63,8 +75,17 @@ class _ToolRunScreenState extends ConsumerState<ToolRunScreen> {
       !const {'dry_run', 'auto_apply'}.contains(name) &&
       !req.contains(name);
 
+  @override
+  void dispose() {
+    _scroll.dispose();
+    super.dispose();
+  }
+
   Map<String, dynamic> _currentArgs() => {
-    ...(_form.currentState?.values ?? _args),
+    if (_starting)
+      for (final MapEntry(:key, :value) in (_start ?? const {}).entries)
+        if (value != null && !(value is List && value.isEmpty)) key: value,
+    if (!_starting) ...(_form.currentState?.values ?? _args),
     ...(_advancedForm.currentState?.values ?? _advancedArgs),
   };
 
@@ -82,7 +103,8 @@ class _ToolRunScreenState extends ConsumerState<ToolRunScreen> {
     return await showDialog<bool>(
           context: context,
           builder: (c) => AlertDialog(
-            icon: const LucideIcon('octagon-alert', size: 26),
+            scrollable: true,
+            icon: const LucideIcon('octagon-alert', size: s24),
             title: const Text('Run for real?'),
             content: Text(
               '${t.title} may submit applications or send emails from your account.\n\n'
@@ -108,6 +130,7 @@ class _ToolRunScreenState extends ConsumerState<ToolRunScreen> {
   bool? _practice(ToolSpec t) {
     final p = t.properties['dry_run'];
     if (p == null) return null;
+    if (_starting) return _start?['dry_run'] == true;
     final value = _args.isEmpty
         ? widget.initial['dry_run'] ?? p['default'] ?? true
         : _args['dry_run'];
@@ -117,6 +140,10 @@ class _ToolRunScreenState extends ConsumerState<ToolRunScreen> {
   Future<void> _run(ToolSpec t) async {
     if (_busy) return;
     if (!(_form.currentState?.validate() ?? true)) return;
+    if (!(_advancedForm.currentState?.validate() ?? true)) {
+      setState(() => _moreOpen = true);
+      return;
+    }
     if (_multiBoard && _boards.isEmpty) {
       setState(() => _error = 'Choose at least one job board.');
       return;
@@ -223,7 +250,29 @@ class _ToolRunScreenState extends ConsumerState<ToolRunScreen> {
         }
       }
     } finally {
-      if (mounted) setState(() => _busy = false);
+      if (mounted) {
+        setState(() => _busy = false);
+        // The answer stands above the choices on the start page.
+        if (_starting && _scroll.hasClients) _scroll.jumpTo(0);
+      }
+    }
+  }
+
+  Future<void> _turnOn() async {
+    if (_turningOn) return;
+    setState(() => _turningOn = true);
+    try {
+      await setAutomatedRuns(ref, true);
+      if (!mounted) return;
+      ref.invalidate(statusProvider);
+      setState(() => _error = null);
+    } catch (error) {
+      if (mounted) {
+        ScaffoldMessenger.of(context)
+            .showSnackBar(SnackBar(content: Text('$error')));
+      }
+    } finally {
+      if (mounted) setState(() => _turningOn = false);
     }
   }
 
@@ -233,218 +282,479 @@ class _ToolRunScreenState extends ConsumerState<ToolRunScreen> {
       return const ResumeAtsScreen();
     }
     final tools = ref.watch(toolsProvider);
+    final tool = tools.value
+        ?.where((candidate) => candidate.name == widget.name)
+        .firstOrNull;
+    if (_starting) return _startPage(context, tools, tool);
     return Scaffold(
-      appBar: AppBar(title: NrPageTitle(toolTitle(widget.name))),
-      body: ContentFrame(
-        maxWidth: 960,
-        child: AsyncBody<List<ToolSpec>>(
-          value: tools,
-          onRetry: () => ref.invalidate(toolsProvider),
-          data: (list) {
-            final t = list.where((x) => x.name == widget.name).firstOrNull;
-            if (t == null) {
-              return Center(
-                child: Text('This app does not know the tool ${widget.name}.'),
-              );
-            }
-            final basic = <String, Map<String, dynamic>>{};
-            final advanced = <String, Map<String, dynamic>>{};
-            t.properties.forEach((name, p) {
-              if (_multiBoard && name == 'platform') return;
-              (_isAdvanced(name, p, t.required) ? advanced : basic)[name] = p;
-            });
-            final required = [
-              for (final r in t.required)
-                if (!(_multiBoard && r == 'platform')) r,
-            ];
-            final accountsAsync = widget.name == 'autopilot_run'
-                ? ref.watch(accountsProvider)
-                : null;
-            if (widget.name == 'autopilot_run' &&
-                !_platformsPreselected &&
-                !_platformsTouched &&
-                !_hasInitialPlatforms &&
-                accountsAsync != null &&
-                accountsAsync.asData != null) {
-              final platMap =
-                  (accountsAsync.asData!.value['platforms'] as Map?) ??
-                  const {};
-              final enumVals =
-                  ((t.properties['platforms']?['items'] as Map?)?['enum']
-                          as List?)
-                      ?.map((e) => '$e')
-                      .toList();
-              if (enumVals != null && enumVals.isNotEmpty) {
-                final preselected = [
-                  for (final id in orderedPlatformIds(platMap))
-                    if (platMap[id] == true && enumVals.contains(id)) id,
-                ];
-                _platformsPreselected = true;
-                if (preselected.isNotEmpty) {
-                  if (_form.currentState == null) {
-                    _initialPlatformsOverride = preselected;
-                  } else {
-                    WidgetsBinding.instance.addPostFrameCallback((_) {
-                      if (!mounted || _platformsTouched) return;
-                      _form.currentState?.setDefaultValue(
-                        'platforms',
-                        preselected,
-                      );
-                    });
-                  }
-                }
-              }
-            }
-            final practice = _practice(t);
-            return ListView(
-              padding: nrPagePadding(context, top: 4),
-              children: [
-                Text(
-                  t.plainDescription,
-                  style: nrText(
-                    context,
-                    size: 15,
-                    color: AppTheme.textSecondaryOf(context),
-                  ),
-                ),
-                if (t.readOnly || t.destructive) ...[
-                  const SizedBox(height: 12),
-                  Wrap(
-                    spacing: 8,
-                    runSpacing: 8,
-                    children: [
-                      if (t.readOnly)
-                        const NrStatusPill('Only looks things up', icon: 'eye'),
-                      if (t.destructive)
-                        const NrStatusPill(
-                          'Can act on your accounts',
-                          icon: 'zap',
-                        ),
-                    ],
-                  ),
-                ],
-                const SizedBox(height: 24),
-                if (_multiBoard) ...[
-                  BoardBar(
-                    boards: _boardOptions(t),
-                    selected: _boards,
-                    onChanged: (next) => setState(() {
-                      _boards
-                        ..clear()
-                        ..addAll(next);
-                      if (_error == 'Choose at least one job board.') {
-                        _error = null;
-                      }
-                    }),
-                  ),
-                  const SizedBox(height: 16),
-                ],
-                SchemaForm(
-                  key: _form,
-                  properties: basic,
-                  required: required,
-                  initial: _initialPlatformsOverride == null
-                      ? widget.initial
-                      : {
-                          ...widget.initial,
-                          'platforms': _initialPlatformsOverride,
-                        },
-                  optionLabel: widget.name == 'autopilot_run'
-                      ? (field, value) =>
-                            field == 'platforms' ? boardLabel(value) : value
-                      : null,
-                  onUserChanged: widget.name == 'autopilot_run'
-                      ? (field) {
-                          if (field == 'platforms') _platformsTouched = true;
-                        }
-                      : null,
-                  onChanged: (v) {
-                    final before = _practice(t);
-                    _args = v;
-                    // The button says whether this is practice or real.
-                    if (_practice(t) != before) setState(() {});
-                  },
-                ),
-                if (widget.name == 'autopilot_run')
-                  Padding(
-                    padding: const EdgeInsets.only(bottom: 16),
-                    child: Text(
-                      'Practice mode here is only for this run. Scheduled runs keep their own setting.',
-                      style: nrText(
-                        context,
-                        size: 13,
-                        color: AppTheme.textMutedOf(context),
-                      ),
-                    ),
-                  ),
-                if (advanced.isNotEmpty)
-                  Padding(
-                    padding: const EdgeInsets.only(bottom: 16),
-                    child: Material(
-                      color: AppTheme.softOf(context),
-                      borderRadius: BorderRadius.circular(
-                        AppTheme.radiusObject,
-                      ),
-                      clipBehavior: Clip.antiAlias,
-                      child: ExpansionTile(
-                        key: const ValueKey('tool-advanced-options'),
-                        shape: const Border(),
-                        collapsedShape: const Border(),
-                        title: const Text('Advanced'),
-                        subtitle: const Text(
-                          'Technical settings. The starting values are safe.',
-                        ),
-                        maintainState: true,
-                        children: [
-                          SchemaForm(
-                            key: _advancedForm,
-                            properties: advanced,
-                            required: const [],
-                            initial: widget.initial,
-                            onChanged: (v) => _advancedArgs = v,
-                          ),
-                        ],
-                      ),
-                    ),
-                  ),
-                NrButton(
-                  key: const ValueKey('tool-run'),
-                  label: _busy
-                      ? 'Running…'
-                      : switch (practice) {
-                          true => 'Start practice run',
-                          false => 'Start for real',
-                          null => 'Start now',
-                        },
-                  icon: 'play',
-                  busy: _busy,
-                  onPressed: () => _run(t),
-                ),
-                if (_error != null)
-                  Padding(
-                    key: _errorCard,
-                    padding: const EdgeInsets.only(top: 16),
-                    child: _ResultBlock(
-                      tone: NrTone.danger,
-                      icon: 'circle-alert',
-                      title: '$_error',
-                    ),
-                  ),
-                if (_result != null) ..._resultWidgets(_result!),
-                for (final e in _boardResults.entries) ...[
-                  Padding(
-                    padding: const EdgeInsets.only(top: 24),
-                    child: NrSectionTitle(boardLabel(e.key)),
-                  ),
-                  ..._resultWidgets(e.value, platform: e.key),
-                ],
-                if (widget.name == 'autopilot_run')
-                  _AutopilotAccountsCard(accountsAsync: accountsAsync!),
-              ],
-            );
-          },
+      body: NrPage(
+        controller: _scroll,
+        header: NrHeader(title: toolTitle(widget.name)),
+        children: _loaded(tools, tool, (t) => _toolForm(context, t)),
+      ),
+    );
+  }
+
+  /// The page while the list of tools loads, fails or does not know this one.
+  List<Widget> _loaded(
+    AsyncValue<List<ToolSpec>> tools,
+    ToolSpec? tool,
+    List<Widget> Function(ToolSpec) data,
+  ) => tools.when(
+    skipLoadingOnRefresh: true,
+    loading: () => const [NrSkeletonList(padding: EdgeInsets.zero)],
+    error: (error, _) => [
+      ErrorPanel(error: error, onRetry: () => ref.invalidate(toolsProvider)),
+    ],
+    data: (_) => tool == null
+        ? [Text('This app does not know the tool ${widget.name}.')]
+        : data(tool),
+  );
+
+  /// The fields of a tool in its simple and its technical part.
+  (Map<String, Map<String, dynamic>>, Map<String, Map<String, dynamic>>)
+  _fields(ToolSpec t) {
+    final basic = <String, Map<String, dynamic>>{};
+    final advanced = <String, Map<String, dynamic>>{};
+    t.properties.forEach((name, p) {
+      if (_multiBoard && name == 'platform') return;
+      (_isAdvanced(name, p, t.required) ? advanced : basic)[name] = p;
+    });
+    return (basic, advanced);
+  }
+
+  List<Widget> _errorBlock() => [
+    if (_error != null)
+      Padding(
+        key: _errorCard,
+        padding: const EdgeInsets.symmetric(vertical: s8),
+        child: _ResultBlock(
+          tone: NrTone.danger,
+          icon: 'circle-alert',
+          title: '$_error',
         ),
       ),
+  ];
+
+  /// The form of any other tool. In one column, so that nothing typed is lost
+  /// when it scrolls away.
+  List<Widget> _toolForm(BuildContext context, ToolSpec t) {
+    final (basic, advanced) = _fields(t);
+    final required = [
+      for (final r in t.required)
+        if (!(_multiBoard && r == 'platform')) r,
+    ];
+    final practice = _practice(t);
+    // Practice is explained at its switch.
+    final description = practice == null
+        ? t.plainDescription
+        : t.plainDescription
+              .replaceAll(RegExp(r'\s*Practice mode is on by default[^.]*\.'), '')
+              .trim();
+    final small = nrType(
+      context,
+      NrType.small,
+      color: AppTheme.textSecondaryOf(context),
+    );
+    Widget fact(String icon, String text) => Padding(
+      padding: const EdgeInsets.only(top: s8),
+      child: Row(
+        children: [
+          LucideIcon(
+            icon,
+            size: s16,
+            color: AppTheme.textSecondaryOf(context),
+          ),
+          const SizedBox(width: s8),
+          Expanded(child: Text(text, style: small)),
+        ],
+      ),
+    );
+    return [
+      Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Text(description, style: nrType(context, NrType.text)),
+          if (t.readOnly) fact('eye', 'Only looks things up'),
+          if (t.destructive) fact('zap', 'Can act on your accounts'),
+          const SizedBox(height: nrBlockGap),
+          if (_multiBoard) ...[
+            BoardBar(
+              boards: _boardOptions(t),
+              selected: _boards,
+              onChanged: (next) => setState(() {
+                _boards
+                  ..clear()
+                  ..addAll(next);
+                if (_error == 'Choose at least one job board.') {
+                  _error = null;
+                }
+              }),
+            ),
+            const SizedBox(height: nrBlockGap),
+          ],
+          SchemaForm(
+            key: _form,
+            properties: basic,
+            required: required,
+            initial: widget.initial,
+            onChanged: (v) {
+              final before = _practice(t);
+              _args = v;
+              // The button says whether this is practice or real.
+              if (_practice(t) != before) setState(() {});
+            },
+          ),
+          if (advanced.isNotEmpty) ...[
+            _MoreOptions(
+              title: 'Advanced',
+              subtitle: 'Technical settings. The starting values are safe.',
+              open: _moreOpen,
+              onToggle: () => setState(() => _moreOpen = !_moreOpen),
+              child: SchemaForm(
+                key: _advancedForm,
+                properties: advanced,
+                required: const [],
+                initial: widget.initial,
+                grouped: false,
+                onChanged: (v) => _advancedArgs = v,
+              ),
+            ),
+            const SizedBox(height: nrBlockGap),
+          ],
+          if (practice == false && t.destructive) ...[
+            const InfoNotice(
+              attention: true,
+              message:
+                  'This can send real applications and emails. Your daily '
+                  'limits and blocked list still apply.',
+            ),
+            const SizedBox(height: nrBlockGap),
+          ],
+          NrButton(
+            key: const ValueKey('tool-run'),
+            label: _busy
+                ? 'Running…'
+                : switch (practice) {
+                    true => 'Start practice run',
+                    false => 'Start for real',
+                    null => 'Start now',
+                  },
+            icon: 'play',
+            busy: _busy,
+            onPressed: () => _run(t),
+          ),
+          ..._errorBlock(),
+          if (_result != null) ..._resultWidgets(_result!),
+          for (final e in _boardResults.entries)
+            NrSection(
+              title: boardLabel(e.key),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: _resultWidgets(e.value, platform: e.key),
+              ),
+            ),
+        ],
+      ),
+    ];
+  }
+
+  // -------------------------------------------------------------------------
+  // Start applying
+
+  static const _startSwitches = {
+    'discover': ('Find new jobs', 'search', NrTint.jobs),
+    'apply': ('Apply', 'briefcase', NrTint.jobs),
+    'email': ('Email recruiters', 'mail', NrTint.people),
+  };
+
+  List<String> _siteIds(ToolSpec t) => [
+    for (final e
+        in ((t.properties['platforms']?['items'] as Map?)?['enum'] as List?) ??
+            const [])
+      '$e',
+  ];
+
+  void _prepareStart(ToolSpec t, AsyncValue<Map<String, dynamic>> accounts) {
+    _start ??= {
+      for (final name in ['dry_run', 'platforms', ..._startSwitches.keys])
+        if (t.properties[name] case final p?)
+          name:
+              widget.initial[name] ??
+              p['default'] ??
+              // An omitted dry_run must never look like a live request.
+              (name == 'dry_run' ? true : null),
+    };
+    final platforms = accounts.asData?.value['platforms'];
+    if (_platformsPreselected ||
+        _platformsTouched ||
+        _hasInitialPlatforms ||
+        accounts.asData == null) {
+      return;
+    }
+    final offered = _siteIds(t);
+    if (offered.isEmpty) return;
+    _platformsPreselected = true;
+    final linked = [
+      for (final id in orderedPlatformIds(platforms is Map ? platforms : {}))
+        if ((platforms as Map)[id] == true && offered.contains(id)) id,
+    ];
+    if (linked.isNotEmpty) _start!['platforms'] = linked;
+  }
+
+  Set<String> get _sites => {
+    for (final id in (_start?['platforms'] as List?) ?? const []) '$id',
+  };
+
+  Widget _startPage(
+    BuildContext context,
+    AsyncValue<List<ToolSpec>> tools,
+    ToolSpec? tool,
+  ) {
+    final accounts = ref.watch(accountsProvider);
+    final status = ref.watch(statusProvider);
+    final off = (status.value?['autopilot'] as Map?)?['stopped'] == true;
+    if (tool != null) _prepareStart(tool, accounts);
+    final practice = tool == null ? null : _practice(tool);
+    final sentence = off
+        ? 'Automatic mode is off. Nothing can start, not even practice.'
+        : 'Only this time. Start times keep their own setting.';
+    final pinned = !nrVeryLargeText(context);
+    return Scaffold(
+      extendBody: true,
+      body: NrPage(
+        controller: _scroll,
+        header: const NrHeader(title: 'Start applying'),
+        children: _loaded(
+          tools,
+          tool,
+          (t) => [
+            // Large text needs the bar for the button alone. What stops the
+            // start is said first, what only explains it last.
+            if (!pinned && off) ...[
+              Text(
+                sentence,
+                style: nrType(context, NrType.small, strong: true),
+              ),
+              const SizedBox(height: nrBlockGap),
+            ],
+            _startForm(context, t, accounts, status.value),
+            if (!pinned && !off) ...[
+              const SizedBox(height: nrBlockGap),
+              Text(sentence, style: nrType(context, NrType.small)),
+            ],
+          ],
+        ),
+      ),
+      bottomNavigationBar: tool == null
+          ? null
+          : NrActionBar(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  if (pinned) ...[
+                    Text(
+                      sentence,
+                      textAlign: TextAlign.center,
+                      style: nrType(context, NrType.small, strong: off),
+                    ),
+                    const SizedBox(height: s16),
+                  ],
+                  if (off)
+                    NrButton(
+                      key: const ValueKey('start-turn-on'),
+                      label: 'Turn on automatic mode',
+                      busy: _turningOn,
+                      onPressed: _turnOn,
+                    )
+                  else
+                    NrButton(
+                      key: const ValueKey('tool-run'),
+                      label: _busy
+                          ? 'Running…'
+                          : practice == false
+                          ? 'Start for real'
+                          : 'Start practice',
+                      icon: 'play',
+                      busy: _busy,
+                      onPressed: () => _run(tool),
+                    ),
+                ],
+              ),
+            ),
+    );
+  }
+
+  Widget _startForm(
+    BuildContext context,
+    ToolSpec t,
+    AsyncValue<Map<String, dynamic>> accounts,
+    Map<String, dynamic>? status,
+  ) {
+    final (basic, advanced) = _fields(t);
+    final own = {'dry_run', 'platforms', ..._startSwitches.keys};
+    final more = {
+      for (final MapEntry(:key, :value) in {...basic, ...advanced}.entries)
+        if (!own.contains(key)) key: value,
+    };
+    final sites = _siteIds(t);
+    final switches = [
+      for (final e in _startSwitches.entries)
+        if (t.properties.containsKey(e.key)) e,
+    ];
+    final notAllowed = status?['real_actions_allowed'] == false;
+    final small = nrType(
+      context,
+      NrType.small,
+      color: AppTheme.textSecondaryOf(context),
+    );
+    final phone = [
+      for (final id in sites)
+        if (id == 'naukri' || id == 'indeed') boardLabel(id),
+    ];
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        if (_error != null || _result != null) ...[
+          ..._errorBlock(),
+          if (_result != null) ..._resultWidgets(_result!),
+          const SizedBox(height: nrBlockGap),
+        ],
+        if (t.properties.containsKey('dry_run'))
+          NrCard(
+            child: NrChoiceGrid<bool>(
+              choices: [
+                const NrChoice(
+                  true,
+                  'Practice',
+                  detail: 'Finds jobs and drafts emails. Nothing is sent.',
+                  icon: 'shield-check',
+                  key: ValueKey('start-mode:practice'),
+                ),
+                NrChoice(
+                  false,
+                  'For real',
+                  detail: notAllowed
+                      ? 'Not allowed yet. Tap to change this in Profile.'
+                      : 'Applies and emails recruiters, up to your daily limits.',
+                  icon: 'send',
+                  key: const ValueKey('start-mode:real'),
+                ),
+              ],
+              selected: {_start!['dry_run'] == true},
+              onSelected: (practice) async {
+                if (!practice && notAllowed) {
+                  await context.push('/settings/profile?section=sending');
+                  if (mounted) ref.invalidate(statusProvider);
+                  return;
+                }
+                setState(() => _start!['dry_run'] = practice);
+              },
+            ),
+          ),
+        if (sites.isNotEmpty)
+          NrSection(
+            title: 'Where',
+            child: NrCard(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  LayoutBuilder(
+                    builder: (context, box) {
+                      final boxes = [
+                        for (final id in sites)
+                          SiteChoice(
+                            key: ValueKey('start-site:$id'),
+                            label: boardLabel(id),
+                            selected: _sites.contains(id),
+                            onTap: () => setState(() {
+                              _platformsTouched = true;
+                              final next = _sites;
+                              if (!next.remove(id)) next.add(id);
+                              _start!['platforms'] = [
+                                for (final s in sites)
+                                  if (next.contains(s)) s,
+                              ];
+                            }),
+                          ),
+                      ];
+                      final beside = SiteChoice.threeFit(context, box.maxWidth, [
+                        for (final id in sites) boardLabel(id),
+                      ]);
+                      return Flex(
+                        direction: beside ? Axis.horizontal : Axis.vertical,
+                        mainAxisSize: MainAxisSize.min,
+                        crossAxisAlignment: beside
+                            ? CrossAxisAlignment.center
+                            : CrossAxisAlignment.stretch,
+                        children: [
+                          for (final (i, box) in boxes.indexed) ...[
+                            if (i > 0) const SizedBox(width: s8, height: s8),
+                            beside ? Expanded(child: box) : box,
+                          ],
+                        ],
+                      );
+                    },
+                  ),
+                  if (_sites.isEmpty) ...[
+                    const SizedBox(height: s8),
+                    Text(
+                      'None chosen. Your server then uses its usual sites.',
+                      style: small,
+                    ),
+                  ],
+                  if (phone.isNotEmpty) ...[
+                    const SizedBox(height: s8),
+                    Text(
+                      'With ${phone.join(' and ')} you finish on your phone.',
+                      style: small,
+                    ),
+                  ],
+                ],
+              ),
+            ),
+          ),
+        if (switches.isNotEmpty)
+          NrSection(
+            title: 'What it does',
+            child: NrGroup(
+              children: [
+                for (final MapEntry(key: name, value: (title, icon, tint))
+                    in switches)
+                  NrSwitchRow(
+                    key: ValueKey('field:$name'),
+                    title: title,
+                    icon: icon,
+                    tint: tint,
+                    // The server does each of them unless it is told not to.
+                    value: _start![name] != false,
+                    onChanged: (on) => setState(() => _start![name] = on),
+                  ),
+              ],
+            ),
+          ),
+        if (more.isNotEmpty) ...[
+          const SizedBox(height: nrBlockGap),
+          _MoreOptions(
+            title: 'More options',
+            open: _moreOpen,
+            onToggle: () => setState(() => _moreOpen = !_moreOpen),
+            child: SchemaForm(
+              key: _advancedForm,
+              properties: more,
+              required: t.required,
+              initial: widget.initial,
+              grouped: false,
+              onChanged: (v) => _advancedArgs = v,
+            ),
+          ),
+        ],
+        _AutopilotAccountsCard(
+          accountsAsync: accounts,
+          onRetry: () => ref.invalidate(accountsProvider),
+        ),
+      ],
     );
   }
 
@@ -484,7 +794,7 @@ class _ToolRunScreenState extends ConsumerState<ToolRunScreen> {
               : 'Task accepted')
         : 'Finished';
     return [
-      const SizedBox(height: 16),
+      const SizedBox(height: s16),
       _ResultBlock(
         tone: rejected
             ? NrTone.danger
@@ -505,7 +815,7 @@ class _ToolRunScreenState extends ConsumerState<ToolRunScreen> {
           if (res is Map && res['note'] != null) '${res['note']}',
         ],
       ),
-      const SizedBox(height: 12),
+      const SizedBox(height: s16),
       if (needsProfile)
         _next(
           NrButton(
@@ -558,7 +868,7 @@ class _ToolRunScreenState extends ConsumerState<ToolRunScreen> {
         children: [
           NrDisclosure(
             title: 'Technical response',
-            childrenPadding: const EdgeInsets.fromLTRB(8, 0, 8, 8),
+            childrenPadding: const EdgeInsets.all(s8),
             children: [JsonView(res)],
           ),
         ],
@@ -567,7 +877,7 @@ class _ToolRunScreenState extends ConsumerState<ToolRunScreen> {
   }
 
   static Widget _next(Widget button) =>
-      Padding(padding: const EdgeInsets.only(bottom: 12), child: button);
+      Padding(padding: const EdgeInsets.only(bottom: s16), child: button);
 }
 
 /// What came back, on a fill that says how it went.
@@ -588,41 +898,30 @@ class _ResultBlock extends StatelessWidget {
     final (fill, ink) = nrToneColors(context, tone);
     return Semantics(
       liveRegion: true,
-      child: Container(
-        padding: const EdgeInsets.all(16),
-        decoration: BoxDecoration(
-          color: fill,
-          borderRadius: BorderRadius.circular(AppTheme.radiusObject),
-        ),
+      child: NrCard(
+        color: fill,
         child: Row(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            LucideIcon(icon, size: 21, color: ink),
-            const SizedBox(width: 12),
+            LucideIcon(icon, size: s24, color: ink),
+            const SizedBox(width: s16),
             Expanded(
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Text(
                     title,
-                    style: nrText(
+                    style: nrType(
                       context,
-                      size: 15,
-                      weight: FontWeight.w600,
+                      NrType.text,
+                      strong: true,
                       color: ink,
                     ),
                   ),
                   for (final note in notes)
                     Padding(
-                      padding: const EdgeInsets.only(top: 6),
-                      child: Text(
-                        note,
-                        style: nrText(
-                          context,
-                          size: 14,
-                          color: AppTheme.textSecondaryOf(context),
-                        ),
-                      ),
+                      padding: const EdgeInsets.only(top: s8),
+                      child: Text(note, style: nrType(context, NrType.small)),
                     ),
                 ],
               ),
@@ -666,7 +965,7 @@ String boardLabel(String id) => switch (id) {
   _ => id.isEmpty ? id : id[0].toUpperCase() + id.substring(1),
 };
 
-/// Scrollable multi-select of job boards with an "All" toggle.
+/// Multi-select of job boards with an "All" answer.
 class BoardBar extends StatelessWidget {
   const BoardBar({
     super.key,
@@ -678,112 +977,221 @@ class BoardBar extends StatelessWidget {
   final Set<String> selected;
   final ValueChanged<Set<String>> onChanged;
 
+  static const _all = '';
+
   @override
   Widget build(BuildContext context) {
     final all = boards.every(selected.contains);
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        const NrSectionTitle('Where to apply', size: 16),
-        const SizedBox(height: 4),
-        KeyedSubtree(
-          key: const ValueKey('apply-board-bar'),
-          child: Wrap(
-            spacing: 8,
-            children: [
-              FilterChip(
-                key: const ValueKey('apply-board:all'),
-                label: const Text('All'),
-                selected: all,
-                onSelected: (on) => onChanged(on ? boards.toSet() : <String>{}),
-              ),
-              for (final b in boards)
-                FilterChip(
-                  key: ValueKey('apply-board:$b'),
-                  label: Text(boardLabel(b)),
-                  selected: selected.contains(b),
-                  onSelected: (on) {
-                    final next = {...selected};
-                    on ? next.add(b) : next.remove(b);
-                    onChanged(next);
-                  },
-                ),
-            ],
-          ),
-        ),
-      ],
+    return NrSection(
+      title: 'Where to apply',
+      child: NrChoiceGrid<String>(
+        key: const ValueKey('apply-board-bar'),
+        multi: true,
+        choices: [
+          const NrChoice(_all, 'All', key: ValueKey('apply-board:all')),
+          for (final b in boards)
+            NrChoice(b, boardLabel(b), key: ValueKey('apply-board:$b')),
+        ],
+        selected: {...selected, if (all) _all},
+        onSelected: (b) {
+          if (b == _all) return onChanged(all ? <String>{} : boards.toSet());
+          onChanged(
+            selected.contains(b) ? ({...selected}..remove(b)) : {...selected, b},
+          );
+        },
+      ),
     );
   }
 }
 
-/// "Linked", or "Not linked" with a chevron because the row opens sign-in.
+/// One job site to tick on the start page. Three stand beside each other when
+/// their names fit.
+class SiteChoice extends StatelessWidget {
+  const SiteChoice({
+    super.key,
+    required this.label,
+    required this.selected,
+    required this.onTap,
+  });
+  final String label;
+  final bool selected;
+  final VoidCallback? onTap;
+
+  static bool threeFit(BuildContext context, double width, List<String> names) {
+    if (names.length > 3) return false;
+    final room = (width - s8 * (names.length - 1)) / names.length;
+    return names.every((name) {
+      final painter = TextPainter(
+        text: TextSpan(
+          text: name,
+          style: nrType(context, NrType.text, strong: true),
+        ),
+        textDirection: TextDirection.ltr,
+        textScaler: MediaQuery.textScalerOf(context),
+      )..layout();
+      final needs = painter.width.ceilToDouble() + s16 + s4 + s8;
+      painter.dispose();
+      return needs <= room;
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final c = NrColors.of(context);
+    return Semantics(
+      container: true,
+      button: true,
+      checked: selected,
+      enabled: onTap != null,
+      label: label,
+      onTap: onTap,
+      excludeSemantics: true,
+      child: Material(
+        color: selected ? c.selected : c.card,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(AppTheme.radiusObject),
+          side: BorderSide(
+            color: selected ? c.selectedEdge : c.controlEdge,
+            width: selected ? 2 : 1,
+          ),
+        ),
+        clipBehavior: Clip.antiAlias,
+        child: InkWell(
+          onTap: onTap,
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(minHeight: s48),
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: s4, vertical: s8),
+              child: Row(
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: [
+                  if (selected) ...[
+                    LucideIcon('check', size: s16, color: c.link),
+                    const SizedBox(width: s4),
+                  ],
+                  Flexible(
+                    child: Text(
+                      label,
+                      style: nrType(
+                        context,
+                        NrType.text,
+                        strong: true,
+                        color: selected ? c.link : c.text,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// The state of a job site sign-in when only its saved session is known. It is
+/// not proven, so it is never green.
 class LinkState extends StatelessWidget {
   const LinkState(this.linked, {super.key});
   final bool linked;
 
   @override
   Widget build(BuildContext context) {
-    final color = linked
-        ? AppTheme.textMutedOf(context)
-        : AppTheme.warnOf(context);
-    return Row(
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        Text(
-          linked ? 'Linked' : 'Not linked',
-          style: nrText(
-            context,
-            size: 14,
-            weight: linked ? FontWeight.w400 : FontWeight.w600,
-            color: color,
-          ),
-        ),
-        if (!linked) ...[
-          const SizedBox(width: 4),
-          LucideIcon('chevron-right', size: 18, color: color),
-        ],
-      ],
+    final (words, tone) = siteLoginWords(
+      linked ? SiteLoginState.saved : SiteLoginState.needsSignIn,
+      never: true,
     );
+    return StateWords(words, tone: tone);
   }
 }
 
 class _AutopilotAccountsCard extends StatelessWidget {
-  const _AutopilotAccountsCard({required this.accountsAsync});
+  const _AutopilotAccountsCard({
+    required this.accountsAsync,
+    required this.onRetry,
+  });
   final AsyncValue<Map<String, dynamic>> accountsAsync;
+  final VoidCallback onRetry;
 
   @override
   Widget build(BuildContext context) {
     final platforms =
         (accountsAsync.asData?.value['platforms'] as Map?) ?? const {};
     final ids = orderedPlatformIds(platforms);
-    if (ids.isEmpty) return const SizedBox.shrink();
+    if (ids.isEmpty && !accountsAsync.hasError) return const SizedBox.shrink();
     return NrSection(
       title: 'Linked accounts',
-      child: NrGroup(
-        children: [
-          for (final id in ids)
-            NrListRow(
-              key: ValueKey('autopilot-account:$id'),
-              title: boardLabel(id),
-              leading: LucideIcon(
-                platforms[id] == true ? 'circle-check' : 'circle-alert',
-                size: 21,
-                color: platforms[id] == true
-                    ? AppTheme.successOf(context)
-                    : AppTheme.warnOf(context),
-              ),
-              trailing: LinkState(platforms[id] == true),
-              onTap: platforms[id] == true
-                  ? null
-                  : () => context.push(
-                      '/tools/login_platform',
-                      extra: {'platform': id},
-                    ),
+      child: ids.isEmpty
+          ? NrPartError(
+              'Your sign-ins could not be checked.',
+              onRetry: onRetry,
+            )
+          : NrGroup(
+              children: [
+                for (final id in ids)
+                  NrListRow(
+                    key: ValueKey('autopilot-account:$id'),
+                    title: boardLabel(id),
+                    icon: 'globe',
+                    lines: [LinkState(platforms[id] == true)],
+                    onTap: platforms[id] == true
+                        ? null
+                        : () => context.push(
+                            '/tools/login_platform',
+                            extra: {'platform': id},
+                          ),
+                  ),
+              ],
             ),
-        ],
-      ),
     );
   }
+}
+
+/// Folded settings that keep what was typed while they are closed.
+class _MoreOptions extends StatelessWidget {
+  const _MoreOptions({
+    required this.title,
+    this.subtitle,
+    required this.open,
+    required this.onToggle,
+    required this.child,
+  });
+  final String title;
+  final String? subtitle;
+  final bool open;
+  final VoidCallback onToggle;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) => NrCard(
+    padding: EdgeInsets.zero,
+    child: Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Semantics(
+          button: true,
+          expanded: open,
+          child: NrListRow(
+            key: const ValueKey('tool-advanced-options'),
+            title: title,
+            subtitle: subtitle,
+            onTap: onToggle,
+            trailing: AnimatedRotation(
+              turns: open ? .5 : 0,
+              duration: nrMotion(context),
+              child: LucideIcon(
+                'chevron-down',
+                size: s16,
+                color: AppTheme.textSecondaryOf(context),
+              ),
+            ),
+          ),
+        ),
+        Visibility(visible: open, maintainState: true, child: child),
+      ],
+    ),
+  );
 }
 
 ApiClient requireClientFrom(WidgetRef ref) {

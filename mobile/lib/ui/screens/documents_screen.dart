@@ -142,113 +142,70 @@ class _DocumentsScreenState extends ConsumerState<DocumentsScreen> {
     return '${(n / (1024 * 1024)).toStringAsFixed(1)} MB';
   }
 
+  /// Replace or remove a saved file.
+  Future<void> _manage(Map<String, dynamic> doc) async {
+    final type = '${doc['doc_type'] ?? ''}';
+    final run = await showNrSheet<Future<void> Function(Map<String, dynamic>)>(
+      context,
+      builder: (sheet) => NrSheet(
+        title: '${doc['label'] ?? type}',
+        subtitle: '${doc['filename'] ?? ''}',
+        card: false,
+        child: NrGroup(
+          children: [
+            NrListRow(
+              key: ValueKey('doc-upload:$type'),
+              icon: 'upload',
+              title: 'Replace',
+              subtitle: 'Choose another file for this document.',
+              onTap: () => Navigator.pop(sheet, _upload),
+            ),
+            NrListRow(
+              key: ValueKey('doc-delete:$type'),
+              icon: 'trash-2',
+              title: 'Remove',
+              subtitle: 'Deletes the file from your server.',
+              danger: true,
+              onTap: () => Navigator.pop(sheet, _delete),
+            ),
+          ],
+        ),
+      ),
+    );
+    if (run != null && mounted) await run(doc);
+  }
+
   Widget _row(Map<String, dynamic> doc, {required bool readOnly}) {
     final type = '${doc['doc_type'] ?? ''}';
     final saved = !readOnly && doc['exists'] == true;
     final busy = _busyType == type;
     final size = _formatBytes((doc['size_bytes'] as num?)?.toInt() ?? 0);
     final about = '${doc['description'] ?? ''}';
-    // With large text the button takes its own line under the text.
-    final roomy = MediaQuery.textScalerOf(context).scale(10) <= 12;
-    final upload = NrButton(
-      key: ValueKey('doc-upload:$type'),
-      label: busy
-          ? 'Working'
+    return NrListRow(
+      key: ValueKey(saved || readOnly ? 'doc:$type' : 'doc-upload:$type'),
+      icon: readOnly ? 'lock' : 'file-text',
+      tint: saved ? NrTint.profile : NrTint.neutral,
+      title: '${doc['label'] ?? type}',
+      subtitle: readOnly
+          ? about
           : saved
-          ? 'Replace'
-          : 'Upload',
-      icon: saved ? null : 'upload',
-      kind: NrButtonKind.tonal,
-      height: 48,
-      expand: false,
-      busy: busy,
-      onPressed: () => _upload(doc),
-    );
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(16, 12, 12, 12),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Row(
-            children: [
-              LucideIcon(
-                readOnly
-                    ? 'lock'
-                    : saved
-                    ? 'circle-check'
-                    : 'file-text',
-                size: 21,
-                color: saved
-                    ? AppTheme.successOf(context)
-                    : AppTheme.textMutedOf(context),
-              ),
-              const SizedBox(width: 14),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      '${doc['label'] ?? type}',
-                      style: nrText(
-                        context,
-                        size: 15,
-                        weight: FontWeight.w600,
-                        height: 1.35,
-                      ),
-                    ),
-                    if (about.isNotEmpty)
-                      Text(
-                        about,
-                        style: nrText(
-                          context,
-                          size: 13,
-                          color: AppTheme.textMutedOf(context),
-                        ),
-                      ),
-                    if (saved)
-                      Text(
-                        'Saved: ${doc['filename'] ?? ''}'
-                        '${size.isEmpty ? '' : ' ($size)'}',
-                        style: nrText(
-                          context,
-                          size: 13,
-                          weight: FontWeight.w600,
-                          color: AppTheme.textSecondaryOf(context),
-                        ),
-                      ),
-                  ],
-                ),
-              ),
-              if (!readOnly && !saved && roomy) ...[
-                const SizedBox(width: 12),
-                upload,
-              ],
-            ],
-          ),
-          if (!readOnly && (saved || !roomy)) ...[
-            const SizedBox(height: 8),
-            Padding(
-              padding: const EdgeInsets.only(left: 35),
-              child: Wrap(
-                spacing: 4,
-                runSpacing: 4,
-                children: [
-                  upload,
-                  if (saved)
-                    TextButton(
-                      key: ValueKey('doc-delete:$type'),
-                      onPressed: busy ? null : () => _delete(doc),
-                      style: TextButton.styleFrom(
-                        foregroundColor: AppTheme.errorOf(context),
-                      ),
-                      child: const Text('Remove'),
-                    ),
-                ],
-              ),
+          ? 'Saved${size.isEmpty ? '' : ', $size'}'
+          : 'Missing${about.isEmpty ? '' : '. $about'}',
+      trailing: busy
+          ? const SizedBox.square(
+              dimension: s24,
+              child: CircularProgressIndicator(strokeWidth: 2),
+            )
+          : readOnly || saved
+          ? null
+          : LucideIcon(
+              'upload',
+              size: s24,
+              color: AppTheme.primaryTextOf(context),
             ),
-          ],
-        ],
-      ),
+      onTap: readOnly || busy
+          ? null
+          : () => saved ? _manage(doc) : _upload(doc),
     );
   }
 
@@ -266,51 +223,52 @@ class _DocumentsScreenState extends ConsumerState<DocumentsScreen> {
             children: [
               Text(
                 subtitle,
-                style: nrText(
+                style: nrType(
                   context,
-                  size: 14,
-                  color: AppTheme.textMutedOf(context),
+                  NrType.small,
+                  color: AppTheme.textSecondaryOf(context),
                 ),
               ),
-              const SizedBox(height: 12),
+              const SizedBox(height: s8),
               NrGroup(
-                dividerIndent: 51,
+                dividerIndent: nrVeryLargeText(context) ? s16 : 72,
                 children: [
-                  for (final doc in items) _row(doc, readOnly: readOnly),
+                  // What is missing comes first.
+                  for (final exists in const [false, true])
+                    for (final doc in items)
+                      if ((doc['exists'] == true) == exists)
+                        _row(doc, readOnly: readOnly),
                 ],
               ),
             ],
           ),
         );
 
-  /// How many of the files the owner can keep here are already saved.
-  Widget _summary(List<Map<String, dynamic>> storable) {
-    final saved = storable.where((d) => d['exists'] == true).length;
-    return NrHeroCard(
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          NrStatFigure(
-            value: saved,
-            detail: 'of ${storable.length} saved',
-            label: saved == storable.length
-                ? 'Every document is ready to use.'
-                : 'Upload each one once. The agent uses it when a form asks.',
-            color: Colors.white,
-            labelColor: Colors.white,
-          ),
-          const SizedBox(height: 16),
-          ExcludeSemantics(
-            child: LinearProgressIndicator(
-              value: saved / storable.length,
-              minHeight: 8,
-              color: Colors.white,
-              backgroundColor: AppTheme.primaryPressed,
-            ),
-          ),
-        ],
+  /// How many of the files the owner can keep here are still missing.
+  List<Widget> _summary(List<Map<String, dynamic>> storable) {
+    final missing = storable.where((d) => d['exists'] != true).length;
+    return [
+      Semantics(
+        header: true,
+        child: Text(
+          missing == 0
+              ? 'All ${storable.length} documents saved'
+              : '$missing of ${storable.length} missing',
+          style: nrType(context, NrType.title),
+        ),
       ),
-    );
+      const SizedBox(height: s4),
+      Text(
+        missing == 0
+            ? 'Every document is ready to use.'
+            : 'Upload each one once. The agent uses it when a form asks.',
+        style: nrType(
+          context,
+          NrType.small,
+          color: AppTheme.textSecondaryOf(context),
+        ),
+      ),
+    ];
   }
 
   @override
@@ -321,70 +279,58 @@ class _DocumentsScreenState extends ConsumerState<DocumentsScreen> {
     final configured = ref.watch(clientProvider) != null;
 
     return Scaffold(
-      appBar: AppBar(
-        leading: BackButton(
-          onPressed: () =>
-              context.canPop() ? context.pop() : context.go('/menu'),
-        ),
-        title: const Text('Documents'),
-        actions: [
-          if (configured)
-            IconButton(
-              onPressed: _loading ? null : _refresh,
-              icon: const LucideIcon('refresh-cw', size: 20),
-              tooltip: 'Refresh',
-            ),
-          const SizedBox(width: 8),
-        ],
-      ),
-      body: ContentFrame(
-        maxWidth: 720,
-        child: !configured
-            ? ListView(
-                padding: nrPagePadding(context),
-                children: const [
-                  NotConnectedCard(
-                    message: 'Your documents are kept on your server.',
-                  ),
-                ],
-              )
-            : _loading && _docs.isEmpty
-            ? const NrSkeletonList()
-            : _error != null
-            ? ErrorPanel(error: _error!, onRetry: _refresh)
-            : RefreshIndicator(
-                onRefresh: _refresh,
-                child: ListView(
-                  padding: nrPagePadding(context),
-                  children: [
-                    if (_docs.isEmpty)
-                      NrEmpty(
-                        title: 'No document types yet',
-                        message: 'Your server did not list any documents. Try again after updating it.',
-                        actionLabel: 'Try again',
-                        onAction: _refresh,
-                      ),
-                    if (auto.isNotEmpty || ask.isNotEmpty)
-                      _summary([...auto, ...ask]),
-                    _section(
-                      'Attached when a form asks',
-                      'Safe to share. The agent attaches these by itself when a job form asks for one.',
-                      auto,
-                    ),
-                    _section(
-                      'Asks you first',
-                      'Salary and HR records. The agent always asks you in the app before attaching any of these.',
-                      ask,
-                    ),
-                    _section(
-                      'Never stored here',
-                      'Identity and bank papers cannot be uploaded and are never sent automatically. Share them yourself.',
-                      blocked,
-                      readOnly: true,
-                    ),
-                  ],
-                ),
+      body: NrPage(
+        header: NrHeader(
+          title: 'Documents',
+          onBack: () => context.canPop() ? context.pop() : context.go('/menu'),
+          actions: [
+            // Very large text needs the width; pulling down also refreshes.
+            if (configured && !nrVeryLargeText(context))
+              NrIconButton(
+                icon: 'refresh-cw',
+                tooltip: 'Refresh',
+                onPressed: _loading ? null : _refresh,
               ),
+          ],
+        ),
+        onRefresh: configured ? _refresh : null,
+        children: !configured
+            ? const [
+                NotConnectedCard(
+                  message: 'Your documents are kept on your server.',
+                ),
+              ]
+            : _loading && _docs.isEmpty
+            ? const [NrSkeletonList(padding: EdgeInsets.zero)]
+            : _error != null
+            ? [ErrorPanel(error: _error!, onRetry: _refresh)]
+            : [
+                if (_docs.isEmpty)
+                  NrEmpty(
+                    title: 'No document types yet',
+                    message: 'Your server did not list any documents. Try again after updating it.',
+                    actionLabel: 'Try again',
+                    onAction: _refresh,
+                  ),
+                if (auto.isNotEmpty || ask.isNotEmpty)
+                  ..._summary([...auto, ...ask]),
+                _section(
+                  'Attached when a form asks',
+                  'Safe to share. The agent attaches these by itself when a job form asks for one.',
+                  auto,
+                ),
+                _section(
+                  'Asks you first',
+                  'Salary and HR records. The agent always asks you in the app before attaching any of these.',
+                  ask,
+                ),
+                _section(
+                  'Never stored here',
+                  'Identity and bank papers cannot be uploaded and are never sent automatically. Share them yourself.',
+                  blocked,
+                  readOnly: true,
+                ),
+              ],
       ),
     );
   }

@@ -2,7 +2,6 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../theme.dart';
-import 'lucide_icon.dart';
 import 'nextrole.dart';
 
 enum LogLevel { error, warning, success, info }
@@ -90,10 +89,10 @@ class _LogViewState extends State<LogView> {
       final c = classifyLogLine(l);
       return c == LogLevel.error || c == LogLevel.warning;
     }).length;
-    final muted = nrText(
+    final muted = nrType(
       context,
-      size: 13,
-      color: AppTheme.textMutedOf(context),
+      NrType.small,
+      color: AppTheme.textSecondaryOf(context),
     );
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -104,27 +103,23 @@ class _LogViewState extends State<LogView> {
               child: TextField(
                 controller: _query,
                 onChanged: (_) => setState(() {}),
-                style: nrText(context, size: 14.5),
+                style: nrType(context, NrType.text),
                 decoration: nrInputDecoration(
                   context,
                   hintText: 'Search log',
                   suffixIcon: q.isEmpty
                       ? null
-                      : IconButton(
+                      : NrIconButton(
                           tooltip: 'Clear log search',
-                          icon: const LucideIcon('x', size: 18),
+                          icon: 'x',
                           onPressed: () => setState(_query.clear),
                         ),
                 ),
               ),
             ),
-            IconButton(
+            NrIconButton(
               tooltip: 'Copy log',
-              icon: LucideIcon(
-                'copy',
-                size: 20,
-                color: AppTheme.textSecondaryOf(context),
-              ),
+              icon: 'copy',
               onPressed: () {
                 Clipboard.setData(ClipboardData(text: shown.join('\n')));
                 ScaffoldMessenger.of(context).showSnackBar(
@@ -135,18 +130,18 @@ class _LogViewState extends State<LogView> {
           ],
         ),
         Wrap(
-          spacing: 8,
+          spacing: s8,
           crossAxisAlignment: WrapCrossAlignment.center,
           children: [
-            FilterChip(
-              label: Text('Problems ($problems)'),
+            NrChip(
+              label: 'Problems ($problems)',
               selected: _onlyProblems,
-              onSelected: (v) => setState(() => _onlyProblems = v),
+              onTap: () => setState(() => _onlyProblems = !_onlyProblems),
             ),
-            FilterChip(
-              label: const Text('Follow'),
+            NrChip(
+              label: 'Follow',
               selected: _follow,
-              onSelected: (v) => setState(() => _follow = v),
+              onTap: () => setState(() => _follow = !_follow),
             ),
             Text(
               '${shown.length} of ${widget.lines.length} lines',
@@ -154,27 +149,26 @@ class _LogViewState extends State<LogView> {
             ),
           ],
         ),
-        const SizedBox(height: 6),
+        const SizedBox(height: s8),
         Expanded(
           child: DecoratedBox(
             decoration: BoxDecoration(
               color: AppTheme.bgOf(context),
-              borderRadius: BorderRadius.circular(12),
+              borderRadius: BorderRadius.circular(AppTheme.radiusTile),
             ),
             child: shown.isEmpty
                 ? Center(child: Text('No log lines', style: muted))
                 : ListView.builder(
                     controller: _scroll,
-                    padding: const EdgeInsets.all(12),
+                    padding: const EdgeInsets.all(s8),
                     itemCount: shown.length,
                     itemBuilder: (_, i) => SelectableText(
                       shown[i],
-                      style: TextStyle(
+                      style: nrType(
+                        context,
+                        NrType.small,
                         color: _colour(context, classifyLogLine(shown[i])),
-                        fontFamily: 'monospace',
-                        fontSize: 12,
-                        height: 1.5,
-                      ),
+                      ).copyWith(fontFamily: 'monospace'),
                     ),
                   ),
           ),

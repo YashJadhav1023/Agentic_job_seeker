@@ -180,7 +180,11 @@ void main() {
       'Signed in',
       'You signed in yesterday 9:05 PM',
     );
-    says('lbg.wd3.myworkdayjobs.com', 'Saved', 'Created by NextRole');
+    says(
+      'lbg.wd3.myworkdayjobs.com',
+      'Saved, not checked yet',
+      'Created by NextRole',
+    );
     expect(_in('dice.com', find.text('Not finished')), findsOne);
     expect(_in('indeed.com', find.text('Not checked')), findsOne);
     expect(find.text('2 sites need you'), findsOne);
@@ -207,13 +211,13 @@ void main() {
     await _pump(t, server);
     const states = {
       'linkedin.com': 'Signed in',
-      'naukri.com': 'Saved',
+      'naukri.com': 'Saved, not checked yet',
       'indeed.com': 'Not signed in',
       'acme.avature.net': 'Signed in',
-      'koch.avature.net': 'Saved',
-      'lbg.wd3.myworkdayjobs.com': 'Saved',
-      'nextracker.wd5.myworkdayjobs.com': 'Saved',
-      'nttlimited.wd3.myworkdayjobs.com': 'Saved',
+      'koch.avature.net': 'Saved, not checked yet',
+      'lbg.wd3.myworkdayjobs.com': 'Saved, not checked yet',
+      'nextracker.wd5.myworkdayjobs.com': 'Saved, not checked yet',
+      'nttlimited.wd3.myworkdayjobs.com': 'Saved, not checked yet',
       'dice.com': 'Not finished',
     };
     for (final MapEntry(key: host, value: state) in states.entries) {
@@ -264,11 +268,11 @@ void main() {
     await _pump(t, server);
     // Saved cookies and a confirmed account are not proof of a sign-in.
     expect(find.text('Signed in'), findsNothing);
-    expect(_in('linkedin.com', find.text('Saved')), findsOne);
+    expect(_in('linkedin.com', find.text('Saved, not checked yet')), findsOne);
     expect(_in('naukri.com', find.text('Not signed in')), findsOne);
     expect(_in('indeed.com', find.text('Not checked')), findsOne);
     expect(_in('lbg.wd3.myworkdayjobs.com', find.text('Lbg')), findsOne);
-    expect(_in('lbg.wd3.myworkdayjobs.com', find.text('Saved')), findsOne);
+    expect(_in('lbg.wd3.myworkdayjobs.com', find.text('Saved, not checked yet')), findsOne);
     expect(_in('dice.com', find.text('Not finished')), findsOne);
     expect(find.byKey(const ValueKey('site-logins-search')), findsNothing);
   });
@@ -451,8 +455,7 @@ void main() {
       _Server(_full()),
       home: const Scaffold(body: SiteLoginsSummary()),
     );
-    expect(find.text('3 job boards, 8 company sites'), findsOne);
-    expect(find.text('2 need you'), findsOne);
+    expect(find.textContaining('2 need you'), findsOne);
     await t.tap(find.text('Site logins'));
     await t.pumpAndSettle();
     expect(find.byType(SiteLoginsScreen), findsOne);

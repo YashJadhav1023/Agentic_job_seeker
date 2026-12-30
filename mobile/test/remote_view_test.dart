@@ -111,6 +111,24 @@ ApiClient _mockRemoteClient({
 Finder _button(String tooltip) =>
     find.byWidgetPredicate((w) => w is IconButton && w.tooltip == tooltip);
 
+/// Taps one entry of the page menu.
+Future<void> _fromMenu(WidgetTester tester, String entry) async {
+  await tester.tap(find.byKey(const ValueKey('remote-view-menu')));
+  await tester.pump();
+  await tester.pump(const Duration(milliseconds: 400));
+  await tester.tap(find.text(entry));
+  await tester.pump();
+  await tester.pump(const Duration(milliseconds: 400));
+}
+
+/// Shows the page keys when they are folded away.
+Future<void> _showKeys(WidgetTester tester) async {
+  final show = find.byTooltip('Show page keys');
+  if (show.evaluate().isEmpty) return;
+  await tester.tap(show);
+  await tester.pump();
+}
+
 void main() {
   testWidgets(
     'unconditionally ignores letterbox taps, maps center tap, and sends 304 etag',
@@ -216,15 +234,16 @@ void main() {
       await tester.pump();
 
       // Invalid fallback URL scheme is safely rejected.
-      await tester.tap(find.byTooltip('Open in browser'));
+      await _fromMenu(tester, 'Open in browser');
       await tester.pump();
       expect(find.text('Fallback browser link is invalid.'), findsOneWidget);
 
       // 401 on input ends the session immediately.
+      await _showKeys(tester);
       await tester.tap(find.text('Enter'));
       await tester.pump();
       expect(
-        find.text('Authentication expired. Check your API token in Settings.'),
+        find.text('Authentication expired. Check your access code in Settings.'),
         findsOneWidget,
       );
 
@@ -265,11 +284,12 @@ void main() {
       await tester.pump();
       expect(tester.widget<TextField>(field).controller?.text, isEmpty);
 
+      await _showKeys(tester);
       await tester.tap(find.text('Enter'));
       await tester.pump();
-      await tester.tap(find.byTooltip('Page back'));
+      await _fromMenu(tester, 'Page back');
       await tester.pump();
-      await tester.tap(find.byTooltip('Reload page'));
+      await _fromMenu(tester, 'Reload page');
       await tester.pump();
 
       expect(sentInputs.map((e) => e['type']).toList(), [
@@ -430,6 +450,8 @@ void main() {
       );
       await tester.pump();
       expect(find.text('Open the check'), findsOneWidget);
+      await tester.tap(find.text('Other ways'));
+      await tester.pump();
       expect(find.text('Use my browser'), findsOneWidget);
 
       await tester.tap(find.byKey(const ValueKey('open-in-app-12')));
@@ -699,6 +721,7 @@ void main() {
       expect(frameCalls, 2);
 
       // End the session via input 404 while frame poll 2 is still in flight.
+      await _showKeys(tester);
       await tester.tap(find.text('Enter'));
       await tester.pump();
       expect(find.text('This browser request was skipped.'), findsOneWidget);
@@ -1158,6 +1181,7 @@ void main() {
       final field = find.byKey(const ValueKey('remote-view-text-input'));
       await tester.pump(const Duration(milliseconds: 10));
       await tester.pump();
+      await _showKeys(tester);
       await tester.enterText(field, 'user@example.com');
       expect(
         tester.widget<TextField>(field).controller?.text,
@@ -1195,9 +1219,9 @@ void main() {
       );
 
       // Reload and Back work while capture_failed is active without a frame.
-      await tester.tap(find.byTooltip('Reload page'));
+      await _fromMenu(tester, 'Reload page');
       await tester.pump();
-      await tester.tap(find.byTooltip('Page back'));
+      await _fromMenu(tester, 'Page back');
       await tester.pump();
       expect(sentInputs, [
         {'type': 'nav', 'action': 'reload'},
@@ -1246,10 +1270,18 @@ void main() {
     await tester.pump();
 
     expect(find.text('Waiting for the browser session…'), findsOneWidget);
-    final backBtn = tester.widget<IconButton>(_button('Page back'));
-    final reloadBtn = tester.widget<IconButton>(_button('Reload page'));
-    expect(backBtn.onPressed, isNull);
-    expect(reloadBtn.onPressed, isNull);
+    await tester.tap(find.byKey(const ValueKey('remote-view-menu')));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 400));
+    for (final entry in ['Page back', 'Reload page']) {
+      final item = tester.widget<PopupMenuItem<Object?>>(
+        find.ancestor(
+          of: find.text(entry),
+          matching: find.byWidgetPredicate((w) => w is PopupMenuItem),
+        ),
+      );
+      expect(item.enabled, isFalse, reason: entry);
+    }
     expect(sentInputs, isEmpty);
     await tester.pumpWidget(const SizedBox());
   });
@@ -1350,7 +1382,7 @@ void main() {
       );
       await tester.pump(const Duration(milliseconds: 10));
       await tester.pump();
-      await tester.tap(find.byTooltip('Reload page'));
+      await _fromMenu(tester, 'Reload page');
       ended = true;
       await tester.pump(const Duration(milliseconds: 110));
       await tester.pump();

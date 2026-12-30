@@ -57,10 +57,10 @@ ToolSpec _autopilotTool() => ToolSpec.fromJson({
   },
 });
 
-FilterChip _chip(WidgetTester tester, String label) =>
-    tester.widget<FilterChip>(
-      find.ancestor(of: find.text(label), matching: find.byType(FilterChip)),
-    );
+Finder _site(String label) => find.widgetWithText(SiteChoice, label);
+
+SiteChoice _chip(WidgetTester tester, String label) =>
+    tester.widget<SiteChoice>(_site(label));
 
 void main() {
   testWidgets(
@@ -98,7 +98,7 @@ void main() {
       expect(
         [
           for (final row in rows)
-            '${row.title}: ${(row.trailing! as LinkState).linked ? 'Linked' : 'Not linked'}',
+            '${row.title}: ${row.lines.whereType<LinkState>().single.linked ? 'Linked' : 'Not linked'}',
         ],
         [
           'LinkedIn: Not linked',
@@ -186,8 +186,8 @@ void main() {
       expect(_chip(tester, 'Naukri').selected, isTrue);
       expect(_chip(tester, 'Indeed').selected, isFalse);
 
-      await tester.tap(find.widgetWithText(FilterChip, 'Naukri'));
-      await tester.tap(find.widgetWithText(FilterChip, 'Indeed'));
+      await tester.tap(_site('Naukri'));
+      await tester.tap(_site('Indeed'));
       await tester.pumpAndSettle();
 
       await tester.tap(find.byKey(const ValueKey('tool-run')));
@@ -258,7 +258,7 @@ void main() {
       await tester.pump();
       await tester.pump();
 
-      await tester.tap(find.widgetWithText(FilterChip, 'Naukri'));
+      await tester.tap(_site('Naukri'));
       await tester.pump();
 
       completer.complete({
@@ -317,7 +317,7 @@ void main() {
       await tester.tap(find.text('Cancel'));
       await tester.pumpAndSettle();
 
-      await tester.tap(find.widgetWithText(FilterChip, 'Naukri'));
+      await tester.tap(_site('Naukri'));
       await tester.pumpAndSettle();
       await tester.tap(find.byKey(const ValueKey('tool-run')));
       await tester.pumpAndSettle();

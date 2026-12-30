@@ -4,7 +4,6 @@ import 'package:agentic_job_seeker/state/providers.dart';
 import 'package:agentic_job_seeker/ui/app.dart';
 import 'package:agentic_job_seeker/ui/widgets/nextrole_nav.dart';
 import 'package:agentic_job_seeker/ui/screens/tool_run_screen.dart';
-import 'package:agentic_job_seeker/ui/widgets/nextrole.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -79,14 +78,20 @@ void main() {
               ),
             ),
             statusProvider.overrideWith(
-              (ref) async => {'real_actions_allowed': false},
+              // Allowed as far as the phone knows; the server says no.
+              (ref) async => {'real_actions_allowed': true},
             ),
           ],
           child: JobSeekerApp(router: router),
         ),
       );
       await tester.pumpAndSettle();
-      await tester.tap(find.text('Practice mode'));
+      await tester.tap(find.text('For real'));
+      await tester.pumpAndSettle();
+      final more = find.text('More options');
+      await tester.ensureVisible(more);
+      await tester.pumpAndSettle();
+      await tester.tap(more);
       await tester.pumpAndSettle();
       await tester.enterText(find.byType(TextFormField), '37');
       await tester.ensureVisible(find.text('Start for real'));
@@ -107,12 +112,10 @@ void main() {
       ]);
       router.pop();
       await tester.pumpAndSettle();
-      expect(find.text('Full Autopilot'), findsOneWidget);
+      expect(find.text('Start applying'), findsOneWidget);
       expect(find.textContaining('Live request blocked.'), findsOneWidget);
-      expect(
-        tester.widget<NrSwitchRow>(find.byType(NrSwitchRow)).value,
-        isFalse,
-      );
+      expect(find.text('Start for real'), findsOneWidget);
+      expect(find.text('Start practice'), findsNothing);
       expect(
         tester
             .widget<TextFormField>(find.byType(TextFormField))
@@ -136,7 +139,15 @@ void main() {
       final requests = <Map<String, dynamic>>[];
       await tester.pumpWidget(
         testApp(
-          ToolRunScreen(name: 'autopilot_run', initial: initial),
+          // Allowed as far as the phone knows; the server says no.
+          ProviderScope(
+            overrides: [
+              statusProvider.overrideWith(
+                (ref) async => {'real_actions_allowed': true},
+              ),
+            ],
+            child: ToolRunScreen(name: 'autopilot_run', initial: initial),
+          ),
           client: testClient(
             handler: (request) async {
               if (request.method == 'GET') {
@@ -177,13 +188,10 @@ void main() {
         ),
       );
       await tester.pumpAndSettle();
-      expect(
-        tester.widget<NrSwitchRow>(find.byType(NrSwitchRow)).value,
-        isTrue,
-      );
-      await tester.tap(find.text('Practice mode'));
+      expect(find.text('Start practice'), findsOneWidget);
+      await tester.tap(find.text('For real'));
       await tester.pumpAndSettle();
-      expect(find.text('Start practice run'), findsNothing);
+      expect(find.text('Start practice'), findsNothing);
       await tester.tap(find.text('Start for real'));
       await tester.pumpAndSettle();
       await tester.tap(find.text('Cancel'));

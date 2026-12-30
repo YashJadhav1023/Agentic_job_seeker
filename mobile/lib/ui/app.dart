@@ -32,6 +32,7 @@ import 'widgets/device_registration_scope.dart';
 import 'widgets/lucide_icon.dart';
 import 'widgets/nextrole.dart';
 import 'widgets/nextrole_nav.dart';
+import 'widgets/nr_glass.dart';
 import 'widgets/review_widgets.dart';
 
 GoRouter buildRouter({String initialLocation = '/'}) {
@@ -44,17 +45,17 @@ GoRouter _routerFor(
   ValueNotifier<int> openSheets,
 ) => GoRouter(
   initialLocation: initialLocation,
+  // Every sheet opens on the root navigator.
+  observers: [NrSheetObserver(openSheets)],
   routes: [
     StatefulShellRoute.indexedStack(
       builder: (context, state, shell) =>
           _Shell(shell: shell, path: state.uri.path, openSheets: openSheets),
       branches: [
         StatefulShellBranch(
-          observers: [NrSheetObserver(openSheets)],
           routes: [GoRoute(path: '/', builder: (_, _) => const HomeScreen())],
         ),
         StatefulShellBranch(
-          observers: [NrSheetObserver(openSheets)],
           routes: [
             GoRoute(
               path: '/search',
@@ -66,7 +67,6 @@ GoRouter _routerFor(
           ],
         ),
         StatefulShellBranch(
-          observers: [NrSheetObserver(openSheets)],
           routes: [
             GoRoute(
               path: '/jobs',
@@ -85,7 +85,6 @@ GoRouter _routerFor(
           ],
         ),
         StatefulShellBranch(
-          observers: [NrSheetObserver(openSheets)],
           routes: [
             GoRoute(
               path: '/runs',
@@ -97,7 +96,6 @@ GoRouter _routerFor(
           ],
         ),
         StatefulShellBranch(
-          observers: [NrSheetObserver(openSheets)],
           initialLocation: '/menu',
           routes: [
             GoRoute(
@@ -130,6 +128,7 @@ GoRouter _routerFor(
         key: ValueKey('settings:${s.uri.query}'),
         focusServer: s.uri.queryParameters['focus'] == 'server',
         focusToken: s.uri.queryParameters['focus'] == 'token',
+        focusAppearance: s.uri.queryParameters['focus'] == 'appearance',
       ),
     ),
     // Full-screen editor on the root navigator. It must be pushable from
@@ -268,7 +267,7 @@ class _ShellBack extends StatelessWidget {
   }
 }
 
-class _Shell extends ConsumerWidget {
+class _Shell extends ConsumerStatefulWidget {
   const _Shell({
     required this.shell,
     required this.path,
@@ -279,12 +278,32 @@ class _Shell extends ConsumerWidget {
   final ValueNotifier<int> openSheets;
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) =>
-      _ShellBack(shell: shell, path: path, child: _layout(context, ref));
+  ConsumerState<_Shell> createState() => _ShellState();
+}
 
-  Widget _layout(BuildContext context, WidgetRef ref) {
+class _ShellState extends ConsumerState<_Shell> {
+  final _bars = NrBarHost();
+
+  @override
+  void dispose() {
+    _bars.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => NrBarScope(
+    host: _bars,
+    child: _ShellBack(
+      shell: widget.shell,
+      path: widget.path,
+      child: _layout(context),
+    ),
+  );
+
+  Widget _layout(BuildContext context) {
+    final _Shell(:shell, :path, :openSheets) = widget;
     final width = MediaQuery.sizeOf(context).width;
-    final largeText = MediaQuery.textScalerOf(context).scale(14) > 21;
+    final largeText = nrVeryLargeText(context);
     void select(int index) => shell.goBranch(
       index,
       initialLocation: index == shell.currentIndex || index == 4,
@@ -314,31 +333,14 @@ class _Shell extends ConsumerWidget {
                             : NavigationRailLabelType.all,
                         leading: Padding(
                           padding: EdgeInsets.symmetric(
-                            vertical: constraints.maxHeight < 520 ? 8 : 20,
+                            vertical: constraints.maxHeight < 520 ? s8 : s16,
                           ),
-                          child: Container(
-                            width: 32,
-                            height: 32,
-                            alignment: Alignment.center,
-                            decoration: BoxDecoration(
-                              color: AppTheme.primary,
-                              borderRadius: BorderRadius.circular(10),
-                            ),
-                            child: Text(
-                              'NR',
-                              style: const TextStyle(
-                                fontFamily: AppTheme.fontFamily,
-                                fontSize: 13,
-                                fontWeight: FontWeight.w800,
-                                color: Colors.white,
-                              ),
-                            ),
-                          ),
+                          child: const NrBrandMark(),
                         ),
                         destinations: [
                           for (final item in nextRoleNavItems)
                             NavigationRailDestination(
-                              icon: LucideIcon(item.icon, size: 20),
+                              icon: LucideIcon(item.icon, size: s24),
                               label: Text(item.label),
                             ),
                         ],
@@ -354,13 +356,19 @@ class _Shell extends ConsumerWidget {
         ),
       );
     }
-    return ValueListenableBuilder(
-      valueListenable: openSheets,
-      builder: (context, sheets, _) => Scaffold(
+    // Pages with an action bar of their own, or with one task to finish.
+    final onlyPage = path == '/documents' || path == '/settings/resume';
+    return ListenableBuilder(
+      listenable: Listenable.merge([openSheets, _bars]),
+      builder: (context, _) => Scaffold(
         extendBody: true,
         body: shell,
-        bottomNavigationBar: sheets > 0
+        bottomNavigationBar: onlyPage || _bars.hasActionBar
             ? null
+            : openSheets.value > 0
+            // Glass never lies on glass. The space stays, or a page that is
+            // scrolled to its end would jump.
+            ? SizedBox(height: NextRoleNavBar.heightOf(context))
             : NextRoleNavBar(
                 selectedIndex: shell.currentIndex,
                 onSelected: select,
@@ -370,6 +378,9 @@ class _Shell extends ConsumerWidget {
     );
   }
 }
+
+/// Colours of the first moment, before the saved theme is read.
+const _opening = NrColors.morningBlueLight;
 
 class JobSeekerApp extends ConsumerStatefulWidget {
   const JobSeekerApp({super.key, this.router});
@@ -430,8 +441,6 @@ class _JobSeekerAppState extends ConsumerState<JobSeekerApp> {
   bool _started = false;
   bool _openSettingsOnError = false;
   Uri? _lastRouteUri;
-  late final _light = AppTheme.lightTheme;
-  late final _dark = AppTheme.darkTheme;
 
   void _dismissRootPopups() {
     final nav = _router.routerDelegate.navigatorKey.currentState;
@@ -493,7 +502,7 @@ class _JobSeekerAppState extends ConsumerState<JobSeekerApp> {
       if (!ref.read(settingsProvider).isLoading) {
         return MaterialApp(
           debugShowCheckedModeBanner: false,
-          theme: _light,
+          theme: AppTheme.lightTheme,
           home: Scaffold(
             body: Center(
               child: Column(
@@ -517,19 +526,15 @@ class _JobSeekerAppState extends ConsumerState<JobSeekerApp> {
           ),
         );
       }
-      return const Directionality(
+      return Directionality(
         textDirection: TextDirection.ltr,
         child: ColoredBox(
-          color: AppTheme.lightBackground,
+          // The saved theme is not known yet.
+          color: _opening.ground,
           child: Center(
             child: Text(
               'Opening NextRole…',
-              style: TextStyle(
-                color: AppTheme.nextRoleBlue,
-                fontFamily: AppTheme.fontFamily,
-                fontWeight: FontWeight.w700,
-                fontSize: 20,
-              ),
+              style: NrType.title.style(color: _opening.button),
             ),
           ),
         ),
@@ -542,18 +547,32 @@ class _JobSeekerAppState extends ConsumerState<JobSeekerApp> {
       unawaited(_fcm.setClient(next));
     });
     final mode = ref.watch(themeModeProvider);
+    final bars = ref.watch(seeThroughBarsProvider);
     return DeviceRegistrationScope(
       controller: _fcm,
       child: MaterialApp.router(
         title: 'NextRole',
         debugShowCheckedModeBanner: false,
-        theme: mode == ThemeMode.dark ? _dark : _light,
+        theme: AppTheme.themeFor(
+          ref.watch(paletteProvider),
+          mode == ThemeMode.dark ? Brightness.dark : Brightness.light,
+        ),
         themeMode: mode,
+        themeAnimationDuration:
+            MediaQuery.maybeDisableAnimationsOf(context) ?? false
+            ? Duration.zero
+            : const Duration(milliseconds: 200),
         routerConfig: _router,
-        // Default system bar icons; a cobalt header overrides them.
         builder: (context, child) => AnnotatedRegion<SystemUiOverlayStyle>(
           value: nrOverlayStyle(Theme.of(context).brightness),
-          child: child ?? const SizedBox.shrink(),
+          child: NrGlassScope(
+            glass: bars.glass,
+            child: NrGlassGuard(
+              active: bars == SeeThroughBars.auto,
+              onSlow: ref.read(seeThroughBarsProvider.notifier).markSlow,
+              child: child ?? const SizedBox.shrink(),
+            ),
+          ),
         ),
       ),
     );

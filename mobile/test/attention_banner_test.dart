@@ -118,6 +118,8 @@ void main() {
       'minutes_left': 15,
     });
     expect(find.text('Sign in here'), findsOneWidget);
+    await tester.tap(find.text('Other ways'));
+    await tester.pump();
     expect(find.text('Use my browser'), findsOneWidget);
     expect(find.byType(TextField), findsNothing);
     await tester.pumpWidget(const SizedBox());

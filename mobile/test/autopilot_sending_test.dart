@@ -14,6 +14,7 @@ import 'package:http/http.dart' as http;
 
 import 'profile_details_helper.dart';
 import 'ui_regression_test.dart' show testApp, testClient;
+import 'field_finder.dart';
 
 const _sendsLabel = 'Scheduled autopilot sends real applications';
 
@@ -123,7 +124,7 @@ void main() {
           'Full Autopilot will send real applications every 2 hours, up to your '
           'daily limit of 12. This changes your shared default, so scheduled '
           'emails and scheduled application alarms that use the default also '
-          'become real. You can stop it any time with the Autopilot switch on Home.',
+          'become real. You can stop it any time with the Automatic mode switch on Home.',
         ),
         findsOneWidget,
       );
@@ -368,9 +369,7 @@ void main() {
 
       // Edit only the name field (leave safety switches untouched).
       await openProfileDetails(tester, 'Contact and location');
-      final nameField = find.byWidgetPredicate(
-        (w) => w is TextField && w.decoration?.labelText == 'Full name',
-      );
+      final nameField = fieldLabelled('Full name');
       await tester.ensureVisible(nameField);
       await tester.enterText(nameField, 'Updated candidate');
       await tester.pumpAndSettle();
@@ -399,7 +398,7 @@ void main() {
         },
       ]);
       expect(patches.last.containsKey('safety'), isFalse);
-      await tester.tap(find.byType(BackButton));
+      await tester.tap(find.byTooltip('Back'));
       await tester.pumpAndSettle();
       await tester.ensureVisible(find.text(_sendsLabel));
       await tester.pumpAndSettle();

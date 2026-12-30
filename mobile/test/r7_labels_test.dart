@@ -92,7 +92,7 @@ void main() {
     );
     await tester.pumpAndSettle();
     // Only the practice run is marked: a lookup never sends anything.
-    expect(find.text('Practice'), findsOneWidget);
+    expect(find.textContaining('Practice'), findsOneWidget);
     expect(
       find.text('Contact discovery finished. This does not send emails.'),
       findsOneWidget,
@@ -252,18 +252,18 @@ void main() {
       find.text('Previously employed by hiring company (default)'),
       findsNothing,
     );
-    NrChip answer(String text) => tester.widget<NrChip>(
+    final answers = tester.widget<NrChoiceGrid<String>>(
       find.descendant(
         of: find.byKey(
           const ValueKey(
             'choice:Previously employed by hiring company (fallback)',
           ),
         ),
-        matching: find.widgetWithText(NrChip, text),
+        matching: find.byType(NrChoiceGrid<String>),
       ),
     );
-    expect(answer('Yes').selected, isTrue);
-    expect(answer('No').selected, isFalse);
+    expect([for (final c in answers.choices) c.label], ['Yes', 'No']);
+    expect(answers.selected, {'Yes'});
     await tester.pumpWidget(const SizedBox());
   });
 }

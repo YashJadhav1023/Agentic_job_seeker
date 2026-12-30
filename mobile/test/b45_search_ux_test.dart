@@ -7,7 +7,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 
-import 'screen_regressions_test.dart' show openBoards, phoneSize, reveal;
+import 'screen_regressions_test.dart' show phoneSize, reveal;
+import 'search_activity_helpers.dart';
 import 'ui_regression_test.dart' show testApp, testClient;
 
 http.Response _toolResponse(
@@ -138,32 +139,34 @@ void main() {
       );
       await tester.pumpAndSettle();
 
-      await openBoards(tester);
-      for (final name in ['LinkedIn', 'Indeed', 'Naukri']) {
-        final chip = find.widgetWithText(FilterChip, name);
-        await reveal(tester, chip);
-        expect(tester.widget<FilterChip>(chip).selected, isTrue);
+      await openBoardSheet(tester);
+      for (final id in ['linkedin', 'indeed', 'naukri']) {
+        expect(boardPicked(tester, id), isTrue, reason: id);
       }
-      for (final name in ['Google Jobs', 'Glassdoor']) {
-        final chip = find.widgetWithText(FilterChip, name);
-        await reveal(tester, chip);
-        expect(tester.widget<FilterChip>(chip).selected, isFalse);
+      for (final id in ['google', 'glassdoor']) {
+        expect(boardPicked(tester, id), isFalse, reason: id);
+        // Each board that needs a key says so on its own row.
+        expect(
+          find.descendant(
+            of: boardRow(id),
+            matching: find.text('Needs a key, add it in Settings'),
+          ),
+          findsOneWidget,
+        );
       }
       expect(
         find.text(
-          'Google Jobs and Glassdoor need an OpenWeb Ninja or SerpApi key, which you add in Settings. Free Feeds need no key.',
+          'The key comes from OpenWeb Ninja or SerpApi. Free Feeds need no key.',
         ),
         findsOneWidget,
       );
 
       // Both remain selectable and are sent when selected.
-      for (final name in ['Google Jobs', 'Glassdoor']) {
-        final chip = find.widgetWithText(FilterChip, name);
-        await reveal(tester, chip);
-        await tester.tap(chip);
-        await tester.pumpAndSettle();
-        expect(tester.widget<FilterChip>(chip).selected, isTrue);
+      for (final id in ['google', 'glassdoor']) {
+        await toggleBoardRow(tester, id);
+        expect(boardPicked(tester, id), isTrue, reason: id);
       }
+      await closeSheet(tester);
       final start = find.text('Find jobs');
       await reveal(tester, start);
       await tester.tap(start);
@@ -213,23 +216,28 @@ void main() {
       await tester.tap(start);
       await tester.pumpAndSettle();
 
-      const hint =
-          'Tick jobs, then tap Review selected to apply. Tap a job to check the posting and your match first.';
+      expect(find.text('Tap a job to read it and apply'), findsOneWidget);
+      const hint = 'Tick jobs, then tap Review selected to apply.';
+      expect(find.text(hint), findsNothing);
+      await tester.tap(find.text('Select several'));
+      await tester.pumpAndSettle();
       expect(find.text(hint), findsOneWidget);
       final hintTop = tester.getTopLeft(find.text(hint)).dy;
       final firstCardTop = tester.getTopLeft(find.byType(JobCard).first).dy;
       expect(hintTop, lessThan(firstCardTop));
 
       // Ticking a job hides the hint; unticking restores it.
-      await tester.tap(find.byType(Checkbox).first);
+      await tester.tap(find.byType(JobCard).first);
       await tester.pumpAndSettle();
       expect(find.text(hint), findsNothing);
-      await tester.tap(find.byType(Checkbox).first);
+      await tester.tap(find.byType(JobCard).first);
       await tester.pumpAndSettle();
       expect(find.text(hint), findsOneWidget);
 
       // When no jobs are listed, the hint is not shown.
-      await tester.tap(find.text('New search'));
+      await tester.tap(find.text('Cancel'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byTooltip('New search'));
       await tester.pumpAndSettle();
       returnedJobs = const [];
       await reveal(tester, start);

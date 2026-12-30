@@ -102,7 +102,7 @@ class LucideIcon extends StatelessWidget {
       size: Size.square(size),
       painter: _LucidePainter(
         lucideIconData[name] ?? _extraIcons[name] ?? const [],
-        color ?? iconTheme.color ?? const Color(0xFF000000),
+        color ?? iconTheme.color ?? Theme.of(context).colorScheme.onSurface,
         fill,
         strokeWidth,
       ),

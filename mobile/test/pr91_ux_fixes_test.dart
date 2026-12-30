@@ -4,9 +4,9 @@ import 'package:agentic_job_seeker/api/client.dart';
 import 'package:agentic_job_seeker/state/providers.dart';
 import 'package:agentic_job_seeker/ui/screens/jobs_screen.dart';
 import 'package:agentic_job_seeker/ui/widgets/attention_banner.dart';
-import 'package:agentic_job_seeker/ui/widgets/lucide_icon.dart';
 import 'package:agentic_job_seeker/ui/widgets/job_widgets.dart'
     show groupedSkipReasons;
+import 'package:agentic_job_seeker/ui/widgets/nextrole.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -64,10 +64,6 @@ Map<String, dynamic> _row({Map<String, dynamic> extra = const {}}) => {
   ...extra,
 };
 
-final _mapPin = find.byWidgetPredicate(
-  (w) => w is LucideIcon && w.name == 'map-pin',
-);
-
 void main() {
   testWidgets(
     'attention row shows location, posting link and choices at 320px',
@@ -85,10 +81,12 @@ void main() {
         ),
       );
       expect(find.text('San Jose, Costa Rica'), findsOneWidget);
-      expect(_mapPin, findsOneWidget);
       expect(find.text('Open posting'), findsOneWidget);
-      expect(find.byType(ChoiceChip), findsNWidgets(2));
-      await tester.tap(find.widgetWithText(ChoiceChip, 'No'));
+      final grid = tester.widget<NrChoiceGrid<String>>(
+        find.byType(NrChoiceGrid<String>),
+      );
+      expect(grid.choices, hasLength(2));
+      await tester.tap(find.text('No'));
       await tester.pump();
       expect(find.widgetWithText(TextField, 'No'), findsOneWidget);
       await tester.tap(find.text('Send'));
@@ -104,8 +102,7 @@ void main() {
   ) async {
     await _pump(tester, _row(extra: {'url': 'not a url'}));
     expect(find.text('Open posting'), findsNothing);
-    expect(find.byType(ChoiceChip), findsNothing);
-    expect(_mapPin, findsNothing);
+    expect(find.byType(NrChoiceGrid<String>), findsNothing);
     await tester.pumpWidget(const SizedBox());
   });
 
@@ -188,6 +185,8 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('Alpha Role'), findsOneWidget);
     expect(find.text('Beta Role'), findsOneWidget);
+    await tester.tap(find.byKey(const ValueKey('jobs-search')));
+    await tester.pumpAndSettle();
     await tester.enterText(find.byType(TextField).first, 'costa rica');
     await tester.pumpAndSettle();
     expect(find.text('Alpha Role'), findsOneWidget);

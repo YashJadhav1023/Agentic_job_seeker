@@ -8,6 +8,7 @@ import 'package:agentic_job_seeker/ui/screens/runs_screen.dart';
 import 'package:agentic_job_seeker/ui/screens/whatsapp_screen.dart';
 import 'package:agentic_job_seeker/ui/theme.dart';
 import 'package:agentic_job_seeker/ui/widgets/job_widgets.dart';
+import 'package:agentic_job_seeker/ui/widgets/nextrole.dart';
 import 'package:agentic_job_seeker/ui/widgets/review_widgets.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -52,7 +53,7 @@ void main() {
           ),
         ),
       );
-      expect(find.textContaining('Career'), findsOneWidget);
+      expect(find.textContaining('Company site'), findsOneWidget);
       expect(find.textContaining('TargetClosedError'), findsOneWidget);
       expect(find.textContaining('Matching skills:'), findsNothing);
     },
@@ -164,7 +165,7 @@ void main() {
         ),
       );
       await tester.pumpAndSettle();
-      expect(find.widgetWithText(AppBar, 'Saved form answers'), findsOneWidget);
+      expect(find.widgetWithText(NrHeader, 'Saved form answers'), findsOneWidget);
       expect(find.text('No saved answers yet'), findsOneWidget);
       expect(find.text('Add an answer'), findsOneWidget);
       expect(tester.takeException(), isNull);

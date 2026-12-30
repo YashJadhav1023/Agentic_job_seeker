@@ -163,11 +163,11 @@ void main() {
       await tester.tap(find.text('Try again'));
       await tester.pumpAndSettle();
       expect(find.text('Opening NextRole…'), findsOneWidget);
-      expect(find.text('Let your job search run itself'), findsNothing);
+      expect(find.text('3 steps to start'), findsNothing);
       expect(fcm.initializeCalls, 0);
       store.ready.complete(const ServerSettings());
       await tester.pumpAndSettle();
-      expect(find.text('Let your job search run itself'), findsOneWidget);
+      expect(find.text('3 steps to start'), findsOneWidget);
       expect(fcm.initializeCalls, 1);
       expect(fcm.getTokenCalls, 0);
       await tester.pumpWidget(const SizedBox());
@@ -674,7 +674,7 @@ void main() {
       router.routerDelegate.currentConfiguration.uri.queryParameters['stage'],
       'review',
     );
-    expect(find.widgetWithText(NrScreenHeader, 'Jobs'), findsOneWidget);
+    expect(find.widgetWithText(NrHeader, 'Jobs'), findsOneWidget);
     expect(
       tester
           .widget<NrChip>(find.byKey(const ValueKey('jobs-stage:review')))
@@ -768,7 +768,7 @@ void main() {
         router.routerDelegate.currentConfiguration.uri.queryParameters['stage'],
         'review',
       );
-      expect(find.text('One question to answer'), findsOneWidget);
+      expect(find.textContaining('1 question. We never guess'), findsOneWidget);
       expect(
         find.descendant(
           of: find.byType(NrSheet),
@@ -864,7 +864,7 @@ void main() {
       fcm.emitOpened({'kind': 'question', 'job_id': '10'});
       await tester.pumpAndSettle();
 
-      expect(find.text('One question to answer'), findsOneWidget);
+      expect(find.textContaining('1 question. We never guess'), findsOneWidget);
       expect(
         find.descendant(
           of: find.byType(NrSheet),
@@ -875,12 +875,12 @@ void main() {
 
       Navigator.of(tester.element(find.byType(NrSheet))).pop();
       await tester.pumpAndSettle();
-      expect(find.text('One question to answer'), findsNothing);
+      expect(find.textContaining('1 question. We never guess'), findsNothing);
 
       fcm.emitOpened({'kind': 'question', 'job_id': '20'});
       await tester.pumpAndSettle();
 
-      expect(find.text('One question to answer'), findsOneWidget);
+      expect(find.textContaining('1 question. We never guess'), findsOneWidget);
       expect(
         find.descendant(
           of: find.byType(NrSheet),

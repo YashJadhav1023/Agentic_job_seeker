@@ -13,6 +13,8 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 
+import 'search_activity_helpers.dart';
+
 void phoneSize(WidgetTester tester) {
   tester.view.physicalSize = const Size(360, 740);
   tester.view.devicePixelRatio = 1;
@@ -101,14 +103,6 @@ Future<void> reveal(WidgetTester tester, Finder target) async {
   await tester.pumpAndSettle();
 }
 
-/// The job boards of the search form sit behind one row that names them.
-Future<void> openBoards(WidgetTester tester) async {
-  if (find.byType(FilterChip).evaluate().isNotEmpty) return;
-  await reveal(tester, find.text('Job boards'));
-  await tester.tap(find.text('Job boards'));
-  await tester.pumpAndSettle();
-}
-
 void main() {
   testWidgets('Saved jobs filters can be reached and changed on Android', (
     tester,
@@ -137,9 +131,13 @@ void main() {
       ),
     );
     await tester.pumpAndSettle();
-    expect(find.widgetWithText(NrScreenHeader, 'Jobs'), findsOneWidget);
+    expect(find.widgetWithText(NrHeader, 'Jobs'), findsOneWidget);
     expect(find.text('Filters'), findsNothing);
     expect(find.byType(DropdownButtonFormField<String>), findsNothing);
+    // The search field opens from the header.
+    expect(find.byType(TextField), findsNothing);
+    await tester.tap(find.byKey(const ValueKey('jobs-search')));
+    await tester.pumpAndSettle();
     expect(find.byType(TextField), findsOneWidget);
     await tester.ensureVisible(
       find.byKey(const ValueKey('jobs-stage:applied')),
@@ -183,18 +181,16 @@ void main() {
         ),
       );
       await tester.pumpAndSettle();
-      await openBoards(tester);
-      for (final name in ['LinkedIn', 'Indeed', 'Naukri', 'Free Feeds']) {
-        final chip = find.widgetWithText(FilterChip, name);
-        await reveal(tester, chip);
-        expect(tester.widget<FilterChip>(chip).selected, isTrue);
-        await tester.tap(chip);
-        await tester.pumpAndSettle();
+      // The boards are rows in a sheet behind the row that names them.
+      await openBoardSheet(tester);
+      for (final id in ['linkedin', 'indeed', 'naukri', 'feeds']) {
+        expect(boardPicked(tester, id), isTrue, reason: id);
+        await toggleBoardRow(tester, id);
+        expect(boardPicked(tester, id), isFalse, reason: id);
       }
-      final google = find.widgetWithText(FilterChip, 'Google Jobs');
-      expect(tester.widget<FilterChip>(google).selected, isFalse);
-      final glassdoor = find.widgetWithText(FilterChip, 'Glassdoor');
-      expect(tester.widget<FilterChip>(glassdoor).selected, isFalse);
+      expect(boardPicked(tester, 'google'), isFalse);
+      expect(boardPicked(tester, 'glassdoor'), isFalse);
+      await closeSheet(tester);
       final submit = find.text('Find jobs');
       await reveal(tester, submit);
       await tester.tap(submit);

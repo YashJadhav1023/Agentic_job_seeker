@@ -20,7 +20,7 @@ final reviewProvider = FutureProvider.autoDispose<Map<String, dynamic>>(
   (ref) => requireClient(ref).review(),
 );
 
-/// Single source of truth for "N jobs need review" on Home, Jobs tab and nav dot.
+/// Single source of truth for "N jobs need you" on Home, Jobs tab and nav dot.
 int? reviewNeedsCount(Map<String, dynamic>? reviewData) {
   if (reviewData == null) return null;
   final items = reviewData['items'];
@@ -61,7 +61,7 @@ Future<Map<String, int>?> confirmNotSent(
               'A missing email alone does not prove the application failed. '
               'Check the employer’s site first.',
           for (final job in jobs)
-            '${jobText(job, 'title')} · ${jobText(job, 'company')} (#${jobId(job)})',
+            '${jobText(job, 'title')}, ${jobText(job, 'company')} (#${jobId(job)})',
         ].join('\n\n'),
       ),
       actions: [
@@ -281,6 +281,24 @@ void showReviewActionFeedback(
   );
 }
 
+/// The parts of one job's sheet: [body] in the card that scrolls, then at the
+/// foot [note], the only filled button [main] and the quiet [second] one.
+typedef ReviewParts = ({
+  List<Widget> body,
+  Widget? note,
+  Widget? main,
+  Widget? second,
+});
+
+typedef ReviewLayout = Widget Function(BuildContext context, ReviewParts parts);
+
+/// All parts under each other, where there is no foot to pin them to.
+Widget reviewColumn(BuildContext context, ReviewParts parts) => Column(
+  crossAxisAlignment: CrossAxisAlignment.stretch,
+  spacing: s8,
+  children: [...parts.body, ?parts.note, ?parts.main, ?parts.second],
+);
+
 class ReviewWhatsNeededSection extends ConsumerStatefulWidget {
   const ReviewWhatsNeededSection({
     super.key,
@@ -288,8 +306,12 @@ class ReviewWhatsNeededSection extends ConsumerStatefulWidget {
     required this.onActionDone,
     this.messenger,
     this.router,
+    this.layout = reviewColumn,
   });
 
+  /// Where the parts go. The answers live here, so they stay in place when the
+  /// parts are laid out again.
+  final ReviewLayout layout;
   final Map<String, dynamic> job;
   final VoidCallback onActionDone;
   final ScaffoldMessengerState? messenger;
@@ -355,7 +377,12 @@ class _ReviewWhatsNeededSectionState
         _chipAnswers.remove(id);
         _controllers.putIfAbsent(
           id,
-          () => TextEditingController(text: multiple ? '' : existing),
+          // The foot says how many questions are still open.
+          () =>
+              TextEditingController(text: multiple ? '' : existing)
+                ..addListener(() {
+                  if (mounted) setState(() {});
+                }),
         );
       } else {
         _controllers.remove(id)?.dispose();
@@ -598,69 +625,70 @@ class _ReviewWhatsNeededSectionState
     }
   }
 
-  Widget _phoneActions(BuildContext context, String url, String platform) {
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        NrSectionTitle(
-          _confirmingNaukri
-              ? 'Did you submit this application?'
-              : 'Apply on your phone',
+  /// One thing the owner can do besides the main button.
+  Widget _row(String title, String icon, VoidCallback onTap, {Key? key}) =>
+      NrListRow(
+        key: key,
+        title: title,
+        icon: icon,
+        onTap: () {
+          if (!_busy) onTap();
+        },
+      );
+
+  Widget _skipRow() => _row('Skip this job', 'ban', () => _runAction('skip'));
+
+  Widget _padded(Widget child) => Padding(
+    padding: const EdgeInsets.fromLTRB(s16, 0, s16, s16),
+    child: child,
+  );
+
+  ReviewParts _phoneParts(String url, String platform) => (
+    body: [
+      SheetBand(
+        title: _confirmingNaukri
+            ? 'Did you submit this application?'
+            : 'Apply on your phone',
+        text: _confirmingNaukri
+            ? 'Only mark it applied if $platform or the employer confirmed it.'
+            : 'Nothing was sent. Open this posting in the $platform app or your browser, then come back to record the result.',
+        tone: NrTone.needsYou,
+      ),
+      if (!_confirmingNaukri) ...[
+        _row(
+          'I already applied',
+          'check',
+          () => setState(() => _confirmingNaukri = true),
         ),
-        const SizedBox(height: 6),
-        Text(
-          _confirmingNaukri
-              ? 'Only mark it applied if $platform or the employer confirmed it.'
-              : 'Nothing was sent. Open this posting in the $platform app or your browser, then come back to record the result.',
-          style: _body(context),
-        ),
-        const SizedBox(height: 16),
-        if (_confirmingNaukri) ...[
-          FilledButton(
-            onPressed: _busy ? null : () => _runAction('mark_applied'),
-            child: const Text('Yes, mark applied'),
+        _rowLine(context),
+        _row('Copy link', 'copy', () => _copyLink(url, platform)),
+        _rowLine(context),
+        _skipRow(),
+      ],
+    ],
+    note: null,
+    main: _confirmingNaukri
+        ? NrButton(
+            label: 'Yes, mark applied',
+            busy: _busy,
+            onPressed: () => _runAction('mark_applied'),
+          )
+        : NrButton(
+            label: 'Open in $platform',
+            icon: 'external-link',
+            busy: _busy,
+            onPressed: () => _openNaukri(url),
           ),
-          const SizedBox(height: 8),
-          OutlinedButton(
+    second: _confirmingNaukri
+        ? NrButton(
+            label: 'Not yet',
+            kind: NrButtonKind.plain,
             onPressed: _busy
                 ? null
                 : () => setState(() => _confirmingNaukri = false),
-            child: const Text('Not yet'),
-          ),
-        ] else ...[
-          FilledButton.icon(
-            onPressed: _busy ? null : () => _openNaukri(url),
-            icon: const LucideIcon('external-link'),
-            label: Text('Open in $platform'),
-          ),
-          const SizedBox(height: 8),
-          OutlinedButton(
-            onPressed: _busy
-                ? null
-                : () => setState(() => _confirmingNaukri = true),
-            child: const Text('I already applied'),
-          ),
-          Wrap(
-            alignment: WrapAlignment.center,
-            children: [
-              TextButton.icon(
-                onPressed: _busy ? null : () => _copyLink(url, platform),
-                icon: const LucideIcon('copy', size: 17),
-                label: const Text('Copy link'),
-              ),
-              TextButton(
-                onPressed: _busy ? null : () => _runAction('skip'),
-                child: const Text('Skip job'),
-              ),
-            ],
-          ),
-        ],
-      ],
-    );
-  }
-
-  TextStyle _body(BuildContext context) =>
-      nrText(context, size: 15, color: AppTheme.textSecondaryOf(context));
+          )
+        : null,
+  );
 
   Future<void> _checkEmails() async {
     if (_busy) return;
@@ -814,429 +842,474 @@ class _ReviewWhatsNeededSectionState
   }
 
   Widget _screenshotBox(Widget child) => ClipRRect(
-    borderRadius: BorderRadius.circular(12),
+    borderRadius: BorderRadius.circular(AppTheme.radiusTile),
     child: ConstrainedBox(
       constraints: const BoxConstraints(maxHeight: 220),
       child: child,
     ),
   );
 
-  /// What the owner can do next, the main action first.
-  List<Widget> _actions(
-    BuildContext context, {
+  /// What the owner can do next: the main button, then the other ways as rows.
+  /// With [answering] the main button is already "Save and apply".
+  ({Widget? main, Widget? second, List<Widget> rows}) _actions({
     required String need,
     required bool isCompanySite,
     required bool canRetry,
     required bool hasApplyUrl,
     required String applyUrl,
     required String employerHost,
-    required bool mainTaken,
+    required bool answering,
   }) {
-    final skip = TextButton(
-      onPressed: _busy ? null : () => _runAction('skip'),
-      child: const Text('Skip job'),
-    );
-    final other = otherListing(widget.job);
+    final job = widget.job;
+    final other = otherListing(job);
     if (other != null) {
-      return [
-        FilledButton.icon(
-          onPressed: _busy ? null : () => _openOtherListing(other),
-          icon: const LucideIcon('briefcase'),
-          label: const Text('View the other listing'),
+      return (
+        main: NrButton(
+          label: 'View the other listing',
+          busy: _busy,
+          onPressed: () => _openOtherListing(other),
         ),
-        skip,
-      ];
+        second: null,
+        rows: [_skipRow()],
+      );
     }
     if (isCompanySite) {
       if (_confirmingCompanySite) {
-        return [
-          Text(
-            'Did you send this application?',
-            style: nrText(context, size: 16, weight: FontWeight.w700),
+        return (
+          main: NrButton(
+            label: 'I applied',
+            busy: _busy,
+            onPressed: () => _runAction('mark_applied'),
           ),
-          FilledButton(
-            onPressed: _busy ? null : () => _runAction('mark_applied'),
-            child: const Text('I applied'),
-          ),
-          OutlinedButton(
+          second: NrButton(
+            label: 'Not yet',
+            kind: NrButtonKind.plain,
             onPressed: _busy
                 ? null
                 : () => setState(() => _confirmingCompanySite = false),
-            child: const Text('Not yet'),
           ),
-        ];
+          rows: const [],
+        );
       }
-      return [
-        if (hasApplyUrl && jobId(widget.job) != null)
-          FilledButton.icon(
-            key: ValueKey('review-copilot-${jobId(widget.job)}'),
-            onPressed: _busy
-                ? null
-                : () => context.push(
-                    '/copilot',
-                    extra: {
-                      'job_id': jobId(widget.job),
-                      'task_id': (widget.job['task_id'] as num?)?.toInt(),
-                      'url': applyUrl,
-                      'title': jobText(widget.job, 'title'),
-                      'company': jobText(widget.job, 'company'),
-                    },
-                  ),
-            icon: const LucideIcon('square-pen'),
-            label: Text(
-              employerHost.isEmpty
-                  ? 'Open and autofill'
-                  : 'Autofill on $employerHost',
-              textAlign: TextAlign.center,
+      final canFill = hasApplyUrl && jobId(job) != null;
+      final fillKey = ValueKey('review-copilot-${jobId(job)}');
+      final fillLabel = employerHost.isEmpty
+          ? 'Open and autofill'
+          : 'Autofill on $employerHost';
+      void fill() => context.push(
+        '/copilot',
+        extra: {
+          'job_id': jobId(job),
+          'task_id': (job['task_id'] as num?)?.toInt(),
+          'url': applyUrl,
+          'title': jobText(job, 'title'),
+          'company': jobText(job, 'company'),
+        },
+      );
+      final openLabel = employerHost.isEmpty
+          ? 'Open company site'
+          : 'Open $employerHost';
+      final board = jobText(job, 'board_url');
+      return (
+        main: canFill
+            ? NrButton(
+                key: fillKey,
+                label: fillLabel,
+                icon: 'square-pen',
+                busy: _busy,
+                onPressed: fill,
+              )
+            : NrButton(
+                label: openLabel,
+                icon: 'external-link',
+                busy: _busy,
+                onPressed: () => _openCompanySite(applyUrl),
+              ),
+        second: null,
+        rows: [
+          if (canFill && answering)
+            _row(fillLabel, 'square-pen', fill, key: fillKey),
+          if (canFill || answering)
+            _row(openLabel, 'external-link', () => _openCompanySite(applyUrl)),
+          if (employerHost.isNotEmpty && board.isNotEmpty)
+            _row(
+              'See the posting on ${pageHost(board)}',
+              'globe',
+              () => openJobPosting(context, board),
             ),
-          ),
-        OutlinedButton.icon(
-          onPressed: _busy ? null : () => _openCompanySite(applyUrl),
-          icon: const LucideIcon('external-link'),
-          label: Text(
-            employerHost.isEmpty ? 'Open company site' : 'Open $employerHost',
-            textAlign: TextAlign.center,
-          ),
-        ),
-        if (employerHost.isNotEmpty &&
-            jobText(widget.job, 'board_url').isNotEmpty)
-          TextButton(
-            onPressed: _busy
-                ? null
-                : () =>
-                      openJobPosting(context, jobText(widget.job, 'board_url')),
-            child: Text(
-              'See the posting on ${pageHost(jobText(widget.job, 'board_url'))}',
-            ),
-          ),
-        if (canRetryCompanySite(widget.job))
-          OutlinedButton.icon(
-            onPressed: _busy ? null : () => _runAction('retry'),
-            icon: const LucideIcon('refresh-cw'),
-            label: const Text('Retry'),
-          ),
-        skip,
-      ];
+          if (canRetryCompanySite(job))
+            _row('Retry', 'refresh-cw', () => _runAction('retry')),
+          if (!answering) _skipRow(),
+        ],
+      );
     }
     if (need == 'check_sent') {
-      return [
-        FilledButton.icon(
-          onPressed: _busy ? null : _checkEmails,
-          icon: const LucideIcon('mail'),
-          label: const Text('Check email'),
+      return (
+        main: NrButton(
+          label: 'Check email',
+          icon: 'mail',
+          busy: _busy,
+          onPressed: _checkEmails,
         ),
-        if (_emailNotFound)
-          OutlinedButton.icon(
-            onPressed: _busy ? null : _retryAfterEmailNotFound,
-            icon: const LucideIcon('refresh-cw'),
-            label: const Text('Retry applying'),
-          ),
-        OutlinedButton(
-          onPressed: _busy ? null : () => _runAction('not_applied'),
-          child: const Text('Not sent'),
-        ),
-      ];
+        second: null,
+        rows: [
+          if (_emailNotFound)
+            _row('Retry applying', 'refresh-cw', _retryAfterEmailNotFound),
+          _row('Not sent', 'x', () => _runAction('not_applied')),
+        ],
+      );
     }
+    return (
+      main: canRetry
+          ? NrButton(
+              label: 'Retry',
+              icon: 'refresh-cw',
+              busy: _busy,
+              onPressed: () => _runAction('retry'),
+            )
+          : null,
+      second: null,
+      rows: [if (!answering) _skipRow()],
+    );
+  }
+
+  /// Why the job stopped is written once, in one band with every line that
+  /// belongs to it.
+  List<Widget> _stopped(
+    BuildContext context, {
+    required String need,
+    required String reason,
+    required String detail,
+    required String applyUrl,
+    required bool duplicate,
+    required bool confirming,
+  }) {
+    final job = widget.job;
+    final missing = missingAnswers(job);
+    final retryBlocked = retryBlockedReason(job);
+    final manualEmployer = job['manual_employer_link'] == true;
+    final noQuestions = need == 'answer' && !duplicate;
+    final canReopen =
+        noQuestions &&
+        job['can_reopen_form'] == true &&
+        retryBlocked.isEmpty &&
+        !manualEmployer;
+    final unreadable =
+        noQuestions &&
+        job['can_reopen_form'] != true &&
+        missing.isEmpty &&
+        !reason.toLowerCase().contains('waited for your answer');
+    final host = pageHost(applyUrl);
+    final notes = [
+      if (manualEmployer && !duplicate)
+        'Check the employer and role on ${host.isEmpty ? 'the company site' : host} before applying.',
+      retryBlocked,
+      if (canReopen) 'The form timed out before submission. Reopen it to review the question again.',
+      if (unreadable) 'No question could be read from this form. Open the company site to finish applying.',
+      if (noQuestions) detail,
+    ].where((s) => s.isNotEmpty);
     return [
-      if (!mainTaken && canRetry)
-        FilledButton.icon(
-          onPressed: _busy ? null : () => _runAction('retry'),
-          icon: const LucideIcon('refresh-cw'),
-          label: const Text('Retry'),
+      SheetBand(
+        title: confirming
+            ? 'Did you send this application?'
+            : applicationLabel(job),
+        text: confirming ? '' : reason,
+        tone: need == 'error' && !confirming ? NrTone.danger : NrTone.needsYou,
+        children: confirming
+            ? const []
+            : [
+                if (!duplicate)
+                  for (final question in missing)
+                    Text('• $question', style: nrType(context, NrType.text)),
+                for (final note in notes)
+                  Text(note, style: nrType(context, NrType.text)),
+              ],
+      ),
+      if (canReopen && !confirming)
+        _row('Reopen form', 'refresh-cw', () => _runAction('retry')),
+    ];
+  }
+
+  Widget _details(String detail, Widget? screenshot) => NrDisclosure(
+    title: 'Details',
+    icon: 'file-text',
+    childrenPadding: const EdgeInsets.fromLTRB(s16, 0, s16, s16),
+    children: [
+      if (detail.isNotEmpty)
+        Align(
+          alignment: Alignment.centerLeft,
+          child: Text(detail, style: nrType(context, NrType.small)),
         ),
-      skip,
+      if (detail.isNotEmpty && screenshot != null) const SizedBox(height: s16),
+      ?screenshot,
+    ],
+  );
+
+  Widget _rowLine(BuildContext context) =>
+      Divider(indent: nrVeryLargeText(context) ? s16 : 72, endIndent: s16);
+
+  static bool _countOnly(String reason, int count) =>
+      count > 0 &&
+      RegExp('^The bot needs $count answers? to finish this form\\.\$')
+          .hasMatch(reason);
+
+  Widget _question(BuildContext context, Map<String, dynamic> q) {
+    final id = int.tryParse('${q['id'] ?? ''}');
+    final options = _optionsFor(q);
+    final items = _multiAnswers[id];
+    final Widget field;
+    if (id != null && items != null) {
+      void changed(List<String> value) =>
+          setState(() => _multiAnswers[id] = value);
+      field = options.isNotEmpty
+          ? MultiSelectChipGroup(
+              options: options,
+              selected: items,
+              enabled: !_busy,
+              onChanged: changed,
+            )
+          : MultiItemChipField(
+              items: items,
+              controller: _controllers[id]!,
+              enabled: !_busy,
+              onChanged: changed,
+            );
+    } else if (id != null && options.isNotEmpty) {
+      field = NrChoiceGrid<String>(
+        choices: [for (final option in options) NrChoice(option, option)],
+        selected: {_chipAnswers[id] ?? ''},
+        onSelected: _busy
+            ? null
+            : (option) => setState(
+                () =>
+                    _chipAnswers[id] = _chipAnswers[id] == option ? '' : option,
+              ),
+      );
+    } else {
+      field = TextField(
+        key: id != null ? ValueKey('review-question-answer-$id') : null,
+        controller: id != null ? _controllers[id] : null,
+        enabled: !_busy,
+        minLines: 1,
+        maxLines: 3,
+        decoration: const InputDecoration(hintText: 'Type your answer'),
+      );
+    }
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(s16, 0, s16, s24),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        spacing: s16,
+        children: [
+          Text(
+            '${q['question'] ?? ''}'.trim().isEmpty
+                ? 'Question'
+                : questionLabel(q),
+            style: nrType(context, NrType.title),
+          ),
+          field,
+        ],
+      ),
+    );
+  }
+
+  /// The questions of the form, the warning about an unknown place first.
+  List<Widget> _asked(
+    BuildContext context, {
+    required List<Map<String, dynamic>> questions,
+    required String reason,
+    required bool hasApplyUrl,
+  }) {
+    final c = NrColors.of(context);
+    final small = nrType(context, NrType.small);
+    final n = questions.length;
+    final missing = missingAnswers(widget.job);
+    final retryBlocked = retryBlockedReason(widget.job);
+    Widget line(String icon, InlineSpan text) => Padding(
+      padding: const EdgeInsets.fromLTRB(s16, 0, s16, s16),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        spacing: s8,
+        children: [
+          LucideIcon(icon, size: s16, color: c.needsYouText),
+          Expanded(child: Text.rich(text, style: small)),
+        ],
+      ),
+    );
+    return [
+      const SizedBox(height: s16),
+      line(
+        'message-circle',
+        TextSpan(
+          children: [
+            TextSpan(
+              text: '$n question${n == 1 ? '' : 's'}.',
+              style: nrType(
+                context,
+                NrType.small,
+                strong: true,
+                color: c.needsYouText,
+              ),
+            ),
+            const TextSpan(text: ' We never guess your answers.'),
+          ],
+        ),
+      ),
+      if (jobText(widget.job, 'location').isEmpty)
+        line(
+          'map-pin',
+          TextSpan(
+            text: hasApplyUrl
+                ? 'Location not listed — open company site to confirm'
+                : 'Location not listed — verify before answering',
+            style: TextStyle(color: c.needsYouText),
+          ),
+        ),
+      if (missing.length > n)
+        _padded(
+          Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              for (final question in missing) Text('• $question', style: small),
+            ],
+          ),
+        ),
+      if (retryBlocked.isNotEmpty) _padded(InfoNotice(message: retryBlocked)),
+      for (final q in questions) _question(context, q),
+      // Under the questions: they come first, also with very large text.
+      if (reason.isNotEmpty) _padded(Text(reason, style: small)),
     ];
   }
 
   @override
   Widget build(BuildContext context) {
-    final phoneUrl = phoneHandoffUrl(widget.job);
-    if (phoneUrl != null && otherListing(widget.job) == null) {
-      return _phoneActions(context, phoneUrl, phoneHandoffPlatform(widget.job));
+    final job = widget.job;
+    final phoneUrl = phoneHandoffUrl(job);
+    if (phoneUrl != null && otherListing(job) == null) {
+      return widget.layout(
+        context,
+        _phoneParts(phoneUrl, phoneHandoffPlatform(job)),
+      );
     }
-    final need = jobText(widget.job, 'need');
-    final rawReason = jobText(widget.job, 'reason');
+    final need = jobText(job, 'need');
+    final rawReason = jobText(job, 'reason');
+    // The line above the questions already says this.
     final reason =
         need == 'answer' &&
-            _questions.isEmpty &&
-            rawReason.toLowerCase() ==
-                'the bot needs your answers to finish this form.'
+            (rawReason.toLowerCase() ==
+                    'the bot needs your answers to finish this form.' ||
+                _countOnly(rawReason, _questions.length))
         ? ''
         : rawReason;
-    final detail = jobText(widget.job, 'detail');
-    final retryBlocked = retryBlockedReason(widget.job);
-    final manualEmployer = widget.job['manual_employer_link'] == true;
-    final canRetry = !manualEmployer && reviewCanRetry(widget.job);
-    final screenshot = widget.job['screenshot']?.toString() ?? '';
-    final primary = jobPrimaryAction(widget.job);
+    final detail = jobText(job, 'detail');
+    final manualEmployer = job['manual_employer_link'] == true;
+    final canRetry = !manualEmployer && reviewCanRetry(job);
+    final primary = jobPrimaryAction(job);
     // The employer page the server found comes before the board posting.
-    final employerUrl = jobText(widget.job, 'employer_url');
+    final employerUrl = jobText(job, 'employer_url');
     final applyUrl = employerUrl.isNotEmpty
         ? employerUrl
         : primary.url.isNotEmpty
         ? primary.url
-        : jobText(widget.job, 'apply_url', jobText(widget.job, 'url'));
-    final duplicate = otherListing(widget.job) != null;
-    final missing = missingAnswers(widget.job);
+        : jobText(job, 'apply_url', jobText(job, 'url'));
+    final duplicate = otherListing(job) != null;
     final isCompanySite =
         primary.action == 'open_site' ||
         (!canRetry &&
             need != 'check_sent' &&
             !(need == 'answer' && _questions.isNotEmpty));
     final questions = duplicate ? const <Map<String, dynamic>>[] : _questions;
-    final location = jobText(widget.job, 'location');
     final parsedApplyUri = Uri.tryParse(applyUrl);
     final hasApplyUrl =
         !applyUrl.contains(RegExp(r'\s')) &&
         parsedApplyUri != null &&
         const {'http', 'https'}.contains(parsedApplyUri.scheme) &&
         parsedApplyUri.host.isNotEmpty;
-    final screenshotWidget = _buildScreenshot(screenshot);
+    final screenshot = _buildScreenshot(job['screenshot']?.toString() ?? '');
 
     final answering = need == 'answer' && questions.isNotEmpty;
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        NrSectionTitle(
-          answering
-              ? questions.length == 1
-                    ? 'One question to answer'
-                    : '${questions.length} questions to answer'
-              : "What's needed",
-        ),
-        const SizedBox(height: 6),
-        if (need == 'answer') ...[
-          Row(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Padding(
-                padding: const EdgeInsets.only(top: 2),
-                child: LucideIcon(
-                  'map-pin',
-                  size: 16,
-                  color: location.isEmpty
-                      ? AppTheme.warnOf(context)
-                      : AppTheme.textMutedOf(context),
-                ),
-              ),
-              const SizedBox(width: 6),
-              Flexible(
-                child: Text(
-                  location.isNotEmpty
-                      ? location
-                      : (hasApplyUrl
-                            ? 'Location not listed — open company site to confirm'
-                            : 'Location not listed — verify before answering'),
-                  style: nrText(
-                    context,
-                    size: 14,
-                    color: location.isEmpty
-                        ? AppTheme.warnOf(context)
-                        : AppTheme.textMutedOf(context),
-                  ),
-                ),
-              ),
-            ],
+    final actions = _actions(
+      need: need,
+      isCompanySite: isCompanySite,
+      canRetry: canRetry,
+      hasApplyUrl: hasApplyUrl,
+      applyUrl: applyUrl,
+      employerHost: employerUrl.isEmpty ? '' : pageHost(employerUrl),
+      answering: answering,
+    );
+    final confirming = isCompanySite && _confirmingCompanySite && !duplicate;
+    final showDetail = detail.isNotEmpty && !(need == 'answer' && !answering);
+    final open = questions
+        .map((q) => int.tryParse('${q['id'] ?? ''}'))
+        .where((id) => id != null && _answerFor(id).isEmpty)
+        .length;
+    final asking = answering && !confirming;
+    return widget.layout(context, (
+      body: [
+        if (asking)
+          ..._asked(
+            context,
+            questions: questions,
+            reason: reason,
+            hasApplyUrl: hasApplyUrl,
+          )
+        else
+          ..._stopped(
+            context,
+            need: need,
+            reason: reason,
+            detail: detail,
+            applyUrl: applyUrl,
+            duplicate: duplicate,
+            confirming: confirming,
           ),
-          const SizedBox(height: 12),
-        ],
-        if (reason.isNotEmpty) ...[
-          // The questions below are the point; why they came up is context.
-          if (answering)
-            Text(reason, style: _body(context))
-          else
-            InfoNotice(message: reason, attention: true),
-          const SizedBox(height: 16),
-        ],
-        if (missing.length > questions.length && !duplicate) ...[
-          for (final question in missing)
-            Padding(
-              padding: const EdgeInsets.only(bottom: 6),
-              child: Text('• $question', style: _body(context)),
-            ),
-          const SizedBox(height: 10),
-        ],
-        if (manualEmployer && !duplicate) ...[
-          Text(
-            'Check the employer and role on ${() {
-              final host = Uri.tryParse(applyUrl)?.host ?? '';
-              return host.isEmpty ? 'the company site' : host;
-            }()} before applying.',
-            style: Theme.of(context).textTheme.bodyMedium,
-          ),
-          const SizedBox(height: 16),
-        ],
-        if (retryBlocked.isNotEmpty) ...[
-          InfoNotice(message: retryBlocked),
-          const SizedBox(height: 16),
-        ],
-        if (need == 'answer' && questions.isEmpty && !duplicate) ...[
-          if (widget.job['can_reopen_form'] == true &&
-              retryBlocked.isEmpty &&
-              !manualEmployer) ...[
-            const InfoNotice(
-              message: 'The form timed out before submission. Reopen it to review the question again.',
-            ),
-            const SizedBox(height: 8),
-            OutlinedButton.icon(
-              onPressed: _busy ? null : () => _runAction('retry'),
-              icon: const LucideIcon('refresh-cw'),
-              label: const Text('Reopen form'),
-            ),
-            const SizedBox(height: 12),
-          ],
-          if (widget.job['can_reopen_form'] != true &&
-              missing.isEmpty &&
-              !reason.toLowerCase().contains('waited for your answer')) ...[
-            const InfoNotice(
-              message: 'No question could be read from this form. Open the company site to finish applying.',
-            ),
-            const SizedBox(height: 12),
-          ],
-          if (detail.isNotEmpty) ...[
-            Text(detail, style: Theme.of(context).textTheme.bodyMedium),
-            const SizedBox(height: 16),
-          ],
-        ],
-        if (need == 'answer' && questions.isNotEmpty) ...[
-          for (final q in questions) ...[
-            Builder(
-              builder: (context) {
-                final qId = int.tryParse('${q['id'] ?? ''}');
-                final questionText = '${q['question'] ?? ''}'.trim().isEmpty
-                    ? 'Question'
-                    : questionLabel(q);
-                final options = _optionsFor(q);
-                final items = _multiAnswers[qId];
-                return Padding(
-                  padding: const EdgeInsets.only(bottom: 20),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        questionText,
-                        style: nrText(
-                          context,
-                          size: 16,
-                          weight: FontWeight.w700,
-                          height: 1.35,
-                        ),
-                      ),
-                      const SizedBox(height: 8),
-                      if (qId != null && items != null && options.isNotEmpty)
-                        MultiSelectChipGroup(
-                          options: options,
-                          selected: items,
-                          enabled: !_busy,
-                          onChanged: (value) =>
-                              setState(() => _multiAnswers[qId] = value),
-                        )
-                      else if (options.isNotEmpty && qId != null)
-                        Wrap(
-                          spacing: 8,
-                          children: [
-                            for (final option in options)
-                              ChoiceChip(
-                                label: Text(option),
-                                selected: _chipAnswers[qId] == option,
-                                onSelected: _busy
-                                    ? null
-                                    : (isSelected) => setState(() {
-                                        _chipAnswers[qId] = isSelected
-                                            ? option
-                                            : '';
-                                      }),
-                              ),
-                          ],
-                        )
-                      else if (qId != null && items != null)
-                        MultiItemChipField(
-                          items: items,
-                          controller: _controllers[qId]!,
-                          enabled: !_busy,
-                          onChanged: (value) =>
-                              setState(() => _multiAnswers[qId] = value),
-                        )
-                      else
-                        TextField(
-                          key: qId != null
-                              ? ValueKey('review-question-answer-$qId')
-                              : null,
-                          controller: qId != null ? _controllers[qId] : null,
-                          enabled: !_busy,
-                          minLines: 1,
-                          maxLines: 3,
-                          decoration: const InputDecoration(
-                            hintText: 'Type your answer',
-                          ),
-                        ),
-                    ],
-                  ),
-                );
-              },
-            ),
-          ],
-          Text(
-            answerScopeSummary(questions, widget.job),
-            style: Theme.of(context).textTheme.bodySmall,
-          ),
-          const SizedBox(height: 12),
-          if (canRetry)
-            FilledButton.icon(
-              onPressed: _busy
-                  ? null
-                  : () => _runAction('retry', saveAnswers: true),
-              icon: const LucideIcon('check'),
-              label: const Text('Save and apply'),
-            )
-          else
-            FilledButton.icon(
-              onPressed: _busy ? null : _saveAnswersOnly,
-              icon: const LucideIcon('check'),
-              label: const Text('Save answers'),
-            ),
-          const SizedBox(height: 8),
-        ],
-        for (final (i, button) in _actions(
-          context,
-          need: need,
-          isCompanySite: isCompanySite,
-          canRetry: canRetry,
-          hasApplyUrl: hasApplyUrl,
-          applyUrl: applyUrl,
-          employerHost: employerUrl.isEmpty ? '' : pageHost(employerUrl),
-          mainTaken: answering,
-        ).indexed) ...[if (i > 0) const SizedBox(height: 8), button],
-        if ((detail.isNotEmpty && !(need == 'answer' && questions.isEmpty)) ||
-            screenshotWidget != null) ...[
-          const SizedBox(height: 16),
-          NrGroup(
-            children: [
-              NrDisclosure(
-                title: 'Details',
-                icon: 'file-text',
-                childrenPadding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
+        for (final (i, row) in [
+          ...actions.rows,
+          if (showDetail || screenshot != null)
+            _details(showDetail ? detail : '', screenshot),
+        ].indexed) ...[if (i > 0) _rowLine(context), row],
+      ],
+      note: asking
+          ? Text.rich(
+              TextSpan(
                 children: [
-                  if (detail.isNotEmpty &&
-                      !(need == 'answer' && questions.isEmpty))
-                    Align(
-                      alignment: Alignment.centerLeft,
-                      child: Text(
-                        detail,
-                        style: Theme.of(context).textTheme.bodySmall,
+                  if (open > 0)
+                    TextSpan(
+                      text:
+                          '$open question${open == 1 ? '' : 's'} still open. ',
+                      style: nrType(
+                        context,
+                        NrType.small,
+                        strong: true,
+                        color: NrColors.of(context).needsYouText,
                       ),
                     ),
-                  if (detail.isNotEmpty &&
-                      !(need == 'answer' && questions.isEmpty) &&
-                      screenshotWidget != null)
-                    const SizedBox(height: 12),
-                  ?screenshotWidget,
+                  TextSpan(text: answerScopeSummary(questions, job)),
                 ],
               ),
-            ],
-          ),
-        ],
-      ],
-    );
+              textAlign: nrVeryLargeText(context) ? null : TextAlign.center,
+              style: nrType(context, NrType.small),
+            )
+          : null,
+      main: asking
+          ? NrButton(
+              label: canRetry ? 'Save and apply' : 'Save answers',
+              kind: open > 0
+                  ? NrButtonKind.primaryOutlined
+                  : NrButtonKind.primary,
+              busy: _busy,
+              onPressed: canRetry
+                  ? () => _runAction('retry', saveAnswers: true)
+                  : _saveAnswersOnly,
+            )
+          : actions.main,
+      second: asking
+          ? NrButton(
+              label: 'Skip this job',
+              kind: NrButtonKind.plain,
+              onPressed: _busy ? null : () => _runAction('skip'),
+            )
+          : actions.second,
+    ));
   }
 }

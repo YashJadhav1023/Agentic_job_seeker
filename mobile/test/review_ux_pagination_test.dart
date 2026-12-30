@@ -2,7 +2,7 @@ import 'dart:convert';
 
 import 'package:agentic_job_seeker/ui/screens/jobs_screen.dart';
 import 'package:agentic_job_seeker/ui/theme.dart';
-import 'package:agentic_job_seeker/ui/widgets/common.dart' show SectionHeader;
+import 'package:agentic_job_seeker/ui/widgets/nextrole.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
@@ -118,7 +118,7 @@ void main() {
     expect(find.byKey(const ValueKey('review-category-chips')), findsNothing);
     expect(
       find.descendant(
-        of: find.byType(SectionHeader),
+        of: find.byKey(const ValueKey('review-group-toggle:company_site')),
         matching: find.text('Apply on company site (1)'),
       ),
       findsOneWidget,
@@ -126,21 +126,22 @@ void main() {
     expect(tester.takeException(), isNull);
 
     // Search matching only Naukri keeps its card selectable.
-    await tester.drag(find.byType(NestedScrollView), const Offset(0, 300));
+    await tester.tap(find.byKey(const ValueKey('jobs-search')));
     await tester.pumpAndSettle();
     await tester.enterText(find.byType(TextField).first, 'NkCo');
     await tester.pumpAndSettle();
     expect(find.text('Naukri Role'), findsOneWidget);
-    await tester.ensureVisible(find.byType(Checkbox).first);
-    await tester.tap(find.byType(Checkbox).first);
+    await tester.ensureVisible(find.text('Naukri Role'));
     await tester.pumpAndSettle();
-    expect(tester.widget<Checkbox>(find.byType(Checkbox).first).value, isTrue);
+    await tester.longPress(find.text('Naukri Role'));
+    await tester.pumpAndSettle();
+    expect(tester.widget<NrCheck>(find.byType(NrCheck).first).value, isTrue);
 
     // Collapsing the group clears its hidden selection.
     await tester.ensureVisible(find.byKey(const ValueKey('review-group-toggle:naukri_phone')));
     await tester.tap(find.byKey(const ValueKey('review-group-toggle:naukri_phone')));
     await tester.pumpAndSettle();
-    expect(find.byType(Checkbox), findsNothing);
+    expect(find.byType(NrCheck), findsNothing);
     expect(find.text('1 selected'), findsNothing);
   });
 }

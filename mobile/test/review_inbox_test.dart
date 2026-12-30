@@ -1,7 +1,7 @@
 import 'dart:convert';
 
 import 'package:agentic_job_seeker/ui/screens/jobs_screen.dart';
-import 'package:agentic_job_seeker/ui/widgets/common.dart' show SectionHeader;
+import 'package:agentic_job_seeker/ui/widgets/nextrole.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
@@ -210,7 +210,9 @@ void main() {
       );
       await tester.pumpAndSettle();
 
-      final headers = find.byType(SectionHeader);
+      final headers = find.byWidgetPredicate(
+        (w) => '${w.key}'.contains('review-group-toggle:'),
+      );
       expect(
         find.descendant(
           of: headers,
@@ -253,7 +255,11 @@ void main() {
 
       expect(find.text('Site Reliability Engineer'), findsOneWidget);
       expect(find.text('Platform Engineer'), findsOneWidget);
-      expect(find.byType(Checkbox), findsNWidgets(6));
+      // Every row has its box once he starts to select.
+      expect(find.byType(NrCheck), findsNothing);
+      await tester.tap(find.text('Select several'));
+      await tester.pumpAndSettle();
+      expect(find.byType(NrCheck), findsNWidgets(6));
     },
   );
 
@@ -307,9 +313,7 @@ void main() {
       expect(reviewFetches, 1);
 
       // Select answer job (452).
-      await tester.tap(
-        find.bySemanticsLabel('Select Site Reliability Engineer at Example Co'),
-      );
+      await tester.longPress(find.text('Site Reliability Engineer'));
       await tester.pumpAndSettle();
 
       expect(find.text('1 selected'), findsOneWidget);
@@ -319,9 +323,7 @@ void main() {
       expect(find.text('Not sent'), findsNothing);
 
       // Also select check_sent job (461) -> Retry and Not sent both hidden.
-      await tester.tap(
-        find.bySemanticsLabel('Select Platform Engineer at Cloud Labs'),
-      );
+      await tester.tap(find.text('Platform Engineer'));
       await tester.pumpAndSettle();
 
       expect(find.text('2 selected'), findsOneWidget);
@@ -331,9 +333,7 @@ void main() {
       expect(find.text('Skip'), findsOneWidget);
 
       // Unselect answer job (452) -> only check_sent (461) remains: Not sent shown, Retry hidden.
-      await tester.tap(
-        find.bySemanticsLabel('Select Site Reliability Engineer at Example Co'),
-      );
+      await tester.tap(find.text('Site Reliability Engineer'));
       await tester.pumpAndSettle();
 
       expect(find.text('1 selected'), findsOneWidget);
@@ -364,9 +364,7 @@ void main() {
       expect(reviewFetches, 2);
 
       // Select answer job (452) and tap Retry -> asks Preview or Live, then calls retry.
-      await tester.tap(
-        find.bySemanticsLabel('Select Site Reliability Engineer at Example Co'),
-      );
+      await tester.longPress(find.text('Site Reliability Engineer'));
       await tester.pumpAndSettle();
       await tester.tap(find.text('Retry'));
       await tester.pumpAndSettle();
@@ -440,22 +438,23 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(
-        find.textContaining(RegExp(r'^(One|\d+) questions? to answer$')),
+        find.textContaining('2 questions. We never guess your answers.'),
         findsOneWidget,
       );
+      // That line already says how many answers the form needs.
       expect(
         find.descendant(
           of: find.byType(BottomSheet),
           matching: find.text('The bot needs 2 answers to finish this form.'),
         ),
-        findsOneWidget,
+        findsNothing,
       );
       expect(find.text('Notice period (days)'), findsOneWidget);
       expect(find.text('Work authorization'), findsOneWidget);
-      expect(find.widgetWithText(ChoiceChip, 'Yes'), findsOneWidget);
-      expect(find.widgetWithText(ChoiceChip, 'No'), findsOneWidget);
+      expect(find.widgetWithText(NrChoiceGrid<String>, 'Yes'), findsOneWidget);
+      expect(find.widgetWithText(NrChoiceGrid<String>, 'No'), findsOneWidget);
       expect(
-        find.text(
+        find.textContaining(
           'Each answer is saved only for its matching company, country, or general field.',
         ),
         findsOneWidget,
@@ -463,7 +462,7 @@ void main() {
       expect(find.text('Save and apply'), findsOneWidget);
       expect(find.text('Apply myself'), findsNothing);
       expect(find.text('Mark applied'), findsNothing);
-      expect(find.text('Skip job'), findsOneWidget);
+      expect(find.text('Skip this job'), findsOneWidget);
       expect(find.text('Details'), findsOneWidget);
 
       // Expand Details to verify detail text is shown.
@@ -480,8 +479,18 @@ void main() {
       await tester.ensureVisible(textField);
       await tester.enterText(textField, '30');
 
-      await tester.ensureVisible(find.widgetWithText(ChoiceChip, 'Yes'));
-      await tester.tap(find.widgetWithText(ChoiceChip, 'Yes'));
+      await tester.ensureVisible(
+        find.descendant(
+          of: find.byType(NrChoiceGrid<String>),
+          matching: find.text('Yes'),
+        ),
+      );
+      await tester.tap(
+        find.descendant(
+          of: find.byType(NrChoiceGrid<String>),
+          matching: find.text('Yes'),
+        ),
+      );
       await tester.pumpAndSettle();
 
       await tester.ensureVisible(find.text('Save and apply'));
@@ -601,16 +610,16 @@ void main() {
       );
       await tester.pumpAndSettle();
 
+      await tester.tap(find.byKey(const ValueKey('jobs-search')));
+      await tester.pumpAndSettle();
       // Select first review item (452: Site Reliability Engineer at Example Co).
-      await tester.tap(
-        find.bySemanticsLabel('Select Site Reliability Engineer at Example Co'),
-      );
+      await tester.longPress(find.text('Site Reliability Engineer'));
       await tester.pumpAndSettle();
       expect(find.text('1 selected'), findsOneWidget);
 
       // Filter so 452 is hidden and 462 (Backend Engineer at Acme Corp) stays visible.
       final filterField = find.byWidgetPredicate(
-        (w) => w is TextField && w.decoration?.hintText == 'Filter this page',
+        (w) => w is TextField && w.decoration?.hintText == 'Search these jobs',
       );
       await tester.enterText(filterField, 'Acme');
       await tester.pumpAndSettle();
@@ -620,9 +629,7 @@ void main() {
       expect(find.textContaining('selected'), findsNothing);
 
       // Select visible item 462 and tap Skip.
-      await tester.tap(
-        find.bySemanticsLabel('Select Backend Engineer at Acme Corp'),
-      );
+      await tester.longPress(find.text('Backend Engineer'));
       await tester.pumpAndSettle();
       expect(find.text('1 selected'), findsOneWidget);
 
@@ -846,7 +853,9 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(
-        find.textContaining(RegExp(r'^(One|\d+) questions? to answer$')),
+        find.textContaining(
+          RegExp(r'^\d+ questions?\. We never guess your answers\.$'),
+        ),
         findsOneWidget,
       );
       // The row behind shows the same question on one line; this is the sheet's.

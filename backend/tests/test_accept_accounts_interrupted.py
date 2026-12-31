@@ -162,6 +162,18 @@ def test_a_picture_of_a_stopped_form_never_shows_the_password(world, browser):
     assert {p.name: _red(p) for p in pictures if _red(p)} == {}
 
 
+def test_a_picture_of_a_refused_sign_up_never_shows_the_password(world, browser):
+    """The site refuses the account and gives the form back with the password in plain letters. A picture of that stop is allowed, the
+    password in it is not."""
+    w = world(down=True, shows_typed=True)
+    t = w.apply(browser)
+    assert t["state"] != "applied" and w.site.applications == [] and w.site.sign_ups and w.site.sign_ups[0]["pw"]
+    pictures = [p for p in Path(w.root).rglob("*") if p.suffix in (".png", ".jpg", ".jpeg")]
+    if not pictures:
+        pytest.skip("this version takes no picture of a refused sign-up, so there is nothing to look at")
+    assert {p.name: _red(p) for p in pictures if _red(p)} == {}
+
+
 def test_a_password_box_that_shows_its_text_is_never_put_to_me_as_a_question(world, browser):
     """An answer to such a question would be stored and shown with the form answers. A password belongs to the secret store."""
     w = world(sign_up="step_one", wall="step_one", pwtype="text")

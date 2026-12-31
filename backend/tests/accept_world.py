@@ -87,6 +87,7 @@ STEP_ONE = """<h1>{title}</h1><h2>Your information</h2><form method=post action=
 {more}<label>Resume<input name=resume type=file></label><button type=submit>Continue</button></form>
 <p>Applied here before? <a href=/account/login>Sign in</a></p>"""
 CAPTCHA = '<div id=human class="g-recaptcha" style="width:300px;height:78px;border:1px solid #999">I am not a robot</div>'
+PW_STYLE = "<style>.pw{color:#ff0000;font:bold 28px sans-serif;width:600px}</style>"
 RULES = {
     "no_symbols": ("Your password must not contain special characters.", lambda pw: pw.isalnum() and len(pw) >= 8),
     "eight_to_twelve": ("Your password must be 8 to 12 characters long.", lambda pw: 8 <= len(pw) <= 12),
@@ -104,7 +105,7 @@ class Site:
             self.s = {"accounts": {}, "unverified": [], "sign_ups": [], "sign_ins": [], "applications": [], "inbox": [], "codes": {},
                       "events": [], "options": {"sign_up": "form", "wall": "login", "mail": "code", "rule": "", "rule_shown": False,
                                                 "after": "form", "captcha": False, "link_signs_in": True, "mail_arrives": True,
-                                                "sign_in_elsewhere": False, "down": False, "more": "", "pwtype": "password", **options}}
+                                                "sign_in_elsewhere": False, "down": False, "shows_typed": False, "more": "", "pwtype": "password", **options}}
             self.save()
         self.sessions = {}
 
@@ -207,7 +208,7 @@ class Site:
         self.seen("register_page")
         if self["sign_up"] == "step_one":
             page = STEP_ONE.format(title=TITLES[me["job"]], id=me["job"], typed=_TYPED, more=self["more"], pwtype=self["pwtype"])
-            page = "<style>.pw{color:#ff0000;font:bold 28px sans-serif;width:600px}</style>" + page
+            page = PW_STYLE + page
         else:
             page = SIGN_UP[self["sign_up"]]
         if self["captcha"] and not me.get("human"):
@@ -236,7 +237,10 @@ class Site:
         self.s["sign_ups"].append({**data, "job": me["job"]})
         email, pw = data.get("email", ""), data.get("pw", "")
         if self["down"]:
-            return self.sign_up_page(me, "We could not create your account right now.")
+            page = self.sign_up_page(me, "We could not create your account right now.")
+            if self["shows_typed"]:  # the refused form comes back with what was typed, in plain letters
+                page = PW_STYLE + re.sub(r"name=(pw2?) type=password", lambda m: f"name={m[1]} type=text class=pw value='{pw}'", page)
+            return page
         if email in self.s["accounts"]:
             return self.sign_up_page(me, "An account with this email address already exists.")
         if self["rule"] and not RULES[self["rule"]][1](pw):

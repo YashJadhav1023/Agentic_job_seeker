@@ -3,7 +3,7 @@
 Kept for 30 days, one row for each question of a job, and never the question or the answer: only the source, the kind of question
 ("notice_period") and a short hash that keeps one question from being counted twice.
 
-The form filler calls classify() when a box is decided and record() when it is really filled."""
+The form filler keeps what decide() noted in d["said_by"] = (note, ask.source) and calls filled() when the box really took the answer."""
 from __future__ import annotations
 
 import hashlib
@@ -57,6 +57,19 @@ def classify(d: dict, F: dict, job: dict | None, note: str, ask=None) -> str:
     except Exception as exc:  # noqa: BLE001 - a statistic must never stop an application
         logging.getLogger(__name__).info("answer source unknown: %s", type(exc).__name__)
         return "profile"
+
+
+def filled(d: dict, act: str, F: dict, job: dict | None, flow: str = "career") -> None:
+    """A box took its answer: find out where it came from and remember that. Never raises."""
+    if act not in _GIVEN:
+        return
+    try:
+        note, model = (*(d.get("said_by") or ()), "", "")[:2]
+        source = model or "ai" if str(note).lower().startswith("llm") else classify(d, F, job, note)
+    except Exception as exc:  # noqa: BLE001 - a statistic must never stop an application
+        logging.getLogger(__name__).info("answer source unknown: %s", type(exc).__name__)
+        return
+    record(d, act, source, job, flow)
 
 
 def record(d: dict, act: str, source: str, job: dict | None, flow: str = "career") -> None:

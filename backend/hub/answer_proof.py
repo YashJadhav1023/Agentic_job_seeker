@@ -772,19 +772,21 @@ def _without_kind(text: str, item: str) -> str | None:
         return text
     kind = _meaning(m["kind"]) - _ANY_KIND
     names = {w.stem for w in _lex(item, True)}
-    known = any(re.search(rx, m["kind"], re.I) and names & set(tools.split()) for rx, tools in _KINDS)
+    known = any(re.search(rx, m["kind"], re.I) and names & set(tools.split()) and not _meaning(re.sub(rf"(?:{rx})\w*", " ", m["kind"], flags=re.I)) - _ANY_KIND
+                for rx, tools in _KINDS)  # every word of the kind: Docker is a container tool and no "container orchestration tool"
     return text[:m.start()] + ("" if not kind or known else m["kind"]) + text[m.end():]
 
 
 def _deed_parts(text: str) -> tuple[list[str], bool] | None:
     """"Have you led a team and trained engineers?" -> both questions. A deed without its own object takes the one that follows."""
     words = text.split(" ")
-    first = next((i for i, w in enumerate(words) if _is_verb(w) and w.lower() not in ("had", "experienced", "skilled") or w.lower().endswith("ing") and _stem(w.lower()) in _VERB_STEMS), None)
+    first = next((i for i, w in enumerate(words) if _is_verb(w) and w.lower() not in ("had", "experienced", "skilled") or w.lower().endswith("ing") and _stem(w.lower()) in _VERB_STEMS
+                  or i > 1 and w.lower() in ("run", "cut", "set") and words[i - 1].lower() in ("you", "ever", "both", "also")), None)
     if not first:
         return None
     head, rest = " ".join(words[:first]), " ".join(words[first:]).rstrip(" ?.*")
     cuts = list(re.finditer(r"\s*,?\s+(and|or)\s+(?=(?:have |has )?([a-z]+))", rest))
-    cuts = [m for m in cuts if _is_verb(m[2]) or m[2] in ("cut", "set") or m[2].endswith("ing") and _stem(m[2]) in _VERB_STEMS]
+    cuts = [m for m in cuts if _is_verb(m[2]) or m[2] in ("cut", "set", "run") or m[2].endswith("ing") and _stem(m[2]) in _VERB_STEMS]
     if not cuts or len({m[1] for m in cuts}) > 1:
         return None
     parts = [rest[a:b] for a, b in zip([0, *(m.end() for m in cuts)], [*(m.start() for m in cuts), len(rest)])]
@@ -838,6 +840,8 @@ def _one_question(text: str, now: bool, lines: tuple) -> bool | None:
         general = any(w.stem in _GENERIC_STEMS or w.stem in _stems("proficient skill experienced familiar") for w in words)
         if not need or _MODAL.search(variant):
             return None
+        deed = _asked_verb(words, need)
+        general = general and (deed is None or words[deed].stem in _USES)  # "experience training people" is no use of a thing
         for x in lines:
             if now and _asked_verb(words, need) is not None and not _is_now(x):
                 continue
@@ -943,6 +947,16 @@ def may_ask_model(a, kind: str) -> bool:
         return False
     # "our office", "worked here": only an open text may talk about the employer.
     return bool(_NARRATIVE.match(text)) or not _THEIRS.search(_ASKER.sub(" ", text))
+
+
+def can_be_proven(a, data: str, options: list | None = None) -> bool:
+    """False for a yes/no question whose answer stands nowhere in the profile: no reply of a model could pass, so none is asked."""
+    options = [str(o) for o in options or [] if str(o).strip()]
+    q = _question(a, tuple(options))
+    if q is None or q.form != "yesno":
+        return True
+    lines = list(_profile(data))
+    return any(not _judge(a, [answer], False, lines, data, options) for answer in options or ("Yes", "No"))
 
 
 def supports(a, answer, quote: str, data: str, options: list | None = None) -> str:
@@ -1327,7 +1341,7 @@ def _pairs(words) -> set:
     return out
 
 
-_AND_VERB = re.compile(r",?\s+and\s+([a-z]+)\s+(\S+)")
+_AND_VERB = re.compile(r"(?:,?\s+and\s+|,\s+)([a-z]+)\s+(\S+)")
 
 
 @lru_cache(maxsize=4096)

@@ -68,6 +68,23 @@ def test_the_shares_add_up_and_hold_no_question_and_no_answer():
     assert not re.search(r"shoe|leipzig|fernmoor|why do you", kept, re.I)
 
 
+def test_a_filled_box_is_recorded_with_its_note():
+    F = facts(PROFILE)
+    for question, said_by in (("City", ("city", "")), ("Notice period in days", ("notice period", "")), ("Why do you want this job?", ("llm", "ai")), ("Do you use AWS?", ("llm", "master_prompt")), ("Left alone", None)):
+        d = {**box(question), **({"said_by": said_by} if said_by else {})}
+        answer_sources.filled(d, "fill", F, JOB)
+    answer_sources.filled(box("A file"), "upload", F, JOB)
+    assert {s["source"]: s["count"] for s in answer_sources.shares()["sources"]} == {"profile": 2, "saved_answer": 0, "rule": 0, "master_prompt": 2, "ai": 1, "owner": 0}
+
+
+def test_his_saved_answer_that_does_not_fit_is_not_replaced_by_a_model(monkeypatch):
+    monkeypatch.setattr(llm, "available", lambda *_: (True, ""))
+    monkeypatch.setattr(llm, "chat_json", lambda *a, **k: pytest.fail("his own answer comes first"))
+    form_qa.remember("Do you have experience with web frameworks such as FastAPI or Django?", "Only in private projects", "Fernmoor Labs")
+    got, = mpq.answer_questions([{"question": "Do you have experience with web frameworks such as FastAPI or Django?", "options": YN}], profile=person(), job=JOB, cfg={})
+    assert got["status"] == "needs_user"
+
+
 def test_rows_older_than_thirty_days_are_deleted():
     answer_sources.record(box("City"), "fill", "profile", JOB)
     with core.db() as c:

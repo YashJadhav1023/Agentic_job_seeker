@@ -152,6 +152,10 @@ def test_the_profile_and_newer_settings_win_over_the_master_prompt():
     assert (F["first"], F["middle"], F["last"]) == ("Sam", "Lee", "Moor")
 
 
+def test_two_lines_of_his_own_that_disagree_are_asked_also_when_the_profile_agrees_with_one():
+    assert person("Notice period: 30 days\nNotice period: 60 days", compensation={"notice_period_days": 30})["notice_days"] is None
+
+
 def test_permission_for_the_home_country_alone_is_kept():
     F = person("Country: Germany\nAuthorized to work in Germany: Yes\nNeeds visa sponsorship in Germany: No")
     assert F["work_auth"] == {"germany": True} and F["sponsorship"] is False
@@ -197,3 +201,15 @@ def test_own_sections_and_lines_survive_every_redraft():
     again, first = person(text), person(GERMANY)
     for key in ("pay", "pay_in", "answer_rules", "sponsorship_in", "work_auth", "skill_years", "notice_days", "languages", "middle", "employers_named"):
         assert again[key] == first[key], key
+
+
+def test_the_draft_path_writes_the_pay_of_the_master_prompt(monkeypatch, tmp_path):
+    import core
+    import llm
+    import master_profile_qa as mpq
+    monkeypatch.setattr(core, "DB_PATH", tmp_path / "pay.db")
+    monkeypatch.setattr(mpq, "_read_resume_safe", lambda *_: "")
+    monkeypatch.setattr(llm, "available", lambda *a: pytest.fail("a stored amount needs no model"))
+    ask = [{"id": "a", "question": "Expected salary"}, {"id": "b", "question": "Expected salary in USD"}, {"id": "c", "question": "Expected salary", "kind": "number"}]
+    got = {r["id"]: (r["answer"], r["source"]) for r in mpq.answer_questions(ask, profile={"applicant": {"master_prompt": GERMANY}}, job={"company": "Fernmoor Labs", **JOB})}
+    assert got == {"a": ("EUR 60,000 gross per year", "master_prompt"), "b": ("", ""), "c": ("", "")}

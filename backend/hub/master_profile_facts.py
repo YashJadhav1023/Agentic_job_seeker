@@ -408,7 +408,8 @@ def apply_master_facts(facts: dict) -> None:
     if facts.get("languages") and fields.get("languages"):
         known = {_item_key("languages", x) for x in facts["languages"]}
         facts["languages"] = [*facts["languages"], *(x for x in fields["languages"] if _item_key("languages", x) not in known)]
-    new = {key: value for key, value in fields.items() if _empty(facts.get(key)) or key == "master_skills"}
+    # None: two of his own lines disagree. Then he is asked, also when the profile agrees with one of them.
+    new = {key: value for key, value in fields.items() if value is None or _empty(facts.get(key)) or key == "master_skills"}
     facts.update(new)
     _name_parts(facts, "name" in new)
     countries = parse_work_authorization(prompt)

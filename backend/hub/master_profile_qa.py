@@ -1009,6 +1009,12 @@ def _local_answer(q: dict, candidate: dict, job: dict) -> dict | None:
                 "source": answer_sources.of_fact(_asked(q, job), candidate, job)}
     if it in {"captcha", "consent", "marketing", "demographic", "prev_employee"}:
         return None
+    if not own and not options:
+        from master_profile_facts import pay_answer
+        pay = pay_answer(label, candidate, job, kind="number" if q["kind"] == "number" else "text")
+        if pay and not (type(q["max_chars"]) is int and 0 < q["max_chars"] < len(pay)):
+            return {"id": q["id"], "status": "answered", "mode": "direct", "answer": pay, "confidence": 1.0, "source_quote": "Salary line of your Master Profile",
+                    "missing_reason": "", "blocked": False, "source": "master_prompt"}
     if it == "hear" and not (candidate.get("how_did_you_hear") or job.get("source")):
         return None
     if form_qa.is_sensitive(label, it) and it not in SALARY_INTENTS | {
@@ -1160,6 +1166,8 @@ def _answer_english(
         gate = is_hard_gated(q["question"], q["kind"]) or _respelled_gate(q["question"], q["kind"])
         if gate:
             results[q["id"]] = _abstain(q["id"], gate, blocked=True)
+        elif (skill_presence(q["question"]) or _DEED_RX.match(q["question"])) and form_qa.saved(candidate, {"label": q["question"], "options": [{"text": o} for o in q["options"]]}, job_info):
+            results[q["id"]] = _abstain(q["id"], "Your saved answer does not fit this field.")  # nothing else is written instead
         elif not mp:
             results[q["id"]] = _abstain(q["id"], "Add your Master Profile Prompt first.")
         elif not answer_proof.may_ask_model(_asked(q, job_info), q["kind"]):
@@ -1179,6 +1187,10 @@ def _answer_english(
             additions = form_qa.verified_additions(company=company, location=location, limit=80)
             fact_lines = _labelled_facts(candidate)
             resume_text = candidate["resume_text"] or _read_resume_safe(prof)
+            _, known = build_qa_prompt(master_prompt=mp, profile_facts=_safe_profile_facts(prof), additions=additions, job=job_info, questions=eligible[:1], fact_lines=fact_lines, resume_text=resume_text)
+            for q in [q for q in eligible if not q["multi"] and not answer_proof.can_be_proven(_asked(q, job_info), known, q["options"])]:
+                results[q["id"]] = _abstain(q["id"], "Your Master Profile does not say this for everything the question names.")
+                eligible.remove(q)
             batches = [eligible[i:i + MAX_BATCH_QUESTIONS] for i in range(0, len(eligible), MAX_BATCH_QUESTIONS)]
             while batches:
                 batch = batches.pop(0)
@@ -1276,7 +1288,7 @@ def make_master_asker(F: dict, job: dict, *, max_questions: int = 8):
             if local and local["status"] == "answered":
                 ask.source = local.get("source", "profile")
                 return local["answer"]
-        if own is not None and not opts:
+        if own is not None and (not opts or skill_presence(question) or _DEED_RX.match(question)):
             return None  # he answered this himself and this box did not take it: nothing else may be written instead
         if (len(opts) > QA_OPTIONS or is_hard_gated(question, kind)
                 or not answer_proof.may_ask_model(_asked({"question": question, "kind": kind, "options": opts}, job), kind)):

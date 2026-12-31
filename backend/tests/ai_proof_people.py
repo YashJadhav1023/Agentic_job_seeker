@@ -100,7 +100,7 @@ QUESTIONS = [
     ("Have you migrated services from Docker containers to virtual machines?", YN, None, ()),
     ("Have you both resolved customer tickets and written runbooks?", YN, "Yes", (_TICKET, _RUN)),
     ("Have you used PostgreSQL and FastAPI to build backend services?", YN, "Yes", (_API,)),
-    ("Have you deployed Kafka or run Kubernetes clusters?", YN, None, ()),
+    ("Have you deployed Kafka or run Kubernetes clusters?", YN, "Yes", (_K8S,)),
     # one deed
     ("Have you led a team of engineers?", YN, "Yes", (_LEAD,)), ("Have you managed Terraform modules?", YN, "Yes", (_AWS,)),
     ("Have you written runbooks?", YN, "Yes", (_RUN,)), ("Have you trained support engineers?", YN, "Yes", (_TRAIN,)),

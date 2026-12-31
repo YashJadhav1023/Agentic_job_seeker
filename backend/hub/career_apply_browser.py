@@ -5605,7 +5605,7 @@ def apply_one(ctx, job: dict, F: dict, dry: bool, ask=None, shot_dir: Path = SHO
                         return res
                     missing_line = press.says_missing(errs) if nothing_left and platform == "career" else ""
                     if missing_line:
-                        res.update(status="unresolved", reason_code="input_required", submission_attempted=False,
+                        res.update(status="unresolved", reason_code="unsupported_control", submission_attempted=False,
                                    reason=f'The site did not accept the form: "{missing_line}". Nothing was sent. Open the form and complete it yourself.')
                         res["refused_submits"] = refusals.count + 1
                         return res

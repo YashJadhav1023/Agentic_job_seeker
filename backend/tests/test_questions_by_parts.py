@@ -292,6 +292,18 @@ def test_the_place_decides_about_pay_and_the_right_to_work():
         assert (answer("Expected salary per annum", job=job) == "1800000") is known, place
 
 
+@pytest.mark.parametrize("beside, his", [
+    ("How many years of experience do you have working with AWS?", True), ("How many years of experience do you have in Kubernetes?", True),
+    ("How many years of Terraform experience do you have?", True),
+    ("How many years do you have?", False), ("How many years of experience do you have?", True),  # his total, a question of applications only
+    ("How many years of experience do you have with it?", False), ("How many years of experience do you have with this tool?", False),
+    ("How many years have you known them?", False), ("How many years of experience does your referee have with AWS?", False), ("How many pets do you have?", False)])
+def test_a_question_about_his_years_with_a_named_skill_tells_whose_the_boxes_are(beside, his):
+    for label in ("Email address*", "Phone number*", "First name*", "City"):
+        got = qm.understand({"label": label, "kind": "text", "peers": [beside]}, JOB).subject
+        assert got == "me" if his else label == "First name*" or got != "me", (label, beside, got)
+
+
 @pytest.mark.parametrize("address, public", [("8.8.8.8", True), ("2606:4700::1111", True), ("127.0.0.1", False), ("10.1.2.3", False), ("192.168.1.1", False), ("169.254.169.254", False), ("172.16.0.9", False), ("100.64.0.1", False), ("224.0.0.1", False), ("0.0.0.0", False)])
 def test_an_address_behind_nat64_is_judged_by_the_ipv4_address_in_it(address, public):
     assert (cpf._ip_refusal(address) == "") is public

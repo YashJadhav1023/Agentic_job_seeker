@@ -539,6 +539,7 @@ def _zoho_pickers(scope, facts, job):
         shown = control.inner_text().strip()
         if shown not in ("", "-None-") and (kit.confirmed(label, shown, True, facts, job)
                                              or form_qa.saved(facts, f"Zoho job {job.get('id')}: {label}", job) == shown):
+            kit.mark(control)  # done: the last look before Submit must not take it for a control nobody can operate
             continue
         if not key or keys.count(key) != 1:
             missing.append("Unidentified or repeated Zoho menu (review on company site)")
@@ -559,6 +560,7 @@ def _zoho_pickers(scope, facts, job):
                 if choice.inner_text().strip() == answer and choice.get_attribute("aria-disabled") != "true":
                     choice.click(timeout=2000)
                     if control.inner_text().strip() == answer:
+                        kit.mark(control)
                         continue
         except Exception:  # noqa: BLE001 - keep the required field unresolved
             pass

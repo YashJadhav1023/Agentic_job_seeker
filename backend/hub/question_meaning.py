@@ -836,6 +836,10 @@ _OF_SOMEBODY = re.compile(rf"\b(?:{_PEOPLE}|referr\w+|relation\w*|family|househo
                           r"skills?|technolog\w+|software|frameworks?|languages?|platform|proficiency|rating)\b")
 # A question to the reader about himself. Only an application asks it, so the boxes beside it are the applicant's.
 _ASKED_OF_HIM = re.compile(r"(?:why (?:do|did|are|would|should) (?:you|we)|(?:are|do|have|can|could|would|will) you|(?:please )?(?:tell us|describe|explain|share) .*\byou|what (?:interests|motivates|excites|attracts) you|(?:what|how) (?:are|do|would) you|(?:what (?:is|are) )?your)\b(?!.*\b(?:know|relat\w*|there|this person|him|her|them)\b)")
+# "How many years of experience do you have working with AWS?" names what it asks about, so the boxes beside it are the applicant's.
+# "How many years do you have?" does not: it may be a row about the tool whose name stands in the box beside it.
+_YEARS_OF_HIS = re.compile(r"how many (?:years?|months?)\b(?=.*\b(?:do|have) you\b)(?!.*\b(?:it|this|that|these|those|them|know\w*|here|there)\b)"
+                           r"(?:.*\bdo you have\b.*\b(?:with|in|using|on|as) \w+|(?: of)? (?!(?:(?:total|overall|relevant|work\w*|professional|industry|prior|previous|the|experience|do|have|you|of|full|time) ?)+\b(?:experience|do|have|$)).+ experience do you have)")
 _OF_A_PERSON = {"first", "last"}
 # A thing word in what an applicant did or knows ("Product knowledge", "Ticket size managed") names no thing on the form.
 _WORK_WITH_A_THING = re.compile(r"\b(?:experience|expertise|knowledge|skills?|managed|handled|management|design|development|engineering|support|sales|marketing|portfolio)\b")
@@ -926,7 +930,7 @@ def _whose(topic: str, d: dict, section: str, entry: int, job: dict, plain: str 
     if not applicant and (loose or topic in ("years", "relevant_years")) and any(_about_another(p) for p in peers if p != plain):
         return "unknown"  # a referee, a patient, a pet or a product has a name too
     if beside and not named and not applicant and not text and (loose or topic in ("years", "relevant_years")) and not (
-            _names_him(topic, plain, peers) and (loose and re.search(r"\byour?\b", plain) or not any(_OF_SOMEBODY.search(p) for p in peers)) or any(_ASKED_OF_HIM.match(p) and not re.search(rf"\b(?:{_PEOPLE})\b", p) for p in peers)):
+            _names_him(topic, plain, peers) and (loose and re.search(r"\byour?\b", plain) or not any(_OF_SOMEBODY.search(p) for p in peers)) or any((_ASKED_OF_HIM.match(p) or _YEARS_OF_HIS.match(p)) and not re.search(rf"\b(?:{_PEOPLE})\b", p) for p in peers)):
         return "unknown"  # "Name" beside "Dosage" and "Frequency", "Years of experience" beside "Tool"
     if topic in ("years", "relevant_years"):  # the heading "Docker" or "Leadership experience" narrows the total
         words = [w for w in words if w not in _EXPERIENCE_WORDS and not re.match(r"educat|academ", w)]

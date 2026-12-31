@@ -222,6 +222,16 @@ def test_a_page_that_names_a_missing_answer_after_submit_sent_nothing(browser, s
     assert "required fields" in r["reason"] and "Nothing was sent" in r["reason"]
 
 
+@pytest.mark.parametrize("label,stored", [("Which region code is on your PAN card? PAN number", False), ("Preferred city", True)])
+def test_a_list_entry_for_a_government_id_is_used_once_and_never_stored(monkeypatch, label, stored):
+    import form_qa
+    kept, F1 = [], {}
+    monkeypatch.setattr(form_qa, "remember", lambda *a, **k: kept.append(a[1]))
+    d = {"kind": "text", "label": label, "options": []}
+    assert cb._ask_for_entry(d, ["Alpha", "Beta"], {"company": "Acme", "url": GH}, F1, lambda q, o: "Beta") == "Beta"
+    assert (kept == ["Beta"], bool(F1.get("qa"))) == (stored, stored), (kept, F1)
+
+
 @pytest.mark.parametrize("case", PHONE_CASES, ids=[c["id"] for c in PHONE_CASES])
 def test_phone_autofill(browser, case):
     """The phone fills, the person submits: so a required answer left blank must be on the app's list, never silent.

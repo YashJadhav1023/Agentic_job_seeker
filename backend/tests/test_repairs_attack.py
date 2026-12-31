@@ -72,9 +72,11 @@ def test_accepting_a_contract_is_no_consent_and_accepting_terms_is(q, shape):
 
 
 @pytest.mark.parametrize("a, b, same", [("Mother tongue", "What is your native language?", True), ("Native language", "What is your mother tongue?", True), ("Mother tongue", "What languages do you speak?", False),
-                                        ("Mother tongue", "What is your mother's name?", False), ("What is your native language?", "What is your second language?", False)])
+                                        ("Mother tongue", "What is your mother's name?", False), ("What is your native language?", "What is your second language?", False),
+                                        ("What is your native language?", "What is your mother's native language?", False), ("Mother tongue", "Native language of your spouse", False), ("Mother tongue", "Do you teach your native language?", False)])
 def test_his_own_language_has_two_names(a, b, same):
-    assert form_qa.guards_pass(a, b, "", "") is same or not same and form_qa._same(a, b, (), (), "text", "A", "B", "", "") == "different"
+    said = form_qa._same(a, b, (), (), "text", "A", "B", "", "")
+    assert said == "same" if same else said != "same" and not ("native language" in b and form_qa.guards_pass(a, b, "", ""))  # nor is the AI asked
 
 
 # ---------------------------------------------------------------- two questions in one

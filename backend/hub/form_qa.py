@@ -187,11 +187,8 @@ def guards_pass(query: str, candidate_question: str, query_scope: str, candidate
     if not qs and any(re.search(r"\b(?:years?|yrs?|months?)\b", q, re.I) for q in (query, candidate_question)):
         return key(query) == key(candidate_question)
     # If a language question names no recognized language, do not equate two unknown languages.
-    # His own first language is one and the same, however it is called: "Mother tongue", "What is your native language?".
-    own, other = (re.subn(r"\b(?:mother tongue|native language)\b", " ", q, flags=re.I) for q in (query, candidate_question))
-    if own[1] != other[1]:
-        return False
-    if not language_names(query) and any(re.search(r"\b(?:language|proficiency|fluency)\b", q, re.I) for q in (own[0], other[0])):
+    if not language_names(query) and any(re.search(r"\b(?:language|proficiency|fluency)\b", q, re.I)
+                                          for q in (query, candidate_question)):
         return key(query) == key(candidate_question)
     return True
 

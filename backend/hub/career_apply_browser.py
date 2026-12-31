@@ -8,7 +8,7 @@ from __future__ import annotations
 import ipaddress
 import re
 import time
-from contextlib import ExitStack
+from contextlib import ExitStack, suppress
 from pathlib import Path
 from urllib.parse import urlparse
 
@@ -78,6 +78,17 @@ SITE_APPLY_RX = re.compile(r"^(apply (?:for|to) (?:this |the )?(?:job|position|r
                            r"ansök(?: (?:nu|här|om tjänsten|om jobbet))?|sök (?:jobbet|tjänsten)(?: nu)?|(?:ansøg|søg)(?: (?:nu|her|jobbet|stillingen)){0,2}|"
                            r"søk (?:på )?(?:stillingen|jobben|nå|her)|hae (?:paikkaa|työpaikkaa|tehtävää|nyt)|(?:za)?aplikuj(?: (?:teraz|tutaj|na to stanowisko))?|"
                            r"odpovědět(?: na nabídku)?|přihlásit se na (?:pozici|místo)|(?:hemen |şimdi )?başvur|jelentkez(?:em|z|és)(?: most)?|"
+                           # The same commands with "for this job" behind (or before) them.
+                           r"(?:(?:jetzt|hier|online|direkt|gleich) ){0,2}(?:auf|für|um) (?:diese|die|dieses|dieser) (?:offene )?(?:stelle|position|stellenangebot|stellenanzeige|ausschreibung) bewerben|"
+                           r"(?:bewirb dich|bewerben sie sich)(?: jetzt)? (?:auf|für|um) diese (?:stelle|position)|"
+                           r"(?:je )?postule[rz]? (?:à|pour) (?:ce|cette|le|l['’]) ?(?:poste|emploi|offre|annonce)|"
+                           r"(?:postular(?:me|se)?|postula|postule|postúlate|postúlese|aplicar|aplica|aplique|inscribirme|inscríbete|inscríbase) (?:a|en|para) (?:la|el|esta|este) (?:oferta|vacante|puesto|empleo|trabajo|posición)|"
+                           r"(?:inscreva-se|inscrever-se|(?:candidatar|candidate|candidata)(?:-(?:se|te|me))?) (?:nesta|na|à|a esta|para esta|para a) (?:vaga|oportunidade|posição|oferta)|"
+                           r"(?:candidati|candidarsi|si candidi)(?: (?:ora|subito))? (?:a|per) (?:questa|questo|la|il) (?:offerta|posizione|annuncio|lavoro|ruolo)|"
+                           r"solliciteer(?: (?:nu|direct|hier|online|meteen))? op deze (?:vacature|functie|baan)|(?:nu|direct|hier|online|meteen|op deze vacature) solliciteren|"
+                           r"(?:za)?aplikuj na (?:tę ofertę|to stanowisko|ofertę)|ucházet se o (?:tuto |toto )?(?:pozici|místo|práci|zaměstnání)|"
+                           r"इस (?:नौकरी|पद|भूमिका) के लिए (?:अभी )?आवेदन करें|この(?:求人|仕事|職種|ポジション|募集)に(?:今すぐ)?応募(?:する)?|"
+                           r"(?:立即|马上|现在)?(?:投递|应聘)(?:(?:该|此)?职位|简历)?|이 (?:공고|포지션|채용|직무)에 지원(?:하기)?|"
                            r"(?:今すぐ)?応募(?:する|画面へ)?|(?:ご)?応募はこちら(?:から)?|エントリー(?:する|はこちら)?|(?:立即|马上|现在)?申请(?:(?:该|此)?职位)?|投递简历|(?:지금 (?:바로 )?)?(?:입사 )?지원(?:하기|하세요)|(?:अभी )?आवेदन करें)\W*$", re.I)
 ENTRY_WAIT_MS = 8000  # after Apply: the longest read-only wait for the form to render; Apply is never pressed again
 SLOW_CONFIRMATION_MS = 15000  # one more read-only wait while the page still shows the pressed Submit as busy
@@ -2450,7 +2461,9 @@ def _page_apply(page, job, cands):
     if own and len(own) < 4 and not any(b.get("href") or b.get("data_urls") for b in own) \
             and len({(b.get("tag"), norm(b.get("text"))) for b in own}) == 1:
         return own[:1]  # the same button above and below the description
-    return []
+    # Similar jobs below can hold the same title in another place. The page's own Apply stands in no card of a job.
+    outer = [b for b in own if not b.get("card_title")]
+    return outer if headings and len(outer) == 1 else []
 
 
 def _unique_apply(cands):
@@ -3975,6 +3988,8 @@ def _reach_form(ctx, page, job: dict, res: dict, check_title: bool = True, drawe
         traffic = blanks.traffic_of(page) if press.get("proof") and not res["submission_attempted"] and not res.get("dry_run") else None
         if traffic is not None and (traffic.asks_to_apply(sockets=False) or press["proof"] == "silent" and not traffic.silent()):
             res["submission_attempted"] = True
+            with suppress(Exception):  # the first error is the one to report
+                mark("apply_click")
         raise
     _settle_press(page, res, scope, press)
     return page, scope, descs
@@ -4376,9 +4391,11 @@ def _open_form(ctx, page, job: dict, res: dict, check_title, drawer, mark, press
                 press.update(before=before_apply, kind="entry", proof="known_portal")
             elif (unclear := judge(before_apply, entry_url, page.url, board=one_click)) and followed \
                     and not _may_be_sent(before_apply, _body_text(page)) \
-                    and (not blanks.says_apply(target) or _find_form(page)[0] is not None or _apply_candidates(page, platform)):
+                    and (not blanks.says_apply(target) or _find_form(page)[0] is not None or _apply_candidates(page, platform)
+                         or _set_sign_in_only(page, platform, {**res, "submission_attempted": False})):
                 # He is known here, but the browser only opened the address the link declares: that is reading a page. If the
-                # address itself says "apply", something to go on with must have opened.
+                # address itself says "apply", something to go on with must have opened: a form, the next Apply, or a page
+                # that offers only to sign in (so nobody is signed in there, and nobody applied).
                 press["proof"], unclear = "link_opened", False
                 res["submission_attempted"] = False
                 mark("filling")
@@ -5844,6 +5861,8 @@ def apply_one(ctx, job: dict, F: dict, dry: bool, ask=None, shot_dir: Path = SHO
             if platform == "career":  # the resume first: sites parse it and rewrite the other fields
                 plan.sort(key=lambda p: not (p[1] == "upload" and intent(p[0]) == "resume"))
             uploads_left = sum(act == "upload" and intent(d) == "resume" for d, act, _ in plan) if platform == "career" else 0
+            if platform == "career":
+                _close_layer(page, scope, descs)  # a window that opened over the form before anything was filled
             plan_again = False
             stuck: list[tuple[dict, list, str]] = []  # required boxes that took no answer: (field, entries of its list, why)
             for d, act, val in plan:
@@ -5953,7 +5972,8 @@ def apply_one(ctx, job: dict, F: dict, dry: bool, ask=None, shot_dir: Path = SHO
                     return needs_answers([dict(d, options=[{"text": o, "value": o} for o in choices], value="") for d, choices, _ in stuck],
                                          "The site accepts only an entry of its own list here: ")
                 res.update(status="unresolved", reason=f"could not fill required field {(hard[0].get('label') or hard[0]['kind'])[:300]}"
-                           + (f": {hard[2]}" if hard[2] else ""))
+                           + (f": {hard[2]}" if hard[2] else ""),
+                           missing_fields=_missing_fields([dict(d, options=[{"text": o, "value": o} for o in choices] or d.get("options") or []) for d, choices, _ in stuck]))
                 return res
             if platform == "career":
                 _leave_field(scope)

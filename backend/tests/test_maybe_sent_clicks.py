@@ -90,7 +90,7 @@ def test_a_receipt_after_apply_on_a_known_portal(world):  # noqa: F811
 def test_the_stage_after_a_proven_press(world):  # noqa: F811
     r = world({JOB: button("location.href='/signin'"), "https://careers.acme.com/signin":
                html("<h1>Sign in to apply</h1><form><input type=email name=u><input type=password name=p><button>Sign in</button></form>", title="Sign in")})
-    assert r["status"] == "login" and not r["submission_attempted"] and r["stages"][-1] == "filling", (r["status"], r["stages"])
+    assert r["status"] == "login" and not r["submission_attempted"] and r["stages"][-2:] == ["filling", "sign_in"], (r["status"], r["stages"])
 
 
 # ---------------------------------------------------------------- "Apply on company site" of a job board

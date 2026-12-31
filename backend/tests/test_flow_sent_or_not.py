@@ -67,14 +67,14 @@ def site(browser, tmp_path, monkeypatch, F):  # noqa: F811
     srv.daemon_threads = True
     threading.Thread(target=srv.serve_forever, daemon=True).start()
 
-    def run(html, routes=None, facts=None, dry=False, platform="career", **kw):
+    def run(html, routes=None, facts=None, dry=False, platform="career", job=None, **kw):
         srv.routes = {"/form.html": (200, html, 0), **(routes or {})}
         srv.seen = []
         ctx = browser.new_context()
         try:
             ctx.route("**/*", lambda r: r.continue_() if r.request.url.startswith(("http://127.0.0.1:", "http://localhost:")) else r.abort())
             res = ca.apply_one(ctx, {"id": 91, "url": f"http://127.0.0.1:{srv.server_address[1]}/form.html", "title": "DevOps Engineer",
-                                     "company": "Acme"}, facts or F, dry, platform=platform, shot_dir=tmp_path / "shots",
+                                     "company": "Acme", **(job or {})}, facts or F, dry, platform=platform, shot_dir=tmp_path / "shots",
                                step_pause_ms=PAUSE_MS, **kw)
             print(f"RESULT {res['status']} {res.get('reason_code')} {res.get('reason')}")  # shown only when a test fails
             res["seen"] = list(srv.seen)

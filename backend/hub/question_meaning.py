@@ -102,10 +102,11 @@ def _fold(text) -> str:
 
 # "EmailRequired", "Phone Required", "CityBegin typing to search": the mark and the help text of a box, read as part of its label.
 _MARK = r"(?:Required|REQUIRED|Mandatory|MANDATORY|Optional|OPTIONAL)"
-_TYPING = (r"(?:(?:Begin|Start) typing\b.{0,60}|Type to search\b.{0,40}|(?:Please )?[Ss]elect (?:an?|one|your) (?:option|answer|value|item)\b.{0,30}|(?:This (?:field|question) is|this (?:field|question) is) (?:required|mandatory)|"
+_TYPING = (r"(?:(?:Begin|Start) typing\b.{0,60}|Type to search\b.{0,40}|(?:Please )?[Ss]elect (?:an?|one|your) (?:option|answer|value|item)\b.{0,30}|(?:Please )?(?:[Ee]nter|[Tt]ype|[Ww]rite) (?:your|an?) (?:answer|response|reply|value|text)(?: here)?|(?:This (?:field|question) is|this (?:field|question) is) (?:required|mandatory)|"
            r"Required (?:field|question))")
 _AFTER = re.compile(rf"(?:(?<=[a-z)\]?*:.!\u2731])|(?<=[A-Z][A-Z])|(?<=\s))\W*(?:{_MARK}|{_TYPING})[\s*.:\u2731]*$")
 _LOWER_AFTER = re.compile(r"(?:(?<=[?*:.)\]\u2731])|(?<=[?*:.)\]\u2731] )|\s)(?:required|mandatory|optional)[\s*.:\u2731]*$")
+_GLUED = re.compile(r"(?<=[^\W\d_])(?:required|mandatory|optional)[\s*.:\u2731]*$")   # "Cityrequired": only behind the name of a known box
 # Beside these words "required" is what is asked: "Visa required", "Relocation Required", "Skills required".
 _NEEDED = frozenset("""sponsorship visa visas permit notice relocation accommodation accommodations adjustment adjustments assistance support travel training clearance license licence licenses licences certification certifications certificate experience
     qualification qualifications degree skills skill pay time days weeks months hours years equipment documents document transport transportation parking insurance authorization authorisation passport money leave shift shifts overtime help approval
@@ -120,15 +121,15 @@ def bare_label(label) -> str:
     has a meaning: "Is sponsorship required?", "Visa required"."""
     text = clean(label)
     for _ in range(3):
-        m = _AFTER.search(text) or _LOWER_AFTER.search(text)
+        m = _AFTER.search(text) or _LOWER_AFTER.search(text) or _GLUED.search(text)
         signs = re.match(r"\W*", text[m.start():])[0] if m else ""
         rest = (text[:m.start()] + signs).rstrip(" -\u2013*:\u2731([") if m else ""
         words = _fold(rest).split()
         if not m or not words:
             break
-        sentence = rest.endswith(("?", ".", ")", "]")) or re.search(r"[:*\u2731]", signs) or re.search(r"yping|elect|earch|field|question", m[0])
+        sentence = rest.endswith(("?", ".", ")", "]")) or re.search(r"[:*\u2731]", signs) or re.search(r"yping|elect|earch|field|question|(?:nter|ype|rite) (?:your|an?)\b", m[0])
         known = {t for t, _ in _readings(_plain(rest))} & _BOXES
-        if not sentence and not known and (words[-1] in _NEEDED or re.match(rf"(?:{_AUX}|will|what|which|how|why)\b", words[0]) or m.re is _LOWER_AFTER):
+        if not sentence and not known and (words[-1] in _NEEDED or re.match(rf"(?:{_AUX}|will|what|which|how|why)\b", words[0]) or m.re is not _AFTER):
             break
         text = rest
     return text
@@ -305,7 +306,7 @@ _RULES: dict[str, _Rule] = {
                          ("noun", r"(?:percentage|percent|%) of travel(?: you are (?:comfortable with|willing to do))?|willingness to travel(?: in)? (?:percentage|percent|%)"),
                          ("sentence", r"(?:what percentage|what percent|how much)(?: of)? travel(?:ing)? (?:are|would) you (?:be )?(?:comfortable with|willing to do|able to do|ok with)|how much (?:are|would) you (?:be )?(?:willing|able) to travel(?: (?:in )?(?:%|percentage|percent))?"),
                          ("sentence", rf"how (?:much|many) (?:(?:%|percent) )?(?:of (?:the |your )?(?:working |work )?time )?{_CAN_TRAVEL} travel(?: (?:for (?:work|business|us)|in total))?(?: (?:in )?(?:%|percentage|percent))?"),
-                         ("sentence", rf"(?:what|which) (?:percentage|percent|%|share|amount) of (?:(?:business|work) )?travel(?:ing)? (?:is|would be) (?:acceptable|ok|okay|fine|possible|suitable) (?:to|for|with) you"),
+                         ("sentence", rf"(?:what|which) (?:percentage|percent|%|share|amount) of (?:(?:business|work) )?travel(?:ing)? (?:is|would be) (?:acceptable|ok|okay|fine|possible|suitable) (?:to|for|with) you(?: (?:in )?(?:%|percentage|percent))?"),
                          ("sentence", rf"(?:what is )?(?:the )?(?:most|maximum|highest)(?: (?:amount|percentage|percent|%|share)(?: of)?)? (?:(?:business|work) )?travel(?:ing)? (?:that )?(?:you (?:would|could|can|will) (?:accept|do|manage|agree to)|(?:is )?acceptable (?:to|for) you)(?: (?:in )?(?:%|percentage|percent))?"),
                          unit="%"),
     "travel_ok": _r("yesno", "willing_to_travel_percent", ("willing", rf"(?:undertake )?(?:(?:work|business) related )?travel(?:ing)?(?: (?:up to )?(?P<limit>\d+) ?(?:%|percent)(?: of the time)?)?(?: for (?:work|business))?{_IF_HIRED}"), slots=("limit",)),

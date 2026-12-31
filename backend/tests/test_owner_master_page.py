@@ -44,7 +44,8 @@ def apply(site, monkeypatch, tmp_path):  # noqa: F811
         desk.sit(TEXTS[WHO], model)
         mine, ask = desk.form(JOB)
         asked = []
-        result = site(page(SUBMIT, fields(facts, stories)), facts=mine, ask=ask, ask_user=lambda question, options=None, *a, **k: asked.append(str(question)))
+        result = site(page(SUBMIT, fields(facts, stories)), facts=mine, ask=ask, job={"location": JOB["location"]},  # she needs a sponsor in the US and none in India
+                      ask_user=lambda question, options=None, *a, **k: asked.append(str(question)))
         posts = [dict(urllib.parse.parse_qsl(body)) for how, path, body in result["seen"] if how == "POST" and path == "/send"]
         return result, posts, asked
     return run

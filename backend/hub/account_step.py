@@ -10,6 +10,7 @@ from contextvars import ContextVar
 from urllib.parse import urljoin, urlsplit
 
 import site_accounts
+from career_apply_js import HIDE_PASSWORDS_JS
 import form_layouts
 
 # Per application, including concurrent accounts that use the same portal.
@@ -26,6 +27,7 @@ WRONG_PASSWORD_RX = re.compile(
 
 FIELDS_JS = r"""
 () => {
+""" + HIDE_PASSWORDS_JS + r"""
   const vis = el => !!(el.offsetWidth || el.offsetHeight || el.getClientRects().length);
   document.querySelectorAll('[data-ajsa]').forEach(e => e.removeAttribute('data-ajsa'));
   const out = []; let n = 0;

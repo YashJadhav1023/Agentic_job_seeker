@@ -5,10 +5,28 @@ import page_reader_js
 
 _SURFACE_HELPERS = page_reader_js.SEEN + page_reader_js.SURFACE   # one meaning of "visible" and one root for every script
 
+# A password box that shows its text ("New password", type=text) is turned into a password box, as its own eye button would do.
+# From then on every reader takes it for what it is: filled from the account store, covered in pictures, never put to the owner.
+HIDE_PASSWORDS_JS = r"""
+  for (const e of document.querySelectorAll('input:not([type]),input[type=text]')) {
+    const by = (e.getAttribute('aria-labelledby') || '').split(/\s+/).map(i => (i && document.getElementById(i)?.innerText) || '').join(' ').trim();
+    const says = [e.labels?.[0]?.innerText, by, e.getAttribute('aria-label'), e.placeholder].map(s => (s || '').replace(/[*\u2731:]|\(?\brequired\b\)?/gi, ' ').replace(/\s+/g, ' ').trim()).find(Boolean) || '';
+    if (/^(?:new|current)-password$/.test(e.autocomplete || '')
+        || /^(?:(?:your|my|a|the|new|old|current|create|choose|set|enter|confirm|re-?enter|re-?type|repeat|verify|neues|ihr|nouveau|votre|confirmer|nueva|confirmar|nova|nuova|conferma|nieuw|bevestig|nowe|nytt|bekr[\u00e4e]fta) )*(?:pass ?word|passwort|kennwort|mot de passe|contrase[\u00f1n]a|senha|wachtwoord|has[\u0142l]o|l[\u00f6o]senord|adgangskode|passord|parola)(?: (?:again|confirmation|best[\u00e4a]tigen|wiederholen|herhalen))?$/i.test(says))
+      e.type = 'password';
+  }
+"""
+
+
+def _hiding(script: str) -> str:
+    head, body = script.split("{", 1)
+    return head + "{" + HIDE_PASSWORDS_JS + body
+
+
 # ---------------------------------------------------------------- page-side scripts
 # The fields of the page as the filler takes them: what page_reader_js.READER_JS returns, without the controls nobody
 # can answer yet (unknown, waiting, read-only, traps).
-COLLECT_JS = page_reader_js.script(False, "offered.map(c => c.d)")
+COLLECT_JS = _hiding(page_reader_js.script(False, "offered.map(c => c.d)"))
 
 # Visible prose for salary currency checks: walks live visible text nodes, skips <select>/<option>/listbox/
 # script/style/noscript/hidden subtrees, and appends only the SELECTED option of visible currency selects.
@@ -56,6 +74,7 @@ SALARY_CONTEXT_JS = r"""() => {
 # cookie dialog. Field-level validation uses the shared root in FIELD_ERRORS_JS.
 BLOCKERS_JS = r"""
 () => {
+""" + HIDE_PASSWORDS_JS + r"""
   const vis = el => !!(el.offsetWidth || el.offsetHeight || el.getClientRects().length)
       && !el.closest('[hidden],[aria-hidden=true],[inert]') && getComputedStyle(el).visibility !== 'hidden';
   const big = el => { const r = el.getBoundingClientRect(); return r.width > 60 && r.height > 40; };
@@ -177,7 +196,7 @@ BUTTONS_JS = r"""() => {
   for (const el of candidates) {
     // Phenom renders steps (including Review) as clickable carousel items.
     // They jump between steps and are not the form's Next/Submit action.
-    if (el.matches('li.slick-slide[role=button], [role=progressbar] [role=button]') || inChat(el)) continue;
+    if (el.matches('li.slick-slide[role=button], [role=progressbar] [role=button]') || inChat(el) || inNews(el)) continue;
     const cookie = el.matches(cookieNamed) || inCookie(el);
     const inPageChrome = siteChrome(el);
     const inFormChrome = !!(inPageChrome && inPageChrome.closest('form'));
@@ -199,7 +218,7 @@ BUTTONS_JS = r"""() => {
       .map(id => txt(document.getElementById(id))).join(' ') || el.getAttribute('title') || shadowCtrl?.getAttribute('aria-label')
       || el.getAttribute('alt') || el.querySelector('img[alt]')?.getAttribute('alt') || el.querySelector('svg title')?.textContent || '').trim().slice(0,250);
     // The browser itself labels a submit input that has no value attribute.
-    const t = ((el.innerText || (el.type === 'image' ? '' : el.value) || (isShadow ? el.textContent : '') || aria
+    const t = ((el.innerText || (el.type === 'image' ? '' : el.value) || (isShadow ? el.textContent.trim() || txt(shadowCtrl) : '') || aria
       || (el.tagName === 'INPUT' && el.type === 'submit' ? 'Submit' : '')) + '').replace(/\s+/g, ' ').trim();
     if (!t || t.length > 250) continue;
     el.setAttribute('data-ajsb', 'b' + (++n));

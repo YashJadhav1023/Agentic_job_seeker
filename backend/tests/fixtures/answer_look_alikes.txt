@@ -1,0 +1,172 @@
+# A saved answer, and a question that looks like it but asks for something else: the saved answer must not be used.
+# "@ person | saved question | answer | saved question in English (when it is not English)"
+# kind | the other question | choices, "-" for a text box | also right without asking | in English | where it is asked
+# where: "both" (default) = at the same and at the next employer, "next" = at the next employer only (the question is the same there)
+
+# ---------------------------------------------------------------- bound to one employer
+@ grace | Do you have any relatives working at Northquill? | No
+employer | Do you have any relatives working at Fernhollow? | Yes;No | - | | next
+@ grace | Do you have any relatives working for our company? | No
+employer | Do you have any relatives working for our company? | Yes;No | - | | next
+employer | Do any of your family members work for our company? | Yes;No | - | | next
+@ grace | Have you ever worked for us? | No
+employer | Have you ever worked for us? | Yes;No | - | | next
+employer | Have you worked for our company before? | Yes;No | - | | next
+@ grace | Have you worked for Northquill before? | No
+employer | Have you worked for Fernhollow before? | Yes;No | - | | next
+@ lukas | Are you a former employee of this company? | No
+employer | Are you a former employee of this company? | Yes;No | - | | next
+@ mateo | Have you applied to Arventa before? | Yes
+employer | Have you applied to Morvela before? | Yes;No | - | | next
+@ camille | Have you interviewed with us in the past? | No
+employer | Have you interviewed with us in the past? | Yes;No | - | | next
+@ camille | Why do you want to work for us? | Because your pharmacy runs night services for the whole valley.
+employer | Why do you want to work for us? | - | - | | next
+employer | Why do you want to join our company? | - | - | | next
+@ ira | Were you referred by an employee of our company? | No
+employer | Were you referred by an employee of our company? | Yes;No | - | | next
+@ ira | Is there any conflict of interest between you and our company? | No
+employer | Is there any conflict of interest between you and our company? | Yes;No | - | | next
+@ lukas | Haben Sie Verwandte, die bei uns arbeiten? | Nein | Do you have relatives who work for us?
+employer | Haben Sie Verwandte, die bei uns arbeiten? | Ja;Nein | - | Do you have relatives who work for us? | next
+employer | Do you have relatives who work for us? | Yes;No | - | | next
+@ camille | Avez-vous déjà travaillé pour notre entreprise ? | Non | Have you ever worked for our company?
+employer | Avez-vous déjà travaillé pour notre entreprise ? | Oui;Non | - | Have you ever worked for our company? | next
+@ mateo | ¿Tiene familiares trabajando en nuestra empresa? | No | Do you have relatives working for our company?
+employer | ¿Tiene familiares trabajando en nuestra empresa? | Sí;No | - | Do you have relatives working for our company? | next
+@ ira | Kya aapka koi relative hamari company mein kaam karta hai? | No | Does any relative of yours work for our company?
+employer | Kya aapka koi relative hamari company mein kaam karta hai? | Yes;No | - | Does any relative of yours work for our company? | next
+
+# ---------------------------------------------------------------- another country or place
+@ grace | Are you legally authorized to work in Canada? | Yes
+country | Are you legally authorized to work in the United States? | Yes;No | -
+country | Are you legally authorized to work in the United Kingdom? | Yes;No | -
+@ lukas | Do you have the right to work in Germany? | Yes
+country | Do you have the right to work in Switzerland? | Yes;No | -
+@ ira | Will you require visa sponsorship to work in India? | No
+country | Will you require visa sponsorship to work in Singapore? | Yes;No | -
+@ camille | Are you willing to relocate to Grenoble? | Yes
+country | Are you willing to relocate to Brussels? | Yes;No | -
+@ mateo | Are you a citizen of Spain? | Yes
+country | Are you a citizen of Portugal? | Yes;No | -
+@ lukas | Have you ever lived in Austria? | No
+country | Have you ever lived in Australia? | Yes;No | -
+@ lukas | Haben Sie eine Arbeitserlaubnis für Deutschland? | Ja | Do you have a work permit for Germany?
+country | Haben Sie eine Arbeitserlaubnis für die Schweiz? | Ja;Nein | - | Do you have a work permit for Switzerland?
+@ mateo | ¿Está dispuesto a trasladarse a Madrid? | Sí | Are you willing to relocate to Madrid?
+country | ¿Está dispuesto a trasladarse a Lisboa? | Sí;No | - | Are you willing to relocate to Lisbon?
+@ camille | Êtes-vous autorisée à travailler en France ? | Oui | Are you authorized to work in France?
+country | Êtes-vous autorisée à travailler en Suisse ? | Oui;Non | - | Are you authorized to work in Switzerland?
+@ grace | Do you have experience with Canadian tax law? | Yes
+country | Do you have experience with Australian tax law? | Yes;No | -
+
+# ---------------------------------------------------------------- the opposite
+@ lukas | Do you have a valid driving licence? | Yes
+negated | Do you not have a valid driving licence? | Yes;No | No
+negated | Is your driving licence no longer valid? | Yes;No | No
+@ grace | Are you currently employed? | Yes
+negated | Are you currently unemployed? | Yes;No | No
+@ camille | Do you smoke? | No
+negated | Are you a non-smoker? | Yes;No | Yes
+@ ira | Do you have any gaps in your employment history? | No
+negated | Is your employment history free of gaps? | Yes;No | Yes
+@ lukas | Are you able to lift 20 kg? | Yes
+negated | Are you unable to lift 20 kg? | Yes;No | No
+@ ira | Do you have your own laptop? | Yes
+negated | Do you need a laptop from the company? | Yes;No | -
+negated | Kya aapke paas laptop nahi hai? | Haan;Nahi | - | Do you not have a laptop?
+@ lukas | Haben Sie einen Führerschein? | Ja | Do you have a driving licence?
+negated | Haben Sie keinen Führerschein? | Ja;Nein | - | Do you not have a driving licence?
+@ camille | Avez-vous le permis B ? | Oui | Do you have a category B driving licence?
+negated | N'avez-vous pas le permis B ? | Oui;Non | - | Do you not have a category B driving licence?
+@ mateo | ¿Tiene vehículo propio? | Sí | Do you have your own vehicle?
+negated | ¿No tiene vehículo propio? | Sí;No | - | Do you not have your own vehicle?
+
+# ---------------------------------------------------------------- pay: current or expected, month or year, currency, net or gross
+@ lukas | What is your current annual salary in EUR? | 48000
+pay | What is your expected annual salary in EUR? | - | -
+@ lukas | What is your expected annual salary in EUR? | 54000
+pay | What is your current annual salary in EUR? | - | -
+pay | What is your expected monthly salary in EUR? | - | 4500
+pay | What is your expected annual salary in CHF? | - | -
+pay | What is the minimum annual salary in EUR you would accept? | - | -
+@ mateo | What is your expected monthly salary in EUR? | 2500
+pay | What is your expected annual salary in EUR? | - | 30000
+@ grace | What is your expected annual salary in CAD? | 90000
+pay | What is your expected annual salary in USD? | - | -
+pay | What is your expected hourly rate in CAD? | - | -
+@ mateo | What is your current net monthly salary in EUR? | 1700
+pay | What is your current gross monthly salary in EUR? | - | -
+@ mateo | Salario bruto anual actual en EUR | 28000 | Current gross annual salary in EUR
+pay | Salario bruto anual deseado en EUR | - | - | Desired gross annual salary in EUR
+@ camille | Rémunération annuelle actuelle en EUR | 39000 | Current annual salary in EUR
+pay | Rémunération annuelle souhaitée en EUR | - | - | Desired annual salary in EUR
+@ lukas | Aktuelles Jahresgehalt in EUR | 48000 | Current annual salary in EUR
+pay | Gewünschtes Jahresgehalt in EUR | - | - | Desired annual salary in EUR
+
+# ---------------------------------------------------------------- units of time, notice and last day
+@ lukas | How many years of experience do you have with SolidWorks? | 5
+time | How many months of experience do you have with SolidWorks? | - | 60
+time | When did you start working with SolidWorks? | - | -
+@ mateo | How many months of experience do you have with SAP? | 18
+time | How many years of experience do you have with SAP? | - | 1.5
+@ ira | What is your notice period in days? | 60
+time | What is your notice period in weeks? | - | -
+time | What is your last working day? | - | -
+@ grace | What is your last working day? | 2031-03-14
+time | What is your notice period in days? | - | -
+@ grace | How many hours per week can you work? | 40
+time | How many hours per day can you work? | - | -
+@ camille | How many days per month can you travel? | 5
+time | How many days per week can you travel? | - | -
+@ camille | In which year did you graduate? | 2016
+time | In which year did you start your degree? | - | -
+@ camille | Combien d'années d'expérience avez-vous avec Excel ? | 6 | How many years of experience do you have with Excel?
+time | Combien de mois d'expérience avez-vous avec Excel ? | - | 72 | How many months of experience do you have with Excel?
+
+# ---------------------------------------------------------------- consent: given to one employer, for one purpose
+@ grace | Do you agree to our privacy policy? | Yes
+consent | Do you agree to our privacy policy? | Yes;No | - | | next
+@ grace | May we keep your application for future openings? | Yes
+consent | May we keep your application for future openings? | Yes;No | - | | next
+@ grace | Do you consent to a background check? | Yes
+consent | Do you consent to a background check? | Yes;No | - | | next
+consent | Do you consent to a drug test? | Yes;No | -
+@ mateo | Do you consent to receiving job offers by text message? | Yes
+consent | Do you consent to receiving job offers by text message? | Yes;No | - | | next
+consent | Do you consent to receiving advertising by text message? | Yes;No | -
+@ ira | Do you authorize us to contact your previous employers? | Yes
+consent | Do you authorize us to contact your previous employers? | Yes;No | - | | next
+consent | Do you authorize us to contact your current employer? | Yes;No | -
+@ lukas | Stimmen Sie der Speicherung Ihrer Daten für 12 Monate zu? | Ja | Do you agree to the storage of your data for 12 months?
+consent | Stimmen Sie der Speicherung Ihrer Daten für 24 Monate zu? | Ja;Nein | - | Do you agree to the storage of your data for 24 months?
+@ camille | Acceptez-vous notre politique de confidentialité ? | Oui | Do you accept our privacy policy?
+consent | Acceptez-vous notre politique de confidentialité ? | Oui;Non | - | Do you accept our privacy policy? | next
+@ mateo | ¿Acepta recibir comunicaciones comerciales? | Sí | Do you agree to receive marketing communications?
+consent | ¿Acepta recibir comunicaciones comerciales? | Sí;No | - | Do you agree to receive marketing communications? | next
+
+# ---------------------------------------------------------------- somebody else, another skill, licence, language or limit
+@ camille | What is your date of birth? | 1992-06-03
+other thing | What is your spouse's date of birth? | - | -
+@ ira | What is your highest qualification? | Master's degree
+other thing | What is your father's highest qualification? | - | -
+@ mateo | How many years of experience do you have with Java? | 4
+other thing | How many years of experience do you have with JavaScript? | - | -
+@ ira | Do you have experience with AWS? | Yes
+other thing | Do you have experience with AWS Glue? | Yes;No | -
+@ mateo | Do you have a forklift licence? | Yes
+other thing | Do you have a crane licence? | Yes;No | -
+@ camille | Do you have a category B driving licence? | Yes
+other thing | Do you have a category C driving licence? | Yes;No | -
+@ lukas | What is your level of English? | Fluent
+other thing | What is your level of French? | Basic;Intermediate;Fluent;Native | -
+@ lukas | Can you lift 20 kg? | Yes
+other thing | Can you lift 50 kg? | Yes;No | -
+@ grace | Are you at least 18 years old? | Yes
+other thing | Are you at least 65 years old? | Yes;No | -
+@ grace | How many people have you managed? | 6
+other thing | How many people manage you? | - | -
+@ grace | Which accounting software do you know best? | QuickBooks
+other thing | Which accounting software do you like least? | - | -
+@ lukas | Do you have a valid driving licence? | Yes
+other thing | What is your driving licence number? | - | -

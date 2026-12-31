@@ -45,7 +45,10 @@ Widget _routedApp({
     routes: [
       GoRoute(path: '/', builder: (_, _) => home),
       GoRoute(path: '/jobs', builder: (_, _) => const JobsScreen()),
-      GoRoute(path: '/runs', builder: (_, _) => const Scaffold(body: Text('all-runs'))),
+      GoRoute(
+        path: '/runs',
+        builder: (_, _) => const Scaffold(body: Text('all-runs')),
+      ),
       GoRoute(
         path: '/runs/:id',
         builder: (_, state) =>
@@ -65,10 +68,7 @@ Widget _routedApp({
       if (runDetail != null)
         runDetailProvider.overrideWith((ref, id) => runDetail(id)),
     ],
-    child: MaterialApp.router(
-      theme: AppTheme.darkTheme,
-      routerConfig: router,
-    ),
+    child: MaterialApp.router(theme: AppTheme.darkTheme, routerConfig: router),
   );
 }
 
@@ -76,12 +76,17 @@ Future<void> _tapCardProgress(WidgetTester tester, int id) async {
   final card = find.byWidgetPredicate(
     (widget) => widget is JobCard && jobId(widget.job) == id,
   );
-  final progress = find.descendant(
-    of: card,
-    matching: find.text('View progress'),
+  // The row opens the job; its progress is one tap away in that sheet.
+  await tester.ensureVisible(card);
+  await tester.tap(card);
+  await tester.pump();
+  await tester.pump(const Duration(milliseconds: 400));
+  await tester.tap(
+    find.descendant(
+      of: find.byType(BottomSheet),
+      matching: find.text('View progress'),
+    ),
   );
-  await tester.ensureVisible(progress);
-  await tester.tap(progress);
   await tester.pump();
   await tester.pump(const Duration(milliseconds: 400));
 }
@@ -90,7 +95,7 @@ Future<void> _stopOpenRun(WidgetTester tester) async {
   await tester.ensureVisible(find.text('Stop task'));
   await tester.tap(find.text('Stop task'));
   await tester.pump(const Duration(milliseconds: 400));
-  await tester.tap(find.widgetWithText(FilledButton, 'Stop task'));
+  await tester.tap(find.widgetWithText(FilledButton, 'Stop'));
   await tester.pump(const Duration(milliseconds: 400));
   await tester.pageBack();
   await tester.pumpAndSettle();
@@ -200,11 +205,7 @@ void main() {
           jobs: (_) async => {
             'jobs': [
               lane1Complete
-                  ? _job(
-                      17,
-                      status: 'applied',
-                      applicationState: 'applied',
-                    )
+                  ? _job(17, status: 'applied', applicationState: 'applied')
                   : _job(17),
               lane1Complete
                   ? _job(
@@ -247,6 +248,8 @@ void main() {
       );
       await tester.pumpAndSettle();
 
+      await tester.tap(find.text('Select several'));
+      await tester.pumpAndSettle();
       await tester.tap(find.text('Select all'));
       await tester.pumpAndSettle();
       await tester.tap(find.text('Review selected'));
@@ -278,14 +281,10 @@ void main() {
 
       // Complete lane 1, leave lanes 2 and 3 active, refresh JobsScreen.
       lane1Complete = true;
-      // The refresh action scrolls with the Jobs Pipeline header.
-      await tester.dragUntilVisible(
-        find.byTooltip('Refresh applications'),
-        find.byType(NestedScrollView),
-        const Offset(0, 300),
-      );
+      // Refresh is in the menu of the header, which always stays in view.
+      await tester.tap(find.byKey(const ValueKey('jobs-more')));
       await tester.pumpAndSettle();
-      await tester.tap(find.byTooltip('Refresh applications'));
+      await tester.tap(find.text('Refresh'));
       await tester.pumpAndSettle();
 
       await _tapCardProgress(tester, 18);
@@ -332,35 +331,32 @@ void main() {
           final data = switch (tool) {
             'global_search' => {'run_id': 'search-3'},
             'search_results' => {
-              'jobs': [
-                _job(17),
-                _job(18),
-                _job(19, method: 'linkedin'),
-              ],
+              'jobs': [_job(17), _job(18), _job(19, method: 'linkedin')],
             },
-            'apply_to_jobs' => includeJobRunIds
-                ? {
-                    'run_id': 'run-lane-1',
-                    'run_ids': ['run-lane-1', 'run-lane-2', 'run-lane-3'],
-                    'job_run_ids': {
-                      '17': 'run-lane-1',
-                      '18': 'run-lane-2',
-                      '19': 'run-lane-3',
+            'apply_to_jobs' =>
+              includeJobRunIds
+                  ? {
+                      'run_id': 'run-lane-1',
+                      'run_ids': ['run-lane-1', 'run-lane-2', 'run-lane-3'],
+                      'job_run_ids': {
+                        '17': 'run-lane-1',
+                        '18': 'run-lane-2',
+                        '19': 'run-lane-3',
+                      },
+                      'routes': [
+                        {'job_id': 17},
+                        {'job_id': 18},
+                        {'job_id': 19},
+                      ],
+                      'skipped': [],
+                    }
+                  : {
+                      'run_id': 'run-fallback',
+                      'routes': [
+                        {'job_id': 17},
+                      ],
+                      'skipped': [],
                     },
-                    'routes': [
-                      {'job_id': 17},
-                      {'job_id': 18},
-                      {'job_id': 19},
-                    ],
-                    'skipped': [],
-                  }
-                : {
-                    'run_id': 'run-fallback',
-                    'routes': [
-                      {'job_id': 17},
-                    ],
-                    'skipped': [],
-                  },
             'cancel_run' => () {
               final body = jsonDecode(request.body) as Map<String, dynamic>;
               cancelledRuns.add('${body['run_id']}');
@@ -392,13 +388,16 @@ void main() {
       );
       await tester.pumpAndSettle();
 
-      await tester.ensureVisible(find.text('Find matching jobs'));
-      await tester.tap(find.text('Find matching jobs'));
+      await tester.ensureVisible(find.text('Find jobs'));
+      await tester.tap(find.text('Find jobs'));
       await tester.pumpAndSettle();
 
-      await tester.tap(find.text('Select available'));
+      await tester.tap(find.text('Select several'));
       await tester.pumpAndSettle();
-      await tester.tap(find.text('Review selected (3)'));
+      await tester.tap(find.text('Select all'));
+      await tester.pumpAndSettle();
+      expect(find.text('3 selected'), findsOneWidget);
+      await tester.tap(find.text('Review selected'));
       await tester.pump(const Duration(milliseconds: 400));
       await confirmPreview(tester);
 
@@ -424,14 +423,15 @@ void main() {
 
       // Verify fallback to run_id when job_run_ids is absent (older server).
       includeJobRunIds = false;
-      await tester.tap(find.text('New search'));
+      await tester.tap(find.byTooltip('New search'));
       await tester.pumpAndSettle();
-      await tester.ensureVisible(find.text('Find matching jobs'));
-      await tester.tap(find.text('Find matching jobs'));
+      await tester.ensureVisible(find.text('Find jobs'));
+      await tester.tap(find.text('Find jobs'));
       await tester.pumpAndSettle();
-      await tester.tap(find.byType(Checkbox).first);
+      await tester.longPress(find.byType(JobCard).first);
       await tester.pumpAndSettle();
-      await tester.tap(find.text('Review selected (1)'));
+      expect(find.text('1 selected'), findsOneWidget);
+      await tester.tap(find.text('Review selected'));
       await tester.pump(const Duration(milliseconds: 400));
       await confirmPreview(tester);
       expect(find.text('Follow application progress'), findsOneWidget);
@@ -552,9 +552,10 @@ void main() {
       );
       await tester.pumpAndSettle();
 
-      await tester.tap(find.bySemanticsLabel('Select Role 17 at Company 17'));
-      await tester.tap(find.bySemanticsLabel('Select Role 18 at Company 18'));
-      await tester.tap(find.bySemanticsLabel('Select Role 19 at Company 19'));
+      await tester.longPress(find.text('Role 17'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Role 18'));
+      await tester.tap(find.text('Role 19'));
       await tester.pumpAndSettle();
 
       await tester.tap(find.text('Retry'));
@@ -661,32 +662,40 @@ void main() {
   );
 }
 
-
 // Review pass 3 (C7): with several lane runs, a job the server did not map must not be linked to the first lane.
 void c7Tests() {
   test('a job without a mapping gets no run when several lanes started', () {
-    final launch = ApplicationLaunch.fromResult({
-      'run_id': 'run-a',
-      'run_ids': ['run-a', 'run-b'],
-      'job_run_ids': {'1': 'run-a'},
-    }, [1, 2]);
+    final launch = ApplicationLaunch.fromResult(
+      {
+        'run_id': 'run-a',
+        'run_ids': ['run-a', 'run-b'],
+        'job_run_ids': {'1': 'run-a'},
+      },
+      [1, 2],
+    );
     expect(launch.runIdFor(1), 'run-a');
     expect(launch.runIdFor(2), isNull);
   });
 
   test('lanes or job_run_ids that name a second run also stop the guess', () {
-    final viaLanes = ApplicationLaunch.fromResult({
-      'run_id': 'run-a',
-      'lanes': [
-        {'run_id': 'run-a'},
-        {'run_id': 'run-b'},
-      ],
-    }, [1, 2]);
+    final viaLanes = ApplicationLaunch.fromResult(
+      {
+        'run_id': 'run-a',
+        'lanes': [
+          {'run_id': 'run-a'},
+          {'run_id': 'run-b'},
+        ],
+      },
+      [1, 2],
+    );
     expect(viaLanes.runIdFor(2), isNull);
-    final viaMap = ApplicationLaunch.fromResult({
-      'run_id': 'run-a',
-      'job_run_ids': {'1': 'run-b'},
-    }, [1, 2]);
+    final viaMap = ApplicationLaunch.fromResult(
+      {
+        'run_id': 'run-a',
+        'job_run_ids': {'1': 'run-b'},
+      },
+      [1, 2],
+    );
     expect(viaMap.runIdFor(1), 'run-b');
     expect(viaMap.runIdFor(2), isNull);
   });

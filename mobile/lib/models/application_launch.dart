@@ -71,9 +71,11 @@ class ApplicationLaunch {
       final serverRuns = <String>{
         fallbackRunId,
         if (data['run_ids'] is List)
-          for (final item in data['run_ids'] as List) item?.toString().trim() ?? '',
+          for (final item in data['run_ids'] as List)
+            item?.toString().trim() ?? '',
         if (data['lanes'] is List)
-          for (final lane in (data['lanes'] as List).whereType<Map>()) lane['run_id']?.toString().trim() ?? '',
+          for (final lane in (data['lanes'] as List).whereType<Map>())
+            lane['run_id']?.toString().trim() ?? '',
         if (rawJobRuns is Map)
           for (final value in rawJobRuns.values) value?.toString().trim() ?? '',
       }..remove('');
@@ -113,7 +115,7 @@ class ApplicationLaunch {
     final start = acceptedIds.isEmpty
         ? 'No application task started.'
         : preview
-        ? 'Preview started. $jobs queued.'
+        ? 'Practice run started. $jobs queued.'
         : 'Application task started. $jobs queued; check Progress for confirmed outcomes.';
     if (skipped.isEmpty) return start;
     final reasons = skipped

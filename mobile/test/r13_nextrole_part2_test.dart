@@ -7,6 +7,7 @@ import 'package:agentic_job_seeker/ui/screens/runs_screen.dart';
 import 'package:agentic_job_seeker/ui/theme.dart';
 import 'package:agentic_job_seeker/ui/widgets/job_widgets.dart';
 import 'package:agentic_job_seeker/ui/widgets/review_widgets.dart';
+import 'package:agentic_job_seeker/ui/widgets/nextrole.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -100,21 +101,26 @@ void main() {
       ),
     );
     await tester.pumpAndSettle();
-    expect(find.text('Search & Discover'), findsOneWidget);
-    await tester.tap(find.byKey(const ValueKey('search-mode:hr')));
+    expect(find.text('Search'), findsOneWidget);
+    final hr = find.byKey(const ValueKey('search-mode:hr'));
+    await tester.ensureVisible(hr);
+    await tester.tap(hr);
     await tester.pumpAndSettle();
     // Still the Search tab: no route was pushed.
     expect(find.byType(GlobalSearchScreen), findsOneWidget);
-    expect(find.text('Discover & reach HR contacts directly.'), findsOneWidget);
-    expect(find.text('Find HR Emails'), findsOneWidget);
-    expect(find.text('Send HR Emails'), findsOneWidget);
-    expect(find.text('Verified contacts (2)'), findsOneWidget);
+    expect(find.text('Find HR emails'), findsOneWidget);
+    await tester.tap(find.byKey(const ValueKey('search-hr:more')));
+    await tester.pumpAndSettle();
+    expect(find.text('Send HR emails'), findsOneWidget);
+    await tester.tapAt(const Offset(8, 8));
+    await tester.pumpAndSettle();
+    expect(find.text('Best contacts (2)'), findsOneWidget);
     expect(find.text('talent@example.com'), findsOneWidget);
     expect(find.text('guess@example.com'), findsNothing);
     expect(find.text('Sent'), findsOneWidget);
     await tester.tap(find.byKey(const ValueKey('search-mode:boards')));
     await tester.pumpAndSettle();
-    expect(find.text('What are you looking for?'), findsOneWidget);
+    expect(find.text('All roles in my profile'), findsOneWidget);
   });
 
   testWidgets('Jobs pills show server totals and Needs Review opens inline', (
@@ -139,41 +145,45 @@ void main() {
       ),
     );
     await tester.pumpAndSettle();
-    expect(find.text('Jobs Pipeline'), findsOneWidget);
+    expect(find.widgetWithText(NrHeader, 'Jobs'), findsOneWidget);
     for (final label in [
-      'To apply (12)',
-      'Needs review (1)',
-      'Applied (6)',
-      'Skipped (2)',
+      'To apply, 12',
+      'Need you, 1',
+      'Applied, 6',
+      'Skipped, 2',
     ]) {
-      expect(find.text(label), findsOneWidget, reason: label);
+      expect(find.bySemanticsLabel(label), findsOneWidget, reason: label);
     }
-    expect(find.text('Tested, not sent'), findsOneWidget);
+    expect(find.text('Practice, not sent'), findsOneWidget);
     expect(find.text('Emailed'), findsNothing);
     expect(find.text('Approve & Send'), findsNothing);
 
     await tester.tap(find.byKey(const ValueKey('jobs-stage:review')));
     await tester.pumpAndSettle();
     expect(find.byType(JobsScreen), findsOneWidget);
-    expect(find.text('Needs review (1)'), findsOneWidget);
-    expect(find.text('Needs 1-Time Answer'), findsOneWidget);
+    expect(find.bySemanticsLabel('Need you, 1'), findsOneWidget);
+    // The group names what is needed; one tap on the row opens why and the
+    // answer itself.
+    expect(find.text('Answer questions (1)'), findsOneWidget);
+    expect(find.text('Notice period?'), findsOneWidget);
+    await tester.tap(find.text('Notice period?'));
+    await tester.pumpAndSettle();
     expect(
-      find.textContaining('Needed: answer "Notice period?" once.'),
+      find.textContaining('The form asks for your notice period.'),
       findsOneWidget,
     );
-    expect(
-      find.textContaining('Why: The form asks for your notice period.'),
-      findsOneWidget,
-    );
-    expect(find.text('Answer Once & Remember'), findsOneWidget);
+    expect(find.text('Save and apply'), findsOneWidget);
   });
 
   test('batch distinguishes a missing link from an unchecked route', () {
-    expect(applicationRouteSummary([
-      {'application_method': 'linkedin'},
-      {'route_issue': 'Needs an employer link'},
-      {'company': 'No route yet'},
-    ]), '1 with an application link · 1 blocked · 1 awaiting a link check');
+    expect(
+      applicationRouteSummary([
+        {'application_method': 'linkedin'},
+        {'route_issue': 'Needs an employer link'},
+        {'company': 'No route yet'},
+      ]),
+      '1 with an application link · 1 blocked · 1 awaiting a link check',
+    );
   });
 
   test('review message says what is needed and why for each need', () {
@@ -252,14 +262,14 @@ void main() {
       ),
     );
     await tester.pumpAndSettle();
-    expect(find.text('Runs & Schedule'), findsOneWidget);
-    expect(find.text('CURRENTLY RUNNING'), findsOneWidget);
+    expect(find.text('Activity'), findsOneWidget);
+    expect(find.byKey(const ValueKey('runs-live:live-1')), findsOneWidget);
     expect(find.text('Applying to roles (2 / 5)'), findsOneWidget);
     await tester.tap(find.byKey(const ValueKey('runs-stop:live-1')));
     await tester.pumpAndSettle();
-    expect(find.text('Stop this task?'), findsOneWidget);
+    expect(find.text('Stop applying now?'), findsOneWidget);
     expect(calls, isEmpty, reason: 'nothing is sent before confirmation');
-    await tester.tap(find.text('Stop task'));
+    await tester.tap(find.widgetWithText(FilledButton, 'Stop'));
     await tester.pumpAndSettle();
     expect(calls.single, endsWith('/cancel_run'));
   });
@@ -274,13 +284,35 @@ void main() {
       ),
     );
     await tester.pumpAndSettle();
+    expect(find.text('Nothing has run yet'), findsOneWidget);
+    await tester.pumpWidget(const SizedBox());
+
+    // Only older runs: the chart says so instead of drawing empty bars.
+    await tester.pumpWidget(
+      _app(
+        const RunsScreen(),
+        overrides: [
+          runsProvider.overrideWith(
+            (ref) async => [
+              {
+                'run_id': 'old',
+                'kind': 'search-global',
+                'state': 'failed',
+                'started': '2020-01-01T09:00:00+05:30',
+              },
+            ],
+          ),
+        ],
+      ),
+    );
+    await tester.pumpAndSettle();
     await tester.scrollUntilVisible(
       find.byKey(const ValueKey('runs-week-chart')),
       200,
       scrollable: find.byType(Scrollable).first,
     );
     expect(find.text('No tasks ran in the last 7 days.'), findsOneWidget);
-    expect(find.text('0 failed'), findsOneWidget);
+    expect(find.textContaining(' failed'), findsNothing);
   });
 
   testWidgets('Runs chart counts emails and confirmed applications', (
@@ -355,10 +387,13 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.byType(RunsScreen), findsOneWidget);
     expect(find.text('Morning scan'), findsOneWidget);
-    expect(find.text('9:30 AM'), findsOneWidget);
-    expect(find.text('New Alarm'), findsOneWidget);
+    // Once as the next run, once on the alarm itself.
+    expect(find.text('9:30 AM'), findsWidgets);
+    expect(find.text('New alarm'), findsOneWidget);
+    await tester.tap(find.byKey(const ValueKey('alarm-menu:al-1')));
+    await tester.pumpAndSettle();
     expect(find.text('Edit'), findsOneWidget);
-    expect(find.text('Run Now'), findsOneWidget);
+    expect(find.text('Run now'), findsOneWidget);
   });
 
   test('runPhase gives list and detail the same state (bug 5)', () {
@@ -478,10 +513,8 @@ void main() {
         );
         await tester.pumpAndSettle();
         if (tap != null) {
-          if (tap == 'jobs-stage:review') {
-            await tester.tap(find.byKey(const ValueKey('jobs-stage-selector')));
-            await tester.pumpAndSettle();
-          }
+          await tester.ensureVisible(find.byKey(ValueKey(tap)));
+          await tester.pumpAndSettle();
           await tester.tap(find.byKey(ValueKey(tap)));
           await tester.pumpAndSettle();
         }

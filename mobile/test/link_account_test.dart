@@ -3,6 +3,7 @@ import 'dart:convert';
 
 import 'package:agentic_job_seeker/state/providers.dart';
 import 'package:agentic_job_seeker/ui/screens/link_account_screen.dart';
+import 'package:agentic_job_seeker/ui/widgets/nextrole.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -205,7 +206,7 @@ void main() {
       );
       await tester.pumpAndSettle();
 
-      await tester.tap(find.widgetWithText(FilledButton, 'Link').first);
+      await tester.tap(find.widgetWithText(NrButton, 'Link').first);
       await tester.pump();
 
       expect(launched, isEmpty);
@@ -283,7 +284,7 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    await tester.tap(find.widgetWithText(FilledButton, 'Link').first);
+    await tester.tap(find.widgetWithText(NrButton, 'Link').first);
     await tester.pump();
 
     await tester.tap(find.text('Cancel wait'));
@@ -292,8 +293,8 @@ void main() {
     expect(cancelledRunId, 'login-linkedin-q2');
     expect(launched, isEmpty);
     expect(find.textContaining('cancelled'), findsOneWidget);
-    final linkBtn = tester.widget<FilledButton>(
-      find.widgetWithText(FilledButton, 'Link').first,
+    final linkBtn = tester.widget<NrButton>(
+      find.widgetWithText(NrButton, 'Link').first,
     );
     expect(linkBtn.onPressed, isNotNull);
   });
@@ -334,7 +335,7 @@ void main() {
     await tester.pumpWidget(_wrap(mock, launch: (_) async => true));
     await tester.pumpAndSettle();
 
-    await tester.tap(find.widgetWithText(FilledButton, 'Link').first);
+    await tester.tap(find.widgetWithText(NrButton, 'Link').first);
     await tester.pump();
     await tester.pump(const Duration(seconds: 2));
     await tester.pumpAndSettle();
@@ -342,9 +343,9 @@ void main() {
     expect(pollCount, 1);
     await tester.pump(const Duration(seconds: 6));
     expect(pollCount, 1);
-    expect(find.widgetWithText(FilledButton, 'Link').first, isNotNull);
-    final linkBtn = tester.widget<FilledButton>(
-      find.widgetWithText(FilledButton, 'Link').first,
+    expect(find.widgetWithText(NrButton, 'Link').first, isNotNull);
+    final linkBtn = tester.widget<NrButton>(
+      find.widgetWithText(NrButton, 'Link').first,
     );
     expect(linkBtn.onPressed, isNotNull);
   });
@@ -402,7 +403,7 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    await tester.tap(find.widgetWithText(FilledButton, 'Link').first);
+    await tester.tap(find.widgetWithText(NrButton, 'Link').first);
     await tester.pump();
     // Fire the first 2s poll so client.run() is in flight
     await tester.pump(const Duration(seconds: 2));
@@ -468,7 +469,7 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    await tester.tap(find.widgetWithText(FilledButton, 'Link').first);
+    await tester.tap(find.widgetWithText(NrButton, 'Link').first);
     await tester.pump();
 
     await tester.tap(find.text('Open sign-in page'));
@@ -555,14 +556,14 @@ void main() {
     await tester.pumpAndSettle();
 
     // Start first queued session and kick off poll in flight
-    await tester.tap(find.widgetWithText(FilledButton, 'Link').first);
+    await tester.tap(find.widgetWithText(NrButton, 'Link').first);
     await tester.pump();
     await tester.pump(const Duration(seconds: 2));
 
     // Cancel and immediately start a second queued session while first poll is still pending
     await tester.tap(find.text('Cancel wait'));
     await tester.pump();
-    await tester.tap(find.widgetWithText(FilledButton, 'Link').first);
+    await tester.tap(find.widgetWithText(NrButton, 'Link').first);
     await tester.pump();
 
     // Resolve stale poll with terminal 404 — must NOT cancel the new session's timer!

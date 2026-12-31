@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../state/providers.dart';
+import '../theme.dart';
 import '../widgets/common.dart';
 import '../widgets/job_widgets.dart' show openJobPosting;
 import '../widgets/nextrole.dart';
@@ -49,101 +50,128 @@ class _NaukriAlertsScreenState extends State<NaukriAlertsScreen> {
   }
 
   @override
-  Widget build(BuildContext context) => Scaffold(
-    appBar: AppBar(title: const Text('Naukri alerts')),
-    body: SafeArea(
-      child: ContentFrame(
+  Widget build(BuildContext context) {
+    final typed = _text.text.trim().isNotEmpty;
+    final small = nrType(
+      context,
+      NrType.small,
+      color: AppTheme.textSecondaryOf(context),
+    );
+    return Scaffold(
+      body: NrPage(
+        header: const NrHeader(title: 'Naukri alerts'),
         maxWidth: 640,
-        child: ListView(
-          padding: nrScreenPadding,
-          keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
-          children: [
-            FilledButton.tonalIcon(
-              icon: const Icon(Icons.mark_email_read_outlined),
-              label: const Text('Automatic alerts'),
-              onPressed: () => showModalBottomSheet<void>(
-                context: context,
-                useRootNavigator: true,
-                isScrollControlled: true,
-                useSafeArea: true,
-                builder: (_) => const _AlertSettings(),
-              ),
-            ),
-            const SizedBox(height: nrBlockGap),
-            const NrContextPanel(
-              icon: Icons.content_paste_rounded,
-              children: [
-                Text('Or paste direct links from a Naukri alert below. Pasted text stays on this device. You decide where to apply.'),
-              ],
-            ),
-            const SizedBox(height: nrBlockGap),
-            TextField(
-              controller: _text,
-              autocorrect: false,
-              enableSuggestions: false,
-              enableIMEPersonalizedLearning: false,
-              minLines: 3,
-              maxLines: 5,
-              maxLength: 32000,
-              decoration: InputDecoration(
-                labelText: 'Naukri job links',
-                alignLabelWithHint: true,
-                counterText: '',
-                suffixIcon: _text.text.isEmpty
-                    ? null
-                    : IconButton(
-                        tooltip: 'Clear links',
-                        icon: const Icon(Icons.clear),
-                        onPressed: () => setState(() {
-                          _text.clear();
-                          _links = {};
-                        }),
-                      ),
-              ),
-              onChanged: (text) =>
-                  setState(() => _links = naukriAlertLinks(text)),
-            ),
-            const SizedBox(height: nrBlockGap),
-            if (_links.isEmpty)
-              InfoNotice(
-                message: _text.text.trim().isEmpty
-                    ? 'Use links beginning with https://www.naukri.com/job-listings-'
-                    : 'No direct listing found. If your email uses a tracking link, open the job in your browser and copy the listing address.',
-              ),
-            for (final link in _links.entries)
-              Padding(
-                padding: const EdgeInsets.only(bottom: nrBlockGap),
-                child: NrCard(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        link.value
-                            .split('/job-listings-')
-                            .last
-                            .replaceFirst(RegExp(r'-\d+$'), '')
-                            .replaceAll('-', ' '),
-                        style: nrText(
-                          context,
-                          size: 16,
-                          weight: FontWeight.w600,
-                        ),
-                      ),
-                      const SizedBox(height: 4),
-                      Text('www.naukri.com · ${link.key}'),
-                      const SizedBox(height: 12),
-                      FilledButton.icon(
-                        onPressed: () => openJobPosting(context, link.value),
-                        icon: const Icon(Icons.open_in_new, size: 18),
-                        label: const Text('Open job'),
-                      ),
-                    ],
-                  ),
+        children: [
+          NrGroup(
+            children: [
+              NrListRow(
+                icon: 'mail',
+                title: 'Automatic alerts',
+                subtitle: 'Pick up jobs from the Naukri emails in your Gmail.',
+                onTap: () => showNrSheet<void>(
+                  context,
+                  builder: (_) => const _AlertSettings(),
                 ),
               ),
+            ],
+          ),
+          NrSection(
+            title: 'Or paste job links',
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                TextField(
+                  controller: _text,
+                  autocorrect: false,
+                  enableSuggestions: false,
+                  enableIMEPersonalizedLearning: false,
+                  minLines: 3,
+                  maxLines: 5,
+                  maxLength: 32000,
+                  style: nrType(context, NrType.text),
+                  decoration: InputDecoration(
+                    counterText: '',
+                    hintMaxLines: 3,
+                    hintText: 'Paste the text of a Naukri alert email',
+                    suffixIcon: _text.text.isEmpty
+                        ? null
+                        : NrIconButton(
+                            icon: 'x',
+                            tooltip: 'Clear links',
+                            onPressed: () => setState(() {
+                              _text.clear();
+                              _links = {};
+                            }),
+                          ),
+                  ),
+                  onChanged: (text) =>
+                      setState(() => _links = naukriAlertLinks(text)),
+                ),
+                const SizedBox(height: s8),
+                Text(
+                  'Pasted text stays on this phone. You decide where to apply.',
+                  style: small,
+                ),
+              ],
+            ),
+          ),
+          if (!typed) ...[
+            const SizedBox(height: s32),
+            const Center(child: NrIllustration(NrIllustrationKind.jobs)),
+            const SizedBox(height: s16),
+            Text(
+              'Jobs from the links you paste show up here.',
+              textAlign: TextAlign.center,
+              style: nrType(
+                context,
+                NrType.text,
+                color: AppTheme.textSecondaryOf(context),
+              ),
+            ),
           ],
-        ),
+          if (_links.isEmpty && typed) ...[
+            const SizedBox(height: nrBlockGap),
+            const InfoNotice(
+              message: 'No direct listing found. If your email uses a tracking link, open the job in your browser and copy the listing address. It begins with https://www.naukri.com/job-listings-',
+            ),
+          ],
+          if (_links.isNotEmpty)
+            NrSection(
+              title:
+                  '${_links.length} ${_links.length == 1 ? 'job' : 'jobs'} found',
+              child: NrGroup(
+                dividerIndent: s16,
+                children: [
+                  for (final link in _links.entries)
+                    _LinkRow(id: link.key, url: link.value),
+                ],
+              ),
+            ),
+        ],
       ),
+    );
+  }
+}
+
+class _LinkRow extends StatelessWidget {
+  const _LinkRow({required this.id, required this.url});
+  final String id;
+  final String url;
+
+  @override
+  Widget build(BuildContext context) => NrListRow(
+    title: url
+        .split('/job-listings-')
+        .last
+        .replaceFirst(RegExp(r'-\d+$'), '')
+        .replaceAll('-', ' '),
+    titleMaxLines: 4,
+    subtitle: 'www.naukri.com, $id',
+    trailing: NrButton(
+      label: 'Open job',
+      kind: NrButtonKind.tonal,
+      expand: false,
+      onPressed: () => openJobPosting(context, url),
     ),
   );
 }
@@ -196,7 +224,7 @@ class _AlertSettingsState extends ConsumerState<_AlertSettings> {
   String _feedback(Map last) {
     final count = last['saved'] ?? 0;
     return switch (last['status']) {
-      'paused' => 'Import paused. Check Autopilot and the discovery limit.',
+      'paused' => 'Import paused. Check automatic mode and the discovery limit.',
       'setup_required' =>
         'Check your Gmail connection and enable alerts again.',
       'unavailable' =>
@@ -216,65 +244,94 @@ class _AlertSettingsState extends ConsumerState<_AlertSettings> {
     final configured = _settings?['configured'] == true;
     final changed = _settings?['account_changed'] == true;
     final last = _settings?['last_sync'];
-    return SafeArea(
-      child: SingleChildScrollView(
-        padding: nrScreenPadding,
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Text(
-              'Automatic alerts',
-              style: nrText(context, size: 19, weight: FontWeight.w700),
+    final ready = enabled && configured && !changed;
+    Widget words(String text) => Text(
+      text,
+      style: nrType(context, NrType.text),
+    );
+    return NrSheet(
+      title: 'Automatic alerts',
+      card: false,
+      footer: NrButton(
+        label: 'Done',
+        kind: NrButtonKind.tonal,
+        onPressed: () => Navigator.pop(context),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          words(
+            'Turn on job alerts on Naukri first. Automatic mode then reads up to 20 recent Naukri emails in your linked Gmail.',
+          ),
+          const SizedBox(height: s16),
+          if (_failed) ...[
+            const InfoNotice(
+              attention: true,
+              message: 'Could not confirm the setting. Check your server connection.',
             ),
-            const SizedBox(height: 12),
-            const Text(
-              'Set up job alerts on Naukri first. During discovery, Autopilot can read up to 20 recent Naukri messages in your linked Gmail inbox, even while web search is paused.',
+            const SizedBox(height: s16),
+            NrButton(
+              label: 'Try again',
+              kind: NrButtonKind.tonal,
+              onPressed: () => _update(),
             ),
-            const SizedBox(height: 8),
-            const Text(
-              'Gmail replaces web search. Only matching direct links go to Review. Read status stays unchanged and nothing is submitted. Turn this off to resume web search after any cooldown.',
-            ),
-            if (_busy) const LinearProgressIndicator(),
-            if (_failed) ...[
-              const Text(
-                'Could not confirm the setting. Check your server connection.',
-              ),
-              OutlinedButton(
-                onPressed: () => _update(),
-                child: const Text('Reload'),
-              ),
-            ] else if (_settings != null) ...[
-              SwitchListTile(
-                contentPadding: EdgeInsets.zero,
-                title: const Text('Use Gmail for Naukri discovery'),
-                value: enabled,
-                onChanged: !_busy && (configured || enabled)
-                    ? (value) => _update(enable: value)
-                    : null,
-              ),
-              if (!configured)
-                const Text('Connect Gmail in Settings & Linked Accounts.'),
-              if (changed)
-                const Text(
-                  'Gmail account changed. Turn this off and on to allow access to the new account.',
-                ),
-              if (enabled && configured && !changed) ...[
-                if (last is Map) Text(_feedback(last)),
-                const SizedBox(height: 12),
-                FilledButton.icon(
-                  onPressed: _busy ? null : () => _update(sync: true),
-                  icon: const Icon(Icons.sync),
-                  label: const Text('Import now'),
+          ] else if (_settings == null)
+            const NrSkeleton(height: s64, radius: AppTheme.radiusObject)
+          else ...[
+            NrGroup(
+              children: [
+                NrSwitchRow(
+                  title: 'Use Gmail for Naukri jobs',
+                  value: enabled,
+                  onChanged: !_busy && (configured || enabled)
+                      ? (value) => _update(enable: value)
+                      : null,
                 ),
               ],
-            ],
-            TextButton(
-              onPressed: () => Navigator.pop(context),
-              child: const Text('Done'),
             ),
+            if (!configured) ...[
+              const SizedBox(height: s16),
+              const InfoNotice(
+                attention: true,
+                message: 'Connect Gmail in Settings to turn this on.',
+              ),
+            ],
+            if (changed) ...[
+              const SizedBox(height: s16),
+              const InfoNotice(
+                attention: true,
+                message: 'Your Gmail account changed. Turn this off and on again to allow the new account.',
+              ),
+            ],
+            if (ready) ...[
+              if (last is Map) ...[
+                const SizedBox(height: s16),
+                InfoNotice(message: _feedback(last)),
+              ],
+              const SizedBox(height: s16),
+              NrButton(
+                label: 'Import now',
+                icon: 'refresh-cw',
+                busy: _busy,
+                onPressed: () => _update(sync: true),
+              ),
+            ],
           ],
-        ),
+          const SizedBox(height: s16),
+          NrGroup(
+            children: [
+              NrDisclosure(
+                title: 'How this works',
+                childrenPadding: const EdgeInsets.fromLTRB(s16, 0, s16, s16),
+                children: [
+                  words(
+                    'While this is on, Gmail replaces web search on Naukri, even while web search is paused. Only matching direct links go to Review. Your emails keep their read or unread state, and nothing is submitted.\n\nTurn it off to go back to web search after any cooldown.',
+                  ),
+                ],
+              ),
+            ],
+          ),
+        ],
       ),
     );
   }

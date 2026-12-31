@@ -3,7 +3,9 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../api/client.dart';
 import '../../state/providers.dart';
+import '../theme.dart';
 import 'common.dart';
+import 'nextrole.dart';
 
 /// Records a user's verified outcome without starting a new application.
 class ApplicationOutcomeReview extends ConsumerStatefulWidget {
@@ -67,7 +69,7 @@ class _ApplicationOutcomeReviewState
                       ? 'Use this after you find the application in your employer account or a submission confirmation. It records the earlier attempt.'
                       : 'Use this only after you verify that the employer did not receive this application. You can review a fresh attempt separately.',
                 ),
-                const SizedBox(height: 16),
+                const SizedBox(height: s16),
                 CheckboxListTile(
                   contentPadding: EdgeInsets.zero,
                   title: const Text(
@@ -77,17 +79,17 @@ class _ApplicationOutcomeReviewState
                   onChanged: (value) =>
                       setDialogState(() => checked = value == true),
                 ),
-                const SizedBox(height: 12),
-                TextField(
-                  controller: _note,
-                  minLines: 2,
-                  maxLines: 4,
-                  maxLength: 2000,
-                  decoration: const InputDecoration(
-                    labelText: 'What did you verify? (optional)',
+                const SizedBox(height: s16),
+                NrLabelled(
+                  'What did you verify? (optional)',
+                  child: TextField(
+                    controller: _note,
+                    minLines: 2,
+                    maxLines: 4,
+                    maxLength: 2000,
                   ),
                 ),
-                const SizedBox(height: 8),
+                const SizedBox(height: s8),
                 const Text(
                   'This updates your record. It does not send or retry an application.',
                 ),
@@ -160,38 +162,29 @@ class _ApplicationOutcomeReviewState
 
   @override
   Widget build(BuildContext context) => Column(
-    crossAxisAlignment: CrossAxisAlignment.start,
+    crossAxisAlignment: CrossAxisAlignment.stretch,
     children: [
+      Text('What happened?', style: nrType(context, NrType.text, strong: true)),
+      const SizedBox(height: s4),
       Text(
-        'Verify the outcome',
-        style: Theme.of(context).textTheme.titleMedium,
-      ),
-      const SizedBox(height: 8),
-      const Text(
         'Open the original posting and check your application history before recording what happened.',
+        style: nrType(context, NrType.small),
       ),
       if (_error != null) ...[
-        const SizedBox(height: 12),
+        const SizedBox(height: s16),
         InfoNotice(message: _error!, attention: true),
       ],
-      const SizedBox(height: 12),
-      Wrap(
-        spacing: 10,
-        runSpacing: 10,
-        children: [
-          OutlinedButton.icon(
-            onPressed: _busy || _recorded ? null : () => _record('applied'),
-            icon: const Icon(Icons.task_alt_rounded),
-            label: const Text('I found a submitted application'),
-          ),
-          OutlinedButton.icon(
-            onPressed: _busy || _recorded
-                ? null
-                : () => _record('not_submitted'),
-            icon: const Icon(Icons.assignment_return_outlined),
-            label: const Text('I confirmed it was not submitted'),
-          ),
-        ],
+      const SizedBox(height: s16),
+      NrButton(
+        kind: NrButtonKind.outlined,
+        onPressed: _busy || _recorded ? null : () => _record('applied'),
+        label: 'I found a submitted application',
+      ),
+      const SizedBox(height: s8),
+      NrButton(
+        kind: NrButtonKind.outlined,
+        onPressed: _busy || _recorded ? null : () => _record('not_submitted'),
+        label: 'I confirmed it was not submitted',
       ),
     ],
   );

@@ -12,6 +12,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:go_router/go_router.dart';
 import 'package:http/http.dart' as http;
 
+import 'search_activity_helpers.dart';
 import 'ui_regression_test.dart' show testClient;
 
 http.Response _toolResponse(String tool, Map<String, dynamic> result) =>
@@ -44,11 +45,17 @@ Widget _wrapRuns(
   final overrides = [
     clientProvider.overrideWithValue(
       testClient(
-        handler: client == null ? null : (req) => client.send(req).then(http.Response.fromStream),
+        handler: client == null
+            ? null
+            : (req) => client.send(req).then(http.Response.fromStream),
       ),
     ),
     queueProvider.overrideWith(
-      (ref) async => {'running': const [], 'queued': const [], 'max_parallel': 6},
+      (ref) async => {
+        'running': const [],
+        'queued': const [],
+        'max_parallel': 6,
+      },
     ),
     runsProvider.overrideWith((ref) async => runs),
   ];
@@ -63,11 +70,23 @@ Widget _wrapRuns(
   }
   return ProviderScope(
     overrides: overrides,
-    child: MaterialApp(
-      theme: AppTheme.lightTheme,
-      home: const RunsScreen(),
-    ),
+    child: MaterialApp(theme: AppTheme.lightTheme, home: const RunsScreen()),
   );
+}
+
+final _historyRows = find.byWidgetPredicate((w) {
+  final key = w.key;
+  return key is ValueKey<String> && key.value.startsWith('run-row:');
+});
+
+/// Picks the practice choice of "Run all daily tasks now".
+Future<void> _tapPracticeRunAll(WidgetTester tester) async {
+  final row = find.byKey(const ValueKey('schedule:run-all'));
+  await tester.ensureVisible(row);
+  await tester.pumpAndSettle();
+  await tester.tap(row);
+  await tester.pumpAndSettle();
+  await tester.tap(find.byKey(const ValueKey('run-all:practice')));
 }
 
 void main() {
@@ -101,8 +120,12 @@ void main() {
       await tester.pumpAndSettle();
 
       // Running cards stay rendered above the single queued card.
-      final run1Top = tester.getTopLeft(find.byKey(const ValueKey('runs-live:run-1'))).dy;
-      final run2Top = tester.getTopLeft(find.byKey(const ValueKey('runs-live:run-2'))).dy;
+      final run1Top = tester
+          .getTopLeft(find.byKey(const ValueKey('runs-live:run-1')))
+          .dy;
+      final run2Top = tester
+          .getTopLeft(find.byKey(const ValueKey('runs-live:run-2')))
+          .dy;
       final queuedCard = find.byKey(const ValueKey('runs-queued-card'));
       expect(queuedCard, findsOneWidget);
       final queuedTop = tester.getTopLeft(queuedCard).dy;
@@ -111,14 +134,12 @@ void main() {
 
       // No tall live cards for queued runs.
       expect(find.byKey(const ValueKey('runs-live:q-1')), findsNothing);
-      expect(find.text('5 waiting to start'), findsOneWidget);
-      expect(find.text('Show'), findsOneWidget);
+      expect(find.text('5 more tasks start after this'), findsOneWidget);
       expect(find.byKey(const ValueKey('runs-stop:q-1')), findsNothing);
 
       // Expand to see compact rows with title and Stop button.
       await tester.tap(find.byKey(const ValueKey('runs-queued-toggle')));
       await tester.pumpAndSettle();
-      expect(find.text('Hide'), findsOneWidget);
       for (var i = 1; i <= 5; i++) {
         expect(find.byKey(ValueKey('runs-stop:q-$i')), findsOneWidget);
       }
@@ -128,25 +149,26 @@ void main() {
     },
   );
 
-  testWidgets('M1: the Progress screen does not repeat the queue summary card', (
-    tester,
-  ) async {
-    _tallViewport(tester, height: 2400);
-    await tester.pumpWidget(
-      _wrapRuns([
-        {
-          'run_id': 'run-1',
-          'kind': 'apply-linkedin',
-          'state': 'running',
-          'running': true,
-        },
-      ]),
-    );
-    await tester.pumpAndSettle();
+  testWidgets(
+    'M1: the Progress screen does not repeat the queue summary card',
+    (tester) async {
+      _tallViewport(tester, height: 2400);
+      await tester.pumpWidget(
+        _wrapRuns([
+          {
+            'run_id': 'run-1',
+            'kind': 'apply-linkedin',
+            'state': 'running',
+            'running': true,
+          },
+        ]),
+      );
+      await tester.pumpAndSettle();
 
-    expect(find.byType(QueueBanner), findsNothing);
-    await tester.pumpWidget(const SizedBox());
-  });
+      expect(find.byType(QueueBanner), findsNothing);
+      await tester.pumpWidget(const SizedBox());
+    },
+  );
 
   testWidgets(
     'M1: queued run Stop opens confirmation dialog and calls cancel_run',
@@ -165,15 +187,27 @@ void main() {
               ),
             ),
             queueProvider.overrideWith(
-              (ref) async => {'running': const [], 'queued': const [], 'max_parallel': 6},
+              (ref) async => {
+                'running': const [],
+                'queued': const [],
+                'max_parallel': 6,
+              },
             ),
             runsProvider.overrideWith(
               (ref) async => [
-                {'run_id': 'q-stop-1', 'kind': 'career', 'state': 'queued', 'queued': true},
+                {
+                  'run_id': 'q-stop-1',
+                  'kind': 'career',
+                  'state': 'queued',
+                  'queued': true,
+                },
               ],
             ),
           ],
-          child: MaterialApp(theme: AppTheme.lightTheme, home: const RunsScreen()),
+          child: MaterialApp(
+            theme: AppTheme.lightTheme,
+            home: const RunsScreen(),
+          ),
         ),
       );
       await tester.pumpAndSettle();
@@ -192,51 +226,59 @@ void main() {
     },
   );
 
-  testWidgets(
-    'M1: tapping a queued run line opens /runs/<id>',
-    (tester) async {
-      _tallViewport(tester, height: 1600);
-      final router = GoRouter(
-        routes: [
-          GoRoute(path: '/', builder: (_, _) => const RunsScreen()),
-          GoRoute(
-            path: '/runs/:id',
-            builder: (_, state) => Scaffold(
-              body: Text('DETAIL:${state.pathParameters['id']}'),
-            ),
-          ),
-        ],
-      );
-      addTearDown(router.dispose);
-
-      await tester.pumpWidget(
-        _wrapRuns(
-          [
-            {'run_id': 'q-nav-1', 'kind': 'career', 'state': 'queued', 'queued': true},
-          ],
-          router: router,
+  testWidgets('M1: tapping a queued run line opens /runs/<id>', (tester) async {
+    _tallViewport(tester, height: 1600);
+    final router = GoRouter(
+      routes: [
+        GoRoute(path: '/', builder: (_, _) => const RunsScreen()),
+        GoRoute(
+          path: '/runs/:id',
+          builder: (_, state) =>
+              Scaffold(body: Text('DETAIL:${state.pathParameters['id']}')),
         ),
-      );
-      await tester.pumpAndSettle();
-      await tester.tap(find.byKey(const ValueKey('runs-queued-toggle')));
-      await tester.pumpAndSettle();
-      await tester.tap(find.text('Company job discovery'));
-      await tester.pumpAndSettle();
-      expect(find.text('DETAIL:q-nav-1'), findsOneWidget);
+      ],
+    );
+    addTearDown(router.dispose);
 
-      await tester.pumpWidget(const SizedBox());
-    },
-  );
+    await tester.pumpWidget(
+      _wrapRuns([
+        {
+          'run_id': 'q-nav-1',
+          'kind': 'career',
+          'state': 'queued',
+          'queued': true,
+        },
+      ], router: router),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('runs-queued-toggle')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Company job discovery'));
+    await tester.pumpAndSettle();
+    expect(find.text('DETAIL:q-nav-1'), findsOneWidget);
+
+    await tester.pumpWidget(const SizedBox());
+  });
 
   testWidgets(
     'M2: All filter history does not repeat running or queued runs while other filters keep them',
     (tester) async {
       _tallViewport(tester, height: 2400);
       final runs = <Map<String, dynamic>>[
-        {'run_id': 'r-1', 'kind': 'apply-linkedin', 'state': 'running', 'running': true},
+        {
+          'run_id': 'r-1',
+          'kind': 'apply-linkedin',
+          'state': 'running',
+          'running': true,
+        },
         {'run_id': 'q-1', 'kind': 'career', 'state': 'queued', 'queued': true},
         {'run_id': 'f-1', 'kind': 'post-scan', 'state': 'ok'},
-        {'run_id': 'bad-1', 'kind': 'search-global', 'state': 'failed', 'exit_code': 1},
+        {
+          'run_id': 'bad-1',
+          'kind': 'search-global',
+          'state': 'failed',
+          'exit_code': 1,
+        },
       ];
       await tester.pumpWidget(_wrapRuns(runs));
       await tester.pumpAndSettle();
@@ -247,10 +289,10 @@ void main() {
       expect(find.text('Running'), findsNothing);
       expect(find.text('Waiting'), findsNothing);
       expect(find.text('Hiring post discovery'), findsOneWidget);
-      expect(find.text('Job discovery'), findsOneWidget);
+      expect(find.text('Job search'), findsOneWidget);
 
       // Under Running filter: behaves as today and lists active runs.
-      await tester.tap(find.byKey(const ValueKey('runs-filter:active')));
+      await pickRunFilter(tester, 'active');
       await tester.pumpAndSettle();
       expect(find.text('Running'), findsOneWidget);
       expect(find.text('Waiting'), findsOneWidget);
@@ -270,26 +312,26 @@ void main() {
       await tester.pumpWidget(_wrapRuns(runs));
       await tester.pumpAndSettle();
 
-      expect(find.text('Done'), findsNWidgets(10));
+      expect(_historyRows, findsNWidgets(10));
       final showMore = find.byKey(const ValueKey('runs-show-more'));
       expect(showMore, findsOneWidget);
 
       await tester.tap(showMore);
       await tester.pumpAndSettle();
-      expect(find.text('Done'), findsNWidgets(30));
+      expect(_historyRows, findsNWidgets(30));
       expect(showMore, findsOneWidget);
 
       await tester.tap(showMore);
       await tester.pumpAndSettle();
-      expect(find.text('Done'), findsNWidgets(35));
+      expect(_historyRows, findsNWidgets(35));
       expect(showMore, findsNothing);
 
       // Changing filter resets visible count to 10.
-      await tester.tap(find.byKey(const ValueKey('runs-filter:failed')));
+      await pickRunFilter(tester, 'failed');
       await tester.pumpAndSettle();
-      await tester.tap(find.byKey(const ValueKey('runs-filter:all')));
+      await pickRunFilter(tester, 'all');
       await tester.pumpAndSettle();
-      expect(find.text('Done'), findsNWidgets(10));
+      expect(_historyRows, findsNWidgets(10));
       expect(showMore, findsOneWidget);
 
       await tester.pumpWidget(const SizedBox());
@@ -320,28 +362,31 @@ void main() {
                   if (pending != null) return pending.future;
                   return _toolResponse('alarm_run_now', {
                     'started': [
-                      {'task': 'linkedin', 'run_id': 'r-after', 'queued': false},
+                      {
+                        'task': 'linkedin',
+                        'run_id': 'r-after',
+                        'queued': false,
+                      },
                     ],
                   });
                 },
               ),
             ),
           ],
-          child: MaterialApp(theme: AppTheme.lightTheme, home: const ScheduleScreen()),
+          child: MaterialApp(
+            theme: AppTheme.lightTheme,
+            home: const ScheduleScreen(),
+          ),
         ),
       );
       await tester.pumpAndSettle();
 
       pending = Completer<http.Response>();
-      await tester.tap(find.byIcon(Icons.more_vert).first);
-      await tester.pumpAndSettle();
-      await tester.tap(find.text('Preview (dry run)'));
+      await _tapPracticeRunAll(tester);
       await tester.pump();
 
       // Second tap while first request is still in flight.
-      await tester.tap(find.byIcon(Icons.more_vert).first);
-      await tester.pumpAndSettle();
-      await tester.tap(find.text('Preview (dry run)'));
+      await _tapPracticeRunAll(tester);
       await tester.pump();
 
       expect(calls.length, 1);
@@ -358,9 +403,7 @@ void main() {
       expect(find.text('Started 1 task(s)'), findsOneWidget);
 
       // After completion, a new tap works again.
-      await tester.tap(find.byIcon(Icons.more_vert).first);
-      await tester.pumpAndSettle();
-      await tester.tap(find.text('Preview (dry run)'));
+      await _tapPracticeRunAll(tester);
       await tester.pumpAndSettle();
       expect(calls.length, 2);
 
@@ -368,46 +411,46 @@ void main() {
     },
   );
 
-  testWidgets(
-    'M4: ScheduleScreen snackbar counts duplicate tasks separately',
-    (tester) async {
-      await tester.pumpWidget(
-        ProviderScope(
-          overrides: [
-            clientProvider.overrideWithValue(
-              testClient(
-                handler: (request) async {
-                  if (request.url.path.endsWith('/alarm_list')) {
-                    return _toolResponse('alarm_list', _sampleAlarms);
-                  }
-                  return _toolResponse('alarm_run_now', {
-                    'started': [
-                      {'task': 'a', 'run_id': 'r-1'},
-                      {'task': 'b', 'run_id': 'r-2'},
-                      {'task': 'c', 'run_id': 'r-3', 'duplicate': true},
-                      {'task': 'd', 'run_id': 'r-4', 'duplicate': true},
-                      {'task': 'e', 'run_id': 'r-5', 'duplicate': true},
-                    ],
-                  });
-                },
-              ),
+  testWidgets('M4: ScheduleScreen snackbar counts duplicate tasks separately', (
+    tester,
+  ) async {
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          clientProvider.overrideWithValue(
+            testClient(
+              handler: (request) async {
+                if (request.url.path.endsWith('/alarm_list')) {
+                  return _toolResponse('alarm_list', _sampleAlarms);
+                }
+                return _toolResponse('alarm_run_now', {
+                  'started': [
+                    {'task': 'a', 'run_id': 'r-1'},
+                    {'task': 'b', 'run_id': 'r-2'},
+                    {'task': 'c', 'run_id': 'r-3', 'duplicate': true},
+                    {'task': 'd', 'run_id': 'r-4', 'duplicate': true},
+                    {'task': 'e', 'run_id': 'r-5', 'duplicate': true},
+                  ],
+                });
+              },
             ),
-          ],
-          child: MaterialApp(theme: AppTheme.lightTheme, home: const ScheduleScreen()),
+          ),
+        ],
+        child: MaterialApp(
+          theme: AppTheme.lightTheme,
+          home: const ScheduleScreen(),
         ),
-      );
-      await tester.pumpAndSettle();
-      await tester.tap(find.byIcon(Icons.more_vert).first);
-      await tester.pumpAndSettle();
-      await tester.tap(find.text('Preview (dry run)'));
-      await tester.pumpAndSettle();
-      expect(
-        find.text('Started 2 task(s), 3 already running or waiting'),
-        findsOneWidget,
-      );
-      await tester.pumpWidget(const SizedBox());
-    },
-  );
+      ),
+    );
+    await tester.pumpAndSettle();
+    await _tapPracticeRunAll(tester);
+    await tester.pumpAndSettle();
+    expect(
+      find.text('Started 2 task(s), 3 already running or waiting'),
+      findsOneWidget,
+    );
+    await tester.pumpWidget(const SizedBox());
+  });
 
   testWidgets(
     'M4: ScheduleScreen snackbar says Nothing new when all entries are duplicates',
@@ -431,13 +474,14 @@ void main() {
               ),
             ),
           ],
-          child: MaterialApp(theme: AppTheme.lightTheme, home: const ScheduleScreen()),
+          child: MaterialApp(
+            theme: AppTheme.lightTheme,
+            home: const ScheduleScreen(),
+          ),
         ),
       );
       await tester.pumpAndSettle();
-      await tester.tap(find.byIcon(Icons.more_vert).first);
-      await tester.pumpAndSettle();
-      await tester.tap(find.text('Preview (dry run)'));
+      await _tapPracticeRunAll(tester);
       await tester.pumpAndSettle();
       expect(
         find.text('Nothing new: these tasks are already running or waiting.'),

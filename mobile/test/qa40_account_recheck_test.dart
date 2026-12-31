@@ -2,6 +2,7 @@ import 'dart:convert';
 
 import 'package:agentic_job_seeker/state/providers.dart';
 import 'package:agentic_job_seeker/ui/screens/link_account_screen.dart';
+import 'package:agentic_job_seeker/ui/widgets/nextrole.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -46,7 +47,7 @@ void main() {
       ),
     );
     await t.pumpAndSettle();
-    await t.tap(find.widgetWithText(FilledButton, 'Re-link').first);
+    await t.tap(find.widgetWithText(NrButton, 'Re-link').first);
     await t.pumpAndSettle();
     expect(opened, isFalse);
     expect(find.textContaining('Missing sign-in run'), findsOneWidget);
@@ -105,7 +106,7 @@ void main() {
         ),
       );
       await t.pumpAndSettle();
-      await t.tap(find.widgetWithText(FilledButton, 'Re-link').first);
+      await t.tap(find.widgetWithText(NrButton, 'Re-link').first);
       await t.pump();
       await t.pump(const Duration(milliseconds: 100));
       expect(launchAttempts, 1);

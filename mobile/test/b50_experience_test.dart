@@ -1,5 +1,6 @@
 import 'package:agentic_job_seeker/ui/widgets/job_widgets.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
@@ -25,15 +26,17 @@ void main() {
     };
 
     await tester.pumpWidget(
-      MaterialApp(
-        home: Scaffold(body: JobCard(job: job)),
+      ProviderScope(
+        child: MaterialApp(
+          home: Scaffold(body: JobCard(job: job)),
+        ),
       ),
     );
-    expect(find.text('Asks 3+ years - you have 1'), findsOneWidget);
+    expect(find.textContaining('Asks 3+ years - you\u00a0have\u00a01'), findsOneWidget);
 
     await tester.tap(find.text('DevOps Engineer'));
     await tester.pumpAndSettle();
-    expect(find.text('Asks 3+ years - you have 1'), findsNWidgets(2));
+    expect(find.textContaining('Asks 3+ years - you\u00a0have\u00a01'), findsNWidgets(2));
   });
 
   testWidgets('job card hides experience line when JD states no years', (
@@ -58,8 +61,10 @@ void main() {
     };
 
     await tester.pumpWidget(
-      MaterialApp(
-        home: Scaffold(body: JobCard(job: job)),
+      ProviderScope(
+        child: MaterialApp(
+          home: Scaffold(body: JobCard(job: job)),
+        ),
       ),
     );
     expect(find.textContaining('Asks '), findsNothing);

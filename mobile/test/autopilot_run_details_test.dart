@@ -18,7 +18,10 @@ Widget _app(Map<String, dynamic> run, {ThemeData? theme}) {
         path: '/',
         builder: (_, _) => const RunDetailScreen(runId: 'auto-1'),
       ),
-      GoRoute(path: '/jobs', builder: (_, _) => const Scaffold(body: Text('jobs-page'))),
+      GoRoute(
+        path: '/jobs',
+        builder: (_, _) => const Scaffold(body: Text('jobs-page')),
+      ),
     ],
   );
   return ProviderScope(
@@ -134,14 +137,15 @@ Map<String, dynamic> get _fullDetails => {
 };
 
 void main() {
-  testWidgets('all-zero run explains why and expands held jobs', (tester) async {
-    await _pump(
-      tester,
-      _run({'emails_sent': 0, 'details': _zeroDetails}),
-    );
-    expect(find.text('Run breakdown'), findsOneWidget);
+  testWidgets('all-zero run explains why and expands held jobs', (
+    tester,
+  ) async {
+    await _pump(tester, _run({'emails_sent': 0, 'details': _zeroDetails}));
+    expect(find.text('What happened'), findsOneWidget);
     expect(
-      find.text('LinkedIn: No ranked postings are ready for this platform (30 held).'),
+      find.text(
+        'LinkedIn: No ranked postings are ready for this platform (30 held).',
+      ),
       findsOneWidget,
     );
     expect(find.text('Held jobs (30)'), findsOneWidget);
@@ -150,16 +154,13 @@ void main() {
     await tester.tap(find.text('Held jobs (30)'));
     await tester.pumpAndSettle();
     expect(find.text('Held role 0'), findsOneWidget);
-    expect(find.text('resume upload refused'), findsWidgets);
+    expect(find.textContaining('resume upload refused'), findsWidgets);
   });
 
   testWidgets('run with emails, discovered jobs and applications shows each', (
     tester,
   ) async {
-    await _pump(
-      tester,
-      _run({'emails_sent': 1, 'details': _fullDetails}),
-    );
+    await _pump(tester, _run({'emails_sent': 1, 'details': _fullDetails}));
     expect(find.text('Emails sent (1)'), findsOneWidget);
     expect(find.text('hr@mailco.example'), findsOneWidget);
     expect(find.text('Application for SRE'), findsOneWidget);
@@ -168,15 +169,33 @@ void main() {
     expect(find.text('score 10 < 60'), findsOneWidget);
     expect(find.text('Applications (1)'), findsOneWidget);
     expect(find.text('Backend Dev'), findsOneWidget);
-    expect(find.text('Open job'), findsOneWidget);
-    expect(find.text('Recipient details are not available for this run.'), findsNothing);
+    // The whole row opens the job.
+    expect(
+      tester
+          .widget<InkWell>(
+            find
+                .ancestor(
+                  of: find.text('Backend Dev'),
+                  matching: find.byType(InkWell),
+                )
+                .first,
+          )
+          .onTap,
+      isNotNull,
+    );
+    expect(
+      find.text('Recipient details are not available for this run.'),
+      findsNothing,
+    );
     expect(find.textContaining('Held jobs'), findsNothing);
   });
 
-  testWidgets('legacy run without details keeps the existing screen', (tester) async {
+  testWidgets('legacy run without details keeps the existing screen', (
+    tester,
+  ) async {
     await _pump(tester, _run({'emails_sent': 1}));
     expect(tester.takeException(), isNull);
-    expect(find.text('Run breakdown'), findsNothing);
+    expect(find.text('What happened'), findsNothing);
     expect(find.textContaining('Held jobs'), findsNothing);
     expect(find.text('Technical details'), findsOneWidget);
     expect(
@@ -249,8 +268,15 @@ void main() {
     'light': AppTheme.lightTheme,
     'dark': AppTheme.darkTheme,
   }.entries) {
-    testWidgets('320px wide ${entry.key} theme has no overflow', (tester) async {
-      final details = {..._fullDetails, 'phase_notes': _zeroDetails['phase_notes'], 'held_count': 30, 'held_jobs': _zeroDetails['held_jobs']};
+    testWidgets('320px wide ${entry.key} theme has no overflow', (
+      tester,
+    ) async {
+      final details = {
+        ..._fullDetails,
+        'phase_notes': _zeroDetails['phase_notes'],
+        'held_count': 30,
+        'held_jobs': _zeroDetails['held_jobs'],
+      };
       await _pump(
         tester,
         _run({'emails_sent': 1, 'details': details}),
@@ -261,7 +287,7 @@ void main() {
       await tester.tap(find.text('Held jobs (30)'));
       await tester.pumpAndSettle();
       expect(tester.takeException(), isNull);
-      expect(find.text('Run breakdown'), findsOneWidget);
+      expect(find.text('What happened'), findsOneWidget);
     });
   }
 }

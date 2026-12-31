@@ -1,5 +1,9 @@
 import 'package:flutter/material.dart';
 
+import '../theme.dart';
+import 'lucide_icon.dart';
+import 'nextrole.dart';
+
 /// Renders an input form from a tool's JSON-schema properties and collects typed arguments.
 ///
 /// Supports string, integer, number, boolean, string enums and arrays of strings / enums - everything the hub
@@ -13,6 +17,7 @@ class SchemaForm extends StatefulWidget {
     this.initial = const {},
     this.optionLabel,
     this.onUserChanged,
+    this.grouped = true,
   });
 
   final Map<String, Map<String, dynamic>> properties;
@@ -21,6 +26,10 @@ class SchemaForm extends StatefulWidget {
   final ValueChanged<Map<String, dynamic>> onChanged;
   final String Function(String field, String value)? optionLabel;
   final ValueChanged<String>? onUserChanged;
+
+  /// Switches on a card of their own. False when the form already stands on
+  /// one, such as under "Advanced".
+  final bool grouped;
 
   @override
   State<SchemaForm> createState() => SchemaFormState();
@@ -126,47 +135,77 @@ class SchemaFormState extends State<SchemaForm> {
     return label + (widget.required.contains(name) ? ' *' : '');
   }
 
+  /// Server help text, unless it only repeats the label.
+  String? _help(String name, Map<String, dynamic> p) {
+    final help = (p['description'] as String?)?.trim();
+    String plain(String s) => s.toLowerCase().replaceAll(RegExp('[^a-z]'), '');
+    // "Email address" under Email, "Job boards" under Platforms.
+    const repeats = {
+      'email': {'emailaddress'},
+      'platforms': {'jobboards'},
+    };
+    return help == null ||
+            help.isEmpty ||
+            plain(help) == plain(name) ||
+            (repeats[name]?.contains(plain(help)) ?? false)
+        ? null
+        : help;
+  }
+
+  /// Readable form of a server value; the value itself is what is sent.
+  String _option(String name, String value) {
+    final custom = widget.optionLabel?.call(name, value);
+    if (custom != null) return custom;
+    const known = {'linkedin': 'LinkedIn'};
+    if (known[value] case final label?) return label;
+    if (value.isEmpty || value != value.toLowerCase()) return value;
+    final words = value.replaceAll('_', ' ');
+    return words[0].toUpperCase() + words.substring(1);
+  }
+
+  Widget _switch(String name, Map<String, dynamic> p) {
+    final on = _values[name] == true;
+    return NrSwitchRow(
+      key: ValueKey('field:$name'),
+      icon: name == 'dry_run' ? 'shield-check' : null,
+      title: name == 'dry_run' ? 'Practice mode' : _label(name),
+      subtitle: name == 'dry_run'
+          ? on
+                ? 'Nothing is sent or submitted.'
+                : 'Off: this runs for real and needs your confirmed profile.'
+          : _help(name, p),
+      value: on,
+      onChanged: (v) => _set(name, v),
+    );
+  }
+
   Widget _field(String name, Map<String, dynamic> p) {
     final type = p['type'];
-    final help = p['description'] as String?;
+    final help = _help(name, p);
     final req = widget.required.contains(name);
     final enumVals = (p['enum'] as List?)?.map((e) => '$e').toList();
 
-    if (type == 'boolean') {
-      return SwitchListTile(
-        contentPadding: EdgeInsets.zero,
-        title: Text(name == 'dry_run' ? 'Dry Run' : _label(name)),
-        subtitle: name == 'dry_run'
-            ? Text(
-                _values[name] == true
-                    ? 'Preview only. No emails or applications submitted.'
-                    : 'Live mode. Requires your confirmed profile.',
-              )
-            : help == null
-            ? null
-            : Text(help),
-        value: _values[name] == true,
-        onChanged: (v) => _set(name, v),
-      );
-    }
-
     if (enumVals != null && (type == 'string' || type == 'integer')) {
-      return DropdownButtonFormField<String>(
-        initialValue: _values[name]?.toString(),
-        decoration: InputDecoration(
-          labelText: _label(name),
-          helperText: help,
-          helperMaxLines: 3,
-        ),
-        items: [
-          if (!req)
-            const DropdownMenuItem(value: null, child: Text('(default)')),
-          ...enumVals.map((e) => DropdownMenuItem(value: e, child: Text(e))),
-        ],
-        validator: (v) => req && v == null ? 'required' : null,
-        onChanged: (v) => _set(
-          name,
-          v == null ? null : (type == 'integer' ? int.parse(v) : v),
+      return NrLabelled(
+        _label(name),
+        child: DropdownButtonFormField<String>(
+          initialValue: _values[name]?.toString(),
+          decoration: InputDecoration(helperText: help, helperMaxLines: 3),
+          items: [
+            if (!req)
+              const DropdownMenuItem(
+                value: null,
+                child: Text('Let the app choose'),
+              ),
+            ...enumVals.map(
+              (e) => DropdownMenuItem(value: e, child: Text(_option(name, e))),
+            ),
+          ],
+          validator: (v) => req && v == null ? 'Choose one' : null,
+          onChanged: (v) => _set(
+            name,
+            v == null ? null : (type == 'integer' ? int.parse(v) : v),
+          ),
         ),
       );
     }
@@ -178,30 +217,43 @@ class SchemaFormState extends State<SchemaForm> {
       final selected = ((_values[name] as List?) ?? const [])
           .map((e) => '$e')
           .toSet();
-      return InputDecorator(
-        decoration: InputDecoration(
-          labelText: _label(name),
-          helperText: help,
-          border: InputBorder.none,
-        ),
-        child: Wrap(
-          spacing: 8,
-          children: options
-              .map(
-                (o) => FilterChip(
-                  label: Text(widget.optionLabel?.call(name, o) ?? o),
-                  selected: selected.contains(o),
-                  onSelected: (on) {
-                    final next = ((_values[name] as List?) ?? const [])
-                        .map((e) => '$e')
-                        .toSet();
-                    on ? next.add(o) : next.remove(o);
-                    _set(name, next.toList());
-                  },
-                ),
-              )
-              .toList(),
-        ),
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Text(
+            _label(name),
+            style: nrType(
+              context,
+              NrType.text,
+              strong: true,
+              color: AppTheme.textSecondaryOf(context),
+            ),
+          ),
+          const SizedBox(height: s8),
+          NrChoiceGrid<String>(
+            multi: true,
+            choices: [for (final o in options) NrChoice(o, _option(name, o))],
+            selected: selected,
+            onSelected: (o) {
+              final next = ((_values[name] as List?) ?? const [])
+                  .map((e) => '$e')
+                  .toSet();
+              if (!next.remove(o)) next.add(o);
+              _set(name, next.toList());
+            },
+          ),
+          if (help != null) ...[
+            const SizedBox(height: s8),
+            Text(
+              help,
+              style: nrType(
+                context,
+                NrType.small,
+                color: AppTheme.textSecondaryOf(context),
+              ),
+            ),
+          ],
+        ],
       );
     }
 
@@ -217,87 +269,89 @@ class SchemaFormState extends State<SchemaForm> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        TextFormField(
-          controller: _text[name],
-          keyboardType: isNum
-              ? TextInputType.numberWithOptions(decimal: type == 'number')
-              : (long ? TextInputType.multiline : null),
-          minLines: long ? 4 : 1,
-          maxLines: long ? 12 : 1,
-          decoration: InputDecoration(
-            labelText: _label(name),
-            helperText: isArray
-                ? '${help ?? ''}${help == null ? '' : ' · '}comma separated'
-                : help,
-            helperMaxLines: 3,
-            hintText: isArray
-                ? 'e.g. devops, remote, any city'
-                : [
-                    if (p['minimum'] != null) 'min ${p['minimum']}',
-                    if (p['maximum'] != null) 'max ${p['maximum']}',
-                  ].join(', '),
+        NrLabelled(
+          _label(name),
+          child: TextFormField(
+            controller: _text[name],
+            keyboardType: isNum
+                ? TextInputType.numberWithOptions(decimal: type == 'number')
+                : (long ? TextInputType.multiline : null),
+            minLines: long ? 4 : 1,
+            maxLines: long ? 12 : 1,
+            decoration: InputDecoration(
+              helperText: isArray
+                  ? '${help == null ? '' : '$help. '}Separate with commas.'
+                        .replaceAll('..', '.')
+                  : help,
+              helperMaxLines: 3,
+              hintText: isArray
+                  ? 'e.g. devops, remote, any city'
+                  : [
+                      if (p['minimum'] != null) 'at least ${p['minimum']}',
+                      if (p['maximum'] != null) 'at most ${p['maximum']}',
+                    ].join(', '),
+            ),
+            validator: (v) {
+              final s = (v ?? '').trim();
+              if (s.isEmpty) return req ? 'Fill this in' : null;
+              if (isNum) {
+                final n = num.tryParse(s);
+                if (n == null ||
+                    !n.isFinite ||
+                    (type == 'integer' && n is! int)) {
+                  return type == 'integer'
+                      ? 'Use a whole number'
+                      : 'Use a number';
+                }
+                if (p['minimum'] is num && n < p['minimum']) {
+                  return 'At least ${p['minimum']}';
+                }
+                if (p['maximum'] is num && n > p['maximum']) {
+                  return 'At most ${p['maximum']}';
+                }
+              }
+              if (isArray) {
+                final item = (p['items'] as Map?) ?? const {};
+                final values = _arrayValues(s, p);
+                if (values.isEmpty) return req ? 'Fill this in' : null;
+                if (item['type'] == 'integer' &&
+                    values.any((value) => value is! int)) {
+                  return 'Use whole numbers separated by commas';
+                }
+                if (item['type'] == 'number' &&
+                    values.any((value) => value is! num || !value.isFinite)) {
+                  return 'Use numbers separated by commas';
+                }
+                if (p['minItems'] is num && values.length < p['minItems']) {
+                  return 'Add at least ${p['minItems']} items';
+                }
+                if (p['maxItems'] is num && values.length > p['maxItems']) {
+                  return 'Use at most ${p['maxItems']} items';
+                }
+              }
+              return null;
+            },
+            onChanged: (v) {
+              final s = v.trim();
+              if (isArray) {
+                _set(name, _arrayValues(s, p));
+              } else if (isNum) {
+                _set(name, s.isEmpty ? null : num.tryParse(s));
+              } else {
+                _set(name, s);
+              }
+            },
           ),
-          validator: (v) {
-            final s = (v ?? '').trim();
-            if (s.isEmpty) return req ? 'required' : null;
-            if (isNum) {
-              final n = num.tryParse(s);
-              if (n == null ||
-                  !n.isFinite ||
-                  (type == 'integer' && n is! int)) {
-                return type == 'integer' ? 'whole number' : 'number';
-              }
-              if (p['minimum'] is num && n < p['minimum']) {
-                return 'must be ≥ ${p['minimum']}';
-              }
-              if (p['maximum'] is num && n > p['maximum']) {
-                return 'must be ≤ ${p['maximum']}';
-              }
-            }
-            if (isArray) {
-              final item = (p['items'] as Map?) ?? const {};
-              final values = _arrayValues(s, p);
-              if (values.isEmpty) return req ? 'required' : null;
-              if (item['type'] == 'integer' &&
-                  values.any((value) => value is! int)) {
-                return 'Use whole numbers separated by commas';
-              }
-              if (item['type'] == 'number' &&
-                  values.any((value) => value is! num || !value.isFinite)) {
-                return 'Use numbers separated by commas';
-              }
-              if (p['minItems'] is num && values.length < p['minItems']) {
-                return 'Add at least ${p['minItems']} items';
-              }
-              if (p['maxItems'] is num && values.length > p['maxItems']) {
-                return 'Use at most ${p['maxItems']} items';
-              }
-            }
-            return null;
-          },
-          onChanged: (v) {
-            final s = v.trim();
-            if (isArray) {
-              _set(name, _arrayValues(s, p));
-            } else if (isNum) {
-              _set(name, s.isEmpty ? null : num.tryParse(s));
-            } else {
-              _set(name, s);
-            }
-          },
         ),
         if (isArray && chips.isNotEmpty) ...[
-          const SizedBox(height: 6),
+          const SizedBox(height: s8),
           Wrap(
-            spacing: 6,
-            runSpacing: 4,
+            spacing: s8,
             children: chips
                 .map(
                   (val) => InputChip(
-                    label: Text(val, style: const TextStyle(fontSize: 12)),
-                    deleteIcon: const Icon(Icons.close_rounded, size: 14),
-                    visualDensity: VisualDensity.compact,
-                    materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                    label: Text(val, style: nrType(context, NrType.small)),
+                    deleteIcon: const LucideIcon('x', size: s16),
                     onDeleted: () {
                       final current = List<String>.from(chips);
                       current.remove(val);
@@ -322,21 +376,56 @@ class SchemaFormState extends State<SchemaForm> {
             (widget.required.contains(a) ? 1 : 0),
       );
     if (names.isEmpty) {
-      return const Padding(
-        padding: EdgeInsets.symmetric(vertical: 8),
-        child: Text('This tool takes no inputs.'),
+      return Padding(
+        padding: const EdgeInsets.symmetric(vertical: s8),
+        child: Text(
+          'Nothing to fill in.',
+          style: nrType(
+            context,
+            NrType.small,
+            color: AppTheme.textSecondaryOf(context),
+          ),
+        ),
       );
     }
+    // Switches go last, and practice mode last of all: right above Start.
+    bool isSwitch(String n) => widget.properties[n]!['type'] == 'boolean';
+    final switches = [
+      ...names.where((n) => isSwitch(n) && n != 'dry_run'),
+      ...names.where((n) => isSwitch(n) && n == 'dry_run'),
+    ];
+    final fields = [
+      for (final n in names)
+        if (!isSwitch(n))
+          Padding(
+            padding: EdgeInsets.fromLTRB(
+              widget.grouped ? 0 : s16,
+              s8,
+              widget.grouped ? 0 : s16,
+              s8,
+            ),
+            child: _field(n, widget.properties[n]!),
+          ),
+    ];
+    final rows = [for (final n in switches) _switch(n, widget.properties[n]!)];
     return Form(
       key: _formKey,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          for (final n in names)
-            Padding(
-              padding: const EdgeInsets.only(bottom: 14),
-              child: _field(n, widget.properties[n]!),
-            ),
+          ...fields,
+          if (fields.isNotEmpty) const SizedBox(height: s8),
+          if (rows.isNotEmpty)
+            if (widget.grouped)
+              Padding(
+                padding: const EdgeInsets.only(bottom: s16),
+                child: NrGroup(children: rows),
+              )
+            else
+              for (final row in rows) ...[
+                const Divider(indent: s16, endIndent: s16),
+                row,
+              ],
         ],
       ),
     );

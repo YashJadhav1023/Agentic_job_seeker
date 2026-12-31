@@ -1,6 +1,7 @@
 import 'dart:convert';
 
 import 'package:agentic_job_seeker/ui/screens/schedule_screen.dart';
+import 'package:agentic_job_seeker/ui/widgets/nextrole.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
@@ -130,14 +131,14 @@ void main() {
       tester,
     ) async {
       final saves = await pump(tester, []);
-      await tester.ensureVisible(find.text('Preview only (dry run)'));
-      await tester.tap(find.text('Preview only (dry run)'));
+      await tester.ensureVisible(find.text('Practice mode'));
+      await tester.tap(find.text('Practice mode'));
       await tester.pumpAndSettle();
       await preset(tester, 'apply_backlog');
       expect(
         tester
-            .widget<SwitchListTile>(
-              find.widgetWithText(SwitchListTile, 'Preview only (dry run)'),
+            .widget<NrSwitchRow>(
+              find.widgetWithText(NrSwitchRow, 'Practice mode'),
             )
             .value,
         isTrue,
@@ -155,19 +156,19 @@ void main() {
           alarm('a', time: '18:30', days: ['mon', 'fri']),
           catalogue,
         ),
-        'Every Mon, Fri at 6:30 PM (server time): Find HR emails, Search all boards (preview only, nothing is sent)',
+        'Mon, Fri at 6:30 PM (server time): Find HR emails, Search all boards (practice mode, nothing is sent)',
       );
       expect(
         alarmSummary(alarm('a', dry: false, enabled: false), catalogue),
-        'Every day at 9:00 AM (server time): Find HR emails, Search all boards (LIVE actions) [disabled]',
+        'Every day at 9:00 AM (server time): Find HR emails, Search all boards (sends for real) [turned off]',
       );
       expect(
         alarmSummary(alarm('a', dry: null), catalogue),
-        contains('follows your Safety settings'),
+        contains('follows your profile setting'),
       );
       expect(
         alarmSummary(alarm('a', tasks: []), catalogue),
-        'Every day at 9:00 AM (server time): no tasks selected (preview only, nothing is sent)',
+        'Every day at 9:00 AM (server time): no tasks selected (practice mode, nothing is sent)',
       );
       expect(
         alarmSummary(
@@ -204,7 +205,7 @@ void main() {
         tester
             .widget<Text>(find.byKey(const ValueKey('alarm-editor-summary')))
             .data,
-        contains('Scan LinkedIn hiring posts (preview only'),
+        contains('Scan LinkedIn hiring posts (practice mode'),
       );
       await tester.pumpWidget(const SizedBox());
     });
@@ -309,7 +310,7 @@ void main() {
         findsOneWidget,
       );
       expect(find.text('Duplicate alarm'), findsOneWidget);
-      expect(find.textContaining('[disabled]'), findsWidgets);
+      expect(find.textContaining('[turned off]'), findsWidgets);
       expect(find.text('Existing alarms are not changed.'), findsOneWidget);
       await tester.tap(
         find.descendant(
@@ -333,6 +334,8 @@ void main() {
       'editing an alarm without changes does not conflict with itself',
       (tester) async {
         final saves = await pump(tester, [alarm('al-1')], openNew: false);
+        await tester.tap(find.byKey(const ValueKey('alarm-menu:al-1')));
+        await tester.pumpAndSettle();
         await tester.tap(find.text('Edit'));
         await tester.pumpAndSettle();
         expect(find.text('Edit alarm'), findsOneWidget);

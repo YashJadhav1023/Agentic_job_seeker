@@ -81,24 +81,32 @@ class _JobsViewState extends ConsumerState<_JobsView> {
   bool _reviewStage = false;
   bool get _reviewOnly => widget.reviewOnly || _reviewStage;
 
-  Widget _refreshButton(JobFilter filter) => IconButton(
-    tooltip: 'Refresh applications',
-    visualDensity: VisualDensity.compact,
-    icon: LucideIcon(
-      'refresh-cw',
-      size: 17,
-      color: AppTheme.textSecondaryOf(context),
-    ),
-    onPressed: () {
-      if (_reviewOnly) {
-        ref.invalidate(reviewProvider);
-        ref.invalidate(conversionProvider);
-      } else {
-        ref.invalidate(jobsProvider(filter));
-      }
-      if (!widget.reviewOnly) ref.invalidate(jobsProvider);
-    },
-  );
+  final _scroll = ScrollController();
+
+  /// The field under the header. It also stays while it has text.
+  bool _searchOpen = false;
+  bool get _searching => _searchOpen || _search.text.isNotEmpty;
+
+  /// Set by "Select several" or a long press.
+  bool _picking = false;
+  bool get _selecting => _picking || _selected.isNotEmpty;
+
+  void _leaveSelection() => setState(_clearSelection);
+
+  void _clearSelection() {
+    _picking = false;
+    _selected.clear();
+  }
+
+  void _reload(JobFilter filter) {
+    if (_reviewOnly) {
+      ref.invalidate(reviewProvider);
+      ref.invalidate(conversionProvider);
+    } else {
+      ref.invalidate(jobsProvider(filter));
+    }
+    if (!widget.reviewOnly) ref.invalidate(jobsProvider);
+  }
 
   /// Server total for one stage (list_jobs `total`), keeping the last known count while re-sorting.
   int? _stageTotal(String key, JobFilter filter) {
@@ -121,171 +129,175 @@ class _JobsViewState extends ConsumerState<_JobsView> {
     return _lastStageTotals['review'];
   }
 
-  Widget _stagePills() {
-    final stages = <(String, String, String?, int?, Color)>[
-      (
-        'to_apply',
-        'To apply',
-        jobsToApplyGroup,
-        _stageTotal(
-          'to_apply',
-          JobFilter(status: jobsToApplyGroup, runId: _runId, sort: _sort),
-        ),
-        AppTheme.nextRoleBlue,
-      ),
-      (
-        'review',
-        'Needs review',
-        null,
-        _reviewTotal(),
-        AppTheme.warnAccentOf(context),
-      ),
-      (
-        'applied',
-        'Applied',
-        jobsAppliedGroup,
-        _stageTotal(
-          'applied',
-          JobFilter(status: jobsAppliedGroup, runId: _runId, sort: _sort),
-        ),
-        AppTheme.successOf(context),
-      ),
-      (
-        'skipped',
-        'Skipped',
-        jobsArchivedGroup,
-        _stageTotal(
-          'skipped',
-          JobFilter(status: jobsArchivedGroup, runId: _runId, sort: _sort),
-        ),
-        AppTheme.textSecondaryOf(context),
-      ),
-    ];
-    bool isOn(String key, String? status) =>
-        key == 'review' ? _reviewStage : !_reviewStage && _status == status;
-    Color selectedFill(String key, Color color) {
-      final isDark = Theme.of(context).brightness == Brightness.dark;
-      if (!isDark && key == 'review') return const Color(0xFFB45309);
-      if (!isDark && key == 'applied') return const Color(0xFF047857);
-      return color;
-    }
+  static const _stages = <(String, String, String?)>[
+    ('to_apply', 'To apply', jobsToApplyGroup),
+    ('review', 'Need you', null),
+    ('applied', 'Applied', jobsAppliedGroup),
+    ('skipped', 'Skipped', jobsArchivedGroup),
+  ];
 
-    Color selectedFg(Color fill) =>
-        fill.computeLuminance() > 0.25 ? const Color(0xFF0F172A) : Colors.white;
-    if (MediaQuery.sizeOf(context).width < 360 ||
-        MediaQuery.textScalerOf(context).scale(12) > 15) {
-      final current = stages.firstWhere(
-        (s) => isOn(s.$1, s.$3),
-        orElse: () => stages.first,
-      );
-      String caption(String label, int? count) =>
-          count == null ? label : '$label ($count)';
-      return OutlinedButton.icon(
-        key: const ValueKey('jobs-stage-selector'),
-        icon: const Icon(Icons.filter_list),
-        label: Text(caption(current.$2, current.$4)),
-        onPressed: _busy
-            ? null
-            : () async {
-                final picked = await showModalBottomSheet<String>(
-                  context: context,
-                  useRootNavigator: true,
-                  showDragHandle: true,
-                  builder: (context) => SafeArea(
-                    child: ListView(
-                      shrinkWrap: true,
-                      children: [
-                        for (final (key, label, status, count, _) in stages)
-                          ListTile(
-                            key: ValueKey('jobs-stage:$key'),
-                            title: Text(caption(label, count)),
-                            selected: isOn(key, status),
-                            onTap: () => Navigator.pop(context, key),
-                          ),
-                      ],
-                    ),
-                  ),
-                );
-                if (!mounted || picked == null) return;
-                _filterChanged(() {
-                  _reviewStage = picked == 'review';
-                  _status = stages.firstWhere((s) => s.$1 == picked).$3;
-                });
-              },
-      );
-    }
-    return LayoutBuilder(
-      builder: (context, constraints) {
-        final columns = constraints.maxWidth >= 660 ? 4 : 2;
-        const gap = 8.0;
-        final cell = (constraints.maxWidth - gap * (columns - 1)) / columns;
-        return Wrap(
-          key: const ValueKey('jobs-pipeline-pills'),
-          spacing: gap,
-          runSpacing: gap,
+  String get _stage => _reviewStage
+      ? 'review'
+      : _stages.firstWhere((s) => s.$1 != 'review' && s.$3 == _status).$1;
+
+  Map<String, int?> _stageCounts() => {
+    for (final (key, _, status) in _stages)
+      key: key == 'review'
+          ? _reviewTotal()
+          : _stageTotal(
+              key,
+              JobFilter(status: status, runId: _runId, sort: _sort),
+            ),
+  };
+
+  /// Every group is known to be empty: nothing to choose between and nothing to
+  /// search. False while a number is missing or the server was not reached.
+  bool _nothingAnywhere(
+    Map<String, int?> counts,
+    AsyncValue<Map<String, dynamic>> result,
+  ) {
+    final review = ref.watch(reviewProvider).value;
+    final waiting = review?['counts'];
+    return (_runId ?? '').isEmpty &&
+        result.hasValue &&
+        !result.hasError &&
+        _listIsEmpty(result.value) &&
+        counts.values.every((n) => n == 0) &&
+        // The list can be shorter than its own numbers, or not be there.
+        review?['items'] is List &&
+        !(waiting is Map && waiting.values.any((n) => n is num && n > 0));
+  }
+
+  Widget _stageTabs(Map<String, int?> counts) => NrTabs<String>(
+    key: const ValueKey('jobs-pipeline-pills'),
+    numbers: true,
+    items: [
+      for (final (key, label, _) in _stages)
+        NrChipItem(
+          key,
+          label,
+          count: counts[key],
+          needsYou: key == 'review',
+          key: ValueKey('jobs-stage:$key'),
+        ),
+    ],
+    selected: _stage,
+    onSelected: (picked) {
+      if (_busy) return;
+      _filterChanged(() {
+        _reviewStage = picked == 'review';
+        _status = _stages.firstWhere((s) => s.$1 == picked).$3;
+      });
+    },
+  );
+
+  /// "12 to apply", for the header once the tabs have scrolled away.
+  String _stageLine(Map<String, int?> counts) {
+    final count = counts[_stage];
+    final name = _stages.firstWhere((s) => s.$1 == _stage).$2;
+    if (count == null) return name;
+    return _stage == 'review' && count == 1
+        ? '1 needs you'
+        : '$count ${name.toLowerCase()}';
+  }
+
+  Widget _sortMenu() {
+    const labels = {'newest': 'Newest', 'score': 'Best match'};
+    final link = NrColors.of(context).link;
+    return PopupMenuButton<String>(
+      key: const ValueKey('jobs-sort-toggle'),
+      enabled: !_busy,
+      tooltip: 'Sort jobs',
+      initialValue: _sort,
+      position: PopupMenuPosition.under,
+      onSelected: (value) => _filterChanged(() => _sort = value),
+      itemBuilder: (context) => [
+        for (final entry in labels.entries)
+          PopupMenuItem(value: entry.key, child: Text(entry.value)),
+      ],
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(minHeight: s48, minWidth: s48),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
           children: [
-            for (final (key, label, status, count, color) in stages)
-              () {
-                final on = isOn(key, status);
-                final fill = selectedFill(key, color);
-                return SizedBox(
-                  width: cell,
-                  child: Semantics(
-                    selected: on,
-                    button: true,
-                    child: Material(
-                      key: ValueKey('jobs-stage:$key'),
-                      color: on ? fill : AppTheme.surfaceOf(context),
-                      shape: RoundedRectangleBorder(
-                        borderRadius: BorderRadius.circular(13),
-                        side: BorderSide(
-                          color: on
-                              ? Colors.transparent
-                              : AppTheme.borderOf(context),
-                        ),
-                      ),
-                      child: InkWell(
-                        borderRadius: BorderRadius.circular(13),
-                        onTap: _busy
-                            ? null
-                            : () => _filterChanged(() {
-                                _reviewStage = key == 'review';
-                                _status = status;
-                              }),
-                        child: ConstrainedBox(
-                          constraints: const BoxConstraints(minHeight: 44),
-                          child: Padding(
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 6,
-                              vertical: 8,
-                            ),
-                            child: Align(
-                              widthFactor: 1,
-                              alignment: Alignment.center,
-                              child: Text(
-                                count == null ? label : '$label ($count)',
-                                style: nrText(
-                                  context,
-                                  size: 12,
-                                  weight: FontWeight.w700,
-                                  color: on
-                                      ? selectedFg(fill)
-                                      : AppTheme.textSecondaryOf(context),
-                                ),
-                              ),
-                            ),
-                          ),
-                        ),
-                      ),
-                    ),
-                  ),
-                );
-              }(),
+            Flexible(
+              child: Text(
+                labels[_sort]!,
+                style: nrType(context, NrType.text, strong: true, color: link),
+              ),
+            ),
+            const SizedBox(width: s4),
+            LucideIcon('chevron-down', size: s16, color: link),
           ],
-        );
-      },
+        ),
+      ),
     );
   }
+
+  Widget _moreMenu(JobFilter filter, int lowMatches) => PopupMenuButton<String>(
+    key: const ValueKey('jobs-more'),
+    tooltip: 'More',
+    position: PopupMenuPosition.under,
+    icon: LucideIcon(
+      'ellipsis-vertical',
+      size: s24,
+      color: NrColors.of(context).text,
+    ),
+    onSelected: (value) {
+      switch (value) {
+        case 'refresh':
+          _reload(filter);
+        case 'find':
+          context.go('/search');
+        case 'low':
+          setState(() {
+            _hideLowFit = !_hideLowFit;
+            _reconcileCurrentSelection();
+          });
+      }
+    },
+    itemBuilder: (context) => [
+      const PopupMenuItem(value: 'refresh', child: Text('Refresh')),
+      const PopupMenuItem(value: 'find', child: Text('Find jobs')),
+      if (lowMatches > 0)
+        CheckedPopupMenuItem(
+          key: const ValueKey('review-hide-low-fit'),
+          value: 'low',
+          checked: _hideLowFit,
+          child: Text('Hide low matches ($lowMatches)'),
+        ),
+    ],
+  );
+
+  /// Two links on one line above the list, one under the other when they do
+  /// not fit and always with very large text, so that shorter words in select
+  /// mode do not move the list.
+  Widget _line(Widget start, Widget? end) => ConstrainedBox(
+    constraints: const BoxConstraints(minHeight: s48),
+    child: Align(
+      alignment: Alignment.centerLeft,
+      heightFactor: 1,
+      child: SizedBox(
+        width: double.infinity,
+        child: nrVeryLargeText(context)
+            ? Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [start, ?end],
+              )
+            : OverflowBar(
+                alignment: MainAxisAlignment.spaceBetween,
+                spacing: s16,
+                children: [start, ?end],
+              ),
+      ),
+    ),
+  );
+
+  Widget _quiet(String text, {Key? key}) => Text(
+    text,
+    key: key,
+    style: nrType(context, NrType.small, color: NrColors.of(context).text2),
+  );
 
   JobFilter get _filter => JobFilter(
     status: _status,
@@ -333,7 +345,7 @@ class _JobsViewState extends ConsumerState<_JobsView> {
       _reviewStage =
           widget.initialStage == 'review' || widget.initialStage == 'failed';
       _offset = 0;
-      _selected.clear();
+      _clearSelection();
       if (_reviewStage) {
         _status = null;
       } else if (widget.initialStage == 'applied') {
@@ -351,7 +363,7 @@ class _JobsViewState extends ConsumerState<_JobsView> {
         _reviewStage = false;
       }
       _offset = 0;
-      _selected.clear();
+      _clearSelection();
     }
     if (_reviewOnly && widget.initialJobId != null) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -363,13 +375,14 @@ class _JobsViewState extends ConsumerState<_JobsView> {
   @override
   void dispose() {
     _search.dispose();
+    _scroll.dispose();
     super.dispose();
   }
 
   void _filterChanged(VoidCallback change) => setState(() {
     change();
     _offset = 0;
-    _selected.clear();
+    _clearSelection();
   });
 
   void _searchChanged([VoidCallback? change]) => setState(() {
@@ -453,6 +466,7 @@ class _JobsViewState extends ConsumerState<_JobsView> {
           }
         }
         _selected.removeWhere((id, _) => launch.acceptedIds.contains(id));
+        if (_selected.isEmpty) _picking = false;
       });
       ref.invalidate(jobsProvider);
       ref.invalidate(runsProvider);
@@ -538,7 +552,7 @@ class _JobsViewState extends ConsumerState<_JobsView> {
             }
           }
         }
-        _selected.clear();
+        _clearSelection();
       });
       ref.invalidate(reviewProvider);
       ref.invalidate(conversionProvider);
@@ -610,6 +624,7 @@ class _JobsViewState extends ConsumerState<_JobsView> {
   }
 
   void _reconcileSelectableMap(Map<int, Map<String, dynamic>> selectable) {
+    final had = _selected.isNotEmpty;
     // A refreshed attempt requires a new selection before resolving its hold.
     _selected.removeWhere(
       (id, old) =>
@@ -620,6 +635,8 @@ class _JobsViewState extends ConsumerState<_JobsView> {
     for (final id in _selected.keys.toList()) {
       _selected[id] = selectable[id]!;
     }
+    // The jobs he chose are gone from the page: select mode ends with them.
+    if (had && _selected.isEmpty) _picking = false;
   }
 
   void _reconcileSelectionWith(List<Map<String, dynamic>> visible) {
@@ -645,276 +662,422 @@ class _JobsViewState extends ConsumerState<_JobsView> {
     _reconcileSelectionWith(_visibleReviewJobs(items));
   }
 
-  Widget _buildReviewBody(AsyncValue<Map<String, dynamic>> reviewResult) {
-    return AsyncBody<Map<String, dynamic>>(
-      value: reviewResult,
-      onRetry: () {
-        ref.invalidate(reviewProvider);
-        ref.invalidate(conversionProvider);
-        if (ref.read(clientProvider) == null) context.go('/settings');
-      },
-      data: (data) {
-        final items = (data['items'] as List? ?? const [])
-            .whereType<Map>()
-            .map((j) => j.cast<String, dynamic>())
-            .toList();
-        final counts = (data['counts'] as Map? ?? const {});
-        final query = _search.text.trim().toLowerCase();
-        final lowFitCount = items
+  static bool _listIsEmpty(Map<String, dynamic>? data) =>
+      (data?['items'] as List? ?? data?['jobs'] as List? ?? const []).isEmpty;
+
+  static List<Map<String, dynamic>> _items(Map<String, dynamic> data) =>
+      (data['items'] as List? ?? const [])
+          .whereType<Map>()
+          .map((j) => j.cast<String, dynamic>())
+          .toList();
+
+  /// Jobs under 50, which the menu can hide.
+  static int _lowMatches(Map<String, dynamic>? data) => data == null
+      ? 0
+      : _items(data)
             .where((j) => j['score'] is num && (j['score'] as num) < 50)
             .length;
-        final visible = _visibleReviewJobs(items);
-        final allGrouped = <String, List<Map<String, dynamic>>>{};
-        for (final item in visible) {
-          allGrouped.putIfAbsent(_reviewNeedKey(item), () => []).add(item);
-        }
-        final orderedNeeds = [
-          ...reviewNeedOrder.where(allGrouped.containsKey),
-          ...allGrouped.keys.where((k) => !reviewNeedOrder.contains(k)),
-        ];
-        final grouped = allGrouped;
-        const defaultCap = 5;
 
-        return RefreshIndicator(
-          onRefresh: () async {
-            await ref.refresh(reviewProvider.future).then<void>((_) {});
-          },
-          child: ListView(
-            physics: const AlwaysScrollableScrollPhysics(),
-            padding: const EdgeInsets.fromLTRB(nrGutter, 0, nrGutter, 28),
+  List<Widget> _latestTasks() => [
+    if (_lastRuns.isNotEmpty) ...[
+      ApplicationRunsNotice(
+        runIds: _lastRuns,
+        singleMessage:
+            'Follow your latest task and review each application outcome.',
+        singleActionLabel: 'View latest task',
+      ),
+      const SizedBox(height: nrBlockGap),
+    ],
+  ];
+
+  List<Widget> _reviewBlocks(Map<String, dynamic> data) {
+    final items = _items(data);
+    final counts = (data['counts'] as Map? ?? const {});
+    final query = _search.text.trim().toLowerCase();
+    final visible = _visibleReviewJobs(items);
+    final grouped = <String, List<Map<String, dynamic>>>{};
+    for (final item in visible) {
+      grouped.putIfAbsent(_reviewNeedKey(item), () => []).add(item);
+    }
+    final orderedNeeds = [
+      ...reviewNeedOrder.where(grouped.containsKey),
+      ...grouped.keys.where((k) => !reviewNeedOrder.contains(k)),
+    ];
+    return [
+      const AttentionBanner(),
+      ..._latestTasks(),
+      if (visible.isNotEmpty)
+        _line(
+          _quiet(
+            visible.length == 1
+                ? '1 job needs you'
+                : '${visible.length} jobs need you',
+            key: const ValueKey('review-items-count'),
+          ),
+          _selecting
+              ? NrLink('Cancel', onPressed: _busy ? null : _leaveSelection)
+              : NrLink(
+                  'Select several',
+                  onPressed: _busy
+                      ? null
+                      : () => setState(() => _picking = true),
+                ),
+        ),
+      if (visible.isEmpty)
+        NrCard(
+          child: query.isNotEmpty
+              ? _noMatches()
+              : _hideLowFit && items.isNotEmpty
+              ? NrEmpty(
+                  kind: NrIllustrationKind.search,
+                  title: 'Only low matches here',
+                  message: 'They are hidden. Show them again to work on them.',
+                  actionLabel: 'Show them',
+                  onAction: () => setState(() => _hideLowFit = false),
+                )
+              : NrEmpty(
+                  kind: NrIllustrationKind.done,
+                  title: 'Nothing needs you',
+                  message: 'If a form asks something new or a site wants you to sign in, it will show up here.',
+                  actionLabel: 'Find jobs',
+                  onAction: () => context.go('/search'),
+                ),
+        ),
+      for (final (i, need) in orderedNeeds.indexed)
+        _group(need, grouped[need]!, counts, query, first: i == 0),
+    ];
+  }
+
+  /// One kind of waiting job: a heading that folds, then its jobs on a card.
+  Widget _group(
+    String need,
+    List<Map<String, dynamic>> jobs,
+    Map counts,
+    String query, {
+    required bool first,
+  }) {
+    const cap = 5;
+    final c = NrColors.of(context);
+    final regrouped = need == 'company_site' || need == 'answer';
+    final count = query.isEmpty && !regrouped && counts[need] is num
+        ? (counts[need] as num).toInt()
+        : jobs.length;
+    final collapsed = _collapsedReviewGroups.contains(need);
+    final selectable = <int, Map<String, dynamic>>{
+      for (final item in jobs.take(100))
+        if (jobId(item) != null) jobId(item)!: item,
+    };
+    final allSelected =
+        selectable.isNotEmpty && selectable.keys.every(_selected.containsKey);
+    final limit = _reviewGroupLimits[need] ?? cap;
+    final shown = limit < jobs.length ? limit : jobs.length;
+    final remaining = jobs.length - shown;
+    final questions = need == 'answer'
+        ? {
+            for (final job in jobs)
+              ...editableQuestions(job).map((q) => '${q['id']}'),
+          }.length
+        : 0;
+    final heading = InkWell(
+      key: ValueKey('review-group-toggle:$need'),
+      borderRadius: BorderRadius.circular(AppTheme.radiusTile),
+      onTap: () => setState(() {
+        if (collapsed) {
+          _collapsedReviewGroups.remove(need);
+        } else {
+          _collapsedReviewGroups.add(need);
+          for (final hidden in jobs) {
+            _selected.remove(jobId(hidden));
+          }
+        }
+      }),
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(minHeight: s48),
+        child: Semantics(
+          header: true,
+          expanded: !collapsed,
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
             children: [
-              const AttentionBanner(),
-              if (visible.isNotEmpty || lowFitCount > 0)
-                Padding(
-                  padding: const EdgeInsets.only(top: 4),
-                  child: Wrap(
-                    spacing: 10,
-                    runSpacing: 6,
-                    crossAxisAlignment: WrapCrossAlignment.center,
-                    children: [
-                      Text(
-                        '${visible.length} review ${visible.length == 1 ? 'item' : 'items'}',
-                        key: const ValueKey('review-items-count'),
-                        style: Theme.of(context).textTheme.bodySmall,
-                      ),
-                      if (lowFitCount > 0)
-                        FilterChip(
-                          key: const ValueKey('review-hide-low-fit'),
-                          visualDensity: VisualDensity.compact,
-                          label: Text('Hide low-fit ($lowFitCount)'),
-                          selected: _hideLowFit,
-                          onSelected: (v) => setState(() {
-                            _hideLowFit = v;
-                            _reconcileSelectionWith(_visibleReviewJobs(items));
-                          }),
-                        ),
-                    ],
+              Flexible(
+                child: Text(
+                  '${reviewNeedLabel(need)} ($count)',
+                  style: nrType(
+                    context,
+                    NrType.text,
+                    strong: true,
+                    color: c.text2,
                   ),
                 ),
-              if (_lastRuns.isNotEmpty) ...[
-                ApplicationRunsNotice(
-                  runIds: _lastRuns,
-                  icon: Icons.timelapse_rounded,
-                  singleMessage: 'Follow your latest task and review each application outcome.',
-                  singleActionLabel: 'View latest task',
-                ),
-                const SizedBox(height: 16),
-              ],
-              if (visible.isEmpty)
-                EmptyState(
-                  icon: Icons.task_alt_rounded,
-                  title: query.isNotEmpty
-                      ? 'No matches on this page'
-                      : 'No applications need review here',
-                  message: query.isNotEmpty
-                      ? 'Try another keyword or clear the filter.'
-                      : 'Any sign-in requests or missing answers will appear here.',
-                  action: query.isNotEmpty
-                      ? OutlinedButton(
-                          onPressed: () => _searchChanged(_search.clear),
-                          child: const Text('Clear filter'),
-                        )
-                      : FilledButton.icon(
-                          onPressed: () => context.go('/search'),
-                          icon: const Icon(Icons.search_rounded),
-                          label: const Text('Discover jobs'),
-                        ),
-                ),
-              for (final need in orderedNeeds) ...[
-                Builder(
-                  builder: (context) {
-                    final groupItems = grouped[need]!;
-                    final regrouped =
-                        need == 'company_site' || need == 'answer';
-                    final count =
-                        query.isEmpty && !regrouped && counts[need] is num
-                        ? (counts[need] as num).toInt()
-                        : groupItems.length;
-                    final collapsed = _collapsedReviewGroups.contains(need);
-                    final selectableGroup = <int, Map<String, dynamic>>{
-                      for (final item in groupItems.take(100))
-                        if (jobId(item) != null) jobId(item)!: item,
-                    };
-                    final groupAllSelected =
-                        selectableGroup.isNotEmpty &&
-                        selectableGroup.keys.every(_selected.containsKey);
-                    final selectLabel = groupAllSelected
+              ),
+              const SizedBox(width: s4),
+              AnimatedRotation(
+                turns: collapsed ? -.25 : 0,
+                duration: nrMotion(context),
+                child: LucideIcon('chevron-down', size: s16, color: c.text2),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+    return Padding(
+      // A folded group takes only its heading.
+      padding: EdgeInsets.only(bottom: collapsed ? 0 : s8),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          _line(
+            heading,
+            selectable.isEmpty
+                ? null
+                : NrLink(
+                    allSelected
                         ? 'Clear'
-                        : groupItems.length > 100
+                        : jobs.length > 100
                         ? 'Select 100'
-                        : 'Select all';
-                    return Padding(
-                      padding: const EdgeInsets.fromLTRB(4, 10, 0, 6),
-                      child: Row(
-                        children: [
-                          Expanded(
-                            child: InkWell(
-                              key: ValueKey('review-group-toggle:$need'),
-                              borderRadius: BorderRadius.circular(8),
-                              onTap: () => setState(() {
-                                if (collapsed) {
-                                  _collapsedReviewGroups.remove(need);
-                                } else {
-                                  _collapsedReviewGroups.add(need);
-                                  for (final hidden in groupItems) {
-                                    _selected.remove(jobId(hidden));
-                                  }
-                                }
-                              }),
-                              child: Padding(
-                                padding: const EdgeInsets.symmetric(
-                                  vertical: 4,
-                                ),
-                                child: Row(
-                                  children: [
-                                    Expanded(
-                                      child: SectionHeader(
-                                        title:
-                                            '${reviewNeedLabel(need)} ($count)',
-                                        padding: EdgeInsets.zero,
-                                      ),
-                                    ),
-                                    Icon(
-                                      collapsed
-                                          ? Icons.chevron_right_rounded
-                                          : Icons.expand_more_rounded,
-                                      size: 20,
-                                      color: AppTheme.textSecondaryOf(context),
-                                    ),
-                                  ],
-                                ),
-                              ),
+                        : 'Select all',
+                    key: ValueKey('review-select-all:$need'),
+                    onPressed: _busy
+                        ? null
+                        : () => setState(() {
+                            if (allSelected) {
+                              selectable.keys.forEach(_selected.remove);
+                            } else {
+                              _collapsedReviewGroups.remove(need);
+                              _picking = true;
+                              _selected.addAll(selectable);
+                            }
+                          }),
+                  ),
+          ),
+          if (!collapsed)
+            NrGroup(
+              dividerIndent: JobCard.indentOf(context),
+              children: [
+                if (questions > 0 && !_selecting)
+                  Padding(
+                    padding: const EdgeInsets.all(s16),
+                    child: NrButton(
+                      key: const ValueKey('review-answer-all'),
+                      label:
+                          'Answer $questions question${questions == 1 ? '' : 's'}',
+                      kind: first ? NrButtonKind.needsYou : NrButtonKind.tonal,
+                      onPressed: () => context.push('/questions'),
+                    ),
+                  ),
+                for (final job in jobs.take(shown))
+                  JobCard(
+                    job: job,
+                    inReviewGroup: true,
+                    selecting: _selecting,
+                    selected: _selected.containsKey(jobId(job)),
+                    busy: _busy,
+                    onSelect: (selected) => _select(job, selected),
+                  ),
+                if (remaining > 0 || shown > cap)
+                  Padding(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: s16,
+                      vertical: s8,
+                    ),
+                    child: Wrap(
+                      spacing: s16,
+                      children: [
+                        if (remaining > 0)
+                          NrLink(
+                            'Show ${remaining < 15 ? remaining : 15} more ($remaining left)',
+                            key: ValueKey('review-more:$need'),
+                            onPressed: () => setState(
+                              () => _reviewGroupLimits[need] = shown + 15,
                             ),
                           ),
-                          if (selectableGroup.isNotEmpty)
-                            TextButton(
-                              key: ValueKey('review-select-all:$need'),
-                              style: TextButton.styleFrom(
-                                visualDensity: VisualDensity.compact,
-                                padding: const EdgeInsets.symmetric(
-                                  horizontal: 10,
-                                ),
-                                minimumSize: const Size(44, 40),
-                              ),
-                              onPressed: _busy
-                                  ? null
-                                  : () => setState(() {
-                                      if (groupAllSelected) {
-                                        selectableGroup.keys.forEach(
-                                          _selected.remove,
-                                        );
-                                      } else {
-                                        _collapsedReviewGroups.remove(need);
-                                        _selected.addAll(selectableGroup);
-                                      }
-                                    }),
-                              child: Text(selectLabel),
+                        if (remaining > 15)
+                          NrLink(
+                            'Show all (${jobs.length})',
+                            key: ValueKey('review-all:$need'),
+                            onPressed: () => setState(
+                              () => _reviewGroupLimits[need] = jobs.length,
                             ),
-                        ],
-                      ),
-                    );
-                  },
-                ),
-                if (!_collapsedReviewGroups.contains(need))
-                  ...() {
-                    final groupItems = grouped[need]!;
-                    final limit = _reviewGroupLimits[need] ?? defaultCap;
-                    final shown = limit < groupItems.length
-                        ? limit
-                        : groupItems.length;
-                    final remaining = groupItems.length - shown;
-                    return [
-                      for (final job in groupItems.take(shown))
-                        Padding(
-                          padding: const EdgeInsets.only(bottom: 14),
-                          child: JobCard(
-                            job: job,
-                            selected: _selected.containsKey(jobId(job)),
-                            busy: _busy,
-                            onSelect: (selected) => setState(() {
-                              final id = jobId(job);
-                              if (id == null) return;
-                              if (selected) {
-                                _selected[id] = job;
-                              } else {
-                                _selected.remove(id);
+                          ),
+                        if (shown > cap)
+                          NrLink(
+                            'Show less',
+                            key: ValueKey('review-less:$need'),
+                            onPressed: () => setState(() {
+                              _reviewGroupLimits.remove(need);
+                              for (final hidden in jobs.skip(cap)) {
+                                _selected.remove(jobId(hidden));
                               }
                             }),
                           ),
-                        ),
-                      if (remaining > 0 || shown > defaultCap)
-                        Padding(
-                          padding: const EdgeInsets.only(bottom: 10),
-                          child: Wrap(
-                            spacing: 8,
-                            runSpacing: 6,
-                            children: [
-                              if (remaining > 0)
-                                OutlinedButton(
-                                  key: ValueKey('review-more:$need'),
-                                  onPressed: () => setState(() {
-                                    _reviewGroupLimits[need] = shown + 15;
-                                  }),
-                                  child: Text(
-                                    'Show ${remaining < 15 ? remaining : 15} more ($remaining left)',
-                                  ),
-                                ),
-                              if (remaining > 15)
-                                TextButton(
-                                  key: ValueKey('review-all:$need'),
-                                  onPressed: () => setState(() {
-                                    _reviewGroupLimits[need] =
-                                        groupItems.length;
-                                  }),
-                                  child: Text(
-                                    'Show all (${groupItems.length})',
-                                  ),
-                                ),
-                              if (shown > defaultCap)
-                                TextButton(
-                                  key: ValueKey('review-less:$need'),
-                                  onPressed: () => setState(() {
-                                    _reviewGroupLimits.remove(need);
-                                    for (final hidden in groupItems.skip(
-                                      defaultCap,
-                                    )) {
-                                      _selected.remove(jobId(hidden));
-                                    }
-                                  }),
-                                  child: const Text('Show less'),
-                                ),
-                            ],
-                          ),
-                        ),
-                    ];
-                  }(),
+                      ],
+                    ),
+                  ),
               ],
-            ],
-          ),
-        );
-      },
+            ),
+        ],
+      ),
     );
   }
+
+  List<Widget> _jobBlocks(Map<String, dynamic> data, JobFilter filter) {
+    final all = (data['jobs'] as List? ?? const [])
+        .whereType<Map>()
+        .map((j) => _withPending(j.cast<String, dynamic>()))
+        .toList();
+    final query = _search.text.trim().toLowerCase();
+    final visible = _visibleJobs(all);
+    final total = data['total'] as num?;
+    final start = all.isEmpty ? 0 : _offset + 1;
+    final end = _offset + all.length;
+    final hasMore = data['has_more'] == true;
+    final selectable = {
+      for (final job in visible)
+        if (canSelectJob(job) && jobId(job) != null) jobId(job)!: job,
+    };
+    final allSelected =
+        selectable.isNotEmpty && selectable.keys.every(_selected.containsKey);
+    void turn(int offset) {
+      setState(() {
+        _offset = offset;
+        _clearSelection();
+      });
+      if (_scroll.hasClients) _scroll.jumpTo(0);
+    }
+
+    final range = _quiet(
+      total == null ? '$start–$end' : '$start–$end of $total jobs',
+    );
+    final previous = NrButton(
+      label: 'Previous',
+      kind: NrButtonKind.outlined,
+      expand: nrLargeText(context),
+      onPressed: _offset == 0 || _busy
+          ? null
+          : () => turn((_offset - 30).clamp(0, _offset)),
+    );
+    final next = NrButton(
+      label: 'Next',
+      kind: NrButtonKind.outlined,
+      expand: nrLargeText(context),
+      onPressed: !hasMore || _busy
+          ? null
+          : () => turn((data['next_offset'] as num?)?.toInt() ?? end),
+    );
+    return [
+      ..._latestTasks(),
+      if (all.isNotEmpty)
+        if (_selecting)
+          _line(
+            selectable.isEmpty
+                ? _quiet('No job here can be selected')
+                : NrLink(
+                    allSelected ? 'Clear selection' : 'Select all',
+                    onPressed: _busy
+                        ? null
+                        : () => setState(() {
+                            if (allSelected) {
+                              _picking = true;
+                              selectable.keys.forEach(_selected.remove);
+                            } else {
+                              _selected.addAll(selectable);
+                            }
+                          }),
+                  ),
+            NrLink('Cancel', onPressed: _busy ? null : _leaveSelection),
+          )
+        else
+          _line(
+            query.isEmpty
+                ? _sortMenu()
+                : _quiet('${visible.length} match on this page'),
+            selectable.isEmpty
+                ? null
+                : NrLink(
+                    'Select several',
+                    onPressed: _busy
+                        ? null
+                        : () => setState(() => _picking = true),
+                  ),
+          ),
+      if (visible.isEmpty)
+        NrCard(
+          child: query.isNotEmpty
+              ? _noMatches()
+              : NrEmpty(
+                  title: switch (_status) {
+                    jobsAppliedGroup => 'No applications yet',
+                    jobsArchivedGroup => 'No skipped or closed jobs',
+                    _ => 'No jobs to apply to right now',
+                  },
+                  message: switch (_status) {
+                    jobsAppliedGroup =>
+                      'Jobs you applied to or emailed will be listed here.',
+                    jobsArchivedGroup => 'Skipped and closed jobs are kept here so a new search does not bring them back.',
+                    _ => 'Search for roles that fit your profile and they will be listed here.',
+                  },
+                  actionLabel: 'Find jobs',
+                  onAction: () => context.go('/search'),
+                ),
+        )
+      else
+        NrGroup(
+          dividerIndent: JobCard.indentOf(context),
+          children: [
+            for (final job in visible)
+              JobCard(
+                job: job,
+                selecting: _selecting,
+                selected: _selected.containsKey(jobId(job)),
+                busy: _busy,
+                onSelect: (selected) => _select(job, selected),
+                onReview: () => _review([job]),
+              ),
+          ],
+        ),
+      if (_offset > 0 || hasMore) ...[
+        const SizedBox(height: nrBlockGap),
+        if (nrLargeText(context))
+          Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            spacing: s8,
+            children: [
+              Center(child: range),
+              previous,
+              next,
+            ],
+          )
+        else
+          Row(
+            children: [
+              previous,
+              Expanded(child: Center(child: range)),
+              next,
+            ],
+          ),
+      ],
+    ];
+  }
+
+  void _select(Map<String, dynamic> job, bool selected) => setState(() {
+    final id = jobId(job);
+    if (id == null) return;
+    if (selected) {
+      _picking = true;
+      _selected[id] = job;
+    } else {
+      _selected.remove(id);
+    }
+  });
+
+  Widget _noMatches() => NrEmpty(
+    kind: NrIllustrationKind.search,
+    title: 'No matches on this page',
+    message: 'Try another word, or clear the search.',
+    actionLabel: 'Clear search',
+    onAction: () => _searchChanged(_search.clear),
+  );
 
   Future<void> _openInitialJobIfNeeded() async {
     final targetId = widget.initialJobId;
@@ -968,7 +1131,7 @@ class _JobsViewState extends ConsumerState<_JobsView> {
         <String, dynamic>{
           'id': targetId,
           'title': 'Job #$targetId',
-          'reason': 'No pending review action right now. This job may have moved to another stage or been removed.',
+          'reason': 'Nothing is waiting for you on this job. It may have moved to another stage or been removed.',
         };
     FocusManager.instance.primaryFocus?.unfocus();
     await showJobDetails(context, jobToOpen);
@@ -976,32 +1139,19 @@ class _JobsViewState extends ConsumerState<_JobsView> {
 
   @override
   Widget build(BuildContext context) {
+    final title = widget.reviewOnly ? 'Needs you' : 'Jobs';
     if (ref.watch(clientProvider) == null) {
       return Scaffold(
-        appBar: widget.reviewOnly
-            ? AppBar(title: const Text('Needs your review'))
-            : null,
-        body: SafeArea(
-          bottom: false,
-          child: ContentFrame(
-            maxWidth: 960,
-            child: ListView(
-              padding: nrScreenPadding,
-              children: [
-                if (!widget.reviewOnly) ...[
-                  const NrScreenHeader(
-                    title: 'Jobs Pipeline',
-                    subtitle:
-                        'Answer once. Future matches autofill automatically.',
-                  ),
-                  const SizedBox(height: nrBlockGap),
-                ],
-                const NotConnectedCard(
-                  message: 'Connect your server to view saved jobs, review pending questions, and track applications.',
-                ),
-              ],
-            ),
+        body: NrPage(
+          header: NrHeader(
+            title: title,
+            back: widget.reviewOnly ? null : false,
           ),
+          children: const [
+            NotConnectedCard(
+              message: 'Connect your server to see the jobs it found, answer questions and follow your applications.',
+            ),
+          ],
         ),
       );
     }
@@ -1019,461 +1169,237 @@ class _JobsViewState extends ConsumerState<_JobsView> {
         }
       });
     }
-    final result = _reviewOnly ? null : ref.watch(jobsProvider(filter));
-    // Leave room for the selection toolbar in short landscape windows.
-    final compactHeight = MediaQuery.sizeOf(context).height <= 640;
-    final reviewResult = _reviewOnly ? ref.watch(reviewProvider) : null;
-    return Scaffold(
-      appBar: widget.reviewOnly
-          ? AppBar(
-              title: const Text('Needs your review'),
-              actions: [_refreshButton(filter)],
-            )
-          : null,
-      body: SafeArea(
-        bottom: false,
-        child: ContentFrame(
+    final result = ref.watch(
+      _reviewOnly ? reviewProvider : jobsProvider(filter),
+    );
+    final counts = widget.reviewOnly ? null : _stageCounts();
+    final lowMatches = _reviewOnly ? _lowMatches(result.value) : 0;
+    final nothing = counts != null && _nothingAnywhere(counts, result);
+    return PopScope(
+      canPop: !_selecting,
+      onPopInvokedWithResult: (didPop, _) {
+        if (!didPop && !_busy) _leaveSelection();
+      },
+      child: Scaffold(
+        extendBody: true,
+        body: NrPage(
+          controller: _scroll,
           maxWidth: 960,
-          child: NestedScrollView(
-            headerSliverBuilder: (context, innerBoxIsScrolled) => [
-              SliverToBoxAdapter(
-                child: Padding(
-                  padding: EdgeInsets.fromLTRB(nrGutter, compactHeight ? 8 : 12, nrGutter, 0),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      if (!widget.reviewOnly) ...[
-                        NrScreenHeader(
-                          title: 'Jobs Pipeline',
-                          subtitle: 'Answer once. Future matches autofill automatically.',
-                        ),
-                        SizedBox(height: compactHeight ? 8 : 14),
-                        _stagePills(),
-                        if (_runId != null && _runId!.isNotEmpty) ...[
-                          const SizedBox(height: 10),
-                          InputChip(
-                            key: const ValueKey('jobs-run-filter'),
-                            avatar: const LucideIcon('search', size: 14),
-                            label: Text(
-                              'Found by search run $_runId',
-                              overflow: TextOverflow.ellipsis,
-                            ),
-                            labelStyle: nrText(
-                              context,
-                              size: 11.5,
-                              weight: FontWeight.w600,
-                            ),
-                            backgroundColor: AppTheme.primarySoftOf(context),
-                            side: BorderSide.none,
-                            shape: const StadiumBorder(),
-                            visualDensity: VisualDensity.compact,
-                            onDeleted: _busy
-                                ? null
-                                : () => _filterChanged(() => _runId = null),
-                          ),
-                        ],
-                        SizedBox(height: compactHeight ? 6 : 12),
-                      ] else ...[
-                        Text(
-                          'Resolve missing answers, sign-in requests and uncertain outcomes before continuing.',
-                          style: nrText(
-                            context,
-                            size: 12,
-                            color: AppTheme.textMutedOf(context),
-                          ),
-                        ),
-                        const SizedBox(height: 10),
-                      ],
-                      Row(
-                        children: [
-                          Expanded(
-                            child: TextField(
-                              controller: _search,
-                              onTapOutside: _reviewOnly
-                                  ? (_) => FocusManager.instance.primaryFocus
-                                        ?.unfocus()
-                                  : null,
-                              style: nrText(context, size: 13),
-                              decoration:
-                                  nrInputDecoration(
-                                    context,
-                                    hintText: 'Filter this page by role, company or location',
-                                    fillColor: AppTheme.surfaceOf(context),
-                                    prefixIcon: Padding(
-                                      padding: const EdgeInsets.only(
-                                        left: 12,
-                                        right: 6,
-                                      ),
-                                      child: LucideIcon(
-                                        'search',
-                                        size: 15,
-                                        color: AppTheme.textMutedOf(context),
-                                      ),
-                                    ),
-                                    suffixIcon: _search.text.isEmpty
-                                        ? null
-                                        : IconButton(
-                                            tooltip: 'Clear search',
-                                            icon: const Icon(
-                                              Icons.close_rounded,
-                                            ),
-                                            onPressed: () =>
-                                                _searchChanged(_search.clear),
-                                          ),
-                                  ).copyWith(
-                                    contentPadding: const EdgeInsets.symmetric(
-                                      horizontal: 12,
-                                      vertical: 9,
-                                    ),
-                                    prefixIconConstraints: const BoxConstraints(
-                                      minWidth: 34,
-                                      minHeight: 18,
-                                    ),
-                                  ),
-                              onChanged: (_) => _searchChanged(),
-                            ),
-                          ),
-                          if (!widget.reviewOnly) ...[
-                            const SizedBox(width: 4),
-                            IconButton(
-                              tooltip: 'Discover jobs',
-                              visualDensity: VisualDensity.compact,
-                              icon: LucideIcon(
-                                'plus',
-                                size: 18,
-                                color: AppTheme.textSecondaryOf(context),
-                              ),
-                              onPressed: () => context.go('/search'),
-                            ),
-                            _refreshButton(filter),
-                          ],
-                        ],
+          onRefresh: () async {
+            try {
+              if (_reviewOnly) {
+                await ref.refresh(reviewProvider.future).then<void>((_) {});
+              } else {
+                await ref
+                    .refresh(jobsProvider(filter).future)
+                    .then<void>((_) {});
+              }
+            } catch (_) {
+              // The page shows the failure and a way to try again.
+            }
+          },
+          header: NrHeader(
+            title: title,
+            back: widget.reviewOnly ? null : false,
+            hint: !widget.reviewOnly && !nothing && _stage == 'to_apply'
+                ? 'Tap a job to read it and apply'
+                : null,
+            scrolledSubtitle: counts == null ? '' : _stageLine(counts),
+            actions: _selecting
+                ? [
+                    Padding(
+                      padding: const EdgeInsets.only(right: s16),
+                      child: NrHeaderCancel(
+                        key: const ValueKey('jobs-cancel-select'),
+                        onPressed: _busy ? null : _leaveSelection,
                       ),
-                      SizedBox(height: compactHeight ? 6 : 12),
-                    ],
+                    ),
+                  ]
+                : [
+                    if (!nothing || _searching)
+                      NrIconButton(
+                        key: const ValueKey('jobs-search'),
+                        icon: _searching ? 'x' : 'search',
+                        tooltip: _searching
+                            ? 'Close search'
+                            : 'Search these jobs',
+                        onPressed: () {
+                          final open = !_searching;
+                          _searchChanged(() {
+                            _searchOpen = open;
+                            if (!open) _search.clear();
+                          });
+                          if (open && _scroll.hasClients) _scroll.jumpTo(0);
+                        },
+                      ),
+                    _moreMenu(filter, lowMatches),
+                  ],
+          ),
+          children: [
+            if (_searching) ...[
+              TapRegion(
+                onTapOutside: (_) =>
+                    FocusManager.instance.primaryFocus?.unfocus(),
+                child: NrSearchField(
+                  controller: _search,
+                  hint: 'Search these jobs',
+                  autofocus: _searchOpen,
+                  onChanged: (_) => _searchChanged(),
+                ),
+              ),
+              const SizedBox(height: nrBlockGap),
+            ],
+            if (counts != null) ...[
+              if (!nothing) _stageTabs(counts),
+            ] else
+              Text(
+                'Answer what is missing, sign in where asked, and check anything that was not confirmed.',
+                style: nrType(context, NrType.text),
+              ),
+            if (!widget.reviewOnly && _runId != null && _runId!.isNotEmpty)
+              Padding(
+                padding: const EdgeInsets.only(top: s8),
+                child: Align(
+                  alignment: Alignment.centerLeft,
+                  child: InputChip(
+                    key: const ValueKey('jobs-run-filter'),
+                    avatar: const LucideIcon('search', size: s16),
+                    label: Text(
+                      'Found by search run $_runId',
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                    deleteButtonTooltipMessage: 'Show all jobs',
+                    onDeleted: _busy
+                        ? null
+                        : () => _filterChanged(() => _runId = null),
                   ),
                 ),
+              ),
+            // The line under the tabs brings its own room.
+            if (!nothing &&
+                (widget.reviewOnly ||
+                    (_runId ?? '').isNotEmpty ||
+                    result is! AsyncData ||
+                    _listIsEmpty(result.value)))
+              const SizedBox(height: s16),
+            ...result.when(
+              skipLoadingOnRefresh: true,
+              data: (data) =>
+                  _reviewOnly ? _reviewBlocks(data) : _jobBlocks(data, filter),
+              loading: () => [
+                // The room of the line, and of the first heading, above it.
+                SizedBox(
+                  height:
+                      s32 +
+                      (_reviewOnly ? s48 : 0) +
+                      (nrVeryLargeText(context) ? s48 : 0),
+                ),
+                const JobListSkeleton(),
+              ],
+              error: (error, _) => [
+                ErrorPanel(
+                  error: error,
+                  onRetry: () {
+                    if (_reviewOnly) {
+                      ref.invalidate(reviewProvider);
+                      ref.invalidate(conversionProvider);
+                    } else {
+                      ref.invalidate(jobsProvider(filter));
+                    }
+                    if (ref.read(clientProvider) == null) {
+                      context.go('/settings');
+                    }
+                  },
+                ),
+              ],
+            ),
+          ],
+        ),
+        bottomNavigationBar: _selecting ? _selectionBar() : null,
+      ),
+    );
+  }
+
+  /// What can be done with every ticked job.
+  Widget _selectionBar() {
+    final selected = _selected.values;
+    final large = nrLargeText(context);
+    final count = Text(
+      '${_selected.length} selected',
+      style: nrType(context, NrType.text, strong: true),
+    );
+    if (!_reviewOnly) {
+      final review = NrButton(
+        label: 'Review selected',
+        busy: _busy,
+        expand: large,
+        onPressed: _selected.isEmpty
+            ? null
+            : () => _review(_selected.values.toList()),
+      );
+      return NrActionBar(
+        child: large
+            ? Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                spacing: s8,
+                children: [count, review],
+              )
+            : Row(
+                spacing: s16,
+                children: [
+                  Expanded(child: count),
+                  review,
+                ],
+              ),
+      );
+    }
+    Widget action(String label, NrButtonKind kind, VoidCallback onPressed) =>
+        NrButton(
+          label: label,
+          kind: kind,
+          height: s48,
+          expand: false,
+          busy: _busy && kind == NrButtonKind.primary,
+          onPressed: _busy || _selected.isEmpty ? null : onPressed,
+        );
+    return NrActionBar(
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        spacing: s8,
+        children: [
+          count,
+          Wrap(
+            spacing: s8,
+            runSpacing: s8,
+            children: [
+              if (canRetryReviewSelection(selected))
+                action(
+                  'Retry',
+                  NrButtonKind.primary,
+                  () => _runReviewAction('retry', askPreview: true),
+                ),
+              if (canMarkNotSentSelection(selected))
+                action(
+                  'Not sent',
+                  NrButtonKind.tonal,
+                  () => _runReviewAction('not_applied'),
+                ),
+              action(
+                'Mark applied',
+                NrButtonKind.tonal,
+                () => _runReviewAction('mark_applied'),
+              ),
+              action(
+                'Skip',
+                NrButtonKind.tonal,
+                () => _runReviewAction('skip'),
               ),
             ],
-            body: _reviewOnly
-                ? _buildReviewBody(reviewResult!)
-                : AsyncBody<Map<String, dynamic>>(
-                    value: result!,
-                    onRetry: () {
-                      ref.invalidate(jobsProvider(filter));
-                      if (ref.read(clientProvider) == null) {
-                        context.go('/settings');
-                      }
-                    },
-                    data: (data) {
-                      final all = (data['jobs'] as List? ?? const [])
-                          .whereType<Map>()
-                          .map((j) => _withPending(j.cast<String, dynamic>()))
-                          .toList();
-                      final query = _search.text.trim().toLowerCase();
-                      final visible = _visibleJobs(all);
-                      final total = data['total'] as num?;
-                      final start = all.isEmpty ? 0 : _offset + 1;
-                      final end = _offset + all.length;
-                      final selectable = {
-                        for (final job in visible)
-                          if (canSelectJob(job) && jobId(job) != null)
-                            jobId(job)!: job,
-                      };
-                      final allSelected =
-                          selectable.isNotEmpty &&
-                          selectable.keys.every(_selected.containsKey);
-                      return RefreshIndicator(
-                        onRefresh: () async {
-                          await ref
-                              .refresh(jobsProvider(filter).future)
-                              .then<void>((_) {});
-                        },
-                        child: ListView(
-                          physics: const AlwaysScrollableScrollPhysics(),
-                          padding: const EdgeInsets.fromLTRB(
-                            nrGutter,
-                            0,
-                            nrGutter,
-                            28,
-                          ),
-                          children: [
-                            if (_reviewOnly) const AttentionBanner(),
-                            if (_lastRuns.isNotEmpty) ...[
-                              ApplicationRunsNotice(
-                                runIds: _lastRuns,
-                                icon: Icons.timelapse_rounded,
-                                singleMessage: 'Follow your latest task and review each application outcome.',
-                                singleActionLabel: 'View latest task',
-                              ),
-                              const SizedBox(height: 16),
-                            ],
-                            Wrap(
-                              key: const ValueKey('jobs-sort-toggle'),
-                              spacing: 8,
-                              children: [
-                                for (final (value, label) in const [
-                                  ('newest', 'Newest'),
-                                  ('score', 'Best match'),
-                                ])
-                                  ChoiceChip(
-                                    label: Text(label),
-                                    selected: _sort == value,
-                                    visualDensity: VisualDensity.compact,
-                                    onSelected: _busy
-                                        ? null
-                                        : (_) => _filterChanged(
-                                            () => _sort = value,
-                                          ),
-                                  ),
-                              ],
-                            ),
-                            Row(
-                              children: [
-                                Expanded(
-                                  child: Text(
-                                    total == null
-                                        ? '${all.length} jobs loaded'
-                                        : '$start–$end of $total jobs',
-                                    style: Theme.of(context)
-                                        .textTheme
-                                        .bodySmall,
-                                  ),
-                                ),
-                                if (selectable.isNotEmpty)
-                                  TextButton(
-                                    onPressed: _busy
-                                        ? null
-                                        : () => setState(() {
-                                            if (allSelected) {
-                                              selectable.keys.forEach(
-                                                _selected.remove,
-                                              );
-                                            } else {
-                                              _selected.addAll(selectable);
-                                            }
-                                          }),
-                                    child: Text(
-                                      allSelected
-                                          ? 'Clear selection'
-                                          : 'Select all',
-                                    ),
-                                  ),
-                              ],
-                            ),
-                            if (query.isNotEmpty)
-                              Text(
-                                '${visible.length} match this page filter',
-                                style: Theme.of(context).textTheme.bodySmall,
-                              ),
-                            const SizedBox(height: 12),
-                            if (visible.isEmpty)
-                              EmptyState(
-                                icon: _reviewOnly
-                                    ? Icons.task_alt_rounded
-                                    : Icons.work_outline_rounded,
-                                title: query.isNotEmpty
-                                    ? 'No matches on this page'
-                                    : _reviewOnly
-                                    ? 'No applications need review here'
-                                    : switch (_status) {
-                                        jobsAppliedGroup =>
-                                          'No applied jobs yet',
-                                        jobsArchivedGroup =>
-                                          'No skipped or closed jobs',
-                                        _ => 'No jobs to apply to right now',
-                                      },
-                                message: query.isNotEmpty
-                                    ? 'Try another keyword or clear the filter.'
-                                    : _reviewOnly
-                                    ? 'Any sign-in requests or missing answers will appear above.'
-                                    : switch (_status) {
-                                        jobsAppliedGroup => 'Submitted and emailed applications will appear here.',
-                                        jobsArchivedGroup => 'Skipped and closed postings are kept here so future searches do not re-add them.',
-                                        _ => 'Run Search & Discover to find new matching roles.',
-                                      },
-                                action: query.isNotEmpty
-                                    ? OutlinedButton(
-                                        onPressed: () =>
-                                            _searchChanged(_search.clear),
-                                        child: const Text('Clear filter'),
-                                      )
-                                    : FilledButton.icon(
-                                        onPressed: () => context.go('/search'),
-                                        icon: const Icon(Icons.search_rounded),
-                                        label: const Text('Discover jobs'),
-                                      ),
-                              ),
-                            for (final job in visible)
-                              Padding(
-                                padding: const EdgeInsets.only(bottom: 14),
-                                child: JobCard(
-                                  job: job,
-                                  selected: _selected.containsKey(jobId(job)),
-                                  busy: _busy,
-                                  onSelect: (selected) => setState(() {
-                                    final id = jobId(job);
-                                    if (id == null) return;
-                                    if (selected) {
-                                      _selected[id] = job;
-                                    } else {
-                                      _selected.remove(id);
-                                    }
-                                  }),
-                                  onReview: () => _review([job]),
-                                ),
-                              ),
-                            if (_offset > 0 || data['has_more'] == true)
-                              Padding(
-                                padding: const EdgeInsets.symmetric(
-                                  vertical: 12,
-                                ),
-                                child: Wrap(
-                                  spacing: 12,
-                                  runSpacing: 8,
-                                  alignment: WrapAlignment.center,
-                                  children: [
-                                    OutlinedButton.icon(
-                                      onPressed: _offset == 0 || _busy
-                                          ? null
-                                          : () => setState(() {
-                                              _offset = (_offset - 30).clamp(
-                                                0,
-                                                _offset,
-                                              );
-                                              _selected.clear();
-                                            }),
-                                      icon: const Icon(
-                                        Icons.chevron_left_rounded,
-                                      ),
-                                      label: const Text('Previous page'),
-                                    ),
-                                    FilledButton.tonalIcon(
-                                      onPressed:
-                                          data['has_more'] != true || _busy
-                                          ? null
-                                          : () => setState(() {
-                                              _offset =
-                                                  (data['next_offset'] as num?)
-                                                      ?.toInt() ??
-                                                  end;
-                                              _selected.clear();
-                                            }),
-                                      icon: const Icon(
-                                        Icons.chevron_right_rounded,
-                                      ),
-                                      label: const Text('Next page'),
-                                    ),
-                                  ],
-                                ),
-                              ),
-                          ],
-                        ),
-                      );
-                    },
-                  ),
           ),
-        ),
+        ],
       ),
-      bottomNavigationBar: _selected.isEmpty
-          ? null
-          : SafeArea(
-              top: false,
-              child: Container(
-                width: double.infinity,
-                decoration: BoxDecoration(
-                  color: AppTheme.softOf(context),
-                  border: Border(
-                    top: BorderSide(color: AppTheme.borderOf(context)),
-                  ),
-                ),
-                padding: const EdgeInsets.symmetric(
-                  horizontal: 16,
-                  vertical: 10,
-                ),
-                child: ContentFrame(
-                  child: Wrap(
-                    spacing: 16,
-                    runSpacing: 8,
-                    alignment: WrapAlignment.spaceBetween,
-                    crossAxisAlignment: WrapCrossAlignment.center,
-                    children: [
-                      Text(
-                        '${_selected.length} selected',
-                        style: Theme.of(context).textTheme.titleMedium,
-                      ),
-                      Wrap(
-                        spacing: 8,
-                        runSpacing: 8,
-                        children: [
-                          TextButton(
-                            onPressed: _busy
-                                ? null
-                                : () => setState(_selected.clear),
-                            child: const Text('Clear'),
-                          ),
-                          if (_reviewOnly) ...[
-                            if (canRetryReviewSelection(_selected.values))
-                              FilledButton.icon(
-                                onPressed: _busy
-                                    ? null
-                                    : () => _runReviewAction(
-                                        'retry',
-                                        askPreview: true,
-                                      ),
-                                icon: _busy
-                                    ? const SizedBox(
-                                        width: 18,
-                                        height: 18,
-                                        child: CircularProgressIndicator(
-                                          strokeWidth: 2,
-                                        ),
-                                      )
-                                    : const Icon(Icons.refresh_rounded),
-                                label: const Text('Retry'),
-                              ),
-                            if (canMarkNotSentSelection(_selected.values))
-                              FilledButton.tonal(
-                                onPressed: _busy
-                                    ? null
-                                    : () => _runReviewAction('not_applied'),
-                                child: const Text('Not sent'),
-                              ),
-                            OutlinedButton(
-                              onPressed: _busy
-                                  ? null
-                                  : () => _runReviewAction('mark_applied'),
-                              child: const Text('Mark applied'),
-                            ),
-                            OutlinedButton(
-                              onPressed: _busy
-                                  ? null
-                                  : () => _runReviewAction('skip'),
-                              child: const Text('Skip'),
-                            ),
-                          ] else
-                            FilledButton.icon(
-                              onPressed: _busy
-                                  ? null
-                                  : () => _review(_selected.values.toList()),
-                              icon: _busy
-                                  ? const SizedBox(
-                                      width: 18,
-                                      height: 18,
-                                      child: CircularProgressIndicator(
-                                        strokeWidth: 2,
-                                      ),
-                                    )
-                                  : const Icon(Icons.fact_check_outlined),
-                              label: const Text('Review selected'),
-                            ),
-                        ],
-                      ),
-                    ],
-                  ),
-                ),
-              ),
-            ),
     );
   }
 }

@@ -6,11 +6,14 @@ import 'package:agentic_job_seeker/state/providers.dart';
 import 'package:agentic_job_seeker/ui/app.dart';
 import 'package:agentic_job_seeker/ui/screens/tool_run_screen.dart';
 import 'package:agentic_job_seeker/ui/theme.dart';
+import 'package:agentic_job_seeker/ui/widgets/nextrole.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
+
+import 'search_activity_helpers.dart';
 
 void phoneSize(WidgetTester tester) {
   tester.view.physicalSize = const Size(360, 740);
@@ -128,10 +131,18 @@ void main() {
       ),
     );
     await tester.pumpAndSettle();
-    expect(find.text('Jobs Pipeline'), findsOneWidget);
+    expect(find.widgetWithText(NrHeader, 'Jobs'), findsOneWidget);
     expect(find.text('Filters'), findsNothing);
     expect(find.byType(DropdownButtonFormField<String>), findsNothing);
+    // The search field opens from the header.
+    expect(find.byType(TextField), findsNothing);
+    await tester.tap(find.byKey(const ValueKey('jobs-search')));
+    await tester.pumpAndSettle();
     expect(find.byType(TextField), findsOneWidget);
+    await tester.ensureVisible(
+      find.byKey(const ValueKey('jobs-stage:applied')),
+    );
+    await tester.pumpAndSettle();
     await tester.tap(find.byKey(const ValueKey('jobs-stage:applied')));
     await tester.pumpAndSettle();
     expect(filters.any((f) => f.status == jobsAppliedGroup), isTrue);
@@ -170,18 +181,17 @@ void main() {
         ),
       );
       await tester.pumpAndSettle();
-      for (final name in ['LinkedIn', 'Indeed', 'Naukri', 'Free Feeds']) {
-        final chip = find.widgetWithText(FilterChip, name);
-        await reveal(tester, chip);
-        expect(tester.widget<FilterChip>(chip).selected, isTrue);
-        await tester.tap(chip);
-        await tester.pumpAndSettle();
+      // The boards are rows in a sheet behind the row that names them.
+      await openBoardSheet(tester);
+      for (final id in ['linkedin', 'indeed', 'naukri', 'feeds']) {
+        expect(boardPicked(tester, id), isTrue, reason: id);
+        await toggleBoardRow(tester, id);
+        expect(boardPicked(tester, id), isFalse, reason: id);
       }
-      final google = find.widgetWithText(FilterChip, 'Google Jobs');
-      expect(tester.widget<FilterChip>(google).selected, isFalse);
-      final glassdoor = find.widgetWithText(FilterChip, 'Glassdoor');
-      expect(tester.widget<FilterChip>(glassdoor).selected, isFalse);
-      final submit = find.text('Find matching jobs');
+      expect(boardPicked(tester, 'google'), isFalse);
+      expect(boardPicked(tester, 'glassdoor'), isFalse);
+      await closeSheet(tester);
+      final submit = find.text('Find jobs');
       await reveal(tester, submit);
       await tester.tap(submit);
       await tester.pumpAndSettle();
@@ -211,7 +221,7 @@ void main() {
         ),
       );
       await tester.pumpAndSettle();
-      final submit = find.text('Run');
+      final submit = find.text('Start now');
       await reveal(tester, submit);
       await tester.tap(submit);
       await tester.pumpAndSettle();
@@ -246,7 +256,7 @@ void main() {
       );
       await tester.pumpAndSettle();
       await tester.enterText(find.byType(TextFormField), 'qa-invalid');
-      final submit = find.text('Run');
+      final submit = find.text('Start now');
       await reveal(tester, submit);
       await tester.tap(submit);
       await tester.pumpAndSettle();

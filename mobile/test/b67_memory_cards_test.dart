@@ -49,7 +49,11 @@ ApiClient _mockClient({
           headers: {'content-type': 'application/json'},
         );
       }
-      return http.Response('{}', 200, headers: {'content-type': 'application/json'});
+      return http.Response(
+        '{}',
+        200,
+        headers: {'content-type': 'application/json'},
+      );
     }),
   );
 }
@@ -61,11 +65,20 @@ Widget _wrap(ApiClient client) {
       statusProvider.overrideWith(
         (ref) async => const <String, dynamic>{
           'resume': <String, dynamic>{},
-          'today': <String, dynamic>{'applications': 0, 'emails_sent': 0, 'caps': <String, dynamic>{}},
-          'autopilot': <String, dynamic>{'stopped': false, 'cooldowns': <String, dynamic>{}},
+          'today': <String, dynamic>{
+            'applications': 0,
+            'emails_sent': 0,
+            'caps': <String, dynamic>{},
+          },
+          'autopilot': <String, dynamic>{
+            'stopped': false,
+            'cooldowns': <String, dynamic>{},
+          },
         },
       ),
-      memoryVaultProvider.overrideWith((ref) async => const <Map<String, dynamic>>[]),
+      memoryVaultProvider.overrideWith(
+        (ref) async => const <Map<String, dynamic>>[],
+      ),
     ],
     child: MaterialApp(
       theme: AppTheme.lightTheme,
@@ -75,7 +88,9 @@ Widget _wrap(ApiClient client) {
 }
 
 void main() {
-  testWidgets('Menu shows learned layouts and status-only site logins', (tester) async {
+  testWidgets('Menu shows learned layouts and status-only site logins', (
+    tester,
+  ) async {
     tester.view.physicalSize = const Size(1080, 2400);
     tester.view.devicePixelRatio = 2.6;
     addTearDown(tester.view.resetPhysicalSize);
@@ -103,39 +118,62 @@ void main() {
         },
       ],
       accounts: [
-        {'host': 'a.myworkdayjobs.com', 'status': 'confirmed', 'created': '2026-12-28T10:00:00Z', 'password': 'secret-pw-123'},
-        {'host': 'dice.com', 'status': 'pending', 'created': '2026-12-28T11:00:00Z', 'email': 'hidden@example.invalid'},
+        {
+          'host': 'a.myworkdayjobs.com',
+          'status': 'confirmed',
+          'created': '2026-12-28T10:00:00Z',
+          'password': 'secret-pw-123',
+        },
+        {
+          'host': 'dice.com',
+          'status': 'pending',
+          'created': '2026-12-28T11:00:00Z',
+          'email': 'hidden@example.invalid',
+        },
       ],
     );
     await tester.pumpWidget(_wrap(client));
     await tester.pumpAndSettle();
 
-    final listScroll = find.byWidgetPredicate(
-      (w) => w is Scrollable && w.axisDirection == AxisDirection.down,
-    ).first;
+    final listScroll = find
+        .byWidgetPredicate(
+          (w) => w is Scrollable && w.axisDirection == AxisDirection.down,
+        )
+        .first;
+    final advanced = find.text('Advanced');
+    await tester.scrollUntilVisible(advanced, 250, scrollable: listScroll);
+    expect(find.byKey(const ValueKey('menu-layouts')), findsNothing);
+    await tester.ensureVisible(advanced);
+    await tester.pumpAndSettle();
+    await tester.tap(advanced);
+    await tester.pumpAndSettle();
     await tester.scrollUntilVisible(
       find.byKey(const ValueKey('menu-layouts')),
       250,
       scrollable: listScroll,
     );
     expect(find.byKey(const ValueKey('menu-layouts')), findsOneWidget);
-    expect(find.text('Saved layouts'), findsOneWidget);
-    expect(find.text('2 learned'), findsOneWidget);
+    expect(find.text('Form layouts learned'), findsOneWidget);
+    expect(
+      find.descendant(
+        of: find.byKey(const ValueKey('menu-layouts')),
+        matching: find.text('2'),
+      ),
+      findsOneWidget,
+    );
     expect(find.text('workday · entry'), findsOneWidget);
-    expect(find.text('3✓ / 0✗'), findsOneWidget);
+    expect(find.textContaining('Worked 3, failed 0'), findsOneWidget);
     expect(find.text('careers.example.com · form'), findsOneWidget);
 
     await tester.scrollUntilVisible(
       find.byKey(const ValueKey('menu-site-accounts')),
-      250,
+      -250,
       scrollable: listScroll,
     );
-    expect(find.text('Saved site logins'), findsOneWidget);
-    expect(find.text('2 sites'), findsOneWidget);
-    expect(find.text('a.myworkdayjobs.com'), findsOneWidget);
-    expect(find.text('Confirmed'), findsOneWidget);
-    expect(find.text('dice.com'), findsOneWidget);
-    expect(find.text('Pending'), findsOneWidget);
+    // The row counts the logins; each one is listed on its own screen, which
+    // site_logins_screen_test covers.
+    expect(find.text('Site logins'), findsOneWidget);
+    expect(find.text('1 saved, not checked yet'), findsOneWidget);
     expect(find.textContaining('secret-pw-123'), findsNothing);
     expect(find.textContaining('hidden@example.invalid'), findsNothing);
   });
@@ -146,24 +184,42 @@ void main() {
     addTearDown(tester.view.resetPhysicalSize);
     addTearDown(tester.view.resetDevicePixelRatio);
 
-    await tester.pumpWidget(_wrap(_mockClient(layouts: const [], accounts: const [])));
+    await tester.pumpWidget(
+      _wrap(_mockClient(layouts: const [], accounts: const [])),
+    );
     await tester.pumpAndSettle();
-    final listScroll = find.byWidgetPredicate(
-      (w) => w is Scrollable && w.axisDirection == AxisDirection.down,
-    ).first;
+    final listScroll = find
+        .byWidgetPredicate(
+          (w) => w is Scrollable && w.axisDirection == AxisDirection.down,
+        )
+        .first;
+    final advanced = find.text('Advanced');
+    await tester.scrollUntilVisible(advanced, 250, scrollable: listScroll);
+    expect(find.byKey(const ValueKey('menu-layouts')), findsNothing);
+    await tester.ensureVisible(advanced);
+    await tester.pumpAndSettle();
+    await tester.tap(advanced);
+    await tester.pumpAndSettle();
     await tester.scrollUntilVisible(
       find.byKey(const ValueKey('menu-layouts')),
       250,
       scrollable: listScroll,
     );
-    expect(find.text('0 learned'), findsOneWidget);
+    expect(
+      find.descendant(
+        of: find.byKey(const ValueKey('menu-layouts')),
+        matching: find.text('0'),
+      ),
+      findsOneWidget,
+    );
     expect(find.textContaining('No layouts learned yet'), findsOneWidget);
     await tester.scrollUntilVisible(
       find.byKey(const ValueKey('menu-site-accounts')),
-      250,
+      -250,
       scrollable: listScroll,
     );
-    expect(find.textContaining('No career-site accounts created yet'), findsOneWidget);
+    expect(find.text('Site logins'), findsOneWidget);
+    expect(find.text('No sign-in saved yet'), findsOneWidget);
   });
 
   testWidgets('Menu shows retry rows on API error', (tester) async {
@@ -173,23 +229,47 @@ void main() {
     addTearDown(tester.view.resetDevicePixelRatio);
 
     await tester.pumpWidget(
-      _wrap(_mockClient(layouts: const [], accounts: const [], layoutsStatus: 500, accountsStatus: 500)),
+      _wrap(
+        _mockClient(
+          layouts: const [],
+          accounts: const [],
+          layoutsStatus: 500,
+          accountsStatus: 500,
+        ),
+      ),
     );
     await tester.pumpAndSettle();
-    final listScroll = find.byWidgetPredicate(
-      (w) => w is Scrollable && w.axisDirection == AxisDirection.down,
-    ).first;
+    final listScroll = find
+        .byWidgetPredicate(
+          (w) => w is Scrollable && w.axisDirection == AxisDirection.down,
+        )
+        .first;
+    final advanced = find.text('Advanced');
+    await tester.scrollUntilVisible(advanced, 250, scrollable: listScroll);
+    expect(find.byKey(const ValueKey('menu-layouts')), findsNothing);
+    await tester.ensureVisible(advanced);
+    await tester.pumpAndSettle();
+    await tester.tap(advanced);
+    await tester.pumpAndSettle();
     await tester.scrollUntilVisible(
       find.byKey(const ValueKey('menu-layouts')),
       250,
       scrollable: listScroll,
     );
-    expect(find.text('Saved layouts could not be loaded.'), findsOneWidget);
+    expect(
+      find.textContaining('Saved layouts could not be loaded.'),
+      findsOneWidget,
+    );
     await tester.scrollUntilVisible(
       find.byKey(const ValueKey('menu-site-accounts')),
-      250,
+      -250,
       scrollable: listScroll,
     );
-    expect(find.text('Saved site logins could not be loaded.'), findsOneWidget);
+    // The combined list reports an error once the automatic retries end.
+    final failed = find.text('Could not load. Open to try again.');
+    for (var i = 0; i < 120 && failed.evaluate().isEmpty; i++) {
+      await tester.pump(const Duration(seconds: 1));
+    }
+    expect(failed, findsOneWidget);
   });
 }

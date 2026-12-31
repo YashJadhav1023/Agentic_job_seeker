@@ -16,65 +16,70 @@ http.Response _toolResponse(String tool, Map<String, dynamic> result) =>
     );
 
 void main() {
-  test('runNeedsReview treats {state: human_check, status: captcha} as review', () {
-    expect(
-      runNeedsReview({
+  test(
+    'runNeedsReview treats {state: human_check, status: captcha} as review',
+    () {
+      expect(
+        runNeedsReview({
+          'application_outcomes': [
+            {'state': 'human_check', 'status': 'captcha'},
+          ],
+        }),
+        isTrue,
+      );
+    },
+  );
+
+  testWidgets(
+    'RunDetailScreen marks human_check captcha outcome as needing review',
+    (tester) async {
+      phoneSize(tester);
+      final run = <String, dynamic>{
+        'run_id': 'run-captcha-1',
+        'kind': 'career-apply',
+        'state': 'ok',
+        'running': false,
+        'queued': false,
         'application_outcomes': [
-          {'state': 'human_check', 'status': 'captcha'},
-        ],
-      }),
-      isTrue,
-    );
-  });
-
-  testWidgets('RunDetailScreen marks human_check captcha outcome as needing review', (
-    tester,
-  ) async {
-    phoneSize(tester);
-    final run = <String, dynamic>{
-      'run_id': 'run-captcha-1',
-      'kind': 'career-apply',
-      'state': 'ok',
-      'running': false,
-      'queued': false,
-      'application_outcomes': [
-        {
-          'job_id': 950,
-          'title': 'DevOps Engineer',
-          'company': 'Acme',
-          'state': 'human_check',
-          'status': 'captcha',
-          'reason': 'CAPTCHA detected',
-          'display': {
+          {
+            'job_id': 950,
+            'title': 'DevOps Engineer',
+            'company': 'Acme',
             'state': 'human_check',
-            'label': 'Human check on site',
-            'action': 'solve_on_site',
-            'url': '',
+            'status': 'captcha',
+            'reason': 'CAPTCHA detected',
+            'display': {
+              'state': 'human_check',
+              'label': 'Human check on site',
+              'action': 'solve_on_site',
+              'url': '',
+            },
           },
-        },
-      ],
-    };
+        ],
+      };
 
-    await tester.pumpWidget(
-      testApp(
-        const RunDetailScreen(runId: 'run-captcha-1'),
-        runDetail: (id) async => run,
-        client: testClient(
-          handler: (req) async => _toolResponse(req.url.path.split('/').last, {}),
+      await tester.pumpWidget(
+        testApp(
+          const RunDetailScreen(runId: 'run-captcha-1'),
+          runDetail: (id) async => run,
+          client: testClient(
+            handler: (req) async =>
+                _toolResponse(req.url.path.split('/').last, {}),
+          ),
         ),
-      ),
-    );
-    await tester.pumpAndSettle();
+      );
+      await tester.pumpAndSettle();
 
-    expect(
-      find.text('Some applications need your review before continuing.'),
-      findsOneWidget,
-    );
-    expect(find.text('Human check on site'), findsOneWidget);
-    await tester.pumpWidget(const SizedBox());
-  });
+      expect(
+        find.text('Some applications need you before they can go on.'),
+        findsOneWidget,
+      );
+      expect(find.text('Human check on site'), findsOneWidget);
+      await tester.pumpWidget(const SizedBox());
+    },
+  );
 
-  testWidgets('Career search result shows Solve human check for a captcha job', (
+  testWidgets('Career search result sends a captcha job to the company site', (
     tester,
   ) async {
     phoneSize(tester);
@@ -143,13 +148,17 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    final search = find.text('Find matching jobs');
+    final search = find.text('Find jobs');
     await reveal(tester, search);
     await tester.tap(search);
     await tester.pumpAndSettle();
 
-    await reveal(tester, find.text('Solve human check'));
-    expect(find.text('Human check on site'), findsOneWidget);
+    // The row says what is wrong; opening it offers the way to fix it.
+    await reveal(tester, find.text('Human check on site'));
+    await tester.tap(find.text('Human check on site'));
+    await tester.pumpAndSettle();
+    expect(find.text('Open company site'), findsOneWidget);
+    expect(find.text('Apply'), findsNothing);
     await tester.pumpWidget(const SizedBox());
   });
 }

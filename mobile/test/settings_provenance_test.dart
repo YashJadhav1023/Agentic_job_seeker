@@ -11,10 +11,8 @@ import 'package:http/testing.dart';
 
 class _FakeSettingsStore implements SettingsStore {
   @override
-  Future<ServerSettings> load() async => ServerSettings(
-    baseUrl: 'https://example.invalid',
-    token: 't' * 40,
-  );
+  Future<ServerSettings> load() async =>
+      ServerSettings(baseUrl: 'https://example.invalid', token: 't' * 40);
 
   @override
   Future<void> save(ServerSettings s) async {}
@@ -60,6 +58,11 @@ void main() {
     );
 
     await tester.pumpAndSettle();
+    await tester.scrollUntilVisible(
+      find.textContaining('Server commit:'),
+      300,
+      scrollable: find.byType(Scrollable).first,
+    );
 
     expect(find.text('App build: local (local)'), findsOneWidget);
     expect(find.text('Server commit: abc123def456'), findsOneWidget);

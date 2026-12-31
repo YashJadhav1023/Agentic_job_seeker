@@ -89,7 +89,8 @@ void main() {
 
     await openKeyboard(tester);
 
-    expect(find.byType(EditableText), findsNWidgets(2));
+    // The search field opens only from the header.
+    expect(find.byType(EditableText), findsOneWidget);
     expect(
       state().widget.focusNode.hasFocus,
       isTrue,

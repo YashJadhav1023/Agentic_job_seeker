@@ -9,6 +9,7 @@ import 'package:agentic_job_seeker/ui/widgets/job_widgets.dart';
 import 'package:agentic_job_seeker/ui/widgets/nextrole_nav.dart';
 import 'package:agentic_job_seeker/ui/widgets/queue_banner.dart';
 import 'package:agentic_job_seeker/ui/widgets/review_widgets.dart';
+import 'package:agentic_job_seeker/ui/widgets/nextrole.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -93,9 +94,7 @@ void main() {
           },
         },
       ];
-      final client = testClient(
-        handler: (_) async => http.Response('{}', 200),
-      );
+      final client = testClient(handler: (_) async => http.Response('{}', 200));
       await tester.pumpWidget(
         ProviderScope(
           overrides: [
@@ -172,10 +171,10 @@ void main() {
       await tester.pumpAndSettle();
 
       // Exactly 4 tabs.
-      expect(find.text('To apply (1)'), findsOneWidget);
-      expect(find.text('Needs review (2)'), findsOneWidget);
-      expect(find.text('Applied (1)'), findsOneWidget);
-      expect(find.text('Skipped (1)'), findsOneWidget);
+      expect(find.bySemanticsLabel('To apply, 1'), findsOneWidget);
+      expect(find.bySemanticsLabel('Need you, 2'), findsOneWidget);
+      expect(find.bySemanticsLabel('Applied, 1'), findsOneWidget);
+      expect(find.bySemanticsLabel('Skipped, 1'), findsOneWidget);
       expect(find.byKey(const ValueKey('jobs-stage:all')), findsNothing);
       expect(find.byKey(const ValueKey('jobs-stage:previewed')), findsNothing);
       expect(find.byKey(const ValueKey('jobs-stage:emailed')), findsNothing);
@@ -184,19 +183,29 @@ void main() {
       // No status dropdown.
       expect(find.byType(DropdownButtonFormField<String>), findsNothing);
 
-      // Previewed job is in To apply with "Tested, not sent".
+      // Previewed job is in To apply with "Practice, not sent".
       expect(find.text('Previewed Role'), findsOneWidget);
-      expect(find.text('Tested, not sent'), findsOneWidget);
+      expect(find.text('Practice, not sent'), findsOneWidget);
 
-      // Search stays present.
+      // Search opens from the header.
+      await tester.tap(find.byKey(const ValueKey('jobs-search')));
+      await tester.pumpAndSettle();
       expect(find.byType(TextField), findsOneWidget);
 
       // Applied includes emailed jobs.
+      await tester.ensureVisible(
+        find.byKey(const ValueKey('jobs-stage:applied')),
+      );
+      await tester.pumpAndSettle();
       await tester.tap(find.byKey(const ValueKey('jobs-stage:applied')));
       await tester.pumpAndSettle();
       expect(find.text('Emailed Role'), findsOneWidget);
 
       // Skipped tab shows skipped jobs.
+      await tester.ensureVisible(
+        find.byKey(const ValueKey('jobs-stage:skipped')),
+      );
+      await tester.pumpAndSettle();
       await tester.tap(find.byKey(const ValueKey('jobs-stage:skipped')));
       await tester.pumpAndSettle();
       expect(find.text('Skipped Role'), findsOneWidget);
@@ -209,15 +218,16 @@ void main() {
       expect(find.text('Check Sent Job'), findsOneWidget);
 
       // Select retryable job -> Retry, Mark applied, Skip (bulk bar).
-      await tester.tap(find.bySemanticsLabel(RegExp('Select Retryable Job')));
+      await tester.longPress(find.text('Retryable Job'));
       await tester.pumpAndSettle();
       expect(find.text('Retry'), findsWidgets);
       expect(find.text('Mark applied'), findsOneWidget);
       expect(find.text('Skip'), findsOneWidget);
 
       // Deselect retryable, select check_sent -> Not sent, Mark applied, Skip.
-      await tester.tap(find.bySemanticsLabel(RegExp('Select Retryable Job')));
-      await tester.tap(find.bySemanticsLabel(RegExp('Select Check Sent Job')));
+      await tester.tap(find.text('Retryable Job'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Check Sent Job'));
       await tester.pumpAndSettle();
       expect(find.text('Not sent'), findsOneWidget);
       expect(find.text('Mark applied'), findsOneWidget);
@@ -257,7 +267,7 @@ void main() {
       );
       await tester.pumpAndSettle();
 
-      expect(find.text('Open company site'), findsOneWidget);
+      expect(find.text('Apply on company site'), findsOneWidget);
       expect(find.text('Retry'), findsNothing);
       expect(find.text('Apply myself'), findsNothing);
 
@@ -266,7 +276,7 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.text('Open company site'), findsWidgets);
       // Build 75: owner requested a secondary Retry option inside company_site review sheets.
-      expect(find.widgetWithText(OutlinedButton, 'Retry'), findsOneWidget);
+      expect(find.widgetWithText(NrListRow, 'Retry'), findsOneWidget);
       expect(find.text('Apply myself'), findsNothing);
       expect(find.text('Open original posting'), findsNothing);
       expect(find.text('Open posting'), findsNothing);
@@ -276,7 +286,7 @@ void main() {
   );
 
   testWidgets(
-    'Apply box has Apply now and Test first (sends nothing) instead of Preview switch',
+    'Apply box has Apply now and Practice first (sends nothing) instead of Preview switch',
     (tester) async {
       bool? pickedLive;
       bool? pickedTest;
@@ -323,14 +333,14 @@ void main() {
       expect(find.byType(SwitchListTile), findsNothing);
       expect(find.text('Preview before submitting'), findsNothing);
       expect(find.text('Apply now'), findsOneWidget);
-      expect(find.text('Test first (sends nothing)'), findsOneWidget);
+      expect(find.text('Practice first (sends nothing)'), findsOneWidget);
       await tester.tap(find.text('Apply now'));
       await tester.pumpAndSettle();
       expect(pickedLive, isFalse);
 
       await tester.tap(find.text('Open test'));
       await tester.pumpAndSettle();
-      await tester.tap(find.text('Test first (sends nothing)'));
+      await tester.tap(find.text('Practice first (sends nothing)'));
       await tester.pumpAndSettle();
       expect(pickedTest, isTrue);
     },
@@ -366,10 +376,15 @@ void main() {
             },
           ],
         },
-        {'run_id': 'run-q', 'kind': 'career', 'state': 'queued', 'queued': true},
+        {
+          'run_id': 'run-q',
+          'kind': 'career',
+          'state': 'queued',
+          'queued': true,
+        },
       ];
       expect(runPhase(runs.first), 'finished');
-      expect(runOutcomeText(runs.first), '1 applied - 2 need review');
+      expect(runOutcomeText(runs.first), '1 applied, 2 need you');
 
       await tester.pumpWidget(
         ProviderScope(
@@ -383,10 +398,10 @@ void main() {
         ),
       );
       await tester.pumpAndSettle();
-      expect(find.text('Done'), findsOneWidget);
+      expect(find.bySemanticsLabel(RegExp('Done')), findsOneWidget);
       expect(find.text('Needs review'), findsNothing);
-      expect(find.text('1 applied - 2 need review'), findsOneWidget);
-      expect(find.text('1 waiting to start'), findsOneWidget);
+      expect(find.text('1 applied, 2 need you'), findsOneWidget);
+      expect(find.text('1 task is waiting to start'), findsOneWidget);
       await tester.pumpWidget(const SizedBox());
 
       // Run detail: Open job replaces Answer now / Review application / Review pending actions.
@@ -434,14 +449,27 @@ void main() {
       expect(find.text('Answer now'), findsNothing);
       expect(find.text('Review application'), findsNothing);
       expect(find.text('Review pending actions'), findsNothing);
-      expect(find.text('Open job'), findsWidgets);
+
+      // The application row itself opens the job.
+      await tester.ensureVisible(find.text('Rackspace Role'));
+      await tester.tap(find.text('Rackspace Role'));
+      await tester.pumpAndSettle();
+      expect(
+        find.descendant(
+          of: find.byType(BottomSheet),
+          matching: find.text('Rackspace Role'),
+        ),
+        findsOneWidget,
+      );
+      await tester.tap(find.byTooltip('Close'));
+      await tester.pumpAndSettle();
 
       // Tap discovered row -> opens job details bottom sheet.
       await tester.ensureVisible(find.text('Discovered Role'));
       await tester.tap(find.text('Discovered Role'));
       await tester.pumpAndSettle();
-      expect(find.text('Application path'), findsOneWidget);
-      Navigator.of(tester.element(find.text('Application path'))).pop();
+      expect(find.text('How it applies'), findsOneWidget);
+      Navigator.of(tester.element(find.text('How it applies'))).pop();
       await tester.pumpAndSettle();
 
       // Tap held job row -> opens job details bottom sheet.
@@ -451,55 +479,60 @@ void main() {
       await tester.ensureVisible(find.text('Held Role'));
       await tester.tap(find.text('Held Role'));
       await tester.pumpAndSettle();
-      expect(find.text('Application path'), findsOneWidget);
+      expect(find.text('How it applies'), findsOneWidget);
       await tester.pumpWidget(const SizedBox());
     },
   );
 
-  testWidgets('Schedule renames Edit Features to Edit and keeps Run all daily tasks now', (
-    tester,
-  ) async {
-    _setPhoneViewport(tester, height: 1400);
-    final client = testClient(
-      handler: (req) async {
-        if (req.url.path.endsWith('/alarm_list')) {
+  testWidgets(
+    'Schedule renames Edit Features to Edit and keeps Run all daily tasks now',
+    (tester) async {
+      _setPhoneViewport(tester, height: 1400);
+      final client = testClient(
+        handler: (req) async {
+          if (req.url.path.endsWith('/alarm_list')) {
+            return http.Response(
+              jsonEncode({
+                'tool': 'alarm_list',
+                'is_error': false,
+                'result': {
+                  'alarms': [
+                    {
+                      'id': 'al-1',
+                      'label': 'Morning search',
+                      'time': '09:00',
+                      'days': ['mon'],
+                      'tasks': ['global_search'],
+                      'enabled': true,
+                      'dry_run': true,
+                    },
+                  ],
+                  'tasks': {'global_search': 'Search jobs'},
+                },
+              }),
+              200,
+            );
+          }
           return http.Response(
-            jsonEncode({
-              'tool': 'alarm_list',
-              'is_error': false,
-              'result': {
-                'alarms': [
-                  {
-                    'id': 'al-1',
-                    'label': 'Morning search',
-                    'time': '09:00',
-                    'days': ['mon'],
-                    'tasks': ['global_search'],
-                    'enabled': true,
-                    'dry_run': true,
-                  },
-                ],
-                'tasks': {'global_search': 'Search jobs'},
-              },
-            }),
+            jsonEncode({'tool': 'hub_status', 'is_error': false, 'result': {}}),
             200,
           );
-        }
-        return http.Response(
-          jsonEncode({'tool': 'hub_status', 'is_error': false, 'result': {}}),
-          200,
-        );
-      },
-    );
-    await tester.pumpWidget(testApp(const ScheduleScreen(), client: client));
-    await tester.pumpAndSettle();
-    expect(find.text('Edit'), findsOneWidget);
-    expect(find.text('Edit Features'), findsNothing);
-    expect(find.text('Run all daily tasks now'), findsOneWidget);
-    await tester.pumpWidget(const SizedBox());
-  });
+        },
+      );
+      await tester.pumpWidget(testApp(const ScheduleScreen(), client: client));
+      await tester.pumpAndSettle();
+      expect(find.text('Run all daily tasks now'), findsOneWidget);
+      await tester.tap(find.byKey(const ValueKey('alarm-menu:al-1')));
+      await tester.pumpAndSettle();
+      expect(find.text('Edit'), findsOneWidget);
+      expect(find.text('Edit Features'), findsNothing);
+      await tester.pumpWidget(const SizedBox());
+    },
+  );
 
-  testWidgets('QueueBanner says Open Runs, not Open Progress', (tester) async {
+  testWidgets('QueueBanner says Open Activity, not Open Progress', (
+    tester,
+  ) async {
     await tester.pumpWidget(
       ProviderScope(
         overrides: [
@@ -517,7 +550,7 @@ void main() {
       ),
     );
     await tester.pumpAndSettle();
-    expect(find.textContaining('Open Runs'), findsOneWidget);
+    expect(find.textContaining('Open Activity'), findsOneWidget);
     expect(find.textContaining('Open Progress'), findsNothing);
   });
 
@@ -595,20 +628,20 @@ void main() {
       await tester.pumpAndSettle();
 
       // Same N = 3 on Home card (NOT qCount=1!).
-      expect(find.text('3 jobs need review'), findsOneWidget);
+      expect(find.text('3 jobs need you'), findsOneWidget);
       // Nav dot is on Jobs (index 2).
       final nav = tester.widget<NextRoleNavBar>(find.byType(NextRoleNavBar));
       expect(nav.badgeIndexes, contains(2));
       // Timed bot question banner stays above the review card.
       final attnY = tester
-          .getTopLeft(find.text('Human Verification: LinkedIn'))
+          .getTopLeft(find.text('Security check on LinkedIn'))
           .dy;
-      final cardY = tester.getTopLeft(find.text('3 jobs need review')).dy;
+      final cardY = tester.getTopLeft(find.text('3 jobs need you')).dy;
       expect(attnY, lessThan(cardY));
       // Tapping the card opens Jobs -> Needs review.
-      await tester.tap(find.text('3 jobs need review'));
+      await tester.tap(find.text('3 jobs need you'));
       await tester.pumpAndSettle();
-      expect(find.text('Needs review (3)'), findsOneWidget);
+      expect(find.bySemanticsLabel('Need you, 3'), findsOneWidget);
       await tester.pumpWidget(const SizedBox());
     },
   );

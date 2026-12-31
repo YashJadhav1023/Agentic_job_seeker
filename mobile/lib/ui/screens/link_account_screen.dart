@@ -2,20 +2,24 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../../api/client.dart';
 import '../../state/providers.dart';
 import '../theme.dart';
+import '../widgets/account_widgets.dart';
 import '../widgets/common.dart';
 import '../widgets/nextrole.dart';
 import 'remote_view_screen.dart';
+import 'site_logins_screen.dart'
+    show SiteLoginState, StateWords, siteLoginWords;
 import 'tool_run_screen.dart' show requireClientFrom;
 
-const _platforms = <(String, String, IconData)>[
-  ('linkedin', 'LinkedIn', Icons.business_center_rounded),
-  ('naukri', 'Naukri', Icons.work_rounded),
-  ('indeed', 'Indeed', Icons.search_rounded),
+const _platforms = <(String, String)>[
+  ('linkedin', 'LinkedIn'),
+  ('naukri', 'Naukri'),
+  ('indeed', 'Indeed'),
 ];
 
 /// One-tap account linking. "Link" asks the server to open its sign-in browser and opens a single-use link to it, so
@@ -219,7 +223,8 @@ class _LinkAccountScreenState extends ConsumerState<LinkAccountScreen> {
         _activeRunId = null;
         _queued = false;
         _pendingUrl = null;
-        _message = 'Could not start in-app sign-in for ${_label(platform)}. Tap Link to try again.';
+        _message =
+            'Could not start in-app sign-in for ${_label(platform)}. Tap Link to try again.';
       });
       return;
     }
@@ -261,6 +266,9 @@ class _LinkAccountScreenState extends ConsumerState<LinkAccountScreen> {
     }
     if (!mounted || opToken != _opToken) return;
     ref.invalidate(statusProvider);
+    ref.invalidate(
+      siteAccountsProvider,
+    ); // the Site logins row shows it at once
     setState(() {
       _busy = null;
       _activeRunId = null;
@@ -287,7 +295,8 @@ class _LinkAccountScreenState extends ConsumerState<LinkAccountScreen> {
         _activeRunId = null;
         _queued = false;
         _pendingUrl = null;
-        _message = 'Sign-in stopped before the browser opened. Tap Link to try again.';
+        _message =
+            'Sign-in stopped before the browser opened. Tap Link to try again.';
       });
       return;
     }
@@ -330,18 +339,24 @@ class _LinkAccountScreenState extends ConsumerState<LinkAccountScreen> {
             t.cancel();
             _queuePoll = null;
             ref.invalidate(accountsProvider);
-            finishStopped('Sign-in was cancelled or stopped. Tap Link to try again.');
+            finishStopped(
+              'Sign-in was cancelled or stopped. Tap Link to try again.',
+            );
             return;
           }
           if (e.status == 401 || e.status == 403) {
-            finishStopped(e.unauthorized
-                ? 'Server token rejected (HTTP 401). Check Settings and try again.'
-                : 'Sign-in check failed (HTTP ${e.status}). Tap Link to try again.');
+            finishStopped(
+              e.unauthorized
+                  ? 'Access code rejected (HTTP 401). Check Settings and try again.'
+                  : 'Sign-in check failed (HTTP ${e.status}). Tap Link to try again.',
+            );
             return;
           }
           transientErrors++;
           if (transientErrors >= 5 || queuePolls >= 150) {
-            finishStopped('Lost connection while waiting for sign-in (${e.message}). Tap Link to try again.');
+            finishStopped(
+              'Lost connection while waiting for sign-in. Tap Link to try again.',
+            );
           }
           return;
         } catch (_) {
@@ -351,7 +366,9 @@ class _LinkAccountScreenState extends ConsumerState<LinkAccountScreen> {
           }
           transientErrors++;
           if (transientErrors >= 5 || queuePolls >= 150) {
-            finishStopped('Lost connection while waiting for sign-in. Tap Link to try again.');
+            finishStopped(
+              'Lost connection while waiting for sign-in. Tap Link to try again.',
+            );
           }
           return;
         }
@@ -361,7 +378,9 @@ class _LinkAccountScreenState extends ConsumerState<LinkAccountScreen> {
         }
         if (run['queued'] == true) {
           if (queuePolls >= 150) {
-            finishStopped('Timed out waiting in the queue. Tap Link to try again.');
+            finishStopped(
+              'Timed out waiting in the queue. Tap Link to try again.',
+            );
             return;
           }
           final pos = (run['position'] as num?)?.toInt() ?? 0;
@@ -389,8 +408,13 @@ class _LinkAccountScreenState extends ConsumerState<LinkAccountScreen> {
             final freshRunId = rawRun is String ? rawRun : null;
             final rawFresh = fresh['url'];
             final freshStr = rawFresh is String ? rawFresh : null;
-            if (freshRunId == null || freshRunId.trim().isEmpty || freshStr == null || freshStr.isEmpty) {
-              finishStopped('Sign-in could not be confirmed. Tap Link to try again.');
+            if (freshRunId == null ||
+                freshRunId.trim().isEmpty ||
+                freshStr == null ||
+                freshStr.isEmpty) {
+              finishStopped(
+                'Sign-in could not be confirmed. Tap Link to try again.',
+              );
               return;
             }
             final parsedUrl = Uri.parse(freshStr);
@@ -416,7 +440,9 @@ class _LinkAccountScreenState extends ConsumerState<LinkAccountScreen> {
           t.cancel();
           _queuePoll = null;
           ref.invalidate(accountsProvider);
-          finishStopped('Sign-in stopped before the browser opened. Tap Link to try again.');
+          finishStopped(
+            'Sign-in stopped before the browser opened. Tap Link to try again.',
+          );
         }
       } finally {
         tickBusy = false;
@@ -439,7 +465,10 @@ class _LinkAccountScreenState extends ConsumerState<LinkAccountScreen> {
       final freshRunId = rawRun is String ? rawRun : null;
       final rawFresh = fresh['url'];
       final freshStr = rawFresh is String ? rawFresh : null;
-      if (freshRunId == null || freshRunId.trim().isEmpty || freshStr == null || freshStr.isEmpty) {
+      if (freshRunId == null ||
+          freshRunId.trim().isEmpty ||
+          freshStr == null ||
+          freshStr.isEmpty) {
         throw const FormatException('Incomplete sign-in session.');
       }
       final freshUrl = Uri.parse(freshStr);
@@ -459,7 +488,8 @@ class _LinkAccountScreenState extends ConsumerState<LinkAccountScreen> {
       if (!mounted || opToken != _opToken) return;
       setState(() {
         _launchFailed = true;
-        _message = 'Could not open sign-in. Check your connection and try again.';
+        _message =
+            'Could not open sign-in. Check your connection and try again.';
       });
     } finally {
       if (opToken == _opToken) _openingPending = false;
@@ -475,7 +505,9 @@ class _LinkAccountScreenState extends ConsumerState<LinkAccountScreen> {
     _queuePoll = null;
     _openingPending = false;
     try {
-      if (id != null) await requireClientFrom(ref).call('cancel_run', {'run_id': id});
+      if (id != null) {
+        await requireClientFrom(ref).call('cancel_run', {'run_id': id});
+      }
     } catch (_) {
       // Best effort: the local wait is cleared below either way.
     }
@@ -527,6 +559,9 @@ class _LinkAccountScreenState extends ConsumerState<LinkAccountScreen> {
       if (finished || _polls >= 200) {
         t.cancel();
         ref.invalidate(statusProvider);
+        ref.invalidate(
+          siteAccountsProvider,
+        ); // the Site logins row shows it at once
         setState(() {
           _busy = null;
           _activeRunId = null;
@@ -535,8 +570,8 @@ class _LinkAccountScreenState extends ConsumerState<LinkAccountScreen> {
           _message = linked
               ? '${_label(platform)} is linked.'
               : finished
-                  ? 'New sign-in could not be confirmed. Try again.'
-                  : 'Timed out waiting for sign-in. Tap Link to try again.';
+              ? 'New sign-in could not be confirmed. Try again.'
+              : 'Timed out waiting for sign-in. Tap Link to try again.';
         });
       }
     });
@@ -544,115 +579,161 @@ class _LinkAccountScreenState extends ConsumerState<LinkAccountScreen> {
 
   String _label(String id) => _platforms.firstWhere((e) => e.$1 == id).$2;
 
+  /// Tells the owner where the sign-in stands, with the two ways out of it.
+  Widget _progress() {
+    final message = _message!;
+    final busy = _busy != null;
+    final waiting = busy && !_launchFailed;
+    final done = !busy && message.endsWith(' is linked.');
+    final tone = waiting
+        ? NrTone.info
+        : done
+        ? NrTone.success
+        : !busy && message.contains('cancelled')
+        ? NrTone.neutral
+        : NrTone.danger;
+    return NrNotice(
+      message,
+      tone: tone,
+      busy: waiting,
+      actions: [
+        if (busy && _pendingUrl != null && !_queued)
+          NrButton(
+            label: 'Open sign-in page',
+            expand: false,
+            onPressed: _openPending,
+          ),
+        if (busy &&
+            (_queued || _pendingUrl != null) &&
+            (_activeRunId != null || _launchFailed))
+          NrButton(
+            label: 'Cancel wait',
+            kind: NrButtonKind.plain,
+            expand: false,
+            onPressed: _cancelWait,
+          ),
+      ],
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final accounts = ref.watch(accountsProvider);
+    final value = accounts.value;
+    void retry() => ref.invalidate(accountsProvider);
     return Scaffold(
-      appBar: AppBar(title: const Text('Link accounts')),
-      body: ContentFrame(
-        maxWidth: 960,
-        child: AsyncBody<Map<String, dynamic>>(
-        value: accounts,
-        onRetry: () => ref.invalidate(accountsProvider),
-        data: (a) {
-          final linked = ((a['platforms'] as Map?) ?? const {}).cast<String, dynamic>();
-          return ListView(
-            padding: const EdgeInsets.all(16),
-            children: [
-              NrContextPanel(
-                icon: Icons.lock_outline_rounded,
-                children: [
-                  Text(
-                    'Sign in once; the session stays on your server and is used for searching and applying. '
-                    'Your password is typed into the real site and never passes through this app.',
-                    style: TextStyle(color: AppTheme.textSecondaryOf(context), fontSize: 13),
-                  ),
-                ],
-              ),
-              const SizedBox(height: 14),
-              if (_message != null)
-                Container(
-                  margin: const EdgeInsets.only(bottom: 12),
-                  padding: const EdgeInsets.all(12),
-                  decoration: BoxDecoration(
-                    color: AppTheme.primary.withValues(alpha: 0.12),
-                    borderRadius: BorderRadius.circular(12),
-                  ),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Row(children: [
-                        if (_busy != null && !_launchFailed)
-                          const Padding(
-                            padding: EdgeInsets.only(right: 12),
-                            child: SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2)),
-                          ),
-                        Expanded(child: Text(_message!, style: const TextStyle(fontSize: 13))),
-                      ]),
-                      if (_busy != null && (_queued || _pendingUrl != null)) ...[
-                        const SizedBox(height: 8),
-                        Wrap(
-                          spacing: 8,
-                          runSpacing: 4,
-                          children: [
-                            if (_activeRunId != null || _launchFailed)
-                              TextButton(
-                                onPressed: _cancelWait,
-                                child: const Text('Cancel wait'),
-                              ),
-                            if (_pendingUrl != null && !_queued)
-                              OutlinedButton(
-                                onPressed: _openPending,
-                                child: const Text('Open sign-in page'),
-                              ),
-                          ],
-                        ),
-                      ],
-                    ],
-                  ),
-                ),
-              for (final (id, label, icon) in _platforms)
-                Card(
-                  child: ListTile(
-                    leading: Icon(icon, color: linked[id] == true ? AppTheme.successOf(context) : AppTheme.textMutedOf(context)),
-                    title: id == 'naukri'
-                        ? Wrap(
-                            spacing: 6,
-                            runSpacing: 4,
-                            crossAxisAlignment: WrapCrossAlignment.center,
-                            children: [
-                              Text(label),
-                              NrBadge(
-                                'Phone apply',
-                                background: AppTheme.primarySoftOf(context),
-                                foreground: AppTheme.primaryTextOf(context),
-                                fontSize: 10,
-                                padding: const EdgeInsets.symmetric(
-                                  horizontal: 7,
-                                  vertical: 2,
-                                ),
-                              ),
-                            ],
-                          )
-                        : Text(label),
-                    subtitle: Text(
-                      id == 'naukri'
-                          ? '${linked[id] == true ? 'Session saved' : 'Not linked'} · finish applications on your phone'
-                          : linked[id] == true
-                          ? 'Session saved'
-                          : 'Not linked',
-                    ),
-                    trailing: FilledButton.tonal(
-                      onPressed: _busy != null ? null : () => _link(id),
-                      child: Text(linked[id] == true ? 'Re-link' : 'Link'),
-                    ),
-                  ),
-                ),
-            ],
-          );
-        },
-      ),
+      body: NrPage(
+        header: const NrHeader(
+          title: 'Link accounts',
+          hint: 'Sign in once and your assistant can search and apply for you.',
+        ),
+        children: value != null
+            ? _children(
+                ((value['platforms'] as Map?) ?? const {})
+                    .cast<String, dynamic>(),
+              )
+            : [
+                if (accounts.hasError)
+                  ErrorPanel(error: accounts.error!, onRetry: retry)
+                else
+                  const NrSkeletonList(rows: 3, padding: EdgeInsets.zero),
+              ],
       ),
     );
   }
+
+  List<Widget> _children(Map<String, dynamic> linked) => [
+    if (_message != null) ...[_progress(), const SizedBox(height: nrBlockGap)],
+    NrGroup(
+      dividerIndent: nrVeryLargeText(context) ? s16 : 72,
+      children: [
+        for (final (id, label) in _platforms)
+          _siteRow(id, label, linked[id] == true),
+      ],
+    ),
+    const SizedBox(height: nrBlockGap),
+    Text(
+      'You type your password into the real site. This app does not save it. '
+      'The signed-in session stays on your server and is used for searching and applying.',
+      style: nrType(
+        context,
+        NrType.small,
+        color: AppTheme.textSecondaryOf(context),
+      ),
+    ),
+    BackToHome(done: linked.values.contains(true)),
+  ];
+
+  Widget _siteRow(String id, String label, bool saved) {
+    final (words, tone) = siteLoginWords(
+      saved ? SiteLoginState.saved : SiteLoginState.needsSignIn,
+      never: true,
+    );
+    final action = saved ? 'Re-link' : 'Link';
+    final run = _busy != null ? null : () => _link(id);
+    final button = Semantics(
+      label: '$action $label',
+      button: true,
+      enabled: run != null,
+      onTap: run,
+      excludeSemantics: true,
+      child: NrButton(
+        label: action,
+        kind: NrButtonKind.tonal,
+        expand: false,
+        onPressed: run,
+      ),
+    );
+    final below = nrLargeText(context);
+    return NrListRow(
+      icon: 'globe',
+      title: label,
+      lines: [
+        StateWords(words, tone: tone),
+        if (id == 'naukri')
+          Text(
+            'You finish applying on your phone',
+            style: nrType(
+              context,
+              NrType.small,
+              color: AppTheme.textSecondaryOf(context),
+            ),
+          ),
+        if (below) ...[const SizedBox(height: s8), button],
+      ],
+      trailing: below ? null : button,
+    );
+  }
+}
+
+/// The way back after one of the first steps on Home. Shown only when the page
+/// was opened with `from=start` in its address.
+class BackToHome extends StatelessWidget {
+  const BackToHome({super.key, required this.done});
+
+  /// The step is finished, so going back is the next thing to do.
+  final bool done;
+
+  /// Whether this page was opened from the first steps.
+  static bool wanted(BuildContext context) {
+    if (GoRouter.maybeOf(context) == null) return false;
+    try {
+      return GoRouterState.of(context).uri.queryParameters['from'] == 'start';
+    } catch (_) {
+      return false; // Pushed without an address.
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) => !wanted(context)
+      ? const SizedBox.shrink()
+      : Padding(
+          padding: const EdgeInsets.only(top: nrBlockGap),
+          child: NrButton(
+            key: const ValueKey('back-to-home'),
+            label: 'Back to Home',
+            kind: done ? NrButtonKind.primary : NrButtonKind.plain,
+            onPressed: () => context.go('/'),
+          ),
+        );
 }

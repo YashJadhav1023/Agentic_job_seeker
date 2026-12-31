@@ -8,12 +8,14 @@ import 'package:agentic_job_seeker/ui/screens/global_search_screen.dart';
 import 'package:agentic_job_seeker/ui/screens/jobs_screen.dart';
 import 'package:agentic_job_seeker/ui/widgets/application_outcome_review.dart';
 import 'package:agentic_job_seeker/ui/widgets/job_widgets.dart';
+import 'package:agentic_job_seeker/ui/widgets/nextrole.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 
-import 'ui_regression_test.dart' show sampleJob, sampleStatus, testApp, testClient;
+import 'ui_regression_test.dart'
+    show sampleJob, sampleStatus, testApp, testClient;
 
 final secondJob = <String, dynamic>{
   ...sampleJob,
@@ -129,16 +131,20 @@ void main() {
         );
         await tester.pumpAndSettle();
         if (discover) {
-          await tester.ensureVisible(find.text('Find matching jobs'));
-          await tester.tap(find.text('Find matching jobs'));
+          await tester.ensureVisible(find.text('Find jobs'));
+          await tester.tap(find.text('Find jobs'));
           await tester.pumpAndSettle();
-          await tester.tap(find.text('Select available'));
+          await tester.tap(find.text('Select several'));
           await tester.pumpAndSettle();
-          await tester.tap(find.text('Review selected (2)'));
+          await tester.tap(find.text('Select all'));
+          await tester.pumpAndSettle();
+          expect(find.text('2 selected'), findsOneWidget);
+          await tester.tap(find.text('Review selected'));
         } else {
-          await tester.tap(find.byType(Checkbox).first);
+          // A long press starts selecting; then the whole row is the target.
+          await tester.longPress(find.byType(JobCard).first);
           await tester.pumpAndSettle();
-          await tester.tap(find.byType(Checkbox).last);
+          await tester.tap(find.byType(JobCard).last);
           await tester.pumpAndSettle();
           await tester.tap(find.text('Review selected'));
         }
@@ -192,7 +198,9 @@ void main() {
       ),
     );
     await tester.pumpAndSettle();
-    await tester.ensureVisible(find.text('Apply'));
+    await tester.ensureVisible(find.byType(JobCard));
+    await tester.tap(find.byType(JobCard));
+    await tester.pumpAndSettle();
     await tester.tap(find.text('Apply'));
     await tester.pumpAndSettle();
     await confirmPreview(tester);
@@ -278,7 +286,7 @@ void main() {
   }
 
   testWidgets(
-    'Jobs selection bar stays tappable while Preview started snackbar shows',
+    'Jobs selection bar stays tappable while the practice run snackbar shows',
     (tester) async {
       tester.view.physicalSize = const Size(412, 915);
       tester.view.devicePixelRatio = 1;
@@ -335,29 +343,28 @@ void main() {
         ),
       );
       await tester.pumpAndSettle();
+      await tester.tap(find.text('Select several'));
+      await tester.pumpAndSettle();
       await tester.tap(find.text('Select all'));
       await tester.pumpAndSettle();
       expect(find.text('2 selected'), findsOneWidget);
       await tester.tap(find.text('Review selected'));
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 400));
-      await tester.drag(
-        find.descendant(
-          of: find.byType(DraggableScrollableSheet),
-          matching: find.byType(ListView),
-        ),
-        const Offset(0, -400),
-      );
-      await tester.pump(const Duration(milliseconds: 200));
+      // Both choices are pinned: no scrolling past the job list to reach them.
+      for (final key in ['apply-now-button', 'test-first-button']) {
+        expect(find.byKey(ValueKey(key)).hitTestable(), findsOneWidget);
+      }
       await confirmPreview(tester);
 
-      expect(find.textContaining('Preview started.'), findsOneWidget);
+      expect(find.textContaining('Practice run started.'), findsOneWidget);
       expect(find.text('Review skipped'), findsOneWidget);
       expect(find.text('1 selected'), findsOneWidget);
-      expect(find.text('Clear').hitTestable(), findsOneWidget);
+      final cancel = find.byKey(const ValueKey('jobs-cancel-select'));
+      expect(cancel.hitTestable(), findsOneWidget);
       expect(find.text('Review selected').hitTestable(), findsOneWidget);
 
-      await tester.tap(find.text('Clear'));
+      await tester.tap(cancel);
       await tester.pumpAndSettle();
       expect(find.text('1 selected'), findsNothing);
       await tester.pumpWidget(const SizedBox());
@@ -405,7 +412,7 @@ void main() {
     final navFinder = find.byType(NextRoleNavBar);
     final navContext = tester.element(navFinder);
     expect(MediaQuery.paddingOf(navContext).top, 0);
-    expect(tester.getSize(navFinder).height, 80 + 24);
+    expect(tester.getSize(navFinder).height, NextRoleNavBar.height + 24);
 
     await tester.pumpWidget(const SizedBox());
   });
@@ -447,7 +454,7 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    await tester.tap(find.byType(Checkbox).first);
+    await tester.longPress(find.byType(JobCard).first);
     await tester.pumpAndSettle();
     expect(find.text('1 selected'), findsOneWidget);
 
@@ -461,7 +468,7 @@ void main() {
     final selectionBar = find
         .ancestor(
           of: find.text('Review selected'),
-          matching: find.byType(SafeArea),
+          matching: find.byType(NrActionBar),
         )
         .first;
     // With 300px keyboard inset on a 915px screen, the inner Scaffold and its

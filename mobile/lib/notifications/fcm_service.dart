@@ -32,6 +32,8 @@ String reviewLocationFromAlertData(Map<String, dynamic> data) {
   final parsedAttId = int.tryParse('${data['attention_id'] ?? ''}'.trim());
   final attId = parsedAttId != null && parsedAttId > 0 ? parsedAttId : null;
   if (kind == 'form_question') return '/questions';
+  // LinkedIn, Naukri or Indeed ended a saved sign-in: open the screen that starts a new one.
+  if (kind == 'site_login') return '/tools/login_platform';
   if (kind == 'otp') return '/';
   if (const {'login', 'human_check', 'captcha'}.contains(kind) &&
       attId != null) {

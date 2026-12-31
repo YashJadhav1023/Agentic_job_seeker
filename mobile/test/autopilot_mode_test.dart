@@ -78,22 +78,28 @@ void main() {
               ),
             ),
             statusProvider.overrideWith(
-              (ref) async => {'real_actions_allowed': false},
+              // Allowed as far as the phone knows; the server says no.
+              (ref) async => {'real_actions_allowed': true},
             ),
           ],
           child: JobSeekerApp(router: router),
         ),
       );
       await tester.pumpAndSettle();
-      await tester.tap(find.text('Dry Run'));
+      await tester.tap(find.text('For real'));
+      await tester.pumpAndSettle();
+      final more = find.text('More options');
+      await tester.ensureVisible(more);
+      await tester.pumpAndSettle();
+      await tester.tap(more);
       await tester.pumpAndSettle();
       await tester.enterText(find.byType(TextFormField), '37');
-      await tester.ensureVisible(find.text('Run'));
-      await tester.tap(find.text('Run'));
+      await tester.ensureVisible(find.text('Start for real'));
+      await tester.tap(find.text('Start for real'));
       await tester.pumpAndSettle();
       await tester.tap(find.text('Run live'));
       await tester.pumpAndSettle();
-      final link = find.text('Review profile & enable live actions');
+      final link = find.text('Review profile and enable live actions');
       await tester.ensureVisible(link);
       await tester.tap(link);
       await tester.pumpAndSettle();
@@ -106,12 +112,10 @@ void main() {
       ]);
       router.pop();
       await tester.pumpAndSettle();
-      expect(find.text('Full Autopilot'), findsOneWidget);
+      expect(find.text('Start applying'), findsOneWidget);
       expect(find.textContaining('Live request blocked.'), findsOneWidget);
-      expect(
-        tester.widget<SwitchListTile>(find.byType(SwitchListTile)).value,
-        isFalse,
-      );
+      expect(find.text('Start for real'), findsOneWidget);
+      expect(find.text('Start practice'), findsNothing);
       expect(
         tester
             .widget<TextFormField>(find.byType(TextFormField))
@@ -135,7 +139,15 @@ void main() {
       final requests = <Map<String, dynamic>>[];
       await tester.pumpWidget(
         testApp(
-          ToolRunScreen(name: 'autopilot_run', initial: initial),
+          // Allowed as far as the phone knows; the server says no.
+          ProviderScope(
+            overrides: [
+              statusProvider.overrideWith(
+                (ref) async => {'real_actions_allowed': true},
+              ),
+            ],
+            child: ToolRunScreen(name: 'autopilot_run', initial: initial),
+          ),
           client: testClient(
             handler: (request) async {
               if (request.method == 'GET') {
@@ -176,18 +188,16 @@ void main() {
         ),
       );
       await tester.pumpAndSettle();
-      expect(
-        tester.widget<SwitchListTile>(find.byType(SwitchListTile)).value,
-        isTrue,
-      );
-      await tester.tap(find.text('Dry Run'));
+      expect(find.text('Start practice'), findsOneWidget);
+      await tester.tap(find.text('For real'));
       await tester.pumpAndSettle();
-      await tester.tap(find.text('Run'));
+      expect(find.text('Start practice'), findsNothing);
+      await tester.tap(find.text('Start for real'));
       await tester.pumpAndSettle();
       await tester.tap(find.text('Cancel'));
       await tester.pumpAndSettle();
       expect(requests, isEmpty);
-      await tester.tap(find.text('Run'));
+      await tester.tap(find.text('Start for real'));
       await tester.pumpAndSettle();
       await tester.tap(find.text('Run live'));
       await tester.pumpAndSettle();
@@ -195,7 +205,7 @@ void main() {
         {'dry_run': false},
       ]);
       expect(find.textContaining('Live request blocked.'), findsOneWidget);
-      expect(find.text('Follow live log'), findsNothing);
+      expect(find.text('See progress'), findsNothing);
     });
   }
 }

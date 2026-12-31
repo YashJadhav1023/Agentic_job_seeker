@@ -7,6 +7,7 @@ import 'package:agentic_job_seeker/ui/screens/runs_screen.dart';
 import 'package:agentic_job_seeker/ui/widgets/job_widgets.dart';
 import 'package:agentic_job_seeker/ui/widgets/nextrole_nav.dart';
 import 'package:agentic_job_seeker/ui/widgets/review_widgets.dart';
+import 'package:agentic_job_seeker/ui/widgets/nextrole.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -109,7 +110,9 @@ void main() {
           return http.Response('{}', 200);
         },
       );
-      final router = buildRouter(initialLocation: '/jobs?stage=review&job_id=937');
+      final router = buildRouter(
+        initialLocation: '/jobs?stage=review&job_id=937',
+      );
       addTearDown(router.dispose);
       await tester.pumpWidget(
         ProviderScope(
@@ -153,7 +156,9 @@ void main() {
           return http.Response('{}', 200);
         },
       );
-      final router = buildRouter(initialLocation: '/jobs?stage=review&job_id=999');
+      final router = buildRouter(
+        initialLocation: '/jobs?stage=review&job_id=999',
+      );
       addTearDown(router.dispose);
       await tester.pumpWidget(
         ProviderScope(
@@ -249,7 +254,7 @@ void main() {
       );
       await tester.pumpAndSettle();
 
-      await tester.tap(find.text('Open job'));
+      await tester.tap(find.text('Platform SRE'));
       await tester.pumpAndSettle();
       // Sheet stays open showing the job; must not offer broken Open in Review push.
       expect(find.text('Platform SRE'), findsWidgets);
@@ -270,7 +275,7 @@ void main() {
       expect(find.text('Cloud DevOps Engineer'), findsOneWidget);
       await tester.tap(find.text('Cloud DevOps Engineer'));
       await tester.pumpAndSettle();
-      expect(find.text('Application path'), findsOneWidget);
+      expect(find.text('How it applies'), findsOneWidget);
       await tester.pumpWidget(const SizedBox());
     },
   );
@@ -311,7 +316,6 @@ void main() {
 
       // Card assertions
       expect(find.text('Apply on company site'), findsOneWidget);
-      expect(find.text('Open company site'), findsOneWidget);
       expect(find.text('Needs your answers'), findsNothing);
       expect(find.text('Retry'), findsNothing);
 
@@ -320,10 +324,15 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.text('Needs your answers'), findsNothing);
       // Build 75: owner requested a secondary Retry option inside company_site review sheets.
-      expect(find.widgetWithText(OutlinedButton, 'Retry'), findsOneWidget);
-      expect(find.text('No editable question was captured. Open the posting to review the form before retrying.'), findsNothing);
+      expect(find.widgetWithText(NrListRow, 'Retry'), findsOneWidget);
+      expect(
+        find.text(
+          'No editable question was captured. Open the posting to review the form before retrying.',
+        ),
+        findsNothing,
+      );
       expect(find.text('Open company site'), findsWidgets);
-      expect(find.text('Skip job'), findsOneWidget);
+      expect(find.text('Skip this job'), findsOneWidget);
       await tester.pumpWidget(const SizedBox());
     },
   );
@@ -384,7 +393,7 @@ void main() {
 
       await tester.tap(find.text('Career job'));
       await tester.pumpAndSettle();
-      expect(find.text('Career'), findsOneWidget);
+      expect(find.text('Company site'), findsOneWidget);
       expect(find.text('Source not provided'), findsNothing);
 
       await tester.tapAt(const Offset(10, 10));
@@ -436,7 +445,9 @@ void main() {
 
       expect(find.text('Waiting'), findsNothing);
       expect(find.textContaining('Waiting to start'), findsNothing);
-      expect(find.text('Running'), findsAtLeastNWidgets(2));
+      // The card counts what is done; the job itself says Running.
+      expect(find.text('0 of 1 finished'), findsOneWidget);
+      expect(find.text('Running'), findsOneWidget);
       await tester.pumpWidget(const SizedBox());
     },
   );
@@ -496,7 +507,8 @@ void main() {
 
       // When the server includes a retry time, preserve it in plain words.
       final statusWithTime = _homeStatus({
-        'naukri_search': 'BLOCKED naukri navigation timeout. Resumes 01:30 tomorrow',
+        'naukri_search':
+            'BLOCKED naukri navigation timeout. Resumes 01:30 tomorrow',
       });
       await tester.pumpWidget(
         ProviderScope(

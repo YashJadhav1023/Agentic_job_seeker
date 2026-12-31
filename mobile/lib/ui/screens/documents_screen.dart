@@ -1,10 +1,14 @@
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
 
 import '../../api/client.dart';
+import '../../state/providers.dart';
 import '../theme.dart';
 import '../widgets/common.dart';
+import '../widgets/lucide_icon.dart';
+import '../widgets/nextrole.dart';
 import 'tool_run_screen.dart' show requireClientFrom;
 
 /// Document Vault: stores safe non-resume attachments once, always asks before
@@ -29,6 +33,7 @@ class _DocumentsScreenState extends ConsumerState<DocumentsScreen> {
   }
 
   Future<void> _refresh() async {
+    if (ref.read(clientProvider) == null) return;
     setState(() {
       _loading = true;
       _error = null;
@@ -83,9 +88,8 @@ class _DocumentsScreenState extends ConsumerState<DocumentsScreen> {
       await _refresh();
     } on ApiException catch (e) {
       if (!mounted) return;
-      ScaffoldMessenger.of(
-        context,
-      ).showSnackBar(SnackBar(content: Text(e.message)));
+      ScaffoldMessenger.of(context)
+          .showSnackBar(SnackBar(content: Text(e.message)));
     } finally {
       if (mounted) setState(() => _busyType = null);
     }
@@ -94,6 +98,27 @@ class _DocumentsScreenState extends ConsumerState<DocumentsScreen> {
   Future<void> _delete(Map<String, dynamic> doc) async {
     final docType = '${doc['doc_type'] ?? ''}';
     if (docType.isEmpty) return;
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        scrollable: true,
+        title: Text('Remove ${doc['label'] ?? docType}?'),
+        content: const Text(
+          'The file is deleted from your server. You can upload it again later.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext, false),
+            child: const Text('Keep it'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(dialogContext, true),
+            child: const Text('Remove'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true || !mounted) return;
     setState(() => _busyType = docType);
     try {
       await requireClientFrom(ref).deleteDocument(docType);
@@ -104,9 +129,8 @@ class _DocumentsScreenState extends ConsumerState<DocumentsScreen> {
       await _refresh();
     } on ApiException catch (e) {
       if (!mounted) return;
-      ScaffoldMessenger.of(
-        context,
-      ).showSnackBar(SnackBar(content: Text(e.message)));
+      ScaffoldMessenger.of(context)
+          .showSnackBar(SnackBar(content: Text(e.message)));
     } finally {
       if (mounted) setState(() => _busyType = null);
     }
@@ -119,193 +143,196 @@ class _DocumentsScreenState extends ConsumerState<DocumentsScreen> {
     return '${(n / (1024 * 1024)).toStringAsFixed(1)} MB';
   }
 
+  /// Replace or remove a saved file.
+  Future<void> _manage(Map<String, dynamic> doc) async {
+    final type = '${doc['doc_type'] ?? ''}';
+    final run = await showNrSheet<Future<void> Function(Map<String, dynamic>)>(
+      context,
+      builder: (sheet) => NrSheet(
+        title: '${doc['label'] ?? type}',
+        subtitle: '${doc['filename'] ?? ''}',
+        card: false,
+        child: NrGroup(
+          children: [
+            NrListRow(
+              key: ValueKey('doc-upload:$type'),
+              icon: 'upload',
+              title: 'Replace',
+              subtitle: 'Choose another file for this document.',
+              onTap: () => Navigator.pop(sheet, _upload),
+            ),
+            NrListRow(
+              key: ValueKey('doc-delete:$type'),
+              icon: 'trash-2',
+              title: 'Remove',
+              subtitle: 'Deletes the file from your server.',
+              danger: true,
+              onTap: () => Navigator.pop(sheet, _delete),
+            ),
+          ],
+        ),
+      ),
+    );
+    if (run != null && mounted) await run(doc);
+  }
+
+  Widget _row(Map<String, dynamic> doc, {required bool readOnly}) {
+    final type = '${doc['doc_type'] ?? ''}';
+    final saved = !readOnly && doc['exists'] == true;
+    final busy = _busyType == type;
+    final size = _formatBytes((doc['size_bytes'] as num?)?.toInt() ?? 0);
+    final about = '${doc['description'] ?? ''}';
+    return NrListRow(
+      key: ValueKey(saved || readOnly ? 'doc:$type' : 'doc-upload:$type'),
+      icon: readOnly ? 'lock' : 'file-text',
+      tint: saved ? NrTint.profile : NrTint.neutral,
+      title: '${doc['label'] ?? type}',
+      subtitle: readOnly
+          ? about
+          : saved
+          ? 'Saved${size.isEmpty ? '' : ', $size'}'
+          : 'Missing${about.isEmpty ? '' : '. $about'}',
+      trailing: busy
+          ? const SizedBox.square(
+              dimension: s24,
+              child: CircularProgressIndicator(strokeWidth: 2),
+            )
+          : readOnly || saved
+          ? null
+          : LucideIcon(
+              'upload',
+              size: s24,
+              color: AppTheme.primaryTextOf(context),
+            ),
+      onTap: readOnly || busy
+          ? null
+          : () => saved ? _manage(doc) : _upload(doc),
+    );
+  }
+
   Widget _section(
     String title,
     String subtitle,
     List<Map<String, dynamic>> items, {
-    required Color badgeColor,
-    required String badgeLabel,
     bool readOnly = false,
-  }) {
-    if (items.isEmpty) return const SizedBox.shrink();
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        const SizedBox(height: 16),
-        Row(children: [
-          Expanded(child: Text(title, style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w800))),
-          const SizedBox(width: 8),
-          DecoratedBox(
-            decoration: BoxDecoration(color: badgeColor.withValues(alpha: .10),borderRadius: BorderRadius.circular(10)),
-            child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
-              child: Text('${items.length}', style: TextStyle(color: badgeColor, fontWeight: FontWeight.w800)),
-            ),
-          ),
-        ]),
-        const SizedBox(height: 4),
-        Text(
-          subtitle,
-          style: TextStyle(
-            fontSize: 13,
-            color: Theme.of(context).colorScheme.onSurfaceVariant,
-          ),
-        ),
-        const SizedBox(height: 8),
-        for (final doc in items)
-          Card(
-            margin: const EdgeInsets.only(bottom: 10),
-            child: Padding(
-              padding: const EdgeInsets.all(14),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
+  }) => items.isEmpty
+      ? const SizedBox.shrink()
+      : NrSection(
+          title: title,
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Text(
+                subtitle,
+                style: nrType(
+                  context,
+                  NrType.small,
+                  color: AppTheme.textSecondaryOf(context),
+                ),
+              ),
+              const SizedBox(height: s8),
+              NrGroup(
+                dividerIndent: nrVeryLargeText(context) ? s16 : 72,
                 children: [
-                  Row(
-                    children: [
-                      Expanded(
-                        child: Text(
-                          '${doc['label'] ?? doc['doc_type']}',
-                          style: const TextStyle(
-                            fontSize: 15,
-                            fontWeight: FontWeight.w600,
-                          ),
-                        ),
-                      ),
-                      Container(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 8,
-                          vertical: 3,
-                        ),
-                        decoration: BoxDecoration(
-                          color: badgeColor.withValues(alpha: 0.12),
-                          borderRadius: BorderRadius.circular(12),
-                        ),
-                        child: Text(
-                          badgeLabel,
-                          style: TextStyle(
-                            fontSize: 11,
-                            fontWeight: FontWeight.w600,
-                            color: badgeColor,
-                          ),
-                        ),
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 4),
-                  Text(
-                    '${doc['description'] ?? ''}',
-                    style: TextStyle(
-                      fontSize: 12.5,
-                      color: Theme.of(context).colorScheme.onSurfaceVariant,
-                    ),
-                  ),
-                  if (!readOnly) ...[
-                    const SizedBox(height: 10),
-                    if (doc['exists'] == true)
-                      Padding(
-                        padding: const EdgeInsets.only(bottom: 8),
-                        child: Text(
-                          'Saved: ${doc['filename'] ?? ''} (${_formatBytes((doc['size_bytes'] as num?)?.toInt() ?? 0)})',
-                          style: const TextStyle(
-                            fontSize: 12.5,
-                            fontWeight: FontWeight.w500,
-                            color: AppTheme.primary,
-                          ),
-                        ),
-                      ),
-                    Row(
-                      children: [
-                        FilledButton.icon(
-                          key: ValueKey('doc-upload:${doc['doc_type']}'),
-                          onPressed: _busyType == doc['doc_type']
-                              ? null
-                              : () => _upload(doc),
-                          icon: const Icon(Icons.upload_file_rounded, size: 18),
-                          label: Text(
-                            _busyType == doc['doc_type']
-                                ? 'Working...'
-                                : (doc['exists'] == true ? 'Replace' : 'Upload'),
-                          ),
-                        ),
-                        if (doc['exists'] == true) ...[
-                          const SizedBox(width: 8),
-                          OutlinedButton.icon(
-                            key: ValueKey('doc-delete:${doc['doc_type']}'),
-                            onPressed: _busyType == doc['doc_type']
-                                ? null
-                                : () => _delete(doc),
-                            icon: const Icon(Icons.delete_outline, size: 18),
-                            label: const Text('Remove'),
-                          ),
-                        ],
-                      ],
-                    ),
-                  ],
+                  // What is missing comes first.
+                  for (final exists in const [false, true])
+                    for (final doc in items)
+                      if ((doc['exists'] == true) == exists)
+                        _row(doc, readOnly: readOnly),
                 ],
               ),
-            ),
+            ],
           ),
-      ],
-    );
+        );
+
+  /// How many of the files the owner can keep here are still missing.
+  List<Widget> _summary(List<Map<String, dynamic>> storable) {
+    final missing = storable.where((d) => d['exists'] != true).length;
+    return [
+      Semantics(
+        header: true,
+        child: Text(
+          missing == 0
+              ? 'All ${storable.length} documents saved'
+              : '$missing of ${storable.length} missing',
+          style: nrType(context, NrType.title),
+        ),
+      ),
+      const SizedBox(height: s4),
+      Text(
+        missing == 0
+            ? 'Every document is ready to use.'
+            : 'Upload each one once. The agent uses it when a form asks.',
+        style: nrType(
+          context,
+          NrType.small,
+          color: AppTheme.textSecondaryOf(context),
+        ),
+      ),
+    ];
   }
 
   @override
   Widget build(BuildContext context) {
-    final autoDocs = _docs
-        .where((d) => d['tier'] == 'auto')
-        .toList(growable: false);
-    final askDocs = _docs
-        .where((d) => d['tier'] == 'ask')
-        .toList(growable: false);
-    final blockedDocs = _docs
-        .where((d) => d['tier'] == 'blocked')
-        .toList(growable: false);
+    List<Map<String, dynamic>> tier(String name) =>
+        _docs.where((d) => d['tier'] == name).toList(growable: false);
+    final auto = tier('auto'), ask = tier('ask'), blocked = tier('blocked');
+    final configured = ref.watch(clientProvider) != null;
 
     return Scaffold(
-      appBar: AppBar(
-        title: const Text('Document Vault'),
-        actions: [
-          IconButton(
-            onPressed: _loading ? null : _refresh,
-            icon: const Icon(Icons.refresh_rounded),
-            tooltip: 'Refresh',
-          ),
-        ],
-      ),
-      body: _loading
-          ? const Center(child: CircularProgressIndicator())
-          : _error != null
-          ? ErrorPanel(error: _error!, onRetry: _refresh)
-          : RefreshIndicator(
-              onRefresh: _refresh,
-              child: ListView(
-                padding: const EdgeInsets.fromLTRB(16, 4, 16, 32),
-                children: [
-                  _section(
-                    'Auto-attach when asked',
-                    'Safe application documents uploaded once and attached automatically when a job form requests them.',
-                    autoDocs,
-                    badgeColor: Colors.green.shade700,
-                    badgeLabel: 'Auto-attach',
-                  ),
-                  _section(
-                    'Ask me before attaching',
-                    'HR and compensation records. The bot always asks your approval in the app before attaching any file here.',
-                    askDocs,
-                    badgeColor: Colors.orange.shade800,
-                    badgeLabel: 'Asks first',
-                  ),
-                  _section(
-                    'Manual only (never stored here)',
-                    'Sensitive KYC and banking records are blocked from the vault and never auto-uploaded.',
-                    blockedDocs,
-                    badgeColor: Colors.red.shade700,
-                    badgeLabel: 'Manual only',
-                    readOnly: true,
-                  ),
-                ],
+      body: NrPage(
+        header: NrHeader(
+          title: 'Documents',
+          onBack: () => context.canPop() ? context.pop() : context.go('/menu'),
+          actions: [
+            // Very large text needs the width; pulling down also refreshes.
+            if (configured && !nrVeryLargeText(context))
+              NrIconButton(
+                icon: 'refresh-cw',
+                tooltip: 'Refresh',
+                onPressed: _loading ? null : _refresh,
               ),
-            ),
+          ],
+        ),
+        onRefresh: configured ? _refresh : null,
+        children: !configured
+            ? const [
+                NotConnectedCard(
+                  message: 'Your documents are kept on your server.',
+                ),
+              ]
+            : _loading && _docs.isEmpty
+            ? const [NrSkeletonList(padding: EdgeInsets.zero)]
+            : _error != null
+            ? [ErrorPanel(error: _error!, onRetry: _refresh)]
+            : [
+                if (_docs.isEmpty)
+                  NrEmpty(
+                    title: 'No document types yet',
+                    message: 'Your server did not list any documents. Try again after updating it.',
+                    actionLabel: 'Try again',
+                    onAction: _refresh,
+                  ),
+                if (auto.isNotEmpty || ask.isNotEmpty)
+                  ..._summary([...auto, ...ask]),
+                _section(
+                  'Attached when a form asks',
+                  'Safe to share. The agent attaches these by itself when a job form asks for one.',
+                  auto,
+                ),
+                _section(
+                  'Asks you first',
+                  'Salary and HR records. The agent always asks you in the app before attaching any of these.',
+                  ask,
+                ),
+                _section(
+                  'Never stored here',
+                  'Identity and bank papers cannot be uploaded and are never sent automatically. Share them yourself.',
+                  blocked,
+                  readOnly: true,
+                ),
+              ],
+      ),
     );
   }
 }

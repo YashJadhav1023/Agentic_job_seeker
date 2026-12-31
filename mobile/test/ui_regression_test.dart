@@ -8,7 +8,9 @@ import 'package:agentic_job_seeker/ui/screens/home_screen.dart';
 import 'package:agentic_job_seeker/ui/screens/jobs_screen.dart';
 import 'package:agentic_job_seeker/ui/screens/runs_screen.dart';
 import 'package:agentic_job_seeker/ui/theme.dart';
+import 'package:agentic_job_seeker/ui/widgets/common.dart';
 import 'package:agentic_job_seeker/ui/widgets/job_widgets.dart';
+import 'package:agentic_job_seeker/ui/widgets/nextrole.dart';
 import 'package:agentic_job_seeker/ui/widgets/schema_form.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -128,7 +130,7 @@ void main() {
       },
     };
     expect(runNeedsReview(run), isFalse);
-    expect(runOutcomeText(run), contains('1 retry later'));
+    expect(runOutcomeText(run), contains('1 to retry later'));
     expect(runOutcomeText(run), contains('1 closed'));
     expect(
       runNeedsReview({
@@ -186,7 +188,8 @@ void main() {
           const JobsScreen(),
           client: testClient(
             handler: (request) async {
-              if (request.method == 'GET' && request.url.path == '/api/v1/review') {
+              if (request.method == 'GET' &&
+                  request.url.path == '/api/v1/review') {
                 return http.Response('{"items":[]}', 200);
               }
               requests.add(request);
@@ -203,7 +206,9 @@ void main() {
         ),
       );
       await tester.pumpAndSettle();
-      await tester.ensureVisible(find.text('Apply'));
+      await tester.ensureVisible(find.byType(JobCard));
+      await tester.tap(find.byType(JobCard));
+      await tester.pumpAndSettle();
       await tester.tap(find.text('Apply'));
       await tester.pumpAndSettle();
       expect(requests, isEmpty);
@@ -219,7 +224,7 @@ void main() {
         'dry_run': true,
       });
       expect(find.text('Session needs reconnecting'), findsOneWidget);
-      expect(find.textContaining('Preview started.'), findsNothing);
+      expect(find.textContaining('Practice run started.'), findsNothing);
       await tester.pumpWidget(const SizedBox());
     },
   );
@@ -234,7 +239,8 @@ void main() {
           const JobsScreen(),
           client: testClient(
             handler: (request) {
-              if (request.method == 'GET' && request.url.path == '/api/v1/review') {
+              if (request.method == 'GET' &&
+                  request.url.path == '/api/v1/review') {
                 return Future.value(http.Response('{"items":[]}', 200));
               }
               requests.add(request);
@@ -244,7 +250,9 @@ void main() {
         ),
       );
       await tester.pumpAndSettle();
-      await tester.ensureVisible(find.text('Apply'));
+      await tester.ensureVisible(find.byType(JobCard));
+      await tester.tap(find.byType(JobCard));
+      await tester.pumpAndSettle();
       await tester.tap(find.text('Apply'));
       await tester.pumpAndSettle();
       expect(find.byType(SwitchListTile), findsNothing);
@@ -260,14 +268,20 @@ void main() {
         'job_ids': [17],
         'dry_run': false,
       });
-      final button = tester.widget<FilledButton>(
-        find.widgetWithText(FilledButton, 'Apply'),
-      );
+      // While the request is pending the job offers no second Apply and
+      // cannot be selected: a long press only opens its details.
+      await tester.longPress(find.byType(JobCard));
+      await tester.pump(const Duration(milliseconds: 500));
+      expect(find.byType(NrCheck), findsNothing);
+      expect(find.textContaining('selected'), findsNothing);
+      expect(find.byTooltip('Close'), findsOneWidget);
       expect(
-        button.onPressed,
-        isNull,
+        find.text('Apply'),
+        findsNothing,
         reason: 'a pending request cannot be duplicated',
       );
+      await tester.tap(find.byTooltip('Close'));
+      await tester.pump(const Duration(milliseconds: 500));
       response.complete(
         http.Response(
           jsonEncode({
@@ -280,7 +294,21 @@ void main() {
       );
       await tester.pumpAndSettle();
       expect(find.textContaining('Application task started.'), findsOneWidget);
-      expect(find.text('Submitted'), findsNothing);
+      // Starting the task is not proof that the job was applied to.
+      expect(
+        find.descendant(
+          of: find.byType(JobCard),
+          matching: find.text('Applied'),
+        ),
+        findsNothing,
+      );
+      expect(
+        find.descendant(
+          of: find.byType(StatusChip),
+          matching: find.text('Applied'),
+        ),
+        findsNothing,
+      );
       await tester.pumpWidget(const SizedBox());
     },
   );
@@ -357,6 +385,8 @@ void main() {
         ),
       );
       await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('jobs-search')));
+      await tester.pumpAndSettle();
       await tester.enterText(find.byType(TextField), 'flutter');
       await tester.pump();
       await tester.tap(find.byTooltip('Clear search'));
@@ -366,12 +396,12 @@ void main() {
         isEmpty,
       );
       await tester.scrollUntilVisible(
-        find.text('Next page'),
+        find.text('Next'),
         250,
         scrollable: find.byType(Scrollable).last,
       );
       await tester.pumpAndSettle();
-      await tester.tap(find.text('Next page'));
+      await tester.tap(find.text('Next'));
       await tester.pumpAndSettle();
       expect(offsets, [0, 30]);
       expect(find.text('Mobile Engineer'), findsOneWidget);

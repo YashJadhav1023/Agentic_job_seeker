@@ -1445,9 +1445,14 @@ def _external_route(page, job, buttons, ctx=None, platform="", res=None, dry=Tru
     if res is not None:
         res["submission_attempted"] = True
         mark("apply_click")
-    popup = _popup_apply_url(ctx, page, candidates) if ctx is not None else ""
-    if res is not None:
-        res["submission_attempted"] = prior_attempt
+    import career_apply_blanks as blanks
+    before_body, traffic, info = _body_text(page), blanks.traffic_of(page), {}
+    if traffic is not None:
+        traffic.start(page.url)
+    popup = _popup_apply_url(ctx, page, candidates, info) if ctx is not None else ""
+    if res is not None and (popup or not info.get("why") or traffic is not None and not traffic.asks_to_apply()
+                            and not _may_be_sent(before_body, _body_text(page)) and not _may_be_sent(before_body, info.get("text", ""))):
+        res["submission_attempted"] = prior_attempt  # the employer's own address opened, nothing was pressed, or no request asked for an application
         mark("filling")
     record("external_source" if popup else "external_detail", "popup" if popup else "popup_none_or_unsafe")
     return popup

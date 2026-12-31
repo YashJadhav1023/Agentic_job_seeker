@@ -108,6 +108,7 @@ HOME = {"city": "Pune", "state": "Maharashtra", "country": "India", "postal_code
     ("12 Rose Lane", ["12A Rose Ln, Pune, India"], ""),
     ("12 Rose Lane", ["12 Rose Ln, Pune, Texas, USA"], ""),
     ("12 Rose Lane", ["Rose Ln, Pune, India"], ""),
+    ("12 Rose Lane", ["12 Rose Ln, Pune 411045, India"], ""),  # his postcode is another one
     ("Pune", ["Pune, Maharashtra, India", "Pune, Texas, USA"], "Pune, Maharashtra, India"),
     ("Beta Corp", ["Beta Corp", "Beta Corp Pune"], "Beta Corp"),
     ("Beta Corp", ["Beta Corporation of America"], ""),

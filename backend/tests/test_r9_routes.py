@@ -137,8 +137,8 @@ def test_ashby_title_mismatch_stays_unverified():
 
 def test_ashby_company_mismatch_stays_unverified():
     job = {"company": "Skydropx", "title": "Site Reliability Engineer", "location": "Pune, India"}
-    # Completely different board slug must not even be requested.
-    assert cr.verify_explicit_route(job, f"https://jobs.ashbyhq.com/othercorp/{UUID_1}", http=unexpected) == ""
+    # Completely different board slug: its public page may be read once, and a page that does not name the company proves nothing.
+    assert cr.verify_explicit_route(job, f"https://jobs.ashbyhq.com/othercorp/{UUID_1}", http=lambda *a, **k: Response(200)) == ""
     # Prefix-similar board slug without matching company in JSON must be refused.
     payload = {
         "apiVersion": "1",

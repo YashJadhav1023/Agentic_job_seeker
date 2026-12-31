@@ -140,7 +140,9 @@ def test_lever_analysis_that_never_ends_still_submits_after_the_limit(browser, s
     # Final B45 shape: the wait never blocks an application; Submit is pressed once the limit is reached.
     monkeypatch.setattr(cb, "RESUME_SETTLE_MS", 1500)
     r = _lever(browser, F, tmp_path, site, "lever-stuck.html", -1)
-    assert r["submission_attempted"] is True and r.get("reason_code") != "resume_upload_pending", r
+    # Changed on purpose (item 1): Submit is pressed (the picture after it proves that), the page ignores it, nothing is sent.
+    assert r["after_submit_screenshot"] and r.get("reason_code") != "resume_upload_pending", r
+    assert r["submission_attempted"] is False and "Submit did nothing" in r["reason"], r
 
 
 # Review 3: the general required re-check before Submit is gone. A required yes/no checkbox answered No stays

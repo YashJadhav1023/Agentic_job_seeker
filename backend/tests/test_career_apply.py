@@ -271,7 +271,8 @@ def test_values_land_in_the_right_fields_and_honeypots_stay_empty(browser, site,
     assert "website_url" not in labels and "trap" not in labels  # off-screen / display:none honeypots are invisible to the filler
     ctx.close()
     r = run(browser, F, tmp_path, site + "/silent.html")
-    assert r["status"] == "unconfirmed" and "no confirmation" in r["reason"]
+    # Changed on purpose (item 1): Submit made no request and no message, and every answer is still there: nothing was sent.
+    assert r["status"] == "unresolved" and not r["submission_attempted"] and "Nothing was sent" in r["reason"], r
 
 
 def test_fills_expected_values(browser, site, F, tmp_path):

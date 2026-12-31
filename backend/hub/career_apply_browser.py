@@ -2415,12 +2415,19 @@ def _matching_listing(page, job, cands):
 
 def _page_apply(page, job, cands):
     """The page's own Apply on a single-posting page: similar-job cards are left out and copies of one control collapse.
-    Needs the exact title as the page's own name (heading, og:title, job data), so a list or another job never qualifies."""
+    Needs the exact title as a page heading (a label such as "Job title:" may stand before it), or as the name of a page
+    without any heading. A page titled like the job under the heading "Open roles" is a list: its Apply can be another job's."""
     import career_resolve
     from urllib.parse import urljoin
     if not career_resolve.names_one_posting(page.url):
         return []
-    if not _exact_title(page, job):
+    try:
+        headings = page.evaluate("() => [...document.querySelectorAll('h1')].filter(e => e.offsetHeight && e.innerText.trim()).map(e => e.innerText)") or []
+    except Exception:  # noqa: BLE001
+        return []
+    if headings and not any(_title_key(x) in _title_keys(job) for h in headings for x in (h, re.sub(r"^\s*[^\W\d_][^:\n]{1,24}:\s*", "", h))):
+        return []
+    if not headings and not _exact_title(page, job):
         return []
     here = page.url.split("#")[0].split("?")[0].rstrip("/")
     own = []
@@ -2984,7 +2991,9 @@ def _own_entry(fact, entries: list, F: dict, place: bool = True) -> int | None:
                 break
             rest.remove(w)
         else:
-            if all(w in may_add for w in rest):
+            # A postcode he never gave speaks neither for nor against the entry; one that differs from his does.
+            open_code = place and not F.get("postal_code")
+            if all(w in may_add or open_code and re.fullmatch(r"\d{5,6}", w) for w in rest):
                 hits.append(i)
     return hits[0] if len(hits) == 1 else None
 
@@ -3849,8 +3858,8 @@ def _press_proof(page, before: str, traffic, known: bool) -> str:
     tabs = [page, *(p for p in (traffic.ctx.pages if traffic is not None else ()) if p is not page and p not in traffic.before)]
     if any(_may_be_sent(before, _body_text(p)) for p in tabs):
         return ""
-    if not known:
-        return "anonymous"
+    if not known and (traffic is None or not traffic.asks_to_apply(sockets=False)):
+        return "anonymous"  # a request that itself says "apply" is no proof: the site may know him in a way not seen here
     return "silent" if traffic is not None and traffic.silent() else ""
 
 
@@ -4035,6 +4044,8 @@ def _open_form(ctx, page, job: dict, res: dict, check_title, drawer, mark, press
         traffic = blanks.traffic_of(page)
         known = board or not check_title or bool(res.get("filled") or res.get("steps")) or _known_here(page, job, traffic, urls)
         press.update(before=before, kind="board_apply" if board else "entry", proof=_press_proof(page, before, traffic, known))
+        if board and _blockers(page)["challenge"]:
+            press["proof"] = ""  # the board holds this press back: passing its check may still send it
         if press["proof"]:
             res["submission_attempted"] = False
             mark("filling")  # every press so far is proven clean; what follows (a sign-in, the form) sends nothing by itself
@@ -4415,6 +4426,7 @@ def _open_form(ctx, page, job: dict, res: dict, check_title, drawer, mark, press
                     import naukri_questions
                     if naukri_questions.drawer_open(page):
                         drawer_done = True  # answered once; its outcome is never retried
+                        res["submission_attempted"], press["proof"] = True, ""  # from here on an answer can send the application
                         mark("drawer")
                         q = drawer(page, before_apply)
                         res["filled"] += q["answered"]

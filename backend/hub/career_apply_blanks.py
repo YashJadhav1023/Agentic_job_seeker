@@ -466,9 +466,10 @@ class Traffic:
         except Exception:  # noqa: BLE001 - what nobody can read proves nothing
             return False
 
-    def asks_to_apply(self) -> bool:
-        """Any request since the press, page or script, whose address or content asks for an application or its Submit."""
-        if not self.on or self.writes is None or self.sockets:
+    def asks_to_apply(self, sockets: bool = True) -> bool:
+        """Any request since the press, page or script, whose address or content asks for an application or its Submit.
+        `sockets`: a socket frame, which nobody can read, counts as one too."""
+        if not self.on or self.writes is None or sockets and self.sockets:
             return True
         for r in self.log:
             try:
@@ -730,7 +731,8 @@ class Submission:
                 if d["held"] is False and name(d) and (d.get("required") or d["invalid"] or d["said"]):
                     out.append(d)
                 continue
-            told = [s for s in d["said"] if s not in old["said"]]
+            # "We could not submit your application" beside a filled box is the site's word about the form, not about the box.
+            told = [s for s in d["said"] if s not in old["said"] and (site_refusal([s])[0] in ("", "file") or MISSING_RX.search(s))]
             label = re.sub(r"[\s*:\u2731]+$", "", name(d).split(" | ")[0]).casefold()
             empty = d["held"] is False
             listed = empty and len(label) >= 4 and any(label in ln and len(ln) <= len(label) + 80 for ln in lines) and _ERROR_RX.search(new_text)

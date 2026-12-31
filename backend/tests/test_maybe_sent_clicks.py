@@ -25,10 +25,15 @@ def maybe_sent(r):
 
 
 # ---------------------------------------------------------------- an unknown visitor cannot have applied
-@pytest.mark.parametrize("script", ["", COUNT, "fetch('/api/apply?job=4711')"], ids=["nothing", "a_count", "a_scripted_get"])
+@pytest.mark.parametrize("script", ["", COUNT], ids=["nothing", "a_count"])
 def test_an_unknown_visitor_pressed_apply_and_no_form_came(world, script):  # noqa: F811
-    r = world({JOB: button(script), "https://careers.acme.com/hit": "{}", "https://careers.acme.com/api/apply": "{}"})
+    r = world({JOB: button(script), "https://careers.acme.com/hit": "{}"})
     assert not_sent(r), r
+
+
+def test_a_request_that_says_apply_and_no_form_came_stays_uncertain(world):  # noqa: F811
+    r = world({JOB: button("fetch('/api/apply?job=4711')"), "https://careers.acme.com/api/apply": "{}"})
+    assert maybe_sent(r), r
 
 
 def test_apply_leads_to_an_unknown_site(world):  # noqa: F811

@@ -138,7 +138,8 @@ def test_a_move_to_an_ats_after_the_apply_click_stops_in_preview_and_live_alike(
     target = "https://job-boards.greenhouse.io/acme/jobs/123"
     res, events = _run(browser, F, tmp_path, start, {start: JOB_PAGE.format(target=target), target: _form()}, dry=dry)
     assert res.get("reason_code") == "unverified_redirect", res
-    assert res["status"] == ("no_form" if dry else "unconfirmed"), res  # the preview is not reported ready
+    # Changed on purpose (item 1): the live click only led an unknown visitor to another page, so it is not "maybe sent".
+    assert res["status"] == "no_form" and not res["submission_attempted"], res
     assert res["filled"] == 0 and events == []
 
 

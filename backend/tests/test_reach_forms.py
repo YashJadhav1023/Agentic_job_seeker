@@ -144,9 +144,15 @@ def test_an_open_workday_job_without_a_button_gets_its_own_form_address(world, m
 
 
 def test_a_workday_job_that_is_not_proven_open_is_not_opened(world, monkeypatch):  # noqa: F811
-    monkeypatch.setattr(career_resolve, "workday_open", lambda url, title="": False, raising=False)
+    monkeypatch.setattr(career_resolve, "workday_open", lambda url, title="": None, raising=False)
     r = world({WD: posting(""), WD + "/apply/applyManually": posting(FORM)}, url=WD)
     assert not any(u.endswith("/applyManually") for _, u, _ in r["log"]) and r["reason_code"] == "workday_apply_missing" and r["screenshot"], r
+
+
+def test_a_workday_job_that_takes_no_application_is_closed(world, monkeypatch):  # noqa: F811
+    monkeypatch.setattr(career_resolve, "workday_open", lambda url, title="": False, raising=False)
+    r = world({WD: posting(""), WD + "/apply/applyManually": posting(FORM)}, url=WD)
+    assert r["status"] == "closed" and not r["filled"], r
 
 
 # ---------------------------------------------------------------- a job site is not the employer
@@ -156,3 +162,8 @@ def test_nothing_is_pressed_on_a_job_site(world):  # noqa: F811
     r = world({url: posting('<button type=button onclick="fetch(\'/api/quick\',{method:\'POST\'})">Apply now</button>', head=data)}, url=url)
     assert r["status"] == "no_form" and r["reason_code"] == "job_site" and not r["submission_attempted"], r
     assert not [x for x in r["log"] if x[0] == "POST"], r
+
+
+def test_a_list_page_titled_like_the_job_is_not_the_job(world):  # noqa: F811
+    r = world({JOB: html("<h1>Open roles</h1><p>QA Engineer</p><button>Apply</button><p>DevOps Engineer</p><button>Apply</button>")})
+    assert r["status"] == "no_form" and not r["submission_attempted"] and not r["filled"], r

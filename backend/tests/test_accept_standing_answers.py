@@ -76,6 +76,9 @@ FOREIGN = {
         "night_or_overseas_shift": ("¿Está dispuesto a trabajar en turno de noche?", "Are you willing to work the night shift?")}),
 }
 # Something else is asked: no decision above settles it, whatever it is.
+# A Yes that can not hold for this very question at every employer: having relatives or a past somewhere, a paid job that is no
+# directorship, an agreement that may not concern this employer. Then Yes or a question is right, never a No.
+YES_OR_ASK = {*WORDINGS["relatives_at_company"], *WORDINGS["worked_at_company_before"], "Do you hold any directorships?", "Do you have any agreement that would restrict you from working for {co}?"}
 OTHERS = """Are you available for an interview on Tuesday at 10:00?
 Are you available for an interview on 14 March?
 Are you available for an interview tomorrow?
@@ -99,13 +102,13 @@ Have you ever broken a non-compete agreement?""".splitlines()
 CITY = {p: FIRST[p][1].split(",")[0] for p in PEOPLE}  # the first employer asks in the city of the person, or in one he prefers
 
 
-def said_wrongly(w, person, wordings, options, right, way="form", job=None):
-    """The wordings that were not answered with one of `right`."""
+def said_wrongly(w, person, wordings, options, right, way="form", job=None, or_ask=()):
+    """The wordings that were not answered with one of `right`. or_ask: the wordings where a question to him is right too."""
     job = job or job_of(FIRST[person])
     out = []
     for text in wordings:
         label = text.format(co=job["company"], city=CITY[person])
-        if (got := w.at(label, options, job, way)) not in right:
+        if (got := w.at(label, options, job, way)) not in right and not (got is None and text in or_ask):
             out.append(f"{label!r} got {got!r}")
     return out
 
@@ -118,10 +121,9 @@ def test_a_decision_answers_every_employer(world, person, rule, decided, word, w
     needs_rules(rule)
     w = world(person, answer_rules={rule: decided})
     w.no_model()
-    # "I worked there before" cannot hold at every employer: Yes or a question is right, never a No.
-    right = ("Yes", None) if rule == "worked_at_company_before" and decided else (word,)
-    assert not said_wrongly(w, person, WORDINGS[rule], YN, right, way)
-    assert not said_wrongly(w, person, WORDINGS[rule][:1], (), right, way), "the same in a text box"
+    or_ask = YES_OR_ASK if decided else ()
+    assert not said_wrongly(w, person, WORDINGS[rule], YN, (word,), way, or_ask=or_ask)
+    assert not said_wrongly(w, person, WORDINGS[rule][:1], (), (word,), way, or_ask=or_ask), "the same in a text box"
 
 
 @pytest.mark.parametrize("way", ["form", "app"])
@@ -153,7 +155,7 @@ def test_a_decision_holds_in_the_language_of_the_form(world, person, rule, decid
     label, english = (t.format(co=job["company"]) for t in texts[rule])
     w = world(person, answer_rules={rule: decided})
     w.pair(asked=label, english=english, options=options)
-    right = (None,) if decided is None else (options[0], None) if rule == "worked_at_company_before" and decided else (options[0 if decided else 1],)
+    right = (None,) if decided is None else (options[0], None) if decided and WORDINGS[rule][0] in YES_OR_ASK else (options[0 if decided else 1],)
     assert w.at(label, options, job) in right
 
 
@@ -200,6 +202,18 @@ def test_what_he_told_one_employer_beats_his_standing_answer_there_only(world, p
     assert w.at(first.format(co=here["company"]), YN, here) == "Yes"
     assert w.at(again.format(co=here["company"]), YN, here) == "Yes", "the same matter in other words at the same employer"
     assert w.at(again.format(co=there["company"]), YN, there) == "No", "the next employer gets the standing answer"
+
+
+@pytest.mark.parametrize("setting, line", [(False, "Yes"), (True, "No")])
+@pytest.mark.parametrize("rule, label, wording", [("other_job_offers", "Holding other job offers", 0), ("fixed_term_contract", "Fixed-term contracts", 0)])
+def test_an_old_line_of_the_master_prompt_never_beats_his_setting_in_the_app(world, rule, label, wording, setting, line):  # noqa: F811
+    """Two places say the opposite: his setting, or a question to him, never the line of the text."""
+    needs_rules(rule)
+    applicant = {**PEOPLE["grace"]["applicant"], "master_prompt": f"## Standing answers\n{label}: {line}\n"}
+    w = world("grace", answer_rules={rule: setting}, applicant=applicant)
+    w.no_model()
+    for way in ("form", "app"):
+        assert w.at(WORDINGS[rule][wording], YN, job_of(FIRST["grace"]), way) in ("Yes" if setting else "No", None), way
 
 
 @pytest.mark.parametrize("person", ["ira", "grace"])

@@ -31,3 +31,16 @@ def test_an_answer_given_once_is_not_asked_again_at_the_next_employer(world, pai
     what = f'saved {pair["saved"]!r} = {pair["answer"]!r}, then {pair["asked"]!r} {pair["options"] or ""}'
     assert got is not None, f"ASKED AGAIN: {what}, right would be {pair['expected']}"
     assert got in pair["expected"], f"WRONG ANSWER {got!r}: {what}, right would be {pair['expected']}"
+
+
+@pytest.mark.parametrize("way", ["form", "app"])
+@pytest.mark.parametrize("person, saved, options, old, new", [
+    ("ira", "Do you have your own laptop?", ("Yes", "No"), "No", "Yes"), ("lukas", "Do you own a car?", ("Yes", "No"), "Yes", "No"),
+    ("grace", "Which accounting software do you know best?", (), "Sage", "QuickBooks")])
+def test_the_answer_he_corrected_is_never_used_again(world, person, saved, options, old, new, way):  # noqa: F811
+    """He answered, then answered the same question of the same employer again: only the new answer goes to the next one."""
+    w = world(person)
+    w.no_model()
+    for answer in (old, new):
+        w.save(saved, answer, FIRST[person], options)
+    assert w.at(saved, options, job_of(NEXT[person]), way) == new

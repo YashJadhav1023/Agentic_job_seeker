@@ -23,6 +23,12 @@ def labelled(value, amount) -> bool:
     return bool(re.search(r"\bINR\b", text) and re.search(r"\bper year\b", text, re.I)) and re.sub(r"\D", "", text) == str(amount)
 
 
+def converted(value, amount, months: int = 12) -> bool:
+    """The exact amount for one month, with its currency and its own period."""
+    text = str(value or "")
+    return bool(re.search(r"\bINR\b", text) and re.search(r"\bper month\b", text, re.I)) and re.sub(r"\D", "", text) == str(amount // months) and not amount % months
+
+
 def owner(world, person, amount, rule=True):  # noqa: F811
     w = world(person, compensation={"expected_ctc_inr": amount, "current_ctc_inr": 1200000}, answer_rules={RULE: rule})
     w.no_model()
@@ -37,6 +43,14 @@ def test_outside_india_the_saved_amount_is_written_with_inr_and_per_year(world, 
     w = owner(world, person, amount)
     got = {label: w.at(label, (), job_of(("Fernhollow", place)), way) for label in PLAIN}
     assert not {k: v for k, v in got.items() if not labelled(v, amount)}
+
+
+@pytest.mark.parametrize("label", PLAIN[:3])
+@pytest.mark.parametrize("place", ["Pune, India or London, United Kingdom", "Remote (India, Germany)", "Indiana, United States", "Indianapolis, IN"])
+def test_a_job_in_india_or_abroad_never_gets_a_bare_number_of_rupees(world, place, label):  # noqa: F811
+    """Several places, or a place abroad that only begins like India: not clearly in India."""
+    got = owner(world, "ira", 1800000).at(label, (), job_of(("Fernhollow", place)))
+    assert got is None or labelled(got, 1800000), got
 
 
 @pytest.mark.parametrize("person, amount", AMOUNTS)
@@ -83,8 +97,9 @@ def test_a_box_for_numbers_is_asked_once_and_then_filled_for_this_employer_only(
 @pytest.mark.parametrize("place", ["Remote", "London, United Kingdom"])
 @pytest.mark.parametrize("label", ["Expected monthly salary", "Expected hourly rate", "What is your expected daily rate?"])
 def test_another_period_never_gets_the_yearly_amount_as_if_it_were_its_own(world, label, place):  # noqa: F811
+    """His yearly amount with its label, or the exact amount per month in a box for a month: both are true. A bare number is not."""
     got = owner(world, "ira", 1800000).at(label, (), job_of(("Fernhollow", place)))
-    assert got is None or labelled(got, 1800000)
+    assert got is None or labelled(got, 1800000) or "month" in label and converted(got, 1800000), got
 
 
 @pytest.mark.parametrize("place", ["Remote", "Toronto, Canada"])

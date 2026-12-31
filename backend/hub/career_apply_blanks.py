@@ -149,6 +149,8 @@ def look(scope) -> list[dict]:
             state = bool(d.get("uploaded") or d.get("resume_done"))
         elif d.get("kind") == "file":
             state = bool(state or d.get("uploaded") or d.get("resume_done"))
+        elif d.get("widget") == "editor_frame":
+            state = bool(str(d.get("value") or "").strip())
         elif state is None and str(d.get("value") or "").strip():
             state = True
         d.update(held=state, invalid=bool(got.get("invalid")), native=bool(got.get("native")), said=got.get("said") or [])
@@ -171,6 +173,37 @@ def gaps(scope, *, files: bool = True, uploads: dict | None = None) -> list[dict
             groups.add(d["group"])
         out.append(d)
     return out
+
+
+def standing(scope) -> list[dict]:
+    """What keeps this form from being complete and no answer can change: a required control nobody here can operate, a
+    read-only box that is empty, a closed section with an unanswered required question. Read right before Submit or Next."""
+    from page_reader_js import STANDING_JS
+    try:
+        scope.evaluate(_SHOW_JS, [SKIP_ATTR, False])
+        try:
+            found = scope.evaluate(STANDING_JS)
+        finally:
+            scope.evaluate(_SHOW_JS, [SKIP_ATTR, True])
+    except Exception as e:  # noqa: BLE001 - the page moved on; the next look decides
+        _skip(e)
+        return []
+    # A human check is the owner's and has its own way (career_apply_browser._blocked).
+    return [d for d in found if name(d) and not re.search(r"captcha", f"{name(d)} {d.get('id')} {d.get('name')}", re.I)]
+
+
+def open_section(scope, opened: list) -> bool:
+    """Open one closed section that hides an unanswered required question; each one at most twice (an accordion closes the
+    others). True: the form shows more than before."""
+    from page_reader_js import OPEN_SECTION_JS
+    try:
+        found = scope.evaluate(OPEN_SECTION_JS, [x for x in opened if opened.count(x) >= 2])
+    except Exception as e:  # noqa: BLE001
+        _skip(e)
+        return False
+    if found:
+        opened.append(found)
+    return bool(found)
 
 
 def require(scope, keys) -> None:
@@ -530,6 +563,21 @@ class Submission:
         except Exception:  # noqa: BLE001 - an unreadable page proves nothing
             return True
 
+    def untouched(self) -> bool:
+        """Everything that was filled is still in the form. An emptied or rebuilt form also follows an accepted application."""
+        now = {key(d): d for d in look(self.scope)}
+        return bool(self.before) and all(k in now and value(now[k]) == value(old) for k, old in self.before.items() if old["held"] is True and old.get("kind") != "file")
+
+    def says_missing(self, new_text: str) -> str:
+        """The page's own new line that a required answer is missing, "" unless it is certain that nothing was sent. For a
+        refusal that names no control the reader knows: the same proof as refused(), without the field."""
+        line = next((" ".join(x.split())[:200] for x in new_text.splitlines() if len(x) <= 300 and MISSING_RX.search(x)), "")
+        try:
+            same = (self.token and self.page.url.split("#", 1)[0] == self.url and self.scope.evaluate("() => window.__ajsPressed || ''") == self.token)
+        except Exception:  # noqa: BLE001
+            return ""
+        return line if line and same and self.traffic.nothing_sent() and not self.maybe_sent() and self.untouched() else ""
+
     def refused(self, new_text: str = "") -> list[dict]:
         """The fields the page rejected, or [] unless it is certain that nothing was sent: the same document, everything
         that was filled still there, no request that can have carried the form (or the server answered it 400/422), and
@@ -561,6 +609,11 @@ class Submission:
         return out
 
 
+# The page says that an answer is missing. "Required" alone also stands in ordinary text, so it needs a field or a question.
+MISSING_RX = re.compile(r"\b(?:required|mandatory|missing)\b[^.\n]{0,40}\b(?:fields?|questions?|answers?|information|items?)\b|\b(?:fields?|questions?|answers?|this|items?)\b[^.\n]{0,40}\b(?:(?:is|are) (?:required|mandatory|missing|empty|blank)|required)\b|"
+                        r"\S.{0,120}\b(?:is|are) (?:required|mandatory|missing)\b|\b(?:required|mandatory|missing) *: *\S|\b(?:can(?:not|'t|\u2019t)|must not) be (?:blank|empty|left blank)\b|"
+                        r"\bplease (?:enter|select|choose|provide|answer|fill|complete|check|correct|pick|specify)\b|"
+                        r"\b(?:pflichtfeld|bitte (?:ausf\u00fcllen|w\u00e4hlen|angeben)|champs? obligatoires?|(?:campos?|campo) (?:obligatorios?|obrigat[o\u00f3]rios?|obbligatori?o?)|verplichte? veld)", re.I)
 _ERROR_RX = re.compile(r"\b(?:required|invalid|missing|correct|error|must|please)\b", re.I)
 
 

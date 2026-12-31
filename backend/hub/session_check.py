@@ -382,6 +382,7 @@ def resume_pending(now=time.time) -> dict:
             if ids:
                 try:
                     out[platform] = selected_apply.enqueue(profile, ids, False)
+                    selected_apply.continued_by_app(out[platform])
                 except Exception as exc:  # noqa: BLE001 - planned again above
                     print(f"{platform}: continuing after the sign-in failed ({type(exc).__name__})", flush=True)
                     if int(plan["tries"]) + 1 < RESUME_TRIES:

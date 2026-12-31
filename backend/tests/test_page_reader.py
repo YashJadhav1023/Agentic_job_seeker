@@ -480,3 +480,42 @@ def test_component_kits(page, kit):
     offered = {(d["question"], d["kind"]) for d in page.evaluate(js.COLLECT_JS)}
     assert [("+" if (d["question"], d["kind"]) in offered else "") + f'{d["question"]} {d["kind"]}' for d in fields] == KIT_SAYS[kit]
     assert all(d["need"] == "yes" for d in fields) and page.evaluate(reader.INVENTORY_JS)["unmatched"] == []
+
+PRESSED = "<div class=q><p id=q1>{q}</p><ul aria-labelledby=q1>{b}</ul></div>"
+PILLS = "".join(f"<li><button type=button aria-pressed=false>{x}</button></li>" for x in ("Platform", "Data", "Security"))
+
+
+@pytest.mark.parametrize("question,kind", [("Which team would you like to join? *", "radio"), ("Which team would you like to join?", None), ("Select all that apply: teams *", "unknown")])
+def test_buttons_that_say_whether_they_are_pressed(page, question, kind):
+    """With a required mark they are a choice; without one they may be a filter; several answers are no single choice."""
+    fields = read(page, "<form><label>City *<input name=c></label>" + PRESSED.format(q=question, b=PILLS) + "<button>Submit application</button></form>")
+    hits = [d for d in fields if d["question"] == question]
+    assert [d["kind"] for d in hits] == ([kind] if kind else [])
+    if kind:
+        assert hits[0]["need"] == "yes"
+    if kind == "radio":
+        assert [o["text"] for o in hits[0]["options"]] == ["Platform", "Data", "Security"]
+
+
+def test_the_filler_gets_a_switch_as_yes_or_no_and_an_untouched_one_has_no_answer(page):
+    read(page, "<form><label>City *<input name=c></label><div><span id=l>Willing to relocate *</span><button type=button role=switch aria-checked=false aria-labelledby=l style='width:40px;height:20px'></button></div></form>")
+    def switch():
+        return next(d for d in page.evaluate(js.COLLECT_JS) if d.get("widget") == "switch")
+    d = switch()
+    assert (d["kind"], d["required"], d["checked"], [o["text"] for o in d["options"]]) == ("radio", True, False, ["Yes", "No"])
+    assert cb._apply_control(page, d, "choose", 1) and [o["checked"] for o in switch()["options"]] == [False, True]
+    assert cb._apply_control(page, switch(), "choose", 0) is False   # this one does not react: never "filled"
+
+
+def test_what_stands_in_the_way_of_submit(page):
+    """A read-only empty box, a hidden list and a closed section with an open question stop the form; answered ones do not."""
+    import career_apply_blanks as blanks
+    body = """<form><label>City *<input name=c></label><label>Start date *<input name=s readonly {v}></label>
+      <h3><button type=button aria-expanded=false aria-controls=b1 onclick="b1.hidden=false;this.setAttribute('aria-expanded',true)">More about you</button></h3><div id=b1 hidden><label>Notice period *<input name=n {v}></label></div><button>Submit application</button></form>"""
+    read(page, body.format(v=""))
+    assert [d["question"] for d in blanks.standing(page)] == ["Start date *", "More about you"]
+    opened = []
+    assert blanks.open_section(page, opened) and opened == ["More about you"] and not blanks.open_section(page, opened)
+    assert [d["question"] for d in blanks.standing(page)] == ["Start date *"]
+    read(page, body.format(v="value=x"))
+    assert blanks.standing(page) == []

@@ -412,7 +412,9 @@ def _pick(scope, control, label, required, facts, job, ask, **where):
     if not re.fullmatch(r"[\w:.-]{1,160}", list_id):
         return False
     control.click(timeout=2000)
-    options = scope.locator(f'[id="{list_id}"][role=listbox]:visible [role=option]:visible')
+    # Oracle draws the list as a grid with one row per choice.
+    options = scope.locator(f'[id="{list_id}"][role=listbox]:visible [role=option]:visible, '
+                            f'[id="{list_id}"][role=grid]:visible [role=row]:visible:not(:has([role=columnheader]))')
     options.first.wait_for(timeout=1800)
     labels = [text.strip() for text in options.all_inner_texts()]
     index = kit.answer(label, labels, required, facts, job, ask, **where)

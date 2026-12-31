@@ -1385,15 +1385,42 @@ _SCAN = r"""
       d: {kind:'radio', type:'radio', widget:'yesno_buttons', label:'', options, i:options[0].i, checked: options.some(o => o.checked), required:false, value:'', name:(entry && entry.id) || ''}};
     add(c);
   }
-  // Controls a person sees and no code here can answer yet. They are named, never guessed.
+  // A question answered by pressing one of several buttons that say themselves whether they are pressed. Read as a choice
+  // only when the question carries a required mark (see below): elsewhere such buttons are filters and tool bars.
+  for (const b of queryDeep(root, 'button[aria-pressed],[role=button][aria-pressed]')) {
+    if (taken.has(b) || outside(b) || !vis(b) || !txt(b) || b.closest('[data-ajs-yn],[role=toolbar],[role=radiogroup],[role=listbox],[role=menu],[class*=toolbar i]')) continue;
+    let box = up(b), btns = [];
+    for (let i = 0; i < 4 && box && box !== root && !box.matches('form,body'); i++, box = up(box)) {
+      btns = [...box.querySelectorAll('button[aria-pressed],[role=button][aria-pressed]')].filter(x => vis(x) && txt(x));
+      if (btns.length > 1) break;
+    }
+    if (btns.length < 2 || btns.length > 40 || btns.some(x => taken.has(x)) || new Set(btns.map(x => fold(txt(x)))).size !== btns.length || !box || box === root || box.matches('form,body')
+        || [...box.querySelectorAll('input:not([type=hidden]),select,textarea')].some(seen)) continue;
+    const options = btns.map(x => ({i: tag(x, 'o'), text: txt(x), value: txt(x), checked: x.getAttribute('aria-pressed') === 'true'}));
+    const c = {el: btns[0], box, members: btns, group: null, options: options.map(o => fold(o.text)), pressed: true, tags: btns.map((x, k) => [x, options[k].i]),
+      d: {kind:'radio', type:'radio', widget:'yesno_buttons', label:'', options, i:options[0].i, checked: options.some(o => o.checked), required:false, value:'', name:box.id || ''}};
+    const by = (box.getAttribute('aria-labelledby') || '').split(/\s+/).map(id => id && document.getElementById(id)).filter(Boolean), named = by.map(txt).join(' ').trim() || box.getAttribute('aria-label') || '';
+    c.tied = named ? [{t: named, from: 'group', node: by[0] || null}] : [];
+    add(c);
+  }
+  // Controls a person sees and no code here can answer yet. They are named, never guessed. The three kinds in DRIVES are
+  // operated by the server's filler (career_apply_browser._drive), so its own scan (not FULL) gets them as ordinary fields.
   const unknown = (el, widget, more = {}) => add({el, box: el, unknown: true, d: {kind:'unknown', type:'unknown', widget, tag:el.tagName.toLowerCase(), i:tag(el, 'e'), label:'', name:el.getAttribute('name') || '', id:el.id || '',
     role:el.getAttribute('role') || '', value:'', checked:false, maxlength:0, autocomplete:'', options:[], required:false, ...more}});
   for (const el of queryDeep(root, '[role=slider],[role=spinbutton],[role=switch],iframe')) {
     if (el.tagName === 'INPUT' || outside(el) || !vis(el) && el.getAttribute('role') !== 'slider' || !seen(el) || [...taken].some(x => x.contains(el))) continue;
+    if (!FULL && el.tagName !== 'IFRAME' && el.getAttribute('aria-disabled') === 'true' || el.getAttribute('aria-readonly') === 'true') continue;
     if (el.tagName === 'IFRAME') {
       let body = null;
       try { body = el.contentDocument && el.contentDocument.body; } catch (_) {}
-      if (body && (body.isContentEditable || el.contentDocument.designMode === 'on')) unknown(el, 'editor_frame', {value: plain(body.innerText)});
+      if (body && (body.isContentEditable || el.contentDocument.designMode === 'on')) unknown(el, 'editor_frame', {value: plain(body.innerText), ...(FULL ? {} : {kind: 'textarea', type: 'textarea'})});
+    } else if (!FULL && el.getAttribute('role') === 'switch') {
+      const i = tag(el, 'e'), on = el.getAttribute('aria-checked') === 'true';
+      // A switch that stands on "off" says nothing yet: "no" is an answer only when the filler put it there.
+      const options = [{i, text: 'Yes', value: 'Yes', checked: on}, {i: i + '-no', text: 'No', value: 'No', checked: !on && el.getAttribute('data-ajs-answered') === 'no'}];
+      add({el, box: el, unknown: true, d: {kind:'radio', type:'radio', widget:'switch', tag:el.tagName.toLowerCase(), i, label:'', name:el.getAttribute('name') || '', id:el.id || '', role:'switch', value:'', checked: options.some(o => o.checked), options, required:false}});
+    } else if (!FULL && el.getAttribute('role') === 'slider' && el.getAttribute('aria-valuenow') !== null) {
+      unknown(el, 'aria_slider', {kind: 'text', type: 'range', role: '', value: el.getAttribute('aria-valuenow') || '', min: el.getAttribute('aria-valuemin') || '', max: el.getAttribute('aria-valuemax') || ''});
     } else unknown(el, el.getAttribute('role'), {value: el.getAttribute('aria-valuetext') || el.getAttribute('aria-valuenow') || '', checked: el.getAttribute('aria-checked') === 'true'});
   }
 
@@ -1418,6 +1445,9 @@ _SCAN = r"""
       if (!d.label || (c.bare || root === document && !formLike(c.el)) && !(c.src && (RD.starred(c.src.t) || c.src.css || c.mark || c.src.node && c.src.node.closest('label,[class*=label i],[class*=question i]')))) c.drop = true;
     }
     if (c.yesno && !d.label) c.drop = true;
+    if (c.pressed && (!d.label || d.need !== 'yes')) c.drop = true;
+    // Several of these buttons may be pressed: one choice would not answer it.
+    if (c.pressed && /\b(?:all that|select all|one or more|multiple|as many|at least|up to \d|max(?:imum)?)\b/i.test([d.label, d.hint || ''].join(' '))) { d.kind = d.type = 'unknown'; d.widget = 'buttons'; }
     // A checkbox that is one option of a "select all that apply" group: remember the group's prompt so the app can
     // show ONE multi-select question instead of separate Yes/No cards. Single boxes (e.g. consent) stay standalone.
     // Phenom wraps notification opt-ins and a separate data agreement in one fieldset headed "You are applying for - <role>".
@@ -1525,13 +1555,14 @@ _SCAN = r"""
       const head = b.closest(RD.HEAD) || b, body = (b.getAttribute('aria-controls') || '').split(/\s+/).map(id => id && document.getElementById(id)).find(Boolean)
         || (b.tagName === 'SUMMARY' ? b.parentElement : head.nextElementSibling);
       if (!body) continue;
+      if (body.querySelector('input[type=password]')) continue;   // a folded login box beside the form
       const inside = [...body.querySelectorAll(RD.FIELD)].filter(e => !drawn(e) && !e.disabled).map(e => ({e, src: tied(e).find(real)}))
         .filter(o => o.e.required || o.e.getAttribute('aria-required') === 'true' || o.src && (RD.starred(o.src.t) || o.src.node && RD.cssStar(o.src.node)));
       if (!inside.length) continue;
       const names = [...new Set(inside.map(o => o.src ? plain(o.src.t) : o.e.name))].filter(Boolean);
       const d = {kind:'unknown', type:'unknown', widget:'closed_section', tag:b.tagName.toLowerCase(), i:tag(b, 'e'), label:txt(b).slice(0, 300), question:plain(txt(b)), name:'', id:b.id || '', role:b.getAttribute('role') || '', value:'', checked:false, maxlength:0, autocomplete:'', options:[],
-        inside: names.slice(0, 20), required:true, need:'yes', need_why:'', section:'', entry:0, parent:'', peers:[], hint:names.join(' | ').slice(0, 400), unit:'', format:'', origin:'unknown', state:'ok', seen:true, trap:false, form_id:'page', chosen:null, parts:[]};
-      const f = b.closest('form'); if (f) d.form_id = f.id || f.getAttribute('name') || 'form:' + [...document.querySelectorAll('form')].indexOf(f);
+        inside: names.slice(0, 20), empty: inside.filter(o => /^(?:radio|checkbox)$/.test(o.e.type) ? ![...body.querySelectorAll('input')].some(x => x.checked && (x === o.e || o.e.name && x.name === o.e.name)) : !(o.e.value || '').trim()).length, required:true, need:'yes', need_why:'', section:'', entry:0, parent:'', peers:[], hint:names.join(' | ').slice(0, 400), unit:'', format:'', origin:'unknown', state:'ok', seen:true, trap:false, form_id:'page', chosen:null, parts:[]};
+      const f = inside[0].e.form || b.closest('form'); if (f) d.form_id = f.id || f.getAttribute('name') || 'form:' + [...document.querySelectorAll('form')].indexOf(f);
       list.push({el: b, d, tags: [[b, d.i]]});
     }
   }
@@ -1552,4 +1583,18 @@ def script(full: bool, result: str, tag: bool = True) -> str:
 
 
 READER_JS = script(True, "offered.map(c => c.d)")
+# What stands between the filled form and Submit although no code can fill it: a required control nobody can operate, a
+# read-only box that is empty, a closed section with an unanswered required question. The numbers of the last look stay.
+# What an adapter handled (its mark is set aside by career_apply_blanks.standing) and a slot that shows its file are done.
+STANDING_JS = script(True, """offered.filter(c => ![c.el, c.box].some(e => e && (e.closest('[data-ajs-skip-aside]') || e.querySelector('[data-ajs-skip-aside]')))
+    && !(c.d.kind === 'unknown' && c.box && /[\\w)\\]-]\\.(?:pdf|docx?|rtf|txt|odt)\\b/i.test(txt(c.box))) && c.d.need === 'yes' && c.d.seen && !c.d.trap && c.d.chosen !== false
+    && (c.d.kind === 'unknown' ? !['switch', 'editor_frame'].includes(c.d.widget) && !(c.d.widget === 'slider' && c.el.getAttribute('aria-valuenow') !== null)
+          && !(c.d.widget === 'hidden_field' && c.d.value) && (c.d.widget !== 'closed_section' || c.d.empty > 0)
+        : c.d.state === 'readonly' && !c.d.value)).map(c => c.d)""", tag=False)
+# Opens the first closed section (not named in `done`) that holds an unanswered required question. -> its name, "" = none.
+OPEN_SECTION_JS = "(done) => (" + script(True, """(() => { for (const c of offered) {
+    const b = c.el, d = c.d, name = d.question || d.i;
+    if (d.widget !== 'closed_section' || !d.empty || d.chosen === false || done.includes(name) || b.type === 'submit' && b.form || /^(?:\\+|(?:add|edit|show|hide|view|read|see)\\b|(?:more|less)$)/i.test(name)
+        || b.tagName === 'A' && !/^(?:#.*|javascript:.*|)$/i.test(b.getAttribute('href') || '')) continue;
+    b.click(); return name; } return ''; })()""", tag=False) + ")()"
 INVENTORY_JS = script(True, "{...inventory, controls: offered.length, forms: m ? RD.chosenForm(controls, top) : null, error: broken}", tag=False)

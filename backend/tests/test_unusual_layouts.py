@@ -124,30 +124,17 @@ def serve(tmp_path, monkeypatch):
 READ = "() => { let ev = [], st = {}; try { ev = EV; st = state(); } catch (e) { /* the thank-you page has no fields */ } return {ev, st}; }"
 
 
-# Pages the server still fills wrongly or leaves without the right reason.
-SERVER_LATER = {
-    **dict.fromkeys(("cover_text_maxlength", "ctl_prefilled_wrong_company", "ctl_reference_named_in_label", "date_format_in_hint_below",
-                     "date_three_text_boxes", "drag_to_rank", "emergency_contact_heading", "french_first_last", "limit_only_in_a_counter",
-                     "name_and_surname", "notice_unit_preselected_months", "number_starts_at_zero", "phone_country_code_preselected",
-                     "phone_prefix_printed_before_box", "phone_ten_digits_only", "preselected_radio_contradicts_profile", "reference_person_block",
-                     "repeated_education_blocks", "repeated_job_blocks", "salary_currency_preselected_usd", "salary_period_preselected_month",
-                     "salary_unit_after_the_box", "select_first_option_is_a_real_value", "slider_native", "slider_native_opinion",
-                     "spanish_two_surnames", "toggle_switch_button",),
-                    "the decision about values the page or its parser put there, their format and whose data a block asks for"),
-    **dict.fromkeys(("date_calendar_only", "rich_editor_in_iframe", "slider_aria", "stars_buttons_only",),
-                    "the page reader's unknown or folded required control as a stop in the last check"),
-}
-
-def later(ids, waiting):
-    """Known gaps that another step of the plan closes; each mark goes with that step, all of them before the final gate."""
-    return [pytest.param(x, id=i, marks=[pytest.mark.xfail(reason="waits for " + waiting[i], strict=False)] if i in waiting else []) for i, x in ids]
-
-
 SERVER = [c for c in CASES if "server" in c["engines"] and c["id"] != "trap_second_email"]
 PHONE_CASES = [c for c in CASES if "phone" in c["engines"]]
 
 
-@pytest.mark.parametrize("case", later([(c["id"], c) for c in SERVER], SERVER_LATER))
+# What the page must show in the end. The bot can not know which star is lit, move a list by hand or press a day in a
+# drawn calendar: there it stops before Submit. The others are filled and read back.
+CONTROLS = {"toggle_switch_button": "correct", "slider_aria": "correct", "rich_editor_in_iframe": "correct",
+            "stars_buttons_only": "safe_stop", "drag_to_rank": "safe_stop", "date_calendar_only": "safe_stop"}
+
+
+@pytest.mark.parametrize("case", SERVER, ids=[c["id"] for c in SERVER])
 def test_server_filler(browser, serve, F, tmp_path, monkeypatch, case):  # noqa: F811
     monkeypatch.setattr(cb, "CONFIRMATION_WAIT_MS", 1500)
     seen, asked, close = {}, [], cb._close_page
@@ -180,6 +167,59 @@ def test_server_filler(browser, serve, F, tmp_path, monkeypatch, case):  # noqa:
     keep("server", case, verdict, notes, status=r["status"], reason=r.get("reason"), asked=asked, attempted=r["submission_attempted"],
          failures=r.get("field_failures"), held=seen.get("st"), events=seen.get("ev"), diag=str(r.get("diagnostics"))[:600])
     assert verdict != "wrong", (notes, r["status"], r.get("reason"), asked)
+    if case["id"] in CONTROLS:
+        assert verdict == CONTROLS[case["id"]], (notes, r["status"], r.get("reason"), asked)
+    if verdict == "safe_stop":
+        assert not r["submission_attempted"], (r["status"], r.get("reason"))
+
+
+TEAM = "<div class=row id=team><p>Which team would you like to join?{star}</p>" + "".join(
+    f"<button type=button aria-pressed=false onclick=\"document.querySelectorAll('#team button').forEach(b => b.setAttribute('aria-pressed', b === this))\">{t}</button>"
+    for t in ("Platform", "Data", "Security")) + "</div>"
+TEAM_JS = "G.team = () => (document.querySelector('#team [aria-pressed=true]') || {}).innerText || '';"
+
+
+def _apply(browser, serve, F, tmp_path, html, owner=()):  # noqa: F811
+    asked, events = [], []
+
+    def ask_user(question, options, image=None):
+        asked.append((question, list(options or [])))
+        return next((a for rx, a in owner if re.search(rx, question, re.I)), None)
+    ctx = browser.new_context()
+    ctx.set_default_timeout(8000)
+    try:
+        ctx.expose_binding("nrEvent", lambda _s, e: events.append(json.loads(e)))
+        url = serve(html)
+        ctx.route("**/*", lambda r: r.continue_() if r.request.url.startswith("http://127.0.0.1:") else r.abort())
+        r = ca.apply_one(ctx, {"id": 92, "url": url, "title": "DevOps Engineer", "company": "Acme", "location": "Pune, India"}, F, False,
+                         platform="career", shot_dir=tmp_path / "shots", ask_user=ask_user)
+    finally:
+        ctx.close()
+    return r, asked, events
+
+
+def _form(body, script, req, script_check=""):
+    import unusual_pages as up
+    n = len(up.CASES)
+    up.page("tmp", "tmp", body, req=req, script=script + script_check)
+    return up.CASES.pop(n)["html"]
+
+
+def test_a_starred_group_of_choice_buttons_is_asked_as_a_choice_and_pressed(browser, serve, F, tmp_path, monkeypatch):  # noqa: F811
+    monkeypatch.setattr(cb, "CONFIRMATION_WAIT_MS", 1500)
+    r, asked, events = _apply(browser, serve, F, tmp_path, _form(TEAM.format(star=" *"), TEAM_JS, ["team"]), [("team", "Data")])
+    assert [o for q, o in asked if "team" in q] == [["Platform", "Data", "Security"]], asked
+    assert r["status"] == "applied" and [e["data"]["team"] for e in events if e["type"] == "sent"] == ["Data"], (r["reason"], events)
+
+
+def test_a_page_that_names_a_missing_answer_after_submit_sent_nothing(browser, serve, F, tmp_path, monkeypatch):  # noqa: F811
+    """The question has no mark, so only the page's own words after Submit say that it is required."""
+    monkeypatch.setattr(cb, "CONFIRMATION_WAIT_MS", 1500)
+    html = _form(TEAM.format(star=""), TEAM_JS, ["team"]).replace("Please check the highlighted answers.", "Please fill in all required fields.")
+    r, _, events = _apply(browser, serve, F, tmp_path, html)
+    assert [e["type"] for e in events] == ["rejected"]
+    assert r["status"] == "unresolved" and not r["submission_attempted"] and not r.get("maybe_sent"), r
+    assert "required fields" in r["reason"] and "Nothing was sent" in r["reason"]
 
 
 @pytest.mark.parametrize("case", PHONE_CASES, ids=[c["id"] for c in PHONE_CASES])

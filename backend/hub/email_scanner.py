@@ -383,7 +383,10 @@ def _handle_message(p: dict, user: str, msg, sent_emails: set, results: dict) ->
 
     # Check if already processed
     with core.db() as db:
-        if db.execute("SELECT id FROM email_replies WHERE message_id=?", (message_id,)).fetchone():
+        # Older versions stored the id with its line breaks, and a number that changed with every scan when the mail has none.
+        if db.execute("SELECT id FROM email_replies WHERE message_id=? OR TRIM(message_id,char(13,10,9,32))=? OR "
+                      "(message_id LIKE 'imap-%' AND ? LIKE 'imap-%' AND from_email=? AND subject=? AND body=?)",
+                      (message_id, message_id, message_id, from_email, subject, body[:4000])).fetchone():
             return
 
     draft = build_ai_reply_draft(p, from_name, subject, body, classification)

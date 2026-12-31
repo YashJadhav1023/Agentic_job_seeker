@@ -153,7 +153,8 @@ def test_linkedin_known_aws_years_in_browser(browser, site, F, tmp_path):
     context = browser.new_context()
     context.route("**/*", lambda r: r.continue_() if r.request.url.startswith(site + "/") else r.abort())
     try:
-        facts = dict(F, years=7, skill_years={"aws": 2})
+        # The page shows the address of the account; an address the profile does not know would rightly be asked about first.
+        facts = dict(F, years=7, skill_years={"aws": 2}, email="alex@example.com")
         result = cb.apply_one(context, dict(JOB, url=url, application_method="linkedin"),
                               facts, True, platform="linkedin", shot_dir=tmp_path / "shots", step_pause_ms=20)
         probe = context.new_page()

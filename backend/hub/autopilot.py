@@ -1615,7 +1615,7 @@ def email_phase(profile: dict, c: dict, dry: bool, job_ids: list | None = None) 
             if isinstance(exc, core.EmailBusy) or str(exc) == "daily email cap reached":
                 break
             if "already emailed" in str(exc):
-                set_job(j["id"], status="skip", reason=str(exc))
+                set_job(j["id"], status="skip", reason=str(exc), contact=ct["email"])
                 out["skipped_dupe"] += 1
                 note(j, "skipped", "recently_emailed")
             else:

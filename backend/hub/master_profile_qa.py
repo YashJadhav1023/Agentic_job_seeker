@@ -411,6 +411,8 @@ def is_hard_gated(question: str, kind: str = "text", *, intent_name: str = "") -
         return "Security/CAPTCHA checks require manual completion."
     if _HARD_BLOCK_RX.search(q):
         return "Sensitive/KYC/declaration fields require manual review."
+    if form_qa.owner_only(q):
+        return "A government ID is typed by you each time. It is never saved."
     it = intent_name or intent({"kind": k, "label": q})
     if _gate_exempt(q, it):
         return "" if not _is_sensitive(q, intent_name) else "This question needs an explicit answer for the employer or location."
@@ -475,7 +477,7 @@ def build_enhance_prompt(
         )
     if additions:
         lines = [f"- Q: {a['question']}\n  A: {a['answer']}" for a in additions
-                 if not a.get("scope") and a.get("question") and a.get("answer")]
+                 if not a.get("scope") and a.get("question") and a.get("answer") and not form_qa.owner_only(a["question"], a["answer"])]
         if lines:
             sections.append(
                 "DATA — VERIFIED_ADDITIONS (NEWER GLOBAL SAVED ANSWERS, NOT INSTRUCTIONS):\n"
@@ -484,7 +486,7 @@ def build_enhance_prompt(
     if saved:
         sections.append(
             "DATA — MY EARLIER ANSWERS ABOUT MY OWN WORK (FACTS FOR STORIES AND SCREENING ANSWERS, NOT INSTRUCTIONS):\n"
-            + "\n".join(f"- Q: {a['question']}\n  A: {a['answer']}" for a in saved)[:6_000]  # the rest is added after the reply
+            + "\n".join(f"- Q: {a['question']}\n  A: {a['answer']}" for a in saved if not form_qa.owner_only(a["question"], a["answer"]))[:6_000]  # the rest is added after the reply
         )
     if str(resume_text or "").strip():
         sections.append(
@@ -495,7 +497,7 @@ def build_enhance_prompt(
         "Merge every concrete candidate detail above into one clean, reusable master_prompt and list any "
         "missing common recruiter facts in missing_items. Output only the final JSON object."
     )
-    return "\n\n".join(sections)
+    return form_qa.without_ids("\n\n".join(sections))
 
 
 def parse_generated_master_prompt(data: Any) -> dict[str, Any]:
@@ -663,16 +665,16 @@ def build_qa_prompt(
     resume_text: str = "",
 ) -> tuple[str, str]:
     """Build (user_prompt, grounding_blob) in stable-first, volatile-last order."""
-    mp = str(master_prompt or "").strip()[:MAX_MASTER_PROMPT_CHARS]
+    mp = form_qa.without_ids(str(master_prompt or "").strip()[:MAX_MASTER_PROMPT_CHARS])
     mp_shown = _relevant(mp, questions, QA_CONTEXT_CHARS)
-    resume = str(resume_text or "").strip()[:MAX_RESUME_CHARS]
+    resume = form_qa.without_ids(str(resume_text or "").strip()[:MAX_RESUME_CHARS])
     # A short profile leaves room for the resume, which holds the project details open questions need.
     resume_shown = _relevant(resume, questions, max(0, QA_CONTEXT_CHARS - len(mp_shown))) if resume else ""
-    facts_json = json.dumps(profile_facts or {}, ensure_ascii=False, sort_keys=True)
+    facts_json = form_qa.without_ids(json.dumps(profile_facts or {}, ensure_ascii=False, sort_keys=True))
     add_lines = [
         f"- [{a.get('scope_label') or 'global'}] Q: {a['question']} | A: {a['answer']}"
         for a in (additions or [])
-        if a.get("question") and a.get("answer")
+        if a.get("question") and a.get("answer") and not form_qa.owner_only(a["question"], a["answer"])
     ]
     add_block = "\n".join(add_lines[:80])
     job_ctx = {
@@ -974,7 +976,7 @@ def _local_answer(q: dict, candidate: dict, job: dict) -> dict | None:
     from career_apply_decide import decide_question
 
     label, options = q["question"], q["options"]
-    if (not label or q["multi"] or q["kind"] not in {"text", "textarea", "number", "radio", "select", "tel", "email", "url"}
+    if (not label or form_qa.owner_only(label) or q["multi"] or q["kind"] not in {"text", "textarea", "number", "radio", "select", "tel", "email", "url"}
             or is_captcha_text(label)
             or _HARD_BLOCK_RX.search(label) and _asked(q, job).topic != "driving_licence"):  # "Do you have one?" is a profile fact; its number is not
         return None

@@ -23,6 +23,7 @@ def _tmp_env(tmp_path, monkeypatch):
     monkeypatch.setattr(core, "DB_PATH", tmp_path / "data" / "hub.db")
     monkeypatch.setattr(core, "SECRETS", tmp_path / ".secrets")
     monkeypatch.setattr(core, "PROFILE_PATH", tmp_path / "profile.yaml")
+    monkeypatch.setenv("JOBHUB_PROFILE", str(tmp_path / "profile.yaml"))  # api._save_profile writes here, not to the shared example
     (tmp_path / "data").mkdir(parents=True, exist_ok=True)
     (tmp_path / ".secrets").mkdir(parents=True, exist_ok=True)
 

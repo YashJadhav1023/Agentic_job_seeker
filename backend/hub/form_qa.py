@@ -154,7 +154,7 @@ def is_sensitive(question: str, intent_name: str = "") -> bool:
 
 def is_semantic_eligible(question: str, intent_name: str = "") -> bool:
     question = _TELL_US_RX.sub("Describe", str(question or ""))  # "us" is only the one who asks here
-    return bool(question and not is_sensitive(question, intent_name) and not _CONTEXTUAL.search(question))
+    return bool(question and not is_sensitive(question, intent_name) and not _CONTEXTUAL.search(question) and not owner_only(question))
 
 
 _TELL_US_RX = re.compile(r"^\s*(?:please )?tell us(?: briefly)? about\b|^\s*(?:please )?tell us (?=your\b)", re.I)
@@ -532,12 +532,166 @@ def _fits_question(canon: tuple, answer: str, options: list, kind: str) -> str |
     return answer
 
 
+# ------------------------------------------------------------------------------------------------ government ids
+# A PAN, Aadhaar, passport or other number of the state goes into the one form it was typed for. It is never kept as an answer,
+# used again or shown to a model, also not a number that an older version stored: such a row stays where it is and is ignored.
+GIVEN_ONCE = "Given for one application. It is not saved."
+_ONCE_HOURS = 24  # an id typed after the form closed waits this long for that form, then it is deleted unused
+_NOW_RX = re.compile(r"\s*\|\s*now:.*$", re.S)
+_PAN_RX = re.compile(r"\b[A-Z]{5}\d{4}[A-Z]\b", re.I)
+_AADHAAR_RX = re.compile(r"(?<![\d+])(?!91[ -]?[6-9])[2-9]\d{3}([ -]?)\d{4}\1\d{4}(?![ -]?\d)")
+_ID_LABEL_RX = re.compile(r"\b(?:identity|identification|id (?:number|no|proof|card|document)|document (?:number|no|id)|pan|aadha?ar|passport (?:number|no))\b")
+_ID_LINE_RX = re.compile(r"(?i:\b(?:pan|permanent account|a+dh?a+r|uidai|uan|passport|voter(?:'?s)? id|epic|ssn|social security|national insurance|"
+                         r"driving licen[cs]e|national id|government id|tax id|tin|pesel|dni|nie|nif|cpf|steuer.?id)\b(?:[ .]*(?:card|number|no|id)\b)*[ .]*"
+                         r"(?:is\b|[:=#\u2013-])?[ ]*)(?P<id>(?=[A-Za-z]{0,3}(?:[ /.-]?\d){5})[A-Za-z]{0,3}\d[A-Za-z0-9]*(?:[ /.-]\d[A-Za-z0-9]*)*)")
+_D5 = ("0123456789", "1234067895", "2340178956", "3401289567", "4012395678", "5987604321", "6598710432", "7659821043", "8765932104", "9876543210")
+
+
+def _aadhaar(text: str) -> bool:
+    """Twelve digits whose last one is the check digit of an Aadhaar number (Verhoeff)."""
+    for m in _AADHAAR_RX.finditer(text):
+        check = 0
+        for i, ch in enumerate(reversed(re.sub(r"\D", "", m[0]))):
+            digit = int(ch)
+            for _ in range(i % 8):
+                digit = int("1576283094"[digit])
+            check = int(_D5[check][digit])
+        if check == 0:
+            return True
+    return False
+
+
+@lru_cache(maxsize=16384)
+def _asks_id(question: str) -> bool:
+    from question_meaning import always_asked, understand
+    return bool(question.strip()) and always_asked(understand({"label": question, "kind": "text"}))
+
+
+def owner_only(question: str, answer: str = "", group: str = "") -> bool:
+    """True when only the owner may answer this, every time, and the answer is never stored: the question asks for a government
+    id, or what was typed is one ("ID proof details", "Please specify")."""
+    question, answer = _NOW_RX.sub("", str(question or "")), str(answer or "")
+    if _asks_id(question) or group and _asks_id(str(group)):
+        return True
+    if not answer:
+        return False
+    return bool(_PAN_RX.search(answer) or _aadhaar(answer)
+                or _ID_LABEL_RX.search(key(question)) and "@" not in answer and re.search(r"(?=(?:\S*\d){5})\S{6,}", answer))
+
+
+def without_ids(text: str) -> str:
+    """Text for a model, without the numbers of the state that stand in it."""
+    text = _ID_LINE_RX.sub(lambda m: m[0][:m.start("id") - m.start()] + "(not shared)", str(text or ""))
+    text = _PAN_RX.sub("(not shared)", text)
+    return _AADHAAR_RX.sub(lambda m: "(not shared)" if _aadhaar(m[0]) else m[0], text)
+
+
+def _once_db():
+    c = _db()
+    c.execute("PRAGMA secure_delete=ON")  # a deleted number is overwritten in the file
+    c.execute("CREATE TABLE IF NOT EXISTS form_once(id INTEGER PRIMARY KEY AUTOINCREMENT, asked TEXT, employer TEXT, form TEXT, value TEXT, expires REAL)")
+    return c
+
+
+def _once_place(question: str, company: str, location: str, job_url: str) -> tuple[str, str, str]:
+    """(question key, employer, form) that a number typed for one form belongs to."""
+    company, url = canonical_company(company, job_url), str(job_url or "").strip()
+    asked = stored_key(_NOW_RX.sub("", question), company, location, job_url).partition("\x1f")[0]
+    return asked, key(company), _form_of(url) if url else ""
+
+
+def give_once(question: str, answer: str, company: str = "", location: str = "", job_url: str = "", asked: str = "") -> bool:
+    """Hold a government id that the owner typed after the form stopped waiting, for that form alone: take_once() hands it out
+    one time, and it is deleted unused after a day. Without a form or an employer nobody could tell where it belongs -> False."""
+    answer = str(answer or "").strip()[:1000]
+    found, employer, form = _once_place(question, company, location, job_url)
+    asked = asked or found
+    if not answer or answer == GIVEN_ONCE or not (form or employer):
+        return False
+    with _once_db() as c:
+        c.execute("DELETE FROM form_once WHERE expires<? OR asked=? AND employer=? AND form=?", (time.time(), asked, employer, form))
+        c.execute("INSERT INTO form_once(asked,employer,form,value,expires) VALUES(?,?,?,?,?)",
+                  (asked, employer, form, answer, time.time() + _ONCE_HOURS * 3600))
+    try:  # the stopped application may be tried again now
+        import selected_apply
+        core.kv_set(selected_apply._SWEEP_KEY, "")
+        if employer:
+            selected_apply.release_qa_holds(company=company, scope=employer)
+    except Exception:  # noqa: BLE001 - the hold then ends by itself
+        logging.getLogger(__name__).warning("Could not release the application that waits for an answer")
+    return True
+
+
+def _once_rows(c, question: str, company: str, location: str, job_url: str) -> list:
+    if not c.execute("SELECT 1 FROM form_once WHERE expires>=? LIMIT 1", (time.time(),)).fetchone():
+        return []
+    asked, employer, form = _once_place(question, company, location, job_url)
+    return c.execute("SELECT * FROM form_once WHERE asked=? AND expires>=? AND (form<>'' AND form=? OR form='' AND employer<>'' AND employer=?) "
+                     "ORDER BY id DESC", (asked, time.time(), form, employer)).fetchall()
+
+
+def given_once(question: str, company: str = "", location: str = "", job_url: str = "") -> str:
+    """"" or a mark that a number for this form is waiting. Never the number: for lists, fingerprints and the retry of a stopped
+    job, which knows the label but not always its section."""
+    asked, employer, form = _once_place(question, company, location, job_url)
+    with _once_db() as c:
+        rows = c.execute("SELECT id,asked FROM form_once WHERE expires>=? AND (form<>'' AND form=? OR form='' AND employer<>'' AND employer=?) "
+                         "ORDER BY id DESC", (time.time(), form, employer)).fetchall()
+    found = [r["id"] for r in rows if r["asked"].partition(_IN)[0] == asked.partition(_IN)[0]]
+    return f"given once {found[0]}" if found else ""
+
+
+def take_once(question: str, company: str = "", location: str = "", job_url: str = "", options: list | None = None) -> str | None:
+    """The number the owner typed for this form after it had stopped waiting. It is deleted here: one form gets it, one time."""
+    with _once_db() as c:
+        for row in _once_rows(c, question, company, location, job_url):
+            if options:
+                from career_apply_decide import match_option
+                if match_option([{"text": str(o)} for o in options], row["value"]) is None:
+                    continue
+            if c.execute("DELETE FROM form_once WHERE id=?", (row["id"],)).rowcount:
+                return row["value"]
+    return None
+
+
+def drop_old_once() -> int:
+    """Delete the numbers no form asked for within a day. -> how many."""
+    with _once_db() as c:
+        if not c.execute("SELECT 1 FROM form_once WHERE expires<?", (time.time(),)).fetchone():
+            return 0
+        return c.execute("DELETE FROM form_once WHERE expires<?", (time.time(),)).rowcount
+
+
+def not_waiting(question: str, company: str = "", location: str = "", job_url: str = "") -> None:
+    """The owner gave the number to the form itself: the question no longer waits in his list. A stored number is not touched."""
+    k = stored_key(_NOW_RX.sub("", question), canonical_company(company, job_url), location, job_url)
+    with _db() as c:
+        c.execute("DELETE FROM form_qa WHERE qkey=? AND (answer IS NULL OR answer='')", (k,))
+        c.execute("UPDATE form_qa SET asked_at=answered_at WHERE qkey=? AND answer<>'' AND asked_at>answered_at", (k,))
+
+
+def stored_ids() -> list[dict]:
+    """Rows of an older version that still hold a government id, for the owner's decision to delete them. Without the numbers."""
+    out = []
+    with _db() as c:
+        for r in c.execute("SELECT id,question,company,answer,context,answered_at FROM form_qa WHERE answer IS NOT NULL AND answer<>''"):
+            if owner_only(r["question"], r["answer"], r["context"]):
+                out.append({"table": "form_qa", "id": r["id"], "question": without_ids(_NOW_RX.sub("", r["question"])), "company": r["company"] or "", "answered_at": r["answered_at"]})
+        if c.execute("SELECT 1 FROM sqlite_master WHERE name='form_qa_merged'").fetchone():
+            for r in c.execute("SELECT id,row FROM form_qa_merged"):
+                row = json.loads(r["row"] or "{}")
+                if row.get("answer") and owner_only(row.get("question"), row["answer"], row.get("context") or ""):
+                    out.append({"table": "form_qa_merged", "id": r["id"], "question": without_ids(_NOW_RX.sub("", row.get("question") or "")), "company": row.get("company") or "", "answered_at": row.get("answered_at")})
+    return out
+
+
 def _saved_rows() -> list:
     """Answered questions that may be compared with another wording: never those that only have a meaning in their section."""
     with _db() as c:
         rows = c.execute("SELECT qkey,question,answer,options,company,scope,context,answered_at,location,multi FROM form_qa "
                          "WHERE answer IS NOT NULL AND TRIM(answer)<>'' ORDER BY answered_at DESC, id DESC").fetchall()
-    return [r for r in rows if not _in_context(r) and (r["context"] or r["multi"] or _read_place(r["question"])[2])]
+    return [r for r in rows if not _in_context(r) and (r["context"] or r["multi"] or _read_place(r["question"])[2])
+            and not owner_only(r["question"], r["answer"], r["context"])]
 
 
 def _agree(found: list) -> tuple[str, str] | None:
@@ -679,7 +833,7 @@ def equivalent_answer(question: str, company: str = "", options: list | None = N
     also when another employer asked it. Deterministic; None unless every part of both questions is equal. A question that
     only has a meaning in its section (`context`, see place()) equals no other one."""
     question, inside = place(question)
-    if context or inside:
+    if context or inside or owner_only(question):
         return None
     try:
         import question_guard
@@ -687,7 +841,7 @@ def equivalent_answer(question: str, company: str = "", options: list | None = N
     except Exception:  # the aliases are optional here, like the saved answers below
         logging.getLogger(__name__).warning("Could not read question aliases")
         confirmed = None
-    if confirmed:
+    if confirmed and not owner_only(confirmed[1], confirmed[0]):
         return confirmed  # the owner said this wording asks for that saved answer
     opts = [o if isinstance(o, dict) else {"text": str(o)} for o in (options or [])]
     try:
@@ -1094,6 +1248,8 @@ def place(d: dict | str, job: dict | None = None) -> tuple[str, str]:
 def saved(F: dict, d: dict | str, job: dict | None = None) -> str | None:
     """The owner's own answer to exactly this question in this context, or None. The only reader of F["qa"]."""
     question, context = place(d, job)
+    if owner_only(question, "", "" if isinstance(d, str) else str(d.get("group") or "")):
+        return None  # an answer typed for this form is held by the form filler, never here
     qa, group = F.get("qa") or {}, "" if isinstance(d, str) else str(d.get("group") or "").strip()
     answer = qa.get(answer_key(question, context))
     if answer is None and group and (F.get("qa_context") or {}).get(answer_key(question)) == key(group):
@@ -1417,7 +1573,8 @@ def answers(company: str = "", aliases: tuple[str, ...] = (), location: str = ""
                 if (_in_context(r) or r["context"] or r["multi"] or _read_place(r["question"])[2])
                 and (r["scope"] or intent({"kind": "text", "label": r["question"]}) not in SALARY_INTENTS)
                 and not (r["scope"] and "@" not in r["scope"] and is_location_dependent(r["question"]))
-                and (not skill_question(r["question"]) or number(r["answer"], 50) is not None)}
+                and (not skill_question(r["question"]) or number(r["answer"], 50) is not None)
+                and not owner_only(r["question"], r["answer"], r["context"])}
 
 
 def answer_contexts(company: str = "", aliases: tuple[str, ...] = (), location: str = "") -> dict:
@@ -1500,6 +1657,9 @@ def record_unanswered(question: str, options: list, company: str = "", group: st
     from career_apply_fields import is_captcha_text
     if is_raw_field_key(question) or is_captcha_text(question):
         return
+    private = owner_only(question, "", group)
+    if private:
+        question = _NOW_RX.sub("", question)  # the list never shows the number that stood in the box
     company = canonical_company(company, job_url)
     skill = skill_question(question)
     if skill:
@@ -1528,6 +1688,8 @@ def record_unanswered(question: str, options: list, company: str = "", group: st
         if not c.in_transaction:
             c.execute("BEGIN IMMEDIATE")  # parallel jobs: look for a waiting equivalent and insert as one step
         if c.execute("UPDATE form_qa SET seen=seen+1 WHERE qkey=?", (k,)).rowcount:
+            if _ignored(c.execute("SELECT * FROM form_qa WHERE qkey=?", (k,)).fetchone()):  # a number an older version stored answers nothing: it waits again
+                c.execute("UPDATE form_qa SET asked_at=? WHERE qkey=?", (core.now_iso(), k))
             if location:
                 c.execute("UPDATE form_qa SET location=? WHERE qkey=? AND location=''", (location, k))
             if src_id:
@@ -1555,7 +1717,7 @@ def record_unanswered(question: str, options: list, company: str = "", group: st
                     c.execute("UPDATE form_qa SET options=? WHERE qkey=?",
                               (json.dumps([str(o)[:120] for o in options][:30]), k))
             return
-        twin = None if context else question_guard.pending_twin(c, question, options, company, location, group, multi, k)
+        twin = None if context or private else question_guard.pending_twin(c, question, options, company, location, group, multi, k)
         if twin is not None:
             question_guard.join_pending(c, question, options, company, twin)
             return
@@ -1593,22 +1755,39 @@ def _needs_country(row) -> bool:
             and is_location_dependent(row["question"]))
 
 
+def _ignored(row) -> bool:
+    """A stored government id: the row stays, but nobody reads its answer."""
+    return bool(str(row["answer"] or "").strip()) and owner_only(row["question"], row["answer"], row["context"])
+
+
+def _row_given_once(row) -> str:
+    """given_once() for a row of the owner's list."""
+    asked = str(row["qkey"] or "").partition("\x1f")[0]
+    with _once_db() as c:
+        found = c.execute("SELECT id FROM form_once WHERE asked=? AND expires>=? AND (employer<>'' AND employer=? OR form<>'' AND form=?)",
+                          (asked, time.time(), key(row["company"]), _form_of(row["source_job_url"]) if row["source_job_url"] else "")).fetchone()
+    return f"given once {found[0]}" if found else ""
+
+
 def _public_question(row, waiting: dict | None = None) -> dict:
+    if _ignored(row):
+        row = dict(row, answer=None, answered_at=None, question=_NOW_RX.sub("", str(row["question"] or "")))
     item = dict(row, options=json.loads(row["options"] or "[]"), multi=bool(row["multi"] if "multi" in row.keys() else 0))
     suggestion = item.pop("suggest", "")
     if suggestion and not row["answer"]:
         item["suggestion"] = json.loads(suggestion)
     if (waiting or {}).get(row["qkey"]):
         item["also_for"] = waiting[row["qkey"]]  # other employers whose job waits for this same answer
-    if _needs_country(row):
+    if _needs_country(row) and not owner_only(row["question"], "", row["context"]):
         item["requires_country"] = True
     return item
 
 
 def pending() -> list:
     with _db() as c:
-        rows = c.execute("SELECT * FROM form_qa WHERE answer IS NULL OR answer='' ORDER BY seen DESC, id").fetchall()
+        rows = c.execute("SELECT * FROM form_qa WHERE answer IS NULL OR answer='' OR asked_at>answered_at ORDER BY seen DESC, id").fetchall()
         waiting = _waiters(c)
+    rows = [r for r in rows if (not r["answer"] or _ignored(r)) and not _row_given_once(r)]
     return [_public_question(r, waiting) for r in rows]
 
 
@@ -1659,7 +1838,11 @@ def all_questions() -> list:
 def all_questions_for_display() -> list:
     """Render English alongside saved/pending prompts for UI display only."""
     import question_guard
-    return question_guard.for_display(_attach_english(all_questions()))
+    rows = all_questions()
+    for row in rows:
+        if not row.get("answer") and _row_given_once(row):
+            row["answer"] = GIVEN_ONCE
+    return question_guard.for_display(_attach_english(rows))
 
 
 def verified_additions(company: str = "", location: str = "", *, global_only: bool = False,
@@ -1683,7 +1866,7 @@ def verified_additions(company: str = "", location: str = "", *, global_only: bo
     placeholders = ",".join("?" for _ in allowed_scopes)
     with _db() as c:
         rows = c.execute(
-            f"SELECT id, qkey, question, answer, scope, company, location, answered_at "
+            f"SELECT id, qkey, question, answer, scope, company, location, answered_at, context "
             f"FROM form_qa WHERE answer IS NOT NULL AND TRIM(answer)<>'' AND scope IN ({placeholders}) "
             f"ORDER BY CASE WHEN scope='' THEN 1 ELSE 0 END, answered_at DESC, id DESC LIMIT ?",
             (*sorted(allowed_scopes), cap),
@@ -1693,7 +1876,7 @@ def verified_additions(company: str = "", location: str = "", *, global_only: bo
         q = str(row["question"] or "").strip()
         a = str(row["answer"] or "").strip()
         scope = str(row["scope"] or "")
-        if not q or not a or is_captcha_text(q) or _in_context(row) or not _read_place(q)[2]:
+        if not q or not a or is_captcha_text(q) or _in_context(row) or not _read_place(q)[2] or owner_only(q, a, row["context"]):
             continue  # "Please specify: Kafka" says nothing about the owner without its place
         if global_only and is_sensitive(q):
             continue
@@ -1735,6 +1918,12 @@ def save_answer(qid: int, answer: str, *, country: str = "") -> bool:
     answer = str(answer or "").strip()[:1000]
     if not answer:
         raise ValueError("answer is empty")
+    if answer == GIVEN_ONCE:
+        raise ValueError("Type the number itself. It is used for one application and not saved.")
+    with _db() as c:
+        asked = c.execute("SELECT * FROM form_qa WHERE id=?", (qid,)).fetchone()
+    if asked and owner_only(asked["question"], answer, asked["context"]):
+        return _give_row_once(asked, answer)
     import question_guard
     question_guard.prepare("", "")
     with _db() as c:
@@ -1773,6 +1962,15 @@ def save_answer(qid: int, answer: str, *, country: str = "") -> bool:
     if saved:
         _follow_copies(copies)
     return saved
+
+
+def _give_row_once(row, answer: str) -> bool:
+    """The owner answered a government id in his list: the form that asked gets it one time, the list never keeps it."""
+    company = row["company"] or ""  # known: any posting of this employer that asks; else only the posting it was asked on
+    if not give_once(row["question"], answer, company, row["location"] or "", "" if key(company) else row["source_job_url"] or "",
+                     asked=str(row["qkey"]).partition("\x1f")[0]):
+        raise ValueError("This number is never saved. Enter it while the application form is waiting for it.")
+    return True
 
 
 def _follow_copies(copies: list) -> None:
@@ -1822,6 +2020,10 @@ def remember(question: str, answer: str, company: str = "", location: str = "", 
     `context` (see place()) keeps it apart from the same label elsewhere; a joined label brings its own."""
     from career_apply_fields import is_captcha_text
     if is_captcha_text(question):
+        return
+    if owner_only(question, answer, group):  # the form that is waiting has it already; nothing else may ever get it
+        if not str(company or "").strip() and not str(job_url or "").strip():
+            raise ValueError("Government id numbers are never saved. Enter them in the application form that asks for them.")
         return
     company = canonical_company(company, job_url)
     skill = skill_question(question)

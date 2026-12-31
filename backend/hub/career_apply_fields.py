@@ -154,7 +154,7 @@ def facts(profile: dict, resume_text: str = "") -> dict:
         "headline": a.get("headline", ""), "years": a.get("experience_years", ""),
         "relocate": str(a.get("willing_to_relocate", "")), "company": exp.get("current_company", ""),
         "title": exp.get("current_title", ""), "expected_ctc": comp.get("expected_ctc_inr"),
-        "current_ctc": comp.get("current_ctc_inr"), "min_ctc": comp.get("min_ctc_inr"),
+        "current_ctc": comp.get("current_ctc_inr"), "current_fixed_ctc": comp.get("current_fixed_ctc_inr"), "min_ctc": comp.get("min_ctc_inr"),
         "notice_days": comp.get("notice_period_days"),
         "serving_notice": comp.get("serving_notice"),
         "last_working_day": comp.get("last_working_day"),
@@ -396,6 +396,22 @@ _FILE_DOC_RULES = [
 ]
 
 
+# The names of the two documents in every language the forms are read in, written without accents. The name decides, not
+# the wording around it: "Lebenslauf", "Ihr Lebenslauf (PDF)", "Sube tu currículum vitae".
+_RESUME_DOC = (r"resume|\bcv\b|\bcurricul(?:um|o|os)\b|\bvitae\b|\bbio[ -]?data\b|lebenslauf|hoja de vida|zyciorys|zivotopis|\bozgecmis\b|"
+               r"बायोडाटा|बायोडेटा|रिज्यूमे|रेज़्यूमे|履歴書|職務経歴書|レジュメ|简历|簡歷|履歷|이력서|резюме")
+_COVER_DOC = (r"cover\s*letter|covering\s*letter|motivation(?:al)? letter|motivationsschreiben|anschreiben|bewerbungsschreiben|lettre de motivation|"
+              r"carta de (?:presentacion|motivacion|apresentacao|motivacao)|lettera (?:di (?:presentazione|motivazione)|motivazionale)|"
+              r"motivatiebrief|sollicitatiebrief|list motywacyjny|कवर लेटर|आवरण पत्र")
+_OTHER_DOC = (r"zeugnis|\bausweis|personalausweis|reisepass|passeport|pasaporte|passaporte|paszport|paspoort|certificad|certificat[is]?\b|certificaz|certyfikat|"
+              r"swiadectw|\bfotos?\b|bewerbungsfoto|fotografia|lichtbild|\bdiplom")
+
+
+def _without_accents(text: str) -> str:
+    import unicodedata
+    return "".join(c for c in unicodedata.normalize("NFKD", text.replace("ł", "l").replace("ı", "i")) if not unicodedata.combining(c))
+
+
 def file_doc_intent(label: str) -> str:
     """Classify a file-upload control into a Document Vault type (or 'kyc' / ''). Never called on text fields."""
     text = str(label or "")
@@ -436,19 +452,14 @@ def intent(d: dict) -> str | None:
         # be attached to a cover letter, identity document or unrelated attachment slot.
         raw = " ".join(str(d.get(k) or "") for k in ("label", "name", "id"))
         b = norm(re.sub(r"([a-z])([A-Z])", r"\1 \2", raw).replace("_", " ").replace("-", " "))
-        if re.search(r"(?:resume|résumé|\bcv\b|curriculum(?: vitae)?)\s*(?:\(.{0,20}\)\s*)?(?:and|&|\+|,|/)\s*(?:an? |your )?cover\s*letter", b):
+        b = f"{_without_accents(b)} {b}"  # both spellings: in Hindi a "mark" is part of the letter
+        if re.search(rf"(?:{_RESUME_DOC})\s*(?:\(.{{0,20}}\)\s*)?(?:and|&|\+|,|/|und|sowie|et|y|e|en|i|oraz|और)\s*(?:an? |your |ihr |votre |tu |su |il tuo )?(?:{_COVER_DOC})", b):
             return "resume"  # one slot for both documents
-        if re.search(r"cover\s*letter|motivation(?:al)? letter|motivationsschreiben|anschreiben|lettre de motivation|"
-                     r"carta de (?:presentaci[oó]n|motivaci[oó]n)", b):
+        if re.search(_COVER_DOC, b):
             return "cover_file"
-        if re.search(r"\b(passport|identity|certificate|transcript|photograph|photo|portfolio)\b", b):
+        if re.search(r"\b(?:passport|identity|certificate|transcript|photograph|photo|portfolio)\b|" + _OTHER_DOC, b):
             return None
-        from question_english import field_intent
-        if field_intent(d.get("label")) == "resume":
-            return "resume"
-        if re.search(r"resume|résumé|\bcv\b|curriculum", b):
-            return "resume"
-        return None
+        return "resume" if re.search(_RESUME_DOC, b) else None
     if d.get("kind") == "checkbox":
         if re.fullmatch(r"send (?:emails?|sms messages?|whatsapp(?: messages?)?)", norm(d.get("label")).strip("* ")):
             return "marketing"

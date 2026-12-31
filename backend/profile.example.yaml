@@ -33,6 +33,7 @@ compensation:
   expected_ctc_inr: 600000
   min_ctc_inr: 450000
   current_ctc_inr: 0
+  current_fixed_ctc_inr: null     # only the fixed part of the current CTC; null = asked when a form wants exactly that
   notice_period_days: 30
   serving_notice: "No"
   last_working_day: ""
@@ -56,6 +57,15 @@ screening:
   languages: []
   reason_for_change: null
   has_valid_passport: null
+
+# How you want to be answered where a fact alone does not decide. null = you are asked each time.
+answer_rules:
+  relevant_experience_is_total_in_own_role: null        # "relevant experience" = your total years, for jobs with your own title
+  relocate_when_costs_are_not_paid: null                # willing to relocate also when the employer does not pay for the move
+  sponsorship_needed_outside_authorized_countries: null # say that you need a visa sponsor in countries you may not work in
+  notice_takes_next_longer_option: null                 # 45 days with the choices 30 / 60 days: take 60
+  replace_old_resume: null                              # replace an older resume that an employer's site still holds
+  follow_company: null                                  # tick "Follow this company"; null and false leave it off
 
 search:
   auto_from_resume: true          # on resume upload, also replace keywords/title rules (needs an LLM, see llm:)

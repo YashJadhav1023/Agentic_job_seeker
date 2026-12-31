@@ -388,13 +388,19 @@ def _client_ip(req: Request) -> str:
     return req.client.host if req.client else "unknown"
 
 
+def _bearer(req: Request) -> tuple[bool, str]:
+    """-> (whether the request has the right key, the key it has)."""
+    scheme, _, supplied = req.headers.get("authorization", "").partition(" ")
+    supplied = supplied.strip()
+    return scheme.lower() == "bearer" and hmac.compare_digest(supplied.encode(), _token().encode()), supplied
+
+
 def require_auth(req: Request) -> None:
     ip = _client_ip(req)
     lockout.check(ip)
-    hdr = req.headers.get("authorization", "")
-    scheme, _, supplied = hdr.partition(" ")
-    if scheme.lower() != "bearer" or not hmac.compare_digest(supplied.strip().encode(), _token().encode()):
-        lockout.wrong_key(ip, supplied.strip())
+    right, supplied = _bearer(req)
+    if not right:
+        lockout.wrong_key(ip, supplied)
         raise HTTPException(401, "invalid or missing bearer token", headers={"WWW-Authenticate": "Bearer"})
 
 
@@ -444,6 +450,8 @@ def create_app() -> FastAPI:
     async def _once(req: Request, call_next):
         """A change that arrives twice is done once (repeats.py)."""
         path, kind = req.url.path, req.headers.get("content-type", "")
+        if not _bearer(req)[0]:  # a stranger writes nothing here and ends no tap; the route refuses the request
+            return await call_next(req)
         if path in repeats.LOOKS:
             await run_in_threadpool(repeats.looked)
         if req.method in ("GET", "HEAD", "OPTIONS") or kind.startswith("multipart/") or not (
@@ -452,7 +460,8 @@ def create_app() -> FastAPI:
         once, about = repeats.thing(req.method, path, await req.body())
         if not once:
             res = await call_next(req)
-            await run_in_threadpool(repeats.decided, about)
+            if res.status_code < 300:
+                await run_in_threadpool(repeats.decided, about)
             return res
         rid, by_body = repeats.request_id(req.method, path, req.headers.get("authorization", ""),
                                           req.headers.get(repeats.HEADER, ""), await req.body())

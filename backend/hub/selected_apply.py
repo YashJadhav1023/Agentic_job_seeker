@@ -1868,6 +1868,14 @@ def chosen_by_app(started: dict) -> None:
         db.executemany("UPDATE application_tasks SET by_owner=0 WHERE run_id=?", [(r,) for r in runs])
 
 
+def continued_by_app(started: dict) -> None:
+    """The app went on with these jobs: one is the owner's selection when its task before this one was."""
+    runs = {r for r in [started.get("run_id"), *(started.get("run_ids") or [])] if r}
+    with core.db() as db:
+        db.executemany("UPDATE application_tasks SET by_owner=COALESCE((SELECT b.by_owner FROM application_tasks b WHERE b.job_id=application_tasks.job_id "
+                       "AND b.id<application_tasks.id ORDER BY b.id DESC LIMIT 1),0) WHERE run_id=?", [(r,) for r in runs])
+
+
 CONTINUE_LIMIT = 3  # runs that may die on one selected job in a day before it waits for the owner
 CONTINUE_PAUSE_SEC = 1800
 

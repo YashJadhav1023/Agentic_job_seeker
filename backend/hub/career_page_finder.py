@@ -100,14 +100,27 @@ def parse_targets(raw: str | list | None) -> list[str]:
     return out
 
 
+_NAT64 = ipaddress.ip_network("64:ff9b::/96")  # RFC 6052: the last 32 bits are the IPv4 address that is really reached
+
+
+def real_ip(ip):
+    """The address behind an IPv4 address written as IPv6: mapped (::ffff:a.b.c.d) or behind a NAT64 gateway, where every
+    site without IPv6 has such an address. The guard has to judge that one."""
+    if isinstance(ip, ipaddress.IPv6Address):
+        if ip.ipv4_mapped:
+            return ip.ipv4_mapped
+        if ip in _NAT64:
+            return ipaddress.IPv4Address(int(ip) & 0xFFFFFFFF)
+    return ip
+
+
 def _ip_refusal(addr: str) -> str:
     """Return a plain refusal reason if `addr` is not a globally routable public IP, else ''."""
     try:
         ip = ipaddress.ip_address(addr.split("%", 1)[0])
     except ValueError:
         return "Refused: invalid IP address."
-    if isinstance(ip, ipaddress.IPv6Address) and ip.ipv4_mapped:
-        ip = ip.ipv4_mapped
+    ip = real_ip(ip)
     if ip.is_loopback:
         return "Refused: localhost/loopback address is not allowed."
     if ip.is_link_local:

@@ -173,6 +173,9 @@ _PAY = rf"(?:(?:annual|yearly|monthly|total|inr|{_FOREIGN_MONEY}) )*(?:ctc|salar
 _MONEY_TAIL = rf"(?: (?:(?:and|,|/) )?(?:in )?{_MONEY_WORD})*(?: only)?(?: for {_THIS_JOB})?"
 _AUTH = r"(?:(?:legally|currently|fully) )*(?:authori[sz]ed|eligible|permitted|allowed|entitled)"
 _FUTURE = r"(?:(?: ,)? (?:now|currently|at present|either now))?(?:(?: ,)? (?:or|and|/|and / or))?(?: at any time)?(?: in the future)?(?: ,)?"
+_SIGNATURE = r"(?:(?:electronic|digital|e) )?signature"
+_VISA_NAME = r"(?:(?:work|employment|h 1b) )*visa"
+_TO_WORK = r"(?: to (?:legally )?(?:continue )?work(?:ing)?(?: legally)?(?: (?:for|at|with) (?:us|(?:our|this|the) company))?)?"
 _SPONSOR = r"(?:(?:visa|employer|employment|company|work|immigration|h 1b) )*sponsorship"
 _18 = r"18(?: years?)?(?: old| of age)?"
 _EXP = r"(?:(?:total|overall|work|working|professional) )*(?P<it>it )?(?:(?:work|working|professional) )*experience"
@@ -205,7 +208,10 @@ _OWN_CARD = "|".join(f"(?:{_DOCUMENTS[k]})" for k in ("pan", "aadhaar", "voter i
 _NAMES_A_DOCUMENT = re.compile(rf"^pan\b(?! (?:india|asia|europe|america|africa|arab|global|regional|gulf|emea|apac|nordic))|\b(?:pan(?: card| number| no)|permanent account|a+dh?a+r|ssn|social security|voter(?: 's|s)? id|(?:{_DOCUMENT}) (?:number|no))\b")
 _RULES: dict[str, _Rule] = {
     # ---- identity and contact
-    "name": _r("name", "name", ("noun", rf"(?:(?:full|complete|legal|official|candidate|applicant) )*name(?: first (?:, )?(?:and )?(?:middle (?:, )?(?:and )?)?last)?{_ID_DOC}")),
+    "name": _r("name", "name", ("noun", rf"(?:(?:full|complete|legal|official|candidate|applicant) )*name(?: first (?:, )?(?:and )?(?:middle (?:, )?(?:and )?)?last)?{_ID_DOC}"),
+               # Only a box that says itself that the typed name is the signature; a bare "Signature" is left to him.
+               ("noun", rf"{_SIGNATURE} (?:by )?(?:(?:please )?(?:type|typing|enter|entering|write) )(?:your )?(?:(?:full|legal|complete) )*name(?: here| below)?"),
+               ("noun", rf"(?:(?:full|legal|complete) )*name as (?:(?:your|an|a) )?{_SIGNATURE}")),
     "first": _r("name", "first", ("noun", rf"(?:(?:legal|official) )?(?:first|given|fore) ?names?{_ID_DOC}|fname")),
     "last": _r("name", "last", ("noun", rf"(?:(?:legal|official) )?(?:(?:last|family) names?(?: surname)?|sur ?names?(?: (?:last|family) name)?|lname){_ID_DOC}")),
     "email": _r("email", "email", ("noun", r"(?:(?:personal|primary|best|contact|valid) )*email(?: address| id)?")),
@@ -286,6 +292,8 @@ _RULES: dict[str, _Rule] = {
     # ---- pay
     "current_ctc": _r("money", "current_ctc", ("noun", rf"(?:current|present|existing|last drawn|latest|current (?:/|or) last drawn) {_PAY}{_MONEY_TAIL}|{_PAY} (?:current|present){_MONEY_TAIL}"),
                       ("sentence", rf"(?:what|how much)(?: {_PAY})? (?:are you {_CUR}(?:earning|drawing)|do you {_CUR}(?:earn|draw))(?: (?:currently|now|at present|presently|at the moment))?{_MONEY_TAIL}"), unit="INR/year", slots=("currency",)),
+    # The fixed part is not the whole CTC: it has a fact of its own.
+    "current_fixed_ctc": _r("money", "current_fixed_ctc", ("noun", rf"(?:current|present|existing|last drawn|latest) (?:(?:annual|yearly|monthly|total) )*(?:fixed|base) {_PAY}{_MONEY_TAIL}|(?:current|present|existing|last drawn) {_PAY} fixed(?: (?:part|component))?{_MONEY_TAIL}"), unit="INR/year", slots=("currency",)),
     "expected_ctc": _r("money", "expected_ctc", ("noun", rf"(?:expected|desired|target) {_PAY}(?: expectations?)?{_MONEY_TAIL}|{_PAY} (?:expectations?|expected){_MONEY_TAIL}|expectations? (?:of|on|for|regarding) {_PAY}{_MONEY_TAIL}|{_PAY} requirements?{_MONEY_TAIL}"),
                        ("sentence", rf"(?:what|how much) {_PAY} (?:are you (?:expecting|looking for|seeking)|(?:do|would) you (?:expect|require|want)){_MONEY_TAIL}"), unit="INR/year", slots=("currency",)),
     "min_ctc": _r("money", "min_ctc", ("noun", rf"(?:min|minimum|lowest)(?: (?:expected|acceptable|desired|required))? {_PAY}(?: expectations?)?{_MONEY_TAIL}"), unit="INR/year", slots=("currency",)),
@@ -295,7 +303,8 @@ _RULES: dict[str, _Rule] = {
                     ("sentence", rf"(?:can|could|may) you (?:legally|lawfully) work(?: in (?P<country>.+?))??{_NOW}"), slots=("country",)),
     "auth_no_sponsorship": _r("yesno", "work_auth", ("be", rf"(?:{_AUTH}|able) to work(?: in (?P<country>.+?))? without (?:(?:the need for|requiring|needing|any) )?{_SPONSOR}{_FUTURE}"),
                               ("sentence", rf"(?:can|could) you (?:legally )?work(?: in (?P<country>.+?))? without (?:(?:the need for|requiring|needing|any) )?{_SPONSOR}{_FUTURE}"), slots=("country",)),
-    "sponsorship": _r("yesno", "sponsorship", ("sentence", rf"(?:(?:do|will|would) (?:you|i)|you|i)(?: do| will)?{_FUTURE}(?: (?:will|do|would) (?:you|i){_FUTURE})? (?:require|need)(?: (?:a|an|any|the))? {_SPONSOR}(?: for (?:an? |your )?(?:(?:employment|work) visa(?: status)?|work|employment))?{_FUTURE}(?: to (?:legally )?(?:continue )?work(?:ing)?)?(?: in (?P<country>.+?))??{_FUTURE}(?: or will you (?:need|require) it{_FUTURE})?"), slots=("country",)),
+    "sponsorship": _r("yesno", "sponsorship", ("sentence", rf"(?:(?:do|will|would) (?:you|i)|you|i)(?: do| will)?{_FUTURE}(?: (?:will|do|would) (?:you|i){_FUTURE})? (?:require|need)(?: (?:a|an|any|the))? {_SPONSOR}(?: for (?:an? |your )?(?:(?:employment|work) visa(?: status)?|work|employment))?{_FUTURE}{_TO_WORK}(?: in (?P<country>.+?))??{_FUTURE}(?: or will you (?:need|require) it{_FUTURE})?"),
+                      ("sentence", rf"(?:do|will|would) (?:you|i){_FUTURE} (?:require|need) (?:us|(?:our|this|the) company|(?:an|any|your) employer|your future employer) to sponsor (?:you(?: for (?:(?:a|an) )?{_VISA_NAME})?|(?:(?:a|an|any|your) )?{_VISA_NAME}(?: for you)?){_FUTURE}{_TO_WORK}(?: in (?P<country>.+?))??{_FUTURE}"), slots=("country",)),
     "adult": _r("yesno", "adult", ("be", rf"(?:(?:at least|over|above) (?:the age of )?{_18}(?: (?:or|and) (?:older|over|above))?|{_18} (?:or|and|/) (?:older|over|above)|18 \+(?: years?)?(?: old| of age)?|{_18} \+)"),
                 ("sentence", rf"(?:at least {_18}|{_18} or (?:older|over|above))|have you (?:attained|reached|completed) (?:the age of )?{_18}"), slots=("limit",)),
     "passport": _r("yesno", "has_valid_passport", ("have", r"(?:(?:valid|current)(?: ,)? )*(?:(?P<nation>[a-z]+) )?(?:(?:valid|current) )*passport")),
@@ -313,10 +322,12 @@ _RULES: dict[str, _Rule] = {
     "protected": _r("choice", "", ("noun", r"race|ethnicity|race (?:/|or|and) ethnicity|ethnic (?:origin|group|background)|sexual orientation|religion|caste(?: category)?|marital status")),
     # ---- education
     "degree_level": _r("level", "degree_level", ("noun", rf"highest (?:(?:level of )?(?:(?:educational|education|academic) )?(?:qualification|degree|education)|(?:educational|education|academic|qualification) level)(?: level)?{_EDU_DONE}|education(?:al)? (?:level|qualification)|level of education")),
-    "has_degree": _r("yesno", "degree_level", ("have", r"(?P<limit>(?:bachelor|master|doctorate|diploma)(?: 's|s)?(?: degree)?(?: or (?:higher|above))?)"), slots=("limit",)),
+    "has_degree": _r("yesno", "degree_level", ("have", r"(?P<limit>(?:bachelor|master|doctorate|diploma)(?: 's|s)?(?: degree)?(?: or (?:higher|above))?)"),
+                     ("sentence", r"have you (?:already )?(?:completed|obtained|earned|received|attained|achieved|finished) (?:(?:the following|this) (?:level of education|education level|degree|qualification) )?(?:(?:a|an|your) )?(?P<limit>(?:bachelor|master|doctorate|diploma)(?: 's|s)?(?: degree)?(?: or (?:higher|above))?)"), slots=("limit",)),
     "degree": _r("name", "degree", ("noun", r"degree(?: (?:name|obtained|type|title))?|name of (?:the )?degree"), ("sentence", r"(?:what|which) degree do you (?:have|hold)")),
     "branch": _r("name", "branch", ("noun", r"branch|stream|(?:academic )?discipline|speciali[sz]ation|major|(?:field|area) of study")),
     "university": _r("name", "university", ("noun", rf"{_SCHOOL}(?: (?:/|or) {_SCHOOL})?(?: (?:name|attended))?|name of (?:(?:the|your) )?{_SCHOOL}|{_SCHOOL} (?:that )?you (?:graduated from|attended|studied (?:at|in))"),
+                     ("noun", rf"(?:name of (?:(?:the|your) )?)?{_SCHOOL}(?: name)? (?:(?:of|for|at) )?(?:your )?graduation"),
                      ("sentence", rf"(?:which|what) {_SCHOOL} did you (?:attend|graduate from|study (?:at|in))")),
     "grad_year": _r("year", "grad_year", ("noun", r"(?:graduation|passing|passout|completion) year|year of (?:graduation|passing|completion|passout)(?: out)?(?: of (?:your )?(?:degree|graduation))?"), ("sentence", r"(?:in )?(?:which|what) year did you graduate|when did you graduate")),
     "graduated": _r("yesno", "grad_year", ("sentence", r"(?:have|are) you (?:already )?graduated|did you graduate|have you (?:already )?(?:completed|finished) your (?:graduation|degree)")),
@@ -413,6 +424,23 @@ def _iso(text, bare_us: bool = True) -> str:
     return locale_options._country(text) or ""
 
 
+# States and provinces: a two-letter one is often a country code as well ("Gary, IN" is in Indiana, "Cambridge, MA" is not in Morocco).
+_STATE_NAMES = {**dict.fromkeys("alabama alaska arizona arkansas california colorado connecticut delaware florida hawaii idaho illinois indiana iowa kansas kentucky louisiana maine maryland massachusetts michigan minnesota mississippi missouri "
+                                "montana nebraska nevada ohio oklahoma oregon pennsylvania tennessee texas utah vermont virginia washington wisconsin wyoming".split(), "US"),
+                **dict.fromkeys(("new hampshire", "new jersey", "new mexico", "new york", "north carolina", "north dakota", "rhode island", "south carolina", "south dakota", "west virginia", "district of columbia"), "US"),
+                **dict.fromkeys(("alberta", "british columbia", "manitoba", "new brunswick", "newfoundland", "newfoundland and labrador", "nova scotia", "ontario", "prince edward island", "quebec", "saskatchewan", "yukon", "nunavut"), "CA")}
+_STATE_CODES = {**dict.fromkeys("AL AK AZ AR CA CO CT DE FL GA HI ID IL IN IA KS KY LA ME MD MA MI MN MS MO MT NE NV NH NJ NM NY NC ND OH OK OR PA RI SC SD TN TX UT VT VA WA WV WI WY DC".split(), "US"),
+                **dict.fromkeys("AB BC MB NB NL NS NT NU ON PE QC SK YT".split(), "CA")}
+
+_HOME_STATE_CODES = frozenset("AP AR AS BR CG CT DL GA GJ HR HP JK JH KA KL LA MP MH MN ML MZ NL OD OR PB RJ SK TN TG TS TR UK UP UT WB".split())
+
+
+def _town(words: list, i: int, size: int) -> bool:
+    """The country name is only a part of the name of a place: "New Mexico", "New Jersey", "Jamaica Plain"."""
+    after = _fold(words[i + size]) if i + size < len(words) else ""
+    return i > 0 and _fold(words[i - 1]) == "new" or after in ("plain", "plains", "grove", "heights", "beach", "springs", "falls", "county", "township") or after == "city" and _fold(words[i]) == "jersey"
+
+
 def _countries_and_rest(text) -> tuple[set, list]:
     """Every country a profile text or a job location names, and the words that are no part of a name."""
     words = re.findall(r"[^\W\d_]+(?:\.[^\W\d_]\.?)*|\d+", clean(text))
@@ -420,7 +448,7 @@ def _countries_and_rest(text) -> tuple[set, list]:
     while i < len(words):
         for size in range(min(4, len(words) - i), 0, -1):
             name = " ".join(words[i:i + size])
-            if (size > 1 or len(name) > 3 or name.isupper()) and (iso := _iso(name)):
+            if (size > 1 or len(name) > 3 or name.isupper()) and (iso := _iso(name)) and not _town(words, i, size):
                 found.add(iso)
                 i += size - 1
                 break
@@ -441,14 +469,52 @@ def _job_countries(job: dict) -> set:
     found = set()
     for place in re.split(r"\s*[/;|]\s*|\s+(?:or|and)\s+", str(job.get("location") or "")):
         place = re.sub(r"\b(?:fully|100%|remote|hybrid|on-?site|wfh|only)\b", " ", place, flags=re.I)
-        parts = [p for p in (_city(x) for x in re.split(r"[,()-]", place)) if p]
+        parts = [p.strip() for p in re.split(r"[,()-]", place) if _city(p)]
         if not parts:
             continue  # "Remote / Pune": the other place decides
-        named = _countries_in(place) or {CITY_COUNTRY.get(p) or ("IN" if p in _HOME_STATES else "") for p in parts}
-        if len(named) != 1 and not _countries_in(place) or "" in named:
+        named = _countries_of(parts)
+        if not named or "" in named:
             return set()  # an unknown place, or "London, Ontario"
         found |= named
     return found
+
+
+def _state_of(part: str) -> str:
+    """The country of a part that may be a state or a province, else ''. Georgia is both a state and a country."""
+    return _STATE_CODES.get(part) or _STATE_NAMES.get(_fold(part)) or ("US" if _fold(part) == "georgia" else "")
+
+
+def _home_of(part: str) -> str:
+    return CITY_COUNTRY.get(_city(part)) or ("IN" if _city(part) in _HOME_STATES else "")
+
+
+def _countries_of(parts: list) -> set:
+    """The countries that the parts of one place name; empty when they contradict each other or say too little."""
+    last, before = parts[-1], parts[:-1]
+    if own := _state_of(last):
+        code = _iso(last)
+        if not before:
+            return {code or own} if last in _STATE_CODES or not code else set()  # "IN" alone is the country
+        homes = {h for p in before if (h := _iso(p) if len(p) > 2 else "") or (h := _home_of(p))}
+        home = homes.pop() if len(homes) == 1 else ""
+        if home == "IN" and last in _HOME_STATE_CODES:  # "Chennai, TN"
+            return {"IN"}
+        if code:  # "Pune, IN" and "San Francisco, CA" are certain, "Gary, IN" and "Dublin, CA" are not
+            return {code} if code == home else {own} if home == own else set()
+        if home:
+            return {own} if home == own else set()  # "London, Ontario"
+        return {own} if _fold(last) in _STATE_NAMES else set()
+    named, end = set(), _iso(last)
+    for i, part in enumerate(parts):
+        whole = _iso(part)
+        state = part in _HOME_STATE_CODES if end == "IN" else part != "IN" and end and _STATE_CODES.get(part) == end  # "TN, India", "CA, USA"
+        if i < len(parts) - 1 and (_state_of(parts[i + 1]) or state or len(part) == 2 and i and part not in ("US", "UK")):
+            continue  # "Lebanon, NH, USA" is a town, "Pune, MH, India" and "Gary, IN, USA" have a state in the middle
+        named |= {whole} if whole else _countries_in(part)
+    if named:
+        return named
+    named = {_home_of(p) for p in parts}
+    return named if len(named) == 1 else set()
 
 
 def _job_country(job: dict) -> str:
@@ -574,6 +640,10 @@ def _slots(topic: str, groups: dict, plain: str, english: str, job: dict) -> _Re
         limit = groups["limit"]
         limit = {"join_within": f"<={limit}", "travel_ok": f"<={limit} %", "gpa": limit}.get(topic) or (limit if topic == "has_degree" else _mode(limit))
         scope = replace(scope, limit=limit)
+    if topic == "has_degree" and plain.startswith("have you "):
+        scope = replace(scope, period="completed")
+    if topic == "university" and plain.endswith("graduation"):
+        scope = replace(scope, limit="bachelor")  # in India "graduation" is the first degree
     if days := groups.get("days"):  # five days a week are onsite; fewer are what the profile does not say
         scope = replace(scope, limit="onsite", period=f"{days} days a week")
     if topic == "government_id":
@@ -901,6 +971,9 @@ _HELPER_WORDS = _SMALL | set("""enter type write fill provide give add select ch
     s re ve or and email phone mobile address link url profile city state town days day months month years year lakhs lakh lpa inr rupees rs annum annual yearly monthly per total""".split())
 
 
+_VISAS = r"h ?1 ?b|h ?4|l ?1|o ?1|e ?3|f ?1|tn|opt|cpt|ead|stem opt|green card|visa|skilled worker|tier 2|blue card|employment pass"
+
+
 def _sample(topic: str, text: str) -> bool:
     """A sample value of the kind this box takes: a number, an address of a site, a city beside "City"."""
     text = re.sub(r"^(?:e\.? ?g\.?|example|for example|ex\.?|such as|like)[:,]? ", "", text.strip(" ()."), flags=re.I)
@@ -911,6 +984,8 @@ def _sample(topic: str, text: str) -> bool:
         return all(_city(p) in CITY_COUNTRY or _fold(p) in _HOME_STATES or _iso(p) for p in parts)
     if topic == "languages":
         return all(_fold(p) in _LANGUAGES for p in parts)
+    if topic in ("sponsorship", "work_auth", "auth_no_sponsorship"):  # "(e.g. H-1B visa status, etc.)"
+        return bool(re.search(_VISAS, _fold(text))) and not re.sub(rf"\b(?:{_VISAS}|visas?|status|sponsorship|work|employment|permits?|authorization|etc|or|and|the|a|an)\b", "", _fold(text)).strip()
     return topic in ("name", "first", "last") and set(_fold(text).split()) <= {"john", "jane", "doe", "smith"} or bool(interval(text))
 
 
@@ -2020,7 +2095,11 @@ def fact_for(a: Asked, F: dict, job: dict) -> Fact | None:
         own, asked = _level(F.get(key)), _level(re.sub(r" 's", "s", re.sub(r" or (?:higher|above)$", "", s.limit)))
         if not own or not asked:
             return None
+        if s.period == "completed" and own == asked and (number(F.get("grad_year"), 2200) or 9999) >= date.today().year:
+            return None  # the level may be the one he is still studying for
         return fact("yesno", _RANK[own] >= _RANK[asked] if s.limit.endswith(("higher", "above")) or _RANK[own] <= _RANK[asked] else None if own != asked else True)
+    if a.topic == "university" and s.limit == "bachelor" and _level(F.get("degree_level")) != "bachelor":
+        return None  # the stored school is the one of his highest degree
     if a.topic == "graduated":
         year = number(F.get(key), 2200)
         return None if year is None or year == date.today().year else fact("yesno", year < date.today().year)
@@ -2285,6 +2364,11 @@ def _match_text(options, texts: dict, wanted: str, topic: str, fact: Fact | None
 
 def _match_yes_no(texts: dict, value: bool, a: Asked | None, fact: Fact | None, options: list) -> int | None:
     language = qc.options_language(options) or "en"
+    if a and a.topic == "veteran" and not value and not a.negated:  # who is no veteran is no protected one either
+        for wider in ("", "protected "):
+            said = [i for i, t in texts.items() if re.fullmatch(rf"(?:no )?(?:i am |i m )?not (?:a |an )?{wider}veteran(?: i did not serve in the (?:u s |us )?military)?", _fold(t))]
+            if said:
+                return said[0] if len(said) == 1 else None
     word = "yes" if value else "no"
     alike = {"yes": ("yes", "y", "true"), "no": ("no", "n", "false")}[word]
     plain = [i for i, t in texts.items() if _fold(t) in alike or _fold(qc.option_english(t, language)) == word]

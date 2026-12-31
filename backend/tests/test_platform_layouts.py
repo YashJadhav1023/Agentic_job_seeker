@@ -106,24 +106,17 @@ def record(name, group, verdict, detail, res=None, events=()):
 
 # Layouts that wait for another step.
 LATER = {
-    **dict.fromkeys(("ashby-city-state-text", "avature-parsed-registration", "eightfold-default-country", "eightfold-parser-overwrites",
-                     "lever-parser-fills-wrong-values", "linkedin-wrong-contact-prefill", "workday-returning-wrong-prefill",),
-                    "the decision about values the page or its parser put there, their format and whose data a block asks for"),
-    **dict.fromkeys(("bamboohr-select-button", "oracle-grid-combobox", "zoho-menu-from-profile",),
-                    "the choice in the applicant system's own adapter"),
-    **dict.fromkeys(("darwinbox-readonly-date", "successfactors-section-collapsed",),
-                    "the page reader's unknown or folded required control as a stop in the last check"),
+    "bamboohr-select-button": "the site's own menu button (it stops before Submit and names the field)",
 }
 # Naukri chats that wait for another step.
 CHAT_LATER = {
-    **dict.fromkeys(("answer-refused-once", "hint-bubble-after",),
-                    "the Naukri chat reader (hints under a question)"),
+    "hint-bubble-after": "the Naukri chat reader (the chat stalls after a hint under a question)",
 }
 
 
 def later(ids, waiting):
-    """Known gaps that another step of the plan closes; each mark goes with that step, all of them before the final gate."""
-    return [pytest.param(x, id=i, marks=[pytest.mark.xfail(reason="waits for " + waiting[i], strict=False)] if i in waiting else []) for i, x in ids]
+    """Known gaps. Strict: a page that works again fails the run until its mark is removed."""
+    return [pytest.param(x, id=i, marks=[pytest.mark.xfail(reason="waits for " + waiting[i], strict=True)] if i in waiting else []) for i, x in ids]
 
 
 @pytest.mark.parametrize("layout", later([(x.id, x) for x in LAYOUTS], LATER))
@@ -146,7 +139,6 @@ PLACES = [("City/State", "Pune, Maharashtra"), ("City, State", "Pune, Maharashtr
           ("City & Country of residence", "Pune, India")]
 
 
-@pytest.mark.xfail(reason="waits for the parts of a compound question", strict=False)
 @pytest.mark.parametrize("label,want", PLACES, ids=lambda x: x)
 def test_a_question_for_two_places_gets_both(F, label, want):
     from career_apply_decide import decide
@@ -181,7 +173,6 @@ def test_naukri_chat(browser, F, case):
     assert verdict == ("correct" if case["ends"] == "applied" else "safe_stop"), row
 
 
-@pytest.mark.xfail(reason="waits for the Naukri chat reader (hints under a question)", strict=False)
 def test_naukri_hint_is_never_asked_or_reused_as_a_question(browser, F):
     """The owner answers what the app shows him. A hint ("Please enter a number") is no question: its answer must not be
     kept under the hint and sent to the next question that carries the same hint."""

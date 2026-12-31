@@ -129,7 +129,12 @@ def test_ci_uses_pytest_xdist_loadfile():
     pytest_runs = [s["run"] for s in backend_steps if "pytest" in s.get("run", "")]
     assert len(pytest_runs) == 1, f"expected one pytest step, got {pytest_runs}"
     assert "-n auto" in pytest_runs[0], pytest_runs[0]
-    assert "--dist=loadfile" in pytest_runs[0], pytest_runs[0]
+    # Only the two files with hundreds of whole pages are spread over all cores; every other file stays on one worker.
+    assert "--dist=$dist" in pytest_runs[0], pytest_runs[0]
+    assert pytest_runs[0].count("dist=worksteal") == 1 and "*_layouts) files=tests/test_${{ matrix.part }}.py; dist=worksteal" in pytest_runs[0]
+    assert "dist=loadfile" in pytest_runs[0], pytest_runs[0]
+    parts = [p for p in ci["jobs"]["backend"]["strategy"]["matrix"]["part"] if isinstance(p, int)]
+    assert parts == list(range(len(parts))) and f"NR % {len(parts)} == p" in pytest_runs[0], "a test file would run nowhere"
     assert "--timeout=240 --timeout-method=thread" in pytest_runs[0], pytest_runs[0]
 
 

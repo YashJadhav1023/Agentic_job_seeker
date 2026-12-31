@@ -2952,6 +2952,54 @@ def _apply_action(scope, d, act, val, F=None, why: dict | None = None) -> bool:
         return False
 
 
+def _drive(scope, loc, d: dict, act: str, val) -> bool:
+    """Set a control that is no form element (a switch made as a button, an ARIA slider, a rich editor in a frame of its
+    own) the way a person does, and read back what the page itself shows. False: it does not hold the answer."""
+    page = getattr(loc, "page", None)
+    if d["widget"] == "switch":
+        on = act == "choose" and val == 0
+        if act != "choose" or val not in (0, 1):
+            return False
+        if (loc.get_attribute("aria-checked") == "true") != on:
+            _safe_click(page, loc, timeout=6000)
+            page.wait_for_timeout(150)
+        ok = (loc.get_attribute("aria-checked") == "true") == on
+        if ok:
+            loc.evaluate("(e, v) => e.setAttribute('data-ajs-answered', v)", "yes" if on else "no")
+        return ok
+    if act != "fill":
+        return False
+    if d["widget"] == "editor_frame":
+        frame = loc.element_handle(timeout=2000).content_frame()
+        body = frame.locator("body").first
+        body.click(timeout=4000)
+        page.keyboard.press("Control+a")
+        page.keyboard.insert_text(str(val))
+        page.wait_for_timeout(150)
+        actual = " ".join((body.inner_text(timeout=2000) or "").split())
+        return bool(actual) and actual == " ".join(str(val).split())
+    want = re.fullmatch(r"\s*(-?\d+(?:\.\d+)?)\s*", str(val))
+
+    def now() -> float:
+        return float(loc.get_attribute("aria-valuenow", timeout=2000) or "nan")
+    if not want or d.get("min") and float(want[1]) < float(d["min"]) or d.get("max") and float(want[1]) > float(d["max"]):
+        return False
+    goal, at = float(want[1]), now()
+    loc.focus(timeout=2000)
+    if at == goal:  # a slider that was never moved counts as unanswered on many pages: move it once and back
+        for key in ("ArrowRight", "ArrowLeft") if not d.get("max") or goal < float(d["max"]) else ("ArrowLeft", "ArrowRight"):
+            page.keyboard.press(key)
+        at = now()
+    for _ in range(400):
+        if at == goal:
+            return True
+        page.keyboard.press("ArrowRight" if at < goal else "ArrowLeft")
+        before, at = at, now()
+        if at == before or (before < goal) != (at <= goal) and at != goal:  # it does not move, or steps over the answer
+            return False
+    return False
+
+
 def _apply_control(scope, d, act, val, F=None, why: dict | None = None) -> bool:
     """Fill one control and verify it. On failure `why` (when given) gets the control kind/role/tag, the action and the
     exception type, never the answer, so a live "could not fill required field" explains itself."""
@@ -2959,6 +3007,8 @@ def _apply_control(scope, d, act, val, F=None, why: dict | None = None) -> bool:
         why.update(kind=d.get("kind", ""), role=d.get("role", ""), tag=d.get("tag", ""), act=act)
     loc = scope.locator(f'[data-ajs="{d["i"]}"]').first
     try:
+        if d.get("widget") in ("switch", "aria_slider", "editor_frame"):
+            return _drive(scope, loc, d, act, val)
         if act == "fill":
             if d.get("widget") == "chip_list":
                 return _fill_chip_list(scope, loc, d, val, why=why)
@@ -3287,6 +3337,17 @@ def _blank_fields(scope, platform: str, form_state=None) -> list[dict]:
                   if norm(re.sub(r"[*:\u2731]", "", label)) not in known]
 
 
+def _stop_for_controls(res: dict, fields: list[dict], job: dict) -> dict:
+    """Required controls the bot cannot operate: no answer helps, so nothing is asked and nothing is pressed."""
+    names = list(dict.fromkeys(_field_name(d) for d in fields if _field_name(d)))
+    inside = [str(x) for d in fields if d.get("widget") == "closed_section" for x in d.get("inside") or []]
+    res["field_failures"] += [n for n in names if n not in res["field_failures"]]
+    res.update(status="unresolved", reason_code="unsupported_control", missing_questions=(names + inside)[:12],
+               reason="could not fill required field " + "; ".join(n[:120] for n in names[:5]) + (f" ({'; '.join(x[:60] for x in inside[:4])})" if inside else "")
+               + ": the bot cannot operate this kind of control. It did not press the button. Open the form and complete it yourself.")
+    return res
+
+
 def _refresh_answers(F: dict, job: dict) -> None:
     """Answers saved since the form was opened (a late reply on the phone, another job) join the ones it started with."""
     try:
@@ -3314,7 +3375,8 @@ def _read_foreign_labels(descs: list, job: dict) -> None:
 
 
 def _answered_now(d: dict, F: dict, job: dict) -> bool:
-    return decide(dict(d, required=True), F, job)[0] not in ("unresolved", "skip")
+    act, _, note = decide(dict(d, required=True), F, job)
+    return act not in ("unresolved", "skip") or act == "skip" and note == "prefilled"  # the box already holds the answer
 
 
 def _open_questions(scope, F: dict, job: dict, ask, taken: list[str]) -> list[dict]:
@@ -4740,6 +4802,7 @@ def apply_one(ctx, job: dict, F: dict, dry: bool, ask=None, shot_dir: Path = SHO
         resume_sent, resume_refused, refused_final = False, "", False
         ats_rounds: dict[tuple, int] = {}
         refusals, blank_rounds, late_rounds = blanks.Refusals(), {}, 0
+        opened: dict[int, list] = {}  # step -> the closed sections opened there
 
         def needs_answers(fields: list[dict], reason: str, code: str = "input_required") -> dict:
             """Stop before anything is sent: exactly these fields still need the owner. Retried once they are answered."""
@@ -4885,6 +4948,8 @@ def apply_one(ctx, job: dict, F: dict, dry: bool, ask=None, shot_dir: Path = SHO
             if resume_step is False:
                 return res
             blanks.wait_quiet(scope)  # an earlier answer can bring up its question a moment later
+            if platform == "career" and blanks.open_section(scope, opened.setdefault(step, [])):
+                blanks.wait_quiet(scope)
             descs = _this_form(scope)
             if platform == "career" and _several_forms(descs):
                 res.update(status="unresolved", reason_code="several_forms",
@@ -5366,6 +5431,12 @@ def apply_one(ctx, job: dict, F: dict, dry: bool, ask=None, shot_dir: Path = SHO
                 continue
             if blank and (final or platform != "career"):  # LinkedIn and Naukri keep a step with an empty field in place anyway
                 return needs_answers(blank, "Required choices are still unanswered before Submit: ")
+            if platform == "career":
+                stands = blanks.standing(scope)
+                if any(d.get("widget") == "closed_section" for d in stands) and blanks.open_section(scope, opened.setdefault(step, [])):
+                    continue  # an accordion closed it again: its questions are filled now
+                if stands:
+                    return _stop_for_controls(res, stands, job)
             if final:
                 form_state.wait_after_answer(page)
                 blanks.wait_quiet(scope)
@@ -5438,6 +5509,9 @@ def apply_one(ctx, job: dict, F: dict, dry: bool, ask=None, shot_dir: Path = SHO
                     continue  # a question that came up at the last moment
                 if blank:
                     return needs_answers(blank, "Required choices are still unanswered before Submit: ")
+                stands = blanks.standing(scope) if platform == "career" else []
+                if stands:
+                    return _stop_for_controls(res, stands, job)
                 if refused_final and traffic.sent_later([blanks.value(d) for d in _this_form(scope) if d.get("kind") in ("text", "textarea")]):
                     res.update(status="unconfirmed", submission_attempted=True, maybe_sent=True,
                                reason="The site showed an error and then sent the application by itself. Submit was not pressed a second time.")
@@ -5528,6 +5602,12 @@ def apply_one(ctx, job: dict, F: dict, dry: bool, ask=None, shot_dir: Path = SHO
                     if verdict == "again":
                         continue
                     if verdict:
+                        return res
+                    missing_line = press.says_missing(errs) if nothing_left and platform == "career" else ""
+                    if missing_line:
+                        res.update(status="unresolved", reason_code="input_required", submission_attempted=False,
+                                   reason=f'The site did not accept the form: "{missing_line}". Nothing was sent. Open the form and complete it yourself.')
+                        res["refused_submits"] = refusals.count + 1
                         return res
                 hint = re.search(r"(required|invalid|error|please (enter|select|fill|provide)|must)[^\n]{0,80}", errs, re.I)
                 try:
@@ -6149,7 +6229,7 @@ def _current_resume_in_slot(page, scope, F, dry, res, state, job, ask_user) -> s
         return "keep"
     if not (slot["current"] and slot["radios"]):  # choosing the current one among saved files replaces nothing
         import form_qa
-        saved = (F.get("qa") or {}).get(form_qa.answer_key(OLD_RESUME_QUESTION))
+        saved = form_qa.saved(F, OLD_RESUME_QUESTION, job)
         wish = uploads.preference(dict(F, replace_old_resume=saved) if uploads.preference(F, "replace_old_resume") is None else F, "replace_old_resume")
         if wish is None and ask_user is not None:
             try:
@@ -6158,7 +6238,7 @@ def _current_resume_in_slot(page, scope, F, dry, res, state, job, ask_user) -> s
                 reply = ""
             wish = uploads.preference({"replace_old_resume": reply}, "replace_old_resume")
             if wish is not None:
-                F.setdefault("qa", {})[form_qa.answer_key(OLD_RESUME_QUESTION)] = reply
+                form_qa.keep(F, OLD_RESUME_QUESTION, reply, job)
                 try:
                     form_qa.remember(OLD_RESUME_QUESTION, reply, job.get("company", ""), location=job.get("location", ""),
                                      job_url=job.get("url", ""), job_id=job.get("id"), job_title=job.get("title", ""), options=["Yes", "No"])
@@ -6360,10 +6440,15 @@ def _ask_for_entry(d: dict, choices: list, job: dict, F: dict, ask_user) -> str:
         return ""
     entry = next((c for c in choices if norm(c) == norm(reply)), "")
     if entry:
-        F.setdefault("qa", {})[form_qa.answer_key(label)] = entry
+        import question_meaning as qm
+        if qm.always_asked(qm.understand(d, job)) or qm.always_asked(qm.understand({"label": label, "kind": "text"}, job)):
+            from career_apply_decide import _once_key
+            F.setdefault("_only_here", {})[_once_key(d)] = entry  # a government id and the like: for this form only, never stored
+            return entry
+        form_qa.keep(F, dict(d, label=label), entry, job)
         try:
             form_qa.remember(label, entry, job.get("company", ""), location=job.get("location", ""), job_url=job.get("url", ""),
-                             job_id=job.get("id"), job_title=job.get("title", ""), options=list(choices))
+                             job_id=job.get("id"), job_title=job.get("title", ""), options=list(choices), context=form_qa.place(dict(d, label=label), job)[1])
         except Exception as e:  # noqa: BLE001 - it still counts for this application
             print(f"list answer not saved: {type(e).__name__}", flush=True)
     return entry

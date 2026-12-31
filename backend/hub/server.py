@@ -292,7 +292,9 @@ def apply_jobs(a):
         limit = min(a.get("limit", 100), run_cap)
         ids = naukri_routes.employer_jobs(p, autopilot.cfg(p), dry, limit)
         if ids:
-            return selected_apply.enqueue(p, ids, dry)
+            started = selected_apply.enqueue(p, ids, dry)
+            selected_apply.chosen_by_app(started)  # the app picked these jobs, not the owner
+            return started
         if hold := autopilot.naukri_search_hold():
             return {"error": hold, "hint": "Open Naukri alerts in Menu to review direct links."}
     if platform == "indeed":

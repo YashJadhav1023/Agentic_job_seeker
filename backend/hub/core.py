@@ -1942,6 +1942,9 @@ def dispatch_outreach(p: dict, to: str, subject: str, body: str, attach_resume: 
             raise EmailRejected("recipient is suppressed (opt-out / bounce)")
         if autopilot.domain_recently_emailed(domain, h["one_email_per_company_days"]):
             raise EmailRejected("domain already emailed within the configured duplicate window")
+        with db() as c:  # whatever the window is: only the owner can say that it did not arrive (unsure.py)
+            if c.execute("SELECT 1 FROM emails_sent WHERE LOWER(to_email)=? AND result IN (?,?)", (to, durable.SENDING, durable.UNCERTAIN)).fetchone():
+                raise EmailRejected("domain already emailed: an earlier message to this address may have been sent and waits for your decision")
         if not mailbox_allowed:
             raise EmailRejected("Mailbox verification is no longer valid or recipient is suppressed.")
         check_email_not_paused()

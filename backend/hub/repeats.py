@@ -84,8 +84,8 @@ def begin(rid: str, by_body: bool, now: float | None = None, about: str = "") ->
 
 
 def finish(rid: str, by_body: bool, status: int, reply: bytes) -> None:
-    """Keep a definite reply. A server error, or a refusal without a key, may be tried again."""
-    keep = status < 500 and status not in (401, 429) and len(reply) <= MAX_REPLY and (status < 300 or not by_body)
+    """Keep the reply of what was done. After a refusal or an error nothing was, so it may be tried again."""
+    keep = status < 300 and len(reply) <= MAX_REPLY
     with _db() as c:
         if keep:
             c.execute("UPDATE client_taps SET status=?,reply=?,at=? WHERE id=?", (status, reply, time.time(), rid))

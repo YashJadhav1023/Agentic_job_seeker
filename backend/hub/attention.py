@@ -26,6 +26,7 @@ import re
 import sqlite3
 import threading
 import time
+from datetime import datetime
 
 import core
 
@@ -90,6 +91,7 @@ def available(profile: dict | None = None) -> bool:
 
 def _db():
     c = core.db()
+    c.execute("PRAGMA secure_delete=ON")  # a code or id the owner typed is overwritten in the file when it is removed
     c.execute(_TABLE)
     for ddl in _QUEUE_TABLES:
         c.execute(ddl)
@@ -275,6 +277,68 @@ def parse_multi_choices(raw_value: str, options: list) -> list[str] | None:
     return out or None
 
 
+UNREAD_SEC = 600  # the bot looks every few seconds: an answer nobody read for this long belongs to a worker that is gone
+
+
+def _asked_text(r) -> str:
+    """The question of a request without its choices."""
+    return (r["qkey"] or "").strip() or (r["reason"] or "").partition(" Options: ")[0].strip()
+
+
+def _group_of(r) -> str:
+    try:
+        return str(json.loads(r["expect"] or "{}").get("group") or "")
+    except (ValueError, AttributeError, TypeError):
+        return ""
+
+
+def _owner_only(r, value: str = "") -> bool:
+    """A question for a government id: its answer goes to the form that asks, one time, and is never saved."""
+    if r["kind"] != "question" or (r["qtype"] or "") == "captcha":
+        return False
+    import form_qa
+    return form_qa.owner_only(_asked_text(r), value, _group_of(r))
+
+
+def _hold_once(r, value: str) -> bool:
+    import form_qa
+    return form_qa.give_once(_asked_text(r), value, row_company(r), r["location"] or "", r["url"] or "")
+
+
+def _take_once(key: str, site: str, job: str, location: str, url: str, choices=None) -> str | None:
+    """A government id the owner typed after this form had stopped waiting: this form gets it now, once."""
+    try:
+        import form_qa
+        return form_qa.take_once(key, row_company({"job": job, "site": site}), location, url, list(choices or []))
+    except Exception:  # noqa: BLE001 - then the owner is asked
+        return None
+
+
+def _drop_values(where: str, params: tuple) -> None:
+    """Remove answers nobody will read. A government id was saved nowhere else, so its form can still get it when it is retried."""
+    with _db() as c:
+        rows = [dict(r) for r in c.execute(f"SELECT * FROM attention WHERE value IS NOT NULL AND ({where})", params)]
+        for r in rows:
+            c.execute("UPDATE attention SET value=NULL WHERE id=?", (r["id"],))
+    for r in rows:
+        try:
+            if _owner_only(r, r["value"]):
+                _hold_once(r, r["value"])
+        except Exception:  # noqa: BLE001 - the owner is asked again
+            pass
+
+
+def drop_unread() -> None:
+    """Regular clean-up by the server: typed values of workers that stopped, and ids no form came back for."""
+    old = datetime.fromtimestamp(time.time() - UNREAD_SEC).astimezone().isoformat(timespec="seconds")
+    _drop_values("status<>'open' AND resolved_at<?", (old,))
+    try:
+        import form_qa
+        form_qa.drop_old_once()
+    except Exception:  # noqa: BLE001 - tried again at the next look
+        pass
+
+
 def pending() -> list:
     now = time.time()
     with _db() as c:
@@ -403,6 +467,10 @@ def _keep_answer(rid: int, value: str) -> bool:
             or r["expires"] < time.time() or (r.get("qtype") or "") == "captcha"):
         return False
     try:
+        if _owner_only(r, value):  # a government id reaches the waiting form through this request and is saved nowhere
+            import form_qa
+            form_qa.not_waiting(_asked_text(r), row_company(r), r.get("location") or "", r.get("url") or "")
+            return False
         checked = _checked_answer(r, value)
         if not checked or checked == "invalid":
             return False
@@ -520,6 +588,10 @@ def answer_or_remember(rid: int, value: str) -> dict:
                             (rid,)).rowcount
     if not claimed:
         return dict(result, already_answered=True)
+    if _owner_only(r, value):  # never saved: held for this one form, which gets it when it is opened again
+        if not _hold_once(r, checked[1]):
+            return result
+        return dict(result, saved_for_next_time=True, once=True, **({"continues": True} if _still_unsent(r) else {}))
     try:
         _remember_answer(r, *checked)
     except ValueError:  # e.g. a skill question that needs a number: give the claim back so the owner can retry
@@ -594,6 +666,12 @@ def request(kind: str, site: str, url: str, reason: str, job: str = "", profile:
                 expect["original"] = original[:1200]
     now = time.time()
     ticket = _TICKET.get() if kind == "question" else None
+    asked_key = str(meta.get("key") or "")
+    if kind == "question" and effective_qtype != "captcha":
+        import form_qa
+        if form_qa.owner_only(asked_key or reason.partition(" Options: ")[0], "", expect.get("group", "")):
+            reason, asked_key = (form_qa._NOW_RX.sub("", t) for t in (reason, asked_key))  # no alert repeats the number in the box
+            expect.pop("suggest", None)
     with _db() as c:
         if ticket is not None:
             c.execute("BEGIN IMMEDIATE")
@@ -602,7 +680,7 @@ def request(kind: str, site: str, url: str, reason: str, job: str = "", profile:
         rid = c.execute("INSERT INTO attention(kind,site,url,job,reason,created,expires,qkey,expect,run_id,location,qtype,ticket) "
                         "VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)",
                         (kind, site, url[:500], job[:200], reason[:300], now, now + minutes * 60,
-                         str(meta.get("key") or "")[:300], json.dumps(expect) if expect else "",
+                         asked_key[:300], json.dumps(expect) if expect else "",
                          str(run_id or "")[:100], str(location or "").strip()[:120], effective_qtype, ticket or 0)).lastrowid
         if not notify:
             # Suppress queued delivery in the same transaction as the request, too.
@@ -724,6 +802,7 @@ def notify_pending(now=time.time) -> int:
     """Send notifications for open requests made by processes that could not send them, and retry failed ones.
     -> how many were delivered."""
     t = now()
+    drop_unread()
     with _db() as c:
         ids = [r[0] for r in c.execute(f"SELECT id FROM attention WHERE {_CLAIMABLE_SQL}", _claimable_params(t))]
     return sum(1 for rid in ids if _notify(rid, now=lambda: t))
@@ -808,7 +887,7 @@ def _abandon(rid: int) -> None:
         c.execute("UPDATE attention SET status='expired', resolved_at=? "
                   "WHERE id=? AND (status='open' OR value IS NOT NULL)",
                   (core.now_iso(), rid))
-        c.execute("UPDATE attention SET value=NULL WHERE id=?", (rid,))
+    _drop_values("id=?", (rid,))
 
 
 def expire_run_requests(run_id: str) -> int:
@@ -827,9 +906,9 @@ def expire_run_requests(run_id: str) -> int:
             "WHERE run_id=? AND (status='open' OR value IS NOT NULL)",
             (core.now_iso(), rid),
         ).rowcount
-        c.execute("UPDATE attention SET value=NULL WHERE run_id=? AND value IS NOT NULL", (rid,))
         for row in c.execute("SELECT id FROM attention_queue WHERE run_id=?", (rid[:100],)).fetchall():
             _drop_ticket(c, row[0])  # the run is gone: it must not hold up the question queue
+    _drop_values("run_id=?", (rid,))
     for att_id in img_ids:
         delete_image(att_id)
     return int(n or 0)
@@ -843,6 +922,13 @@ def _is_covered(covered, force: bool = False) -> bool:
 
 
 _PENDING = object()  # _look_value: the owner has not answered yet
+
+
+def _choices_of(r) -> list:
+    try:
+        return list(json.loads(r["expect"] or "{}").get("choices") or [])
+    except (ValueError, AttributeError, TypeError):
+        return []
 
 
 def _look_value(rid: int, now, stop, covered):
@@ -860,6 +946,9 @@ def _look_value(rid: int, now, stop, covered):
         if v:  # the bot has it now: do not keep OTPs / answers in the database
             with _db() as c:
                 c.execute("UPDATE attention SET value=NULL WHERE id=?", (rid,))
+        return v
+    if (_owner_only(r) and (v := _take_once(_asked_text(r), r["site"], r["job"], r["location"], r["url"], _choices_of(r)))):
+        resolve(rid, "done")  # he typed it in the question list while this form was waiting
         return v
     if _is_covered(covered) and resolve(rid, "done"):
         return RELEASED  # resolve() is False when the owner's own answer arrived just now: read it next
@@ -1039,6 +1128,8 @@ def ask_value(kind: str, site: str, url: str, reason: str, job: str = "", profil
 
     if kind != "question" or (qtype or (_QUESTION_META.get() or {}).get("qtype")) == "captcha":
         return show(sleep)
+    if held := _take_once(meta.get("key") or reason.partition(" Options: ")[0], site, job, location, url, meta.get("choices")):
+        return held
     try:
         with _question_turn(profile, rid_run, sleep, stop, covered, asked) as turn_sleep:
             if turn_sleep is RELEASED:
@@ -1063,13 +1154,17 @@ def ask_values(site: str, url: str, questions: list, job: str = "", profile: dic
         for i, m in enumerate(metas):
             if out[i] is None and _is_covered(m.get("covered"), force):
                 out[i] = RELEASED
-        return all(v is RELEASED for v in out)
+        return all(v is not None for v in out)
 
     def asked(m):
         import question_guard
         minutes = _seconds(cfg(profile), "repeat_question_minutes", question_guard.REPEAT_MINUTES, 24 * 60)
         return question_guard.asked_unanswered(m.get("key") or "", {"url": url, "location": location, "company": site,
                                                                     **(m.get("where") or {})}, minutes)
+    for i, (q, m) in enumerate(zip(questions, metas)):
+        out[i] = _take_once(m.get("key") or q["reason"].partition(" Options: ")[0], site, job, location, url, m.get("choices"))
+    if all(v is not None for v in out):
+        return out
     try:
         with _question_turn(profile, rid_run, sleep, stop, all_covered) as nap:
             if nap is RELEASED or not nap or too_late(metas[0].get("longest")):
@@ -1079,7 +1174,7 @@ def ask_values(site: str, url: str, questions: list, job: str = "", profile: dic
                 for i, (q, m) in enumerate(zip(questions, metas)):
                     if _stop_on(stop):
                         break
-                    if out[i] is RELEASED or _asked_before(lambda m=m: asked(m)):
+                    if out[i] is not None or _asked_before(lambda m=m: asked(m)):
                         continue
                     with question_meta(**m):
                         waiting[request("question", site, url, q["reason"], job, profile, run_id=rid_run, location=location)] = i

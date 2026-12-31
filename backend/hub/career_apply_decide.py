@@ -576,7 +576,30 @@ def _put(d: dict, i, note: str) -> tuple:
 
 
 def _decide(d: dict, F: dict, job: dict, ask=None) -> tuple:
-    """The answer for an empty box."""
+    """The answer for an empty box. What the owner has typed for this very box is used when nothing else answers it: a rule
+    that gives up early must not throw his reply away and ask him again."""
+    out = _answered(d, F, job, ask)
+    reply = _typed_here(d, F) if out[0] == "unresolved" else ""
+    if not reply or out[2] == _TWINS or _device_type_choice(d) or _is_extension(d) or d.get("state") == "waiting":
+        return out
+    said = _said(d, qm.understand(d, job), reply, "typed by you for this form", F)
+    # His No to a consent the form demands is an answer, but no reason to send the form without it.
+    return said if said and not (said[0] == "uncheck" and intent(d) == "consent") else out
+
+
+def _typed_here(d: dict, F: dict) -> str:
+    """His reply to this box in this form, or his choice in the group of boxes it belongs to."""
+    group = d.get("kind") == "checkbox" and (d.get("group") or "").strip()
+    chosen = (F.get("_group_answers") or {}).get((group, _checkbox_option_text(d))) if group else None
+    return str(chosen or (F.get("_only_here") or {}).get(_once_key(d)) or "")
+
+
+def _for_this_form_only(d: dict, job: dict) -> bool:
+    """A government id and a promise to come to an interview are never kept for another form."""
+    return qm.always_asked(qm.understand(d, job)) or intent(d) == "f2f_interview"
+
+
+def _answered(d: dict, F: dict, job: dict, ask=None) -> tuple:
     kind, label, opts = d.get("kind") or "text", str(d.get("label") or ""), d.get("options") or []
     it = intent(d)
     if d.get("state") == "waiting":
@@ -602,7 +625,7 @@ def _decide(d: dict, F: dict, job: dict, ask=None) -> tuple:
     grouped = kind == "checkbox" and (d.get("group") or "").strip()
     if qm.always_asked(a) or grouped and qm.always_asked(qm.understand({"label": grouped, "kind": "text"}, job)):
         # PAN, Aadhaar, passport number: what he types for this form goes into this form and nowhere else.
-        now = (F.get("_group_answers") or {}).get((grouped, _checkbox_option_text(d))) if grouped else (F.get("_only_here") or {}).get(_once_key(d))
+        now = _typed_here(d, F)
         return now and _said(d, a, now, "typed by you for this form", F) or _open(d, "a government id: only you can enter it", a)
     if grouped:
         return _group_box(d, a, it, F, job)
@@ -807,6 +830,7 @@ _OWN_COUNTRY_RX = re.compile(r"\b(?:your (?:country of residence|(?:home|current
 _AFFILIATES_RX = re.compile(r",?\s+(?:or|and|and/or)\s+(?:any of\s+)?(?:its|our|their|the)\s+(?:subsidiar(?:y|ies)|affiliates?|group companies)(?:\s+(?:or|and)\s+(?:subsidiar(?:y|ies)|affiliates?))?\b", re.I)
 _PERMIT_RX = re.compile(r"^do you (?:have|hold) a (?:valid )?work permit (?:for|in) ([A-Za-z .]{2,40}?)\s*[?*]*$", re.I)
 _POSTAL_RX = re.compile(r"(?:(?:postal|post|zip|pin|eir) ?code|postcode|zip|pincode|eircode)(?: ?/ ?(?:(?:postal|post|zip|pin|eir) ?code|postcode|zip|pincode|eircode))*")
+_WORK_EMAIL_RX = re.compile(r"(?:your )?(?:work|business|professional) e-?mail(?: address| id)?")
 _TRAVEL_SHARE_RX = re.compile(r"^(?:what|which) (?:percentage|percent|%)(?: of (?:the |your )?time)? (?:are you (?:willing|able|open|ready) to travel|can you travel)(?: for (?:work|this (?:role|job|position)))?\s*[?*]*$", re.I)
 _MOVE_RX = re.compile(r"^((?:are|would) you (?:be )?(?:willing|comfortable|open|ready|able|okay|ok)) (?:to )?(?:(?:relocate|move) or shift|shift (?:your )?base|(?:with )?shifting (?:your )?base) to ", re.I)
 _SHIFT_TIMES_RX = re.compile(r"\b(?:the )?(UK|US|USA|EU|EMEA|APAC|EST|PST|IST|CET|GMT) shifts?(?: (?:timings?|times?|hours))?(?=\s*[?*]*$)")
@@ -845,6 +869,9 @@ def _same_question_as(d: dict, F: dict, job: dict) -> list[tuple[str, bool | Non
         out.append(("Country", None))
     if _POSTAL_RX.fullmatch(norm(label).strip(" *:\u2731")):
         out.append(("Postal code", None))
+    # "Work email" is the address to reach him at, unless the form has another box for that one.
+    if _WORK_EMAIL_RX.fullmatch(norm(label).strip(" *:\u2731")) and d.get("peers") and not any(re.search(r"e-?mail", norm(str(p))) for p in d["peers"] if norm(str(p)).strip(" *:\u2731") != norm(label).strip(" *:\u2731")):
+        out.append(("Email", None))
     if not d.get("options") and _SKILL_LIST_RX.fullmatch(norm(label).strip(" *:?\u2731")):
         out.append(("Skills", None))
     if _TRAVEL_SHARE_RX.match(label):
@@ -958,7 +985,7 @@ def _certain_place(job: dict) -> dict:
     last, city = parts[-1], fold(parts[0])
     if len(parts) > 1 and (last in _STATE_CODES and len(last) == 2 or last.casefold() == "georgia"):
         home = CITY_COUNTRY.get(CITY_ALIAS.get(city, city)) or ("IN" if city in qm._HOME_STATES else "")
-        return job if home and home == qm._iso(last) else dict(job, location="")
+        return job if home and (home == qm._iso(last) or home == "IN" and last in qm._HOME_STATE_CODES) else dict(job, location="")
     return dict(job, location=_MORE_CITIES[city]) if len(parts) == 1 and city in _MORE_CITIES else job
 
 
@@ -1377,6 +1404,9 @@ def decide_question(question: str, options: list, F: dict, job=None, *, field: d
 MAX_USER_QUESTIONS = 12  # per job: the owner answers in the app while the form waits; the questions of one page are asked together
 
 
+_MOST_TRIES = 2  # how often one box is asked about when the reply can not be written into it
+
+
 def _group_checkbox_members(descs: list) -> dict[str, list[dict]]:
     """Map group title -> list of checkbox descriptors when >= 2 checkboxes share a non-empty group."""
     buckets: dict[str, list[dict]] = {}
@@ -1433,6 +1463,7 @@ def _ask_missing(descs: list, F: dict, job: dict, ask_user, budget: dict, ask=No
     all_groups = _group_checkbox_members(page)
     F_plan = _with_group_saved_yes(F, page)
     asked_groups: set[str] = set()
+    misfits = F.setdefault("_misfits", {})
     n = 0
     for d in descs:
         if budget["left"] <= 0:
@@ -1478,6 +1509,9 @@ def _ask_missing(descs: list, F: dict, job: dict, ask_user, budget: dict, ask=No
                          keep_group))
             continue
         d = _tidy(d)
+        box = _once_key(d)
+        if misfits.get(box, 0) >= _MOST_TRIES:
+            continue  # his replies do not fit this box: asking the same again only wears him out
         if _is_extension(d):
             d = dict(d, label=_EXTENSION, section="", entry=0, parent="")
         label = (d.get("label") or d.get("name") or "").split("|")[0].strip()
@@ -1506,6 +1540,9 @@ def _ask_missing(descs: list, F: dict, job: dict, ask_user, budget: dict, ask=No
             shown = f"{group} — {label}" if group and asked == label else asked
             if twin:
                 shown += f" (box {twin[1]} with this label)"
+        unit = qm.clean(d.get("unit"))
+        if unit and not skill and fold(unit) not in fold(shown).split() and qm.understand(d, job).wants in ("money", "duration"):
+            shown += f" (in {unit})"  # a bare number is only right for the unit printed beside the box
         now = present_value(d) if d["kind"] != "checkbox" else ""
         if now and not skill and not qm.always_asked(qm.understand(d, job)):  # a government id is not repeated in questions and logs
             shown = qm.join_label("", 0, shown, "", now) if " > " not in shown else f"{shown} | now: {now[:120]}"
@@ -1521,16 +1558,20 @@ def _ask_missing(descs: list, F: dict, job: dict, ask_user, budget: dict, ask=No
                  "multi": is_chip_list,
                  "qtype": "chip_list" if is_chip_list else ("radio" if d["kind"] == "radio" else "")})
 
-        def keep(raw_reply, d=d, label=label, group=group, opts=opts, skill=skill, is_chip_list=is_chip_list, context=context, twin=twin) -> int:
+        def keep(raw_reply, d=d, label=label, group=group, opts=opts, skill=skill, is_chip_list=is_chip_list, context=context, twin=twin, box=box) -> int:
+            def settled() -> int:
+                if decide(dict(d, value="", checked=False), F, job)[0] == "unresolved":
+                    misfits[box] = misfits.get(box, 0) + 1
+                return 1
             reply = str(raw_reply if raw_reply is not None else "").strip()
             option_match = _device_option if _device_type_choice(d) else match_option
             if not reply or (skill and number(reply, 50) is None) or (not skill and d.get("options") and option_match(d["options"], reply) is None):
                 return 0
             if d["kind"] == "checkbox" and explicit_bool(reply) is None:
                 return 0
-            if qm.always_asked(qm.understand(d, job)):
-                F.setdefault("_only_here", {})[_once_key(d)] = reply
-                return 1
+            F.setdefault("_only_here", {})[box] = reply  # for this form, whatever is kept for the next one
+            if _for_this_form_only(d, job):
+                return settled()
             if twin:  # nothing tells this box from its twin on another day: the answer is for this form only
                 F.setdefault("_box_answers", {})[twin] = reply
                 return 1
@@ -1538,7 +1579,7 @@ def _ask_missing(descs: list, F: dict, job: dict, ask_user, budget: dict, ask=No
                              job_url=job.get("url", ""), job_id=job.get("id"), job_title=job.get("title", ""),
                              multi=is_chip_list, options=opts if d.get("options") else None)
             form_qa.keep(F, dict(d, label=label), reply, job)
-            return 1
+            return settled()
         asks.append(({"shown": shown, "options": opts, "meta": meta, "label": asked, "kind": d["kind"], "group": group,
                       "resolved": lambda d=d: _saved_meanwhile(d, F, job, page)}, keep))
     if not asks:

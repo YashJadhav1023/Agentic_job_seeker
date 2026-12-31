@@ -745,6 +745,8 @@ _THEIRS = re.compile(r"\b(?:us|our|we|here|this (?:company|organi[sz]ation|emplo
 
 def may_ask_model(a, kind: str) -> bool:
     """One filter for both model paths: is this a question the text of a profile can answer at all?"""
+    if qm.always_asked(a):
+        return False  # a PAN, Aadhaar or passport number: no model, whatever the question looks like
     if (str(kind or "text").strip().lower() not in _ASK_KINDS or a.shape != "question" or a.subject != "me" or a.negated is None or a.entry > 1
             or a.parts or a.wants == "rating" or not qm.stands_alone(a)):
         return False

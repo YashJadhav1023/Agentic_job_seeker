@@ -389,3 +389,68 @@ def test_a_question_that_is_live_and_saved_is_listed_once(client, saved_profile,
                           {"human_help": {"enabled": True}})
     listed = client.get("/api/v1/form-questions", headers=H).json()["questions"]
     assert [q.get("live", False) for q in listed] == [True, False] and "on-call" in listed[1]["question"]
+
+
+def test_a_stranger_writes_nothing_into_the_list_of_taps(client, saved_profile, monkeypatch, tmp_path):
+    monkeypatch.setattr(autopilot, "STOP_FILE", tmp_path / "STOP")
+    path, body = "/api/v1/tools/alarm_set", {"time": "09:15", "tasks": ["bulk_email"]}
+    first = tap(client, path, "a", body).json()
+    for target, data in (("/api/v1/tools/autopilot_stop", {"on": True}), (path, {"time": "10:15", "tasks": ["bulk_email"]})):
+        assert client.post(target, headers={"Authorization": "Bearer " + "x" * 40, "Idempotency-Key": "z"}, json=data).status_code == 401
+        assert client.post(target, headers={"Idempotency-Key": "z"}, json=data).status_code == 401
+    assert tap(client, path, "a", body).json() == first, "a refused STOP ended the owner's tap: a second alarm"
+    with core.db() as db:
+        assert db.execute("SELECT COUNT(*) FROM client_taps").fetchone()[0] == 1
+
+
+def test_a_refused_request_is_tried_again(client, saved_profile):
+    """A refusal did nothing, so the same tap may work a moment later."""
+    path = "/api/v1/form-questions/answer"
+    assert tap(client, path, "a", {"id": 10 ** 20, "answer": "x"}).status_code == 422
+    with core.db() as db:
+        assert db.execute("SELECT COUNT(*) FROM client_taps").fetchone()[0] == 0
+
+
+def _status(jid):
+    with core.db() as db:
+        return db.execute("SELECT status FROM jobs WHERE id=?", (jid,)).fetchone()[0]
+
+
+@pytest.mark.parametrize("result", ["sending", "uncertain"])
+def test_an_address_with_an_undecided_mail_gets_no_other_one_whatever_the_window(prof, mailbox, result):
+    prof["hr_outreach"]["one_email_per_company_days"] = 0
+    jid, rid = job(1), mail_row(result, minutes=60 * 24 * 90, to="hr@acme-firm.example")
+    emails(prof)
+    assert mailbox.got == [] and _status(jid) == "skip"
+    if result == "uncertain":
+        assert unsure.decide("email", rid, False)["ok"]
+        assert _status(jid) == "scored", "the owner said it did not arrive, so this job may be written to"
+
+
+def test_replies_an_older_version_saved_are_not_drafted_again(world, monkeypatch, pushes):
+    import email_scanner
+    mail_row("sent", to="hr@acme.example")
+    use_imap(monkeypatch, Imap([raw("Priya <hr@acme.example>", "Interview invitation", "We would like to invite you to an interview for your application")]))
+    email_scanner.scan_inbox(ME)
+    with core.db() as db:
+        assert db.execute("UPDATE email_replies SET message_id=char(13)||char(10)||' '||message_id").rowcount == 1
+        db.execute("DELETE FROM kv WHERE key LIKE '%inbox%' OR key LIKE '%mail%'")
+    email_scanner.scan_inbox(ME)
+    with core.db() as db:
+        assert db.execute("SELECT COUNT(*) FROM email_replies").fetchone()[0] == 1
+
+
+@pytest.mark.parametrize("chosen,by_owner", [(1, 1), (0, 0)])
+def test_after_a_sign_in_a_job_is_the_owners_only_when_he_chose_it(prof, monkeypatch, chosen, by_owner):
+    import session_check
+    jid = job(1)
+    with core.db() as db:
+        for run, state, who in (("old", "login_required", chosen), ("new", "queued", 1)):
+            db.execute("INSERT INTO application_tasks(batch_id,job_id,run_id,method,target_url,dry_run,state,previous_status,created_at,updated_at,by_owner) "
+                       "VALUES(?,?,?,'linkedin','https://jobs.example.test/1',0,?,'scored','2026-01-01','2026-01-01',?)", (run, jid, run, state, who))
+    monkeypatch.setattr(session_check, "_stopped_jobs", lambda *a: [jid])
+    monkeypatch.setattr(sa, "enqueue", lambda *a, **k: {"run_id": "new"})
+    session_check.record_sign_in("linkedin")
+    session_check.resume_pending()
+    with core.db() as db:
+        assert db.execute("SELECT by_owner FROM application_tasks WHERE run_id='new'").fetchone()[0] == by_owner

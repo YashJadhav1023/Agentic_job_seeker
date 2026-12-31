@@ -114,3 +114,13 @@ def test_a_new_user_is_never_left_with_the_job_titles_of_the_example(fresh, monk
     changed = resume.apply_suggestion(fresh, sugg, True)
     told = sugg.get("error") or sugg.get("llm_error") or changed.get("warning")
     assert told or "DevOps Engineer" not in fresh["search"]["keywords"]
+
+
+@pytest.mark.parametrize("title", ["DevOps Engineer", "Registered Nurse"])
+def test_the_job_titles_chosen_in_the_app_decide_what_fits(fresh, title):
+    """The app's field 'Target job titles' saves search.keywords and nothing else; it shows no other title setting."""
+    assert _accepted(fresh, "search", "keywords", [title])
+    jid = _job(title)
+    autopilot.score_new(fresh, autopilot.cfg(fresh))
+    with core.db() as db:
+        assert db.execute("SELECT reason FROM jobs WHERE id=?", (jid,)).fetchone()[0] != "title filter"

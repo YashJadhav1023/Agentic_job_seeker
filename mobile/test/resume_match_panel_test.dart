@@ -49,7 +49,7 @@ void main() {
         ),
       );
       expect(calls, 0);
-      await tester.tap(find.text('Analyze resume match'));
+      await tester.tap(find.text('Compare with my resume'));
       await tester.pumpAndSettle();
       expect(calls, 1);
       expect(find.text('40% of recognized skills found'), findsOneWidget);

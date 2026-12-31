@@ -2,6 +2,9 @@ import 'dart:convert';
 
 import 'package:flutter/material.dart';
 
+import '../theme.dart';
+import 'nextrole.dart';
+
 final _addItemLabel = RegExp(
   r'\badd (?:a |new )?(?:skill|tag|keyword)\b',
   caseSensitive: false,
@@ -77,8 +80,8 @@ class MultiItemChipField extends StatelessWidget {
       children: [
         if (items.isNotEmpty) ...[
           Wrap(
-            spacing: 8,
-            runSpacing: 4,
+            spacing: s8,
+            runSpacing: s4,
             children: [
               for (final item in items)
                 InputChip(
@@ -95,7 +98,7 @@ class MultiItemChipField extends StatelessWidget {
                 ),
             ],
           ),
-          const SizedBox(height: 8),
+          const SizedBox(height: s8),
         ],
         Row(
           children: [
@@ -112,7 +115,7 @@ class MultiItemChipField extends StatelessWidget {
                 onSubmitted: (_) => _add(),
               ),
             ),
-            const SizedBox(width: 8),
+            const SizedBox(width: s8),
             IconButton.filledTonal(
               tooltip: 'Add item',
               icon: const Icon(Icons.add_rounded),
@@ -142,22 +145,19 @@ class MultiSelectChipGroup extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Wrap(
-      spacing: 8,
-      runSpacing: 4,
-      children: [
-        for (final option in options)
-          FilterChip(
-            label: Text(option, maxLines: 2, overflow: TextOverflow.ellipsis),
-            selected: selected.contains(option),
-            onSelected: enabled
-                ? (on) => onChanged([
-                    for (final item in options)
-                      if (item == option ? on : selected.contains(item)) item,
-                  ])
-                : null,
-          ),
-      ],
+    return NrChoiceGrid<String>(
+      multi: true,
+      selected: selected.toSet(),
+      onSelected: enabled
+          ? (option) => onChanged([
+              for (final item in options)
+                if (item == option
+                    ? !selected.contains(item)
+                    : selected.contains(item))
+                  item,
+            ])
+          : null,
+      choices: [for (final option in options) NrChoice(option, option)],
     );
   }
 }

@@ -60,47 +60,38 @@ void main() {
     );
     await tester.pumpAndSettle();
     final section = find.text('Saved form answers');
-    final scroll = find
-        .descendant(
-          of: find.byType(SingleChildScrollView).first,
-          matching: find.byType(Scrollable),
-        )
-        .first;
-    await tester.scrollUntilVisible(section, 300, scrollable: scroll);
     await tester.ensureVisible(section);
     await tester.tap(section);
     await tester.pumpAndSettle();
 
-    // Saved questions are grouped by scope in collapsible tiles (collapsed by
-    // default); open both groups before checking each question's scope chip.
-    for (final group in ['Acme', 'General (All companies)']) {
-      final tile = find.text(group);
-      expect(tile, findsOneWidget);
-      await tester.ensureVisible(tile);
-      await tester.pumpAndSettle();
-      await tester.tap(tile);
-      await tester.pumpAndSettle();
-    }
-    expect(find.widgetWithText(Chip, 'Acme'), findsOneWidget);
-    expect(find.widgetWithText(Chip, 'All companies'), findsOneWidget);
-    final edit = find.widgetWithText(TextButton, 'Edit').first;
+    // Saved questions are grouped by scope. Answers for every company are
+    // open; one company's own answers open on tap.
+    expect(find.text('All companies'), findsOneWidget);
+    expect(find.text('Notice period?'), findsOneWidget);
+    expect(find.text('Would you work nights?'), findsNothing);
+    await tester.tap(find.text('Acme'));
+    await tester.pumpAndSettle();
+    expect(find.text('Would you work nights?'), findsOneWidget);
+    final row = find.byKey(const ValueKey('saved-question-7'));
+    final edit = find.descendant(of: row, matching: find.byTooltip('Edit'));
     await tester.ensureVisible(edit);
     await tester.pumpAndSettle();
     await tester.tap(edit);
     await tester.pumpAndSettle();
     final answer = find.descendant(
-      of: find.byType(AlertDialog),
+      of: find.byType(BottomSheet),
       matching: find.byType(TextField),
     );
+    expect(find.text('Only for Acme'), findsOneWidget);
     expect(tester.widget<TextField>(answer).controller!.text, 'Yes');
     await tester.enterText(answer, 'No');
-    await tester.tap(find.widgetWithText(FilledButton, 'Save'));
+    await tester.tap(find.text('Save answer'));
     await tester.pumpAndSettle();
     expect(writes.single.method, 'POST');
     expect(jsonDecode(writes.single.body), {'id': 7, 'answer': 'No'});
-    expect(find.text('Answer: No'), findsOneWidget);
+    expect(find.descendant(of: row, matching: find.text('No')), findsOneWidget);
 
-    final delete = find.widgetWithText(TextButton, 'Delete').first;
+    final delete = find.descendant(of: row, matching: find.byTooltip('Delete'));
     await tester.ensureVisible(delete);
     await tester.pumpAndSettle();
     await tester.tap(delete);
@@ -129,7 +120,13 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('Would you work nights?'), findsNothing);
     expect(find.text('Notice period?'), findsOneWidget);
-    expect(find.text('1 Saved Questions'), findsOneWidget);
+    expect(
+      find.descendant(
+        of: find.byKey(const ValueKey('qa-filter-all')),
+        matching: find.text('1'),
+      ),
+      findsOneWidget,
+    );
     expect(tester.takeException(), isNull);
     await tester.pumpWidget(const SizedBox());
   });

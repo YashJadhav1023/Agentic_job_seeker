@@ -7,7 +7,9 @@ import 'package:agentic_job_seeker/ui/screens/jobs_screen.dart';
 import 'package:agentic_job_seeker/ui/screens/pending_questions_screen.dart';
 import 'package:agentic_job_seeker/ui/screens/runs_screen.dart';
 import 'package:agentic_job_seeker/ui/theme.dart';
-import 'package:agentic_job_seeker/ui/widgets/review_widgets.dart' show reviewProvider;
+import 'package:agentic_job_seeker/ui/widgets/nextrole.dart';
+import 'package:agentic_job_seeker/ui/widgets/review_widgets.dart'
+    show reviewProvider;
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -67,7 +69,13 @@ class _Server {
 
 List<Map<String, dynamic>> _questions(int n) => [
   for (var i = 1; i <= n; i++)
-    {'id': i, 'question': 'Question number $i?', 'scope': 'acme', 'company': 'Acme', 'seen': 1},
+    {
+      'id': i,
+      'question': 'Question number $i?',
+      'scope': 'acme',
+      'company': 'Acme',
+      'seen': 1,
+    },
 ];
 
 Map<String, dynamic> _status({Map<String, dynamic> cooldowns = const {}}) => {
@@ -166,80 +174,83 @@ Future<void> _tapKey(WidgetTester tester, String key) async {
 
 void main() {
   group('PendingQuestionsScreen', () {
-    testWidgets('lists the exact pending questions, saves an answer, then shows all caught up at 320px', (
+    testWidgets(
+      'lists the exact pending questions, saves an answer, then shows all caught up at 320px',
+      (tester) async {
+        _size(tester);
+        final server = _Server(
+          pending: [
+            {
+              'id': 1,
+              'question': 'Notice period?',
+              'scope': 'acme',
+              'company': 'Acme Corp',
+              'options': ['Immediate', '15 days', '30 days'],
+              'seen': 3,
+            },
+            {
+              'id': 2,
+              'question': r'$36,000 to $45,000 per year',
+              'context': 'Expected salary range',
+              'scope': '',
+              'seen': 1,
+            },
+          ],
+        );
+        await tester.pumpWidget(_app(server, initial: '/questions'));
+        await tester.pumpAndSettle();
+
+        expect(find.text('2 questions to answer'), findsOneWidget);
+        expect(
+          find.text('Acme Corp, asked on 3 applications'),
+          findsOneWidget,
+        );
+        expect(find.text('All companies'), findsOneWidget);
+        expect(find.text('Expected salary range'), findsOneWidget);
+        final choices = find.byType(NrChoiceGrid<String>);
+        expect(
+          tester.widget<NrChoiceGrid<String>>(choices).choices,
+          hasLength(3),
+        );
+        expect(tester.takeException(), isNull);
+
+        // Nothing can be saved until something is chosen or typed.
+        expect(find.byKey(const ValueKey('pending-save-1')), findsNothing);
+        await tester.tap(find.byKey(const ValueKey('pending-option-1-30 days')));
+        await tester.pumpAndSettle();
+        expect(
+          tester.widget<NrChoiceGrid<String>>(choices).selected,
+          {'30 days'},
+        );
+        await tester.tap(find.byKey(const ValueKey('pending-save-1')));
+        await tester.pumpAndSettle();
+
+        expect(server.answers, [
+          {'id': 1, 'answer': '30 days'},
+        ]);
+        expect(
+          find.text('Answer saved — reused only for matching forms.'),
+          findsOneWidget,
+        );
+        expect(find.text('1 question to answer'), findsOneWidget);
+
+        await tester.enterText(
+          find.byKey(const ValueKey('pending-answer-2')),
+          r'$40,000',
+        );
+        await tester.pump();
+        await tester.tap(find.byKey(const ValueKey('pending-save-2')));
+        await tester.pumpAndSettle();
+        expect(server.answers.last, {'id': 2, 'answer': r'$40,000'});
+        expect(find.text('All caught up'), findsOneWidget);
+        expect(find.text('Back to Jobs'), findsOneWidget);
+        expect(tester.takeException(), isNull);
+      },
+    );
+
+    testWidgets('offers to try again when the list cannot load', (
       tester,
     ) async {
-      _size(tester);
-      final server = _Server(
-        pending: [
-          {
-            'id': 1,
-            'question': 'Notice period?',
-            'scope': 'acme',
-            'company': 'Acme Corp',
-            'options': ['Immediate', '15 days', '30 days'],
-            'seen': 3,
-          },
-          {
-            'id': 2,
-            'question': r'$36,000 to $45,000 per year',
-            'context': 'Expected salary range',
-            'scope': '',
-            'seen': 1,
-          },
-        ],
-      );
-      await tester.pumpWidget(_app(server, initial: '/questions'));
-      await tester.pumpAndSettle();
-
-      expect(find.text('2 pending questions'), findsOneWidget);
-      expect(find.text('Acme Corp'), findsOneWidget);
-      expect(find.text('All companies'), findsOneWidget);
-      expect(find.text('Asked on 3 applications'), findsOneWidget);
-      expect(find.text('Expected salary range'), findsOneWidget);
-      expect(find.byType(ChoiceChip), findsNWidgets(3));
-      expect(tester.takeException(), isNull);
-
-      // Save is disabled until something is chosen or typed.
-      FilledButton save() => tester.widget<FilledButton>(
-        find.byKey(const ValueKey('pending-save-1')),
-      );
-      expect(save().onPressed, isNull);
-      await tester.tap(find.widgetWithText(ChoiceChip, '30 days'));
-      await tester.pumpAndSettle();
-      expect(
-        tester
-            .widget<TextField>(find.byKey(const ValueKey('pending-answer-1')))
-            .controller!
-            .text,
-        '30 days',
-      );
-      await tester.tap(find.byKey(const ValueKey('pending-save-1')));
-      await tester.pumpAndSettle();
-
-      expect(server.answers, [
-        {'id': 1, 'answer': '30 days'},
-      ]);
-      expect(
-        find.text('Answer saved — reused only for matching forms.'),
-        findsOneWidget,
-      );
-      expect(find.text('1 pending question'), findsOneWidget);
-
-      await tester.enterText(
-        find.byKey(const ValueKey('pending-answer-2')),
-        r'$40,000',
-      );
-      await tester.pump();
-      await tester.tap(find.byKey(const ValueKey('pending-save-2')));
-      await tester.pumpAndSettle();
-      expect(server.answers.last, {'id': 2, 'answer': r'$40,000'});
-      expect(find.text('All caught up'), findsOneWidget);
-      expect(find.text('Back to Jobs'), findsOneWidget);
-      expect(tester.takeException(), isNull);
-    });
-
-    testWidgets('shows a Retry when the list cannot load', (tester) async {
       _size(tester);
       final client = ApiClient(
         baseUrl: 'https://jobs.example.com',
@@ -259,44 +270,62 @@ void main() {
         ),
       );
       await tester.pumpAndSettle();
-      expect(find.text('Retry'), findsOneWidget);
+      expect(find.text('Try again'), findsOneWidget);
       expect(tester.takeException(), isNull);
     });
   });
 
   group('Home drill-downs', () {
-    testWidgets('a country-dependent answer requires a country before saving', (tester) async {
+    testWidgets('a country-dependent answer requires a country before saving', (
+      tester,
+    ) async {
       _size(tester);
-      final server = _Server(pending: [
-        {'id': 7, 'question': 'Do you require sponsorship?', 'company': 'Example',
-         'scope': 'example', 'requires_country': true, 'options': ['Yes', 'No']},
-      ]);
+      final server = _Server(
+        pending: [
+          {
+            'id': 7,
+            'question': 'Do you require sponsorship?',
+            'company': 'Example',
+            'scope': 'example',
+            'requires_country': true,
+            'options': ['Yes', 'No'],
+          },
+        ],
+      );
       await tester.pumpWidget(_app(server, initial: '/questions'));
       await tester.pumpAndSettle();
-      await tester.tap(find.widgetWithText(ChoiceChip, 'No'));
+      await tester.tap(find.byKey(const ValueKey('pending-option-7-No')));
       await tester.pumpAndSettle();
       final button = find.byKey(const ValueKey('pending-save-7'));
-      expect(tester.widget<FilledButton>(button).onPressed, isNull);
-      await tester.enterText(find.byKey(const ValueKey('pending-country-7')), 'India');
+      expect(tester.widget<NrButton>(button).onPressed, isNull);
+      await tester.enterText(
+        find.byKey(const ValueKey('pending-country-7')),
+        'India',
+      );
       await tester.pumpAndSettle();
       await tester.ensureVisible(button);
       await tester.tap(button);
       await tester.pumpAndSettle();
-      expect(server.answers.single, {'id': 7, 'answer': 'No', 'country': 'India'});
+      expect(server.answers.single, {
+        'id': 7,
+        'answer': 'No',
+        'country': 'India',
+      });
     });
 
-    testWidgets('hero stays Search Jobs while pending card shows review count', (
-      tester,
-    ) async {
-      _size(tester);
-      await tester.pumpWidget(
-        _app(_Server(pending: _questions(11)), reviewCounts: {'answer': 4}),
-      );
-      await tester.pumpAndSettle();
-      expect(find.text('Search Jobs'), findsOneWidget);
-      expect(find.text('4 jobs need review'), findsOneWidget);
-      expect(tester.takeException(), isNull);
-    });
+    testWidgets(
+      'header keeps Find jobs while pending card shows review count',
+      (tester) async {
+        _size(tester);
+        await tester.pumpWidget(
+          _app(_Server(pending: _questions(11)), reviewCounts: {'answer': 4}),
+        );
+        await tester.pumpAndSettle();
+        expect(find.text('Find jobs'), findsOneWidget);
+        expect(find.text('4 jobs need you'), findsOneWidget);
+        expect(tester.takeException(), isNull);
+      },
+    );
 
     testWidgets('pending card and its Open button open Needs review', (
       tester,
@@ -314,117 +343,137 @@ void main() {
       tester,
     ) async {
       _size(tester);
-      await tester.pumpWidget(
-        _app(_Server(), reviewCounts: {'answer': 4}),
-      );
+      await tester.pumpWidget(_app(_Server(), reviewCounts: {'answer': 4}));
       await tester.pumpAndSettle();
-      expect(find.text('Search Jobs'), findsOneWidget);
+      expect(find.text('Find jobs'), findsOneWidget);
       await tester.scrollUntilVisible(
-        find.byKey(const ValueKey('home-review')), 160,
+        find.byKey(const ValueKey('home-review')),
+        160,
         scrollable: find.byType(Scrollable).first,
       );
       await _tapKey(tester, 'home-review');
       expect(find.text('jobs-page /jobs?stage=review'), findsOneWidget);
     });
 
-    testWidgets('Home no longer shows a separate backlog card', (
-      tester,
-    ) async {
+    testWidgets('Home no longer shows a separate backlog card', (tester) async {
       _size(tester);
       await tester.pumpWidget(_app(_Server(), ready: 231, retryable: 28));
       await tester.pumpAndSettle();
       expect(find.byKey(const ValueKey('home-backlog-card')), findsNothing);
     });
 
-    testWidgets('JobsScreen maps ready to To apply and failed to Needs review', (tester) async {
-      _size(tester);
-      Future<void> pump(String stage) async {
-        await tester.pumpWidget(const SizedBox());
-        await tester.pumpWidget(
-          ProviderScope(
-            overrides: [
-              clientProvider.overrideWithValue(_Server().client()),
-              reviewProvider.overrideWith(
-                (ref) async => {'items': const [], 'counts': const {}},
+    testWidgets(
+      'JobsScreen maps ready to To apply and failed to Needs review',
+      (tester) async {
+        _size(tester);
+        Future<void> pump(String stage) async {
+          await tester.pumpWidget(const SizedBox());
+          await tester.pumpWidget(
+            ProviderScope(
+              overrides: [
+                clientProvider.overrideWithValue(_Server().client()),
+                reviewProvider.overrideWith(
+                  (ref) async => {'items': const [], 'counts': const {}},
+                ),
+                jobsProvider.overrideWith(
+                  (ref, filter) async => {'jobs': const [], 'total': 5},
+                ),
+              ],
+              child: MaterialApp(
+                theme: AppTheme.lightTheme,
+                home: JobsScreen(initialStage: stage),
               ),
-              jobsProvider.overrideWith(
-                (ref, filter) async => {'jobs': const [], 'total': 5},
-              ),
-            ],
-            child: MaterialApp(
-              theme: AppTheme.lightTheme,
-              home: JobsScreen(initialStage: stage),
             ),
-          ),
-        );
-        await tester.pumpAndSettle();
-      }
+          );
+          await tester.pumpAndSettle();
+        }
 
-      await pump('ready');
-      expect(find.text('To apply (5)'), findsOneWidget);
-      await pump('failed');
-      expect(find.text('Needs review (0)'), findsOneWidget);
-      expect(tester.takeException(), isNull);
-    });
+        await pump('ready');
+        expect(find.bySemanticsLabel('To apply, 5'), findsOneWidget);
+        await pump('failed');
+        expect(find.bySemanticsLabel('Need you, 0'), findsOneWidget);
+        expect(tester.takeException(), isNull);
+      },
+    );
   });
 
   group('Home bell', () {
-    testWidgets('lists cooldowns, attention, questions and review, and navigates', (
-      tester,
-    ) async {
-      _size(tester);
-      await tester.pumpWidget(
-        _app(
-          _Server(pending: _questions(11)),
-          status: _status(cooldowns: {'linkedin': 'cooldown until 18:00'}),
-          reviewCounts: {'answer': 4},
-          attention: [
-            {'id': 5, 'site': 'Naukri', 'job': 'SRE at Acme', 'kind': 'login'},
-          ],
-        ),
-      );
-      await tester.pumpAndSettle();
-      await tester.tap(find.byKey(const ValueKey('home-bell')));
-      await tester.pumpAndSettle();
+    testWidgets(
+      'lists cooldowns, attention, questions and review, and navigates',
+      (tester) async {
+        _size(tester);
+        await tester.pumpWidget(
+          _app(
+            _Server(pending: _questions(11)),
+            status: _status(cooldowns: {'linkedin': 'cooldown until 18:00'}),
+            reviewCounts: {'answer': 4},
+            attention: [
+              {
+                'id': 5,
+                'site': 'Naukri',
+                'job': 'SRE at Acme',
+                'kind': 'login',
+              },
+            ],
+          ),
+        );
+        await tester.pumpAndSettle();
+        await tester.tap(find.byKey(const ValueKey('home-bell')));
+        await tester.pumpAndSettle();
 
-      expect(find.text('Needs your attention'), findsOneWidget);
-      expect(find.byKey(const ValueKey('alert-cooldown-linkedin')), findsOneWidget);
-      expect(find.text('Paused for LinkedIn'), findsOneWidget);
-      expect(find.text('cooldown until 18:00'), findsAtLeastNWidgets(1));
-      expect(find.byKey(const ValueKey('alert-attention-5')), findsOneWidget);
-      expect(find.text('Answer 11 questions'), findsOneWidget);
-      expect(find.text('Review 4 applications'), findsOneWidget);
-      expect(find.byKey(const ValueKey('alerts-caught-up')), findsNothing);
-      expect(tester.takeException(), isNull);
+        expect(find.text('Needs your attention'), findsOneWidget);
+        expect(
+          find.byKey(const ValueKey('alert-cooldown-linkedin')),
+          findsOneWidget,
+        );
+        expect(find.text('Paused for LinkedIn'), findsOneWidget);
+        expect(find.text('cooldown until 18:00'), findsAtLeastNWidgets(1));
+        expect(find.byKey(const ValueKey('alert-attention-5')), findsOneWidget);
+        expect(
+          find.descendant(
+            of: find.byKey(const ValueKey('alert-questions')),
+            matching: find.text('Answer 11 questions'),
+          ),
+          findsOneWidget,
+        );
+        expect(find.text('Review 4 applications'), findsOneWidget);
+        expect(find.byKey(const ValueKey('alerts-caught-up')), findsNothing);
+        expect(tester.takeException(), isNull);
 
-      await tester.tap(find.byKey(const ValueKey('alert-questions')));
-      await tester.pumpAndSettle();
-      expect(find.text('11 pending questions'), findsOneWidget);
+        await tester.tap(find.byKey(const ValueKey('alert-questions')));
+        await tester.pumpAndSettle();
+        expect(find.text('11 questions to answer'), findsOneWidget);
 
-      await tester.pageBack();
-      await tester.pumpAndSettle();
-      await tester.tap(find.byKey(const ValueKey('home-bell')));
-      await tester.pumpAndSettle();
-      await tester.tap(find.byKey(const ValueKey('alert-review')));
-      await tester.pumpAndSettle();
-      expect(find.text('jobs-page /jobs?stage=review'), findsOneWidget);
+        await tester.pageBack();
+        await tester.pumpAndSettle();
+        await tester.tap(find.byKey(const ValueKey('home-bell')));
+        await tester.pumpAndSettle();
+        await tester.tap(find.byKey(const ValueKey('alert-review')));
+        await tester.pumpAndSettle();
+        expect(find.text('jobs-page /jobs?stage=review'), findsOneWidget);
 
-      await tester.pumpWidget(const SizedBox());
-      await tester.pumpWidget(
-        _app(
-          _Server(),
-          attention: [
-            {'id': 5, 'site': 'Naukri', 'job': 'SRE at Acme', 'kind': 'login'},
-          ],
-        ),
-      );
-      await tester.pumpAndSettle();
-      await tester.tap(find.byKey(const ValueKey('home-bell')));
-      await tester.pumpAndSettle();
-      await tester.tap(find.byKey(const ValueKey('alert-attention-5')));
-      await tester.pumpAndSettle();
-      expect(find.text('attention-page 5'), findsOneWidget);
-    });
+        await tester.pumpWidget(const SizedBox());
+        await tester.pumpWidget(
+          _app(
+            _Server(),
+            attention: [
+              {
+                'id': 5,
+                'site': 'Naukri',
+                'job': 'SRE at Acme',
+                'kind': 'login',
+              },
+            ],
+          ),
+        );
+        await tester.pumpAndSettle();
+        await tester.tap(find.byKey(const ValueKey('home-bell')));
+        await tester.pumpAndSettle();
+        await tester.tap(find.byKey(const ValueKey('alert-attention-5')));
+        await tester.pumpAndSettle();
+        expect(find.text('attention-page 5'), findsOneWidget);
+      },
+    );
 
     testWidgets('says all caught up when nothing needs the user (dark theme)', (
       tester,
@@ -440,32 +489,33 @@ void main() {
   });
 
   group('Today activity sheet', () {
-    testWidgets('Applied today opens Applications, HR emails opens the emails tab', (
-      tester,
-    ) async {
-      _size(tester);
-      final server = _Server();
-      await tester.pumpWidget(_app(server));
-      await tester.pumpAndSettle();
+    testWidgets(
+      'Applied today opens Applications, Emails sent opens the emails view',
+      (tester) async {
+        _size(tester);
+        final server = _Server();
+        await tester.pumpWidget(_app(server));
+        await tester.pumpAndSettle();
 
-      await _tapKey(tester, 'cap:applications');
-      expect(find.text('Staff SRE'), findsOneWidget);
-      expect(find.text('Acme · linkedin'), findsOneWidget);
-      expect(find.text('Hello from Asha'), findsNothing);
-      expect(tester.takeException(), isNull);
+        await _tapKey(tester, 'cap:applications');
+        expect(find.text('Staff SRE'), findsOneWidget);
+        expect(find.text('Acme, LinkedIn'), findsOneWidget);
+        expect(find.text('Hello from Asha'), findsNothing);
+        expect(tester.takeException(), isNull);
 
-      await tester.tapAt(const Offset(10, 10));
-      await tester.pumpAndSettle();
-      await _tapKey(tester, 'cap:emails');
-      expect(find.text('Hello from Asha'), findsOneWidget);
-      expect(find.text('hr@acme.test · acme.test'), findsOneWidget);
-      expect(find.text('Staff SRE'), findsNothing);
-      expect(tester.takeException(), isNull);
+        await tester.tapAt(const Offset(10, 10));
+        await tester.pumpAndSettle();
+        await _tapKey(tester, 'cap:emails');
+        expect(find.text('Hello from Asha'), findsOneWidget);
+        expect(find.text('hr@acme.test'), findsOneWidget);
+        expect(find.text('Staff SRE'), findsNothing);
+        expect(tester.takeException(), isNull);
 
-      await tester.tap(find.text('Applications'));
-      await tester.pumpAndSettle();
-      expect(find.text('Staff SRE'), findsOneWidget);
-    });
+        await tester.tap(find.text('Applied'));
+        await tester.pumpAndSettle();
+        expect(find.text('Staff SRE'), findsOneWidget);
+      },
+    );
 
     testWidgets('an older server without /api/v1/today gets a clear message', (
       tester,
@@ -488,10 +538,10 @@ void main() {
       await tester.pumpWidget(_app(server, theme: AppTheme.darkTheme));
       await tester.pumpAndSettle();
       await _tapKey(tester, 'cap:emails');
-      expect(find.text('No HR emails sent yet today.'), findsOneWidget);
-      await tester.tap(find.text('Applications'));
+      expect(find.text('No emails sent yet today'), findsOneWidget);
+      await tester.tap(find.text('Applied'));
       await tester.pumpAndSettle();
-      expect(find.text('No applications submitted yet today.'), findsOneWidget);
+      expect(find.text('No applications yet today'), findsOneWidget);
     });
   });
 
@@ -567,19 +617,25 @@ void main() {
       );
       await tester.pumpAndSettle();
 
-      expect(find.text('Run breakdown'), findsOneWidget);
-      expect(find.text('Scanned 3 posts, 2 matched your profile.'), findsOneWidget);
+      expect(find.text('What happened'), findsOneWidget);
+      expect(
+        find.text('Scanned 3 posts, 2 matched your profile.'),
+        findsOneWidget,
+      );
       expect(find.text('Matched posts (3)'), findsOneWidget);
       expect(find.text('Site Reliability Engineer'), findsOneWidget);
-      expect(find.text('Acme · Pune'), findsOneWidget);
+      expect(find.text('Acme, Pune'), findsOneWidget);
       expect(find.text('Ravi'), findsOneWidget);
-      expect(find.text('Email + Link'), findsOneWidget);
+      expect(find.text('Email or link'), findsOneWidget);
       expect(find.text('Apply by email'), findsOneWidget);
       expect(find.text('Career link'), findsOneWidget);
-      expect(find.text('Dry-run preview'), findsOneWidget);
-      expect(find.text('Queued'), findsOneWidget);
+      expect(find.text('Practice, not sent'), findsOneWidget);
+      expect(find.text('Waiting'), findsOneWidget);
       expect(find.text('No link'), findsOneWidget);
-      expect(find.text('No verified role on the directory page.'), findsOneWidget);
+      expect(
+        find.text('No verified role on the directory page.'),
+        findsOneWidget,
+      );
       expect(find.text('View application progress'), findsOneWidget);
       expect(find.text('jobs@acme.test'), findsOneWidget);
       expect(find.text('https://acme.test/careers/sre'), findsOneWidget);

@@ -7,6 +7,7 @@ import 'package:http/http.dart' as http;
 
 import 'profile_details_helper.dart';
 import 'ui_regression_test.dart' show testApp, testClient;
+import 'field_finder.dart';
 
 void main() {
   testWidgets('screening answers load, reject invalid values and save edits', (
@@ -47,34 +48,21 @@ void main() {
       ),
     );
     await tester.pumpAndSettle();
-    await openProfileDetails(tester);
-    final section = find.byKey(const ValueKey('screening-answers'));
-    final scroll = find
-        .descendant(
-          of: find.byType(SingleChildScrollView).first,
-          matching: find.byType(Scrollable),
-        )
-        .first;
-    await tester.scrollUntilVisible(section, 300, scrollable: scroll);
-    await tester.ensureVisible(find.text('Screening answers'));
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('Screening answers'));
-    await tester.pumpAndSettle();
-    final travel = find.widgetWithText(TextField, 'Willing to travel (%)');
+    expect(find.byKey(const ValueKey('screening-answers')), findsOneWidget);
+    await openProfileDetails(tester, 'Screening answers');
+    final travel = fieldLabelled('Willing to travel (%)');
     await tester.ensureVisible(travel);
     expect(tester.widget<TextField>(travel).controller!.text, '25');
     await tester.enterText(travel, '101');
-    await tester.tap(find.text('Save Profile'));
-    await tester.pumpAndSettle();
+    await saveProfile(tester);
     expect(writes, isEmpty);
     await tester.ensureVisible(travel);
     await tester.enterText(travel, '50');
-    final nationality = find.widgetWithText(TextField, 'Nationality');
+    final nationality = fieldLabelled('Nationality');
     await tester.ensureVisible(nationality);
     expect(tester.widget<TextField>(nationality).controller!.text, 'Example');
     await tester.enterText(nationality, 'Fixture');
-    await tester.tap(find.text('Save Profile'));
-    await tester.pumpAndSettle();
+    await saveProfile(tester);
     expect(writes.single, {
       'screening': {'willing_to_travel_percent': 50, 'nationality': 'Fixture'},
     });

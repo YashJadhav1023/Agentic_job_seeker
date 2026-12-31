@@ -6,6 +6,7 @@ import 'package:agentic_job_seeker/notifications/fcm_service.dart';
 import 'package:agentic_job_seeker/state/providers.dart';
 import 'package:agentic_job_seeker/ui/app.dart';
 import 'package:agentic_job_seeker/ui/screens/settings_screen.dart';
+import 'package:agentic_job_seeker/ui/widgets/nextrole.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -162,11 +163,11 @@ void main() {
       await tester.tap(find.text('Try again'));
       await tester.pumpAndSettle();
       expect(find.text('Opening NextRole…'), findsOneWidget);
-      expect(find.text('Your next chapter starts here.'), findsNothing);
+      expect(find.text('3 steps to start'), findsNothing);
       expect(fcm.initializeCalls, 0);
       store.ready.complete(const ServerSettings());
       await tester.pumpAndSettle();
-      expect(find.text('Your next chapter starts here.'), findsOneWidget);
+      expect(find.text('3 steps to start'), findsOneWidget);
       expect(fcm.initializeCalls, 1);
       expect(fcm.getTokenCalls, 0);
       await tester.pumpWidget(const SizedBox());
@@ -174,29 +175,28 @@ void main() {
     },
   );
 
-  testWidgets(
-    'settings load failure still lets user open Settings',
-    (tester) async {
-      final store = _SlowStore()..fail = true;
-      final fcm = _FakeFcmClient();
-      await tester.pumpWidget(
-        ProviderScope(
-          overrides: [
-            settingsStoreProvider.overrideWithValue(store),
-            fcmClientProvider.overrideWithValue(fcm),
-          ],
-          child: const JobSeekerApp(),
-        ),
-      );
-      await tester.pumpAndSettle();
-      expect(find.text('Could not open your saved settings.'), findsOneWidget);
-      await tester.tap(find.text('Open Settings'));
-      await tester.pumpAndSettle();
-      expect(find.byType(SettingsScreen), findsOneWidget);
-      await tester.pumpWidget(const SizedBox());
-      await fcm.dispose();
-    },
-  );
+  testWidgets('settings load failure still lets user open Settings', (
+    tester,
+  ) async {
+    final store = _SlowStore()..fail = true;
+    final fcm = _FakeFcmClient();
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          settingsStoreProvider.overrideWithValue(store),
+          fcmClientProvider.overrideWithValue(fcm),
+        ],
+        child: const JobSeekerApp(),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('Could not open your saved settings.'), findsOneWidget);
+    await tester.tap(find.text('Open Settings'));
+    await tester.pumpAndSettle();
+    expect(find.byType(SettingsScreen), findsOneWidget);
+    await tester.pumpWidget(const SizedBox());
+    await fcm.dispose();
+  });
 
   test('permission and theme updates keep the active connection', () async {
     final store = _MemorySettingsStore(
@@ -544,7 +544,7 @@ void main() {
       fcm.emitRefresh('fcm-token-2');
       await tester.pumpAndSettle();
 
-      expect(find.text('NextRole'), findsOneWidget);
+      expect(find.byKey(const ValueKey('home-bell')), findsOneWidget);
       expect(find.byType(SnackBar), findsNothing);
       expect(find.textContaining('server boom'), findsNothing);
 
@@ -674,18 +674,10 @@ void main() {
       router.routerDelegate.currentConfiguration.uri.queryParameters['stage'],
       'review',
     );
-    expect(find.text('Jobs Pipeline'), findsOneWidget);
+    expect(find.widgetWithText(NrHeader, 'Jobs'), findsOneWidget);
     expect(
       tester
-          .widget<Semantics>(
-            find
-                .ancestor(
-                  of: find.byKey(const ValueKey('jobs-stage:review')),
-                  matching: find.byType(Semantics),
-                )
-                .first,
-          )
-          .properties
+          .widget<NrChip>(find.byKey(const ValueKey('jobs-stage:review')))
           .selected,
       isTrue,
     );
@@ -776,17 +768,17 @@ void main() {
         router.routerDelegate.currentConfiguration.uri.queryParameters['stage'],
         'review',
       );
-      expect(find.text("What's needed"), findsOneWidget);
+      expect(find.textContaining('1 question. We never guess'), findsOneWidget);
       expect(
         find.descendant(
-          of: find.byType(DraggableScrollableSheet),
+          of: find.byType(NrSheet),
           matching: find.text('Notice period (days)'),
         ),
         findsOneWidget,
       );
       expect(
         find.descendant(
-          of: find.byType(DraggableScrollableSheet),
+          of: find.byType(NrSheet),
           matching: find.text('Network timeout.'),
         ),
         findsNothing,
@@ -872,26 +864,26 @@ void main() {
       fcm.emitOpened({'kind': 'question', 'job_id': '10'});
       await tester.pumpAndSettle();
 
-      expect(find.text("What's needed"), findsOneWidget);
+      expect(find.textContaining('1 question. We never guess'), findsOneWidget);
       expect(
         find.descendant(
-          of: find.byType(DraggableScrollableSheet),
+          of: find.byType(NrSheet),
           matching: find.text('Job Ten Title'),
         ),
         findsOneWidget,
       );
 
-      Navigator.of(tester.element(find.byType(DraggableScrollableSheet))).pop();
+      Navigator.of(tester.element(find.byType(NrSheet))).pop();
       await tester.pumpAndSettle();
-      expect(find.text("What's needed"), findsNothing);
+      expect(find.textContaining('1 question. We never guess'), findsNothing);
 
       fcm.emitOpened({'kind': 'question', 'job_id': '20'});
       await tester.pumpAndSettle();
 
-      expect(find.text("What's needed"), findsOneWidget);
+      expect(find.textContaining('1 question. We never guess'), findsOneWidget);
       expect(
         find.descendant(
-          of: find.byType(DraggableScrollableSheet),
+          of: find.byType(NrSheet),
           matching: find.text('Job Twenty Title'),
         ),
         findsOneWidget,
@@ -988,99 +980,107 @@ void main() {
   });
 
   for (final status in [408, 429, 503]) {
-    testWidgets('$status retries on a bounded backoff, then manual retry works', (
-      tester,
-    ) async {
-      final fcm = _FakeFcmClient();
-      final controller = FcmController(fcm: fcm, onOpenRoute: (_) {});
-      var calls = 0;
-      var healthy = false;
-      await controller.start();
-      await controller.setClient(
-        _server((_) async {
-          calls++;
-          return healthy
-              ? http.Response('{"saved":true}', 200)
-              : http.Response('{}', status);
-        }),
-      );
-      expect(calls, 1);
-      expect(controller.value, PushRegistration.retrying);
-      for (final seconds in [2, 4, 8, 16]) {
-        await tester.pump(Duration(seconds: seconds - 1));
-        expect(calls, 1 + [2, 4, 8, 16].indexOf(seconds));
-        await tester.pump(const Duration(seconds: 1));
-        expect(calls, 2 + [2, 4, 8, 16].indexOf(seconds));
-      }
-      expect(calls, 5);
-      expect(controller.value, PushRegistration.failed);
-      await tester.pump(const Duration(minutes: 5));
-      expect(calls, 5);
-      healthy = true;
-      await controller.retry();
-      expect(calls, 6);
-      expect(controller.value, PushRegistration.registered);
-      controller.dispose();
-      await fcm.dispose();
-    });
+    testWidgets(
+      '$status retries on a bounded backoff, then manual retry works',
+      (tester) async {
+        final fcm = _FakeFcmClient();
+        final controller = FcmController(fcm: fcm, onOpenRoute: (_) {});
+        var calls = 0;
+        var healthy = false;
+        await controller.start();
+        await controller.setClient(
+          _server((_) async {
+            calls++;
+            return healthy
+                ? http.Response('{"saved":true}', 200)
+                : http.Response('{}', status);
+          }),
+        );
+        expect(calls, 1);
+        expect(controller.value, PushRegistration.retrying);
+        for (final seconds in [2, 4, 8, 16]) {
+          await tester.pump(Duration(seconds: seconds - 1));
+          expect(calls, 1 + [2, 4, 8, 16].indexOf(seconds));
+          await tester.pump(const Duration(seconds: 1));
+          expect(calls, 2 + [2, 4, 8, 16].indexOf(seconds));
+        }
+        expect(calls, 5);
+        expect(controller.value, PushRegistration.failed);
+        await tester.pump(const Duration(minutes: 5));
+        expect(calls, 5);
+        healthy = true;
+        await controller.retry();
+        expect(calls, 6);
+        expect(controller.value, PushRegistration.registered);
+        controller.dispose();
+        await fcm.dispose();
+      },
+    );
   }
 
-  test('storage load error keeps saved data and recovers on invalidate', () async {
-    final store = _SlowStore()
-      ..current = const ServerSettings(
-        baseUrl: 'https://example.invalid',
-        token: 'fixture',
-      )
-      ..fail = true;
-    final container = ProviderContainer(
-      overrides: [settingsStoreProvider.overrideWithValue(store)],
-    );
-    addTearDown(container.dispose);
-    final sub = container.listen(settingsProvider, (_, _) {});
-    addTearDown(sub.close);
-    await expectLater(container.read(settingsProvider.future), throwsStateError);
-    expect(container.read(settingsProvider).hasError, isTrue);
-    expect(store.current.token, 'fixture');
-    store.fail = false;
-    store.ready.complete(store.current);
-    container.invalidate(settingsProvider);
-    final recovered = await container.read(settingsProvider.future);
-    expect(recovered.token, 'fixture');
-    expect(recovered.baseUrl, 'https://example.invalid');
-    expect(container.read(clientProvider), isNotNull);
-  });
+  test(
+    'storage load error keeps saved data and recovers on invalidate',
+    () async {
+      final store = _SlowStore()
+        ..current = const ServerSettings(
+          baseUrl: 'https://example.invalid',
+          token: 'fixture',
+        )
+        ..fail = true;
+      final container = ProviderContainer(
+        overrides: [settingsStoreProvider.overrideWithValue(store)],
+      );
+      addTearDown(container.dispose);
+      final sub = container.listen(settingsProvider, (_, _) {});
+      addTearDown(sub.close);
+      await expectLater(
+        container.read(settingsProvider.future),
+        throwsStateError,
+      );
+      expect(container.read(settingsProvider).hasError, isTrue);
+      expect(store.current.token, 'fixture');
+      store.fail = false;
+      store.ready.complete(store.current);
+      container.invalidate(settingsProvider);
+      final recovered = await container.read(settingsProvider.future);
+      expect(recovered.token, 'fixture');
+      expect(recovered.baseUrl, 'https://example.invalid');
+      expect(container.read(clientProvider), isNotNull);
+    },
+  );
 
-  testWidgets('400 rejection clears cached token so retry fetches a fresh one', (
-    tester,
-  ) async {
-    final fcm = _FakeFcmClient();
-    var tokenCalls = 0;
-    final tokens = <String>[];
-    final controller = FcmController(
-      fcm: _TokenSeqFcm(fcm, () => 'tok-${++tokenCalls}'),
-      onOpenRoute: (_) {},
-      permissionAlreadyPrompted: true,
-    );
-    await controller.start();
-    await controller.setClient(
-      _server((r) async {
-        tokens.add(r.body);
-        return tokens.length == 1
-            ? http.Response('{}', 400)
-            : http.Response('{"saved":true}', 200);
-      }),
-    );
-    await tester.pump(const Duration(minutes: 1));
-    expect(controller.value, PushRegistration.rejected);
-    expect(tokens.length, 1);
-    await controller.retry();
-    expect(controller.value, PushRegistration.registered);
-    expect(tokenCalls, 2);
-    expect(tokens.length, 2);
-    expect(tokens[1], isNot(tokens[0]));
-    controller.dispose();
-    await fcm.dispose();
-  });
+  testWidgets(
+    '400 rejection clears cached token so retry fetches a fresh one',
+    (tester) async {
+      final fcm = _FakeFcmClient();
+      var tokenCalls = 0;
+      final tokens = <String>[];
+      final controller = FcmController(
+        fcm: _TokenSeqFcm(fcm, () => 'tok-${++tokenCalls}'),
+        onOpenRoute: (_) {},
+        permissionAlreadyPrompted: true,
+      );
+      await controller.start();
+      await controller.setClient(
+        _server((r) async {
+          tokens.add(r.body);
+          return tokens.length == 1
+              ? http.Response('{}', 400)
+              : http.Response('{"saved":true}', 200);
+        }),
+      );
+      await tester.pump(const Duration(minutes: 1));
+      expect(controller.value, PushRegistration.rejected);
+      expect(tokens.length, 1);
+      await controller.retry();
+      expect(controller.value, PushRegistration.registered);
+      expect(tokenCalls, 2);
+      expect(tokens.length, 2);
+      expect(tokens[1], isNot(tokens[0]));
+      controller.dispose();
+      await fcm.dispose();
+    },
+  );
 }
 
 class _TokenSeqFcm implements FcmClient {

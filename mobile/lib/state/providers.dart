@@ -8,6 +8,7 @@ import 'package:http/http.dart' as http;
 import '../api/client.dart';
 import '../models/tool_spec.dart';
 import '../notifications/fcm_service.dart';
+import '../ui/theme.dart' show NrPalette;
 
 /// Runtime Light / Dark theme mode. Defaults to Light (the NextRole design)
 /// and is persisted with the other app settings so it survives a restart.
@@ -32,6 +33,54 @@ final themeModeProvider = NotifierProvider<ThemeModeNotifier, ThemeMode>(
 ThemeMode _themeFromName(String? name) =>
     name == 'dark' ? ThemeMode.dark : ThemeMode.light;
 
+/// The theme chosen in Settings, Appearance. Kept like [themeModeProvider].
+class PaletteNotifier extends Notifier<NrPalette> {
+  @override
+  NrPalette build() =>
+      ref.watch(settingsProvider).value?.palette ?? NrPalette.blue;
+
+  void setPalette(NrPalette palette) {
+    state = palette;
+    unawaited(ref.read(settingsProvider.notifier).savePalette(palette));
+  }
+}
+
+final paletteProvider = NotifierProvider<PaletteNotifier, NrPalette>(
+  PaletteNotifier.new,
+);
+
+/// Glass bars. [auto] is glass until this phone proves too slow for it, which
+/// is remembered as [slow]. [on] and [off] are the owner's own choice.
+enum SeeThroughBars {
+  auto,
+  on,
+  off,
+  slow;
+
+  bool get glass => this == auto || this == on;
+}
+
+class SeeThroughBarsNotifier extends Notifier<SeeThroughBars> {
+  @override
+  SeeThroughBars build() =>
+      ref.watch(settingsProvider).value?.seeThroughBars ?? SeeThroughBars.auto;
+
+  void setBars(SeeThroughBars bars) {
+    state = bars;
+    unawaited(ref.read(settingsProvider.notifier).saveSeeThroughBars(bars));
+  }
+
+  /// The phone was slow with glass. Never overrides the owner's own choice.
+  void markSlow() {
+    if (state == SeeThroughBars.auto) setBars(SeeThroughBars.slow);
+  }
+}
+
+final seeThroughBarsProvider =
+    NotifierProvider<SeeThroughBarsNotifier, SeeThroughBars>(
+      SeeThroughBarsNotifier.new,
+    );
+
 /// Where the backend lives and how to authenticate. The token is kept in Android Keystore-backed secure storage.
 class ServerSettings {
   const ServerSettings({
@@ -39,13 +88,17 @@ class ServerSettings {
     this.token = '',
     this.fcmPermissionPrompted = false,
     this.themeMode = ThemeMode.light,
+    this.palette = NrPalette.blue,
+    this.seeThroughBars = SeeThroughBars.auto,
   });
   final String baseUrl;
   final String token;
   final bool fcmPermissionPrompted;
 
-  /// Light or Dark appearance chosen in Menu.
+  /// Light or Dark appearance chosen in Settings.
   final ThemeMode themeMode;
+  final NrPalette palette;
+  final SeeThroughBars seeThroughBars;
 
   bool get configured => baseUrl.isNotEmpty && token.isNotEmpty;
 
@@ -54,11 +107,15 @@ class ServerSettings {
     String? token,
     bool? fcmPermissionPrompted,
     ThemeMode? themeMode,
+    NrPalette? palette,
+    SeeThroughBars? seeThroughBars,
   }) => ServerSettings(
     baseUrl: baseUrl ?? this.baseUrl,
     token: token ?? this.token,
     fcmPermissionPrompted: fcmPermissionPrompted ?? this.fcmPermissionPrompted,
     themeMode: themeMode ?? this.themeMode,
+    palette: palette ?? this.palette,
+    seeThroughBars: seeThroughBars ?? this.seeThroughBars,
   );
 }
 
@@ -80,6 +137,10 @@ class SecureSettingsStore implements SettingsStore {
       token: values['api_token'] ?? '',
       fcmPermissionPrompted: values['fcm_permission_prompted'] == 'true',
       themeMode: _themeFromName(values['theme_mode']),
+      palette: NrPalette.values.asNameMap()[values['palette']] ?? NrPalette.blue,
+      seeThroughBars:
+          SeeThroughBars.values.asNameMap()[values['see_through_bars']] ??
+          SeeThroughBars.auto,
     );
   }
 
@@ -95,6 +156,8 @@ class SecureSettingsStore implements SettingsStore {
       key: 'theme_mode',
       value: s.themeMode == ThemeMode.dark ? 'dark' : 'light',
     );
+    await _s.write(key: 'palette', value: s.palette.name);
+    await _s.write(key: 'see_through_bars', value: s.seeThroughBars.name);
   }
 }
 
@@ -161,14 +224,32 @@ class SettingsNotifier extends AsyncNotifier<ServerSettings> {
     await save(current.copyWith(fcmPermissionPrompted: true));
   }
 
+  Future<void> saveThemeMode(ThemeMode mode) => _saveLook(
+    (s) => s.themeMode == mode,
+    (s) => s.copyWith(themeMode: mode),
+  );
+
+  Future<void> savePalette(NrPalette palette) => _saveLook(
+    (s) => s.palette == palette,
+    (s) => s.copyWith(palette: palette),
+  );
+
+  Future<void> saveSeeThroughBars(SeeThroughBars bars) => _saveLook(
+    (s) => s.seeThroughBars == bars,
+    (s) => s.copyWith(seeThroughBars: bars),
+  );
+
   /// Persist the appearance without touching the server address or token.
-  Future<void> saveThemeMode(ThemeMode mode) async {
+  Future<void> _saveLook(
+    bool Function(ServerSettings) same,
+    ServerSettings Function(ServerSettings) change,
+  ) async {
     try {
       final current = state.value ?? await future;
-      if (current.themeMode == mode) return;
-      // Update state before the write so a quick second toggle compares
-      // against this choice and a slower earlier write cannot revert it.
-      final next = current.copyWith(themeMode: mode);
+      if (same(current)) return;
+      // Update state before the write so a quick second choice compares
+      // against this one and a slower earlier write cannot revert it.
+      final next = change(current);
       state = AsyncData(next);
       await ref.read(settingsStoreProvider).save(next);
     } catch (_) {
@@ -433,10 +514,12 @@ final alarmsProvider = FutureProvider.autoDispose<Map<String, dynamic>>((
 });
 
 /// Open "the bot needs you" requests (a site wants your login or a human check during a run).
+/// Fails when the server reports an error, so a screen can say that it does not
+/// know instead of showing that nobody is waiting.
 final attentionProvider =
     FutureProvider.autoDispose<List<Map<String, dynamic>>>((ref) async {
       final r = await requireClient(ref).call('attention_list');
-      if (r.isError) return const [];
+      if (r.isError) throw ApiException(r.error ?? 'attention_list failed');
       return (((r.result as Map?)?['requests'] as List?) ?? const [])
           .cast<Map<String, dynamic>>();
     });

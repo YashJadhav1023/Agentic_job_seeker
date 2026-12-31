@@ -1,6 +1,5 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:go_router/go_router.dart';
 
 import '../../api/client.dart';
 import '../../models/automation_status.dart';
@@ -12,6 +11,49 @@ import '../widgets/nextrole.dart';
 import '../widgets/queue_banner.dart';
 import 'tool_run_screen.dart' show requireClientFrom;
 
+/// How a run treats real actions. Same reading of the server's answer as
+/// [AutomationStatus.mode]: anything unclear is said to be unclear.
+String _sendMode(Map data, [Object? override]) {
+  final dry = override ?? data['dry_run_default'];
+  if (dry == true) return 'Practice mode: nothing is sent';
+  if (dry != false || data['real_actions_allowed'] == null) {
+    return 'Not known if it sends for real';
+  }
+  return data['real_actions_allowed'] == true
+      ? 'Sends for real'
+      : 'Sending is blocked in your profile';
+}
+
+/// The first alarm or interval due, or null when nothing is switched on.
+({DateTime? at, String name, String mode})? _nextTrigger(
+  Map<String, dynamic> data,
+  List alarms,
+) {
+  final found = <({DateTime? at, String name, String mode})>[];
+  void add(Map item, String name) => found.add((
+    at: nrParseDate(item['next_at'] ?? item['next']),
+    name: name,
+    mode: _sendMode(data, item['dry_run']),
+  ));
+  final scheduler = data['scheduler'] as Map? ?? const {};
+  for (final (key, name) in [
+    ('autopilot', 'Full run'),
+    ('posts', 'Hiring posts'),
+  ]) {
+    final item = scheduler[key] as Map?;
+    final hours = item?['every_hours'];
+    if (item != null && hours is num && hours > 0) add(item, name);
+  }
+  for (final alarm in alarms.whereType<Map>()) {
+    if (alarm['enabled'] == true) add(alarm, _alarmName(alarm));
+  }
+  if (found.isEmpty) return null;
+  final start = DateTime(1970);
+  found.sort((a, b) => (a.at ?? start).compareTo(b.at ?? start));
+  return found.first;
+}
+
+/// The next start in large type, with today's totals under it.
 class _ScheduleSummary extends ConsumerWidget {
   const _ScheduleSummary(this.alarms);
   final List alarms;
@@ -20,28 +62,88 @@ class _ScheduleSummary extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final status = ref.watch(statusProvider);
     final data = status.value;
-    if (data == null || status.hasError) {
-      return status.hasError
-          ? TextButton(onPressed: () => ref.invalidate(statusProvider), child: const Text('Retry schedule status'))
-          : const LinearProgressIndicator();
+    if (status.hasError) {
+      return NrPartError(
+        'The next run could not be checked.',
+        onRetry: () => ref.invalidate(statusProvider),
+      );
+    }
+    if (data == null) {
+      return const NrSkeleton(height: 160, radius: AppTheme.radiusObject);
     }
     final summary = AutomationStatus(data, alarms: alarms);
+    final next = _nextTrigger(data, alarms);
     final today = data['today'] as Map? ?? const {};
     final caps = today['caps'] as Map? ?? const {};
-    return Padding(
-      padding: const EdgeInsets.only(bottom: 12),
-      child: NrContextPanel(
-        icon: Icons.calendar_month_rounded,
+    final (headline, line) = summary.paused
+        ? (
+            'Automatic mode is off',
+            'Start times are on hold. Turn it back on from Home and they start again.',
+          )
+        : summary.offline
+        ? (
+            'The scheduler is not running',
+            'Check your server. Nothing starts by itself until it is back.',
+          )
+        : data['scheduler'] == null
+        ? ('Start times not available', 'Your server did not report them.')
+        : next == null
+        ? ('Nothing scheduled', 'Add an alarm and your agent starts by itself.')
+        : next.at == null
+        ? ('Starting soon', next.name)
+        : (nrTime(next.at), '${nrDay(next.at)}, ${next.name}');
+    final running = !summary.paused && !summary.offline && next != null;
+    final small = nrType(
+      context,
+      NrType.small,
+      color: AppTheme.textSecondaryOf(context),
+    );
+    int? count(Object? value) => value is num ? value.toInt() : null;
+    return NrCard(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          Text('${summary.state} · Default · ${summary.mode()}',
-              style: Theme.of(context).textTheme.titleSmall),
-          const SizedBox(height: 6),
-          Text(summary.nextForHero),
-          for (final interval in summary.intervals) Text(interval),
+          if (running) Text('Next run', style: small),
+          Text(headline, style: nrType(context, NrType.display)),
+          const SizedBox(height: s8),
+          Text(line, style: nrType(context, NrType.text)),
+          if (running) Text(next.mode, style: small),
+          for (final interval in summary.intervals)
+            Text(
+              interval
+                  .replaceFirst(RegExp('^Autopilot'), 'Full run')
+                  .replaceFirstMapped(
+                    RegExp(r' every (\S+) h$'),
+                    (m) => ' repeats every ${m[1]} hours',
+                  ),
+              style: small,
+            ),
           if (caps.isNotEmpty) ...[
-            const Divider(height: 20),
-            Text('Today · ${today['applications'] ?? '–'}${caps['applications'] == null ? '' : '/${caps['applications']}'} applications'
-                ' · ${today['emails_sent'] ?? '–'}/${caps['emails'] ?? '–'} emails'),
+            const SizedBox(height: s16),
+            const Divider(),
+            const SizedBox(height: s16),
+            Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                for (final (i, (label, done, cap)) in [
+                  (
+                    'applied today',
+                    today['applications'],
+                    caps['applications'],
+                  ),
+                  ('emails today', today['emails_sent'], caps['emails']),
+                ].indexed) ...[
+                  if (i > 0) const SizedBox(width: s16),
+                  Expanded(
+                    child: NrStatFigure(
+                      value: count(done),
+                      detail: count(cap) == null ? null : 'of ${count(cap)}',
+                      label: label,
+                    ),
+                  ),
+                ],
+              ],
+            ),
           ],
         ],
       ),
@@ -60,12 +162,23 @@ const _dayLabel = {
   'sun': 'Sun',
 };
 
-/// A ready-made alarm. Every preset is preview-only (dry run) and never turns on auto-apply, so picking one cannot
-/// start real applications or messages. The user can still switch preview off in the editor, which asks to confirm.
+/// A ready-made alarm. Every preset is practice-only (dry run) and never turns on auto-apply, so picking one cannot
+/// start real applications or messages. The user can still switch practice mode off in the editor, which asks to confirm.
 class AlarmPreset {
-  const AlarmPreset(this.id, this.label, this.description, this.tasks);
+  const AlarmPreset(
+    this.id,
+    this.label,
+    this.title,
+    this.description,
+    this.tasks,
+  );
   final String id;
+
+  /// Name saved on the server.
   final String label;
+
+  /// What the owner reads.
+  final String title;
   final String description;
   final List<String> tasks;
 }
@@ -74,22 +187,33 @@ const alarmPresets = [
   AlarmPreset(
     'discovery',
     'Discovery-only',
-    'Finds HR emails and searches job boards. Preview only, nothing is sent or applied.',
+    'Find jobs and contacts',
+    'Finds HR emails and searches the job boards. Practice mode: nothing is sent.',
     ['find_emails', 'global_search'],
   ),
   AlarmPreset(
     'apply_backlog',
     'Apply-backlog',
-    'Runs LinkedIn and Naukri apply flows as a preview (dry run). Live sends stay off.',
+    'Try saved jobs',
+    'Goes through the LinkedIn and Naukri application steps. Practice mode: nothing is sent.',
     ['linkedin_apply', 'naukri_apply'],
   ),
   AlarmPreset(
     'hiring_posts_scan',
     'Hiring-posts-scan',
-    'Scans public LinkedIn hiring posts (preview only). Gmail recruiter replies are scanned separately in Recruiter inbox.',
+    'Check hiring posts',
+    'Reads public LinkedIn hiring posts. Practice mode: nothing is sent. Gmail replies are checked separately in Recruiter inbox.',
     ['scan_posts'],
   ),
 ];
+
+/// The alarm's name, with ready-made ones in plain words.
+String _alarmName(Map al) {
+  final label = '${al['label'] ?? ''}'.trim();
+  if (label.isEmpty) return 'Alarm';
+  return alarmPresets.where((p) => p.label == label).firstOrNull?.title ??
+      label;
+}
 
 /// Parses "HH:mm" into (hour, minute), or null when malformed or out of range.
 (int, int)? _hourMinute(Object? raw) {
@@ -113,26 +237,31 @@ String alarmClock(Object? raw) {
 List<String> _alarmDays(Map<String, dynamic> al) =>
     ((al['days'] as List?) ?? const []).cast<String>();
 
-/// One plain sentence: when it repeats, what it runs and whether it is a preview or live.
-String alarmSummary(Map<String, dynamic> al, Map<String, dynamic> catalogue) {
-  final days = _alarmDays(al);
-  final when = days.isEmpty
-      ? 'Every day'
-      : _days.every(days.toSet().contains)
-      ? 'Every day'
-      : 'Every ${days.map((d) => _dayLabel[d] ?? d).join(', ')}';
-  final taskNames = ((al['tasks'] as List?) ?? const [])
+String _dayText(List<String> days) {
+  final set = days.toSet();
+  if (days.isEmpty || _days.every(set.contains)) return 'Every day';
+  if (set.length == 5 && _days.take(5).every(set.contains)) return 'Weekdays';
+  return days.map((d) => _dayLabel[d] ?? d).join(', ');
+}
+
+String _taskText(Map<String, dynamic> al, Map<String, dynamic> catalogue) {
+  final names = ((al['tasks'] as List?) ?? const [])
       .map((t) => '${catalogue[t] ?? t}')
       .join(', ');
-  final tasks = taskNames.isEmpty ? 'no tasks selected' : taskNames;
+  return names.isEmpty ? 'no tasks selected' : names;
+}
+
+/// One plain sentence: when it repeats, what it runs and whether it sends anything.
+String alarmSummary(Map<String, dynamic> al, Map<String, dynamic> catalogue) {
   final dry = al['dry_run'];
   final mode = dry == true
-      ? 'preview only, nothing is sent'
+      ? 'practice mode, nothing is sent'
       : dry == false
-      ? 'LIVE actions'
-      : 'follows your Safety settings';
-  return '$when at ${alarmClock(al['time'])} (server time): $tasks ($mode)'
-      '${al['enabled'] == false ? ' [disabled]' : ''}';
+      ? 'sends for real'
+      : 'follows your profile setting';
+  return '${_dayText(_alarmDays(al))} at ${alarmClock(al['time'])} (server time): '
+      '${_taskText(al, catalogue)} ($mode)'
+      '${al['enabled'] == false ? ' [turned off]' : ''}';
 }
 
 /// Existing alarms that clash with [candidate]: same days and time, or a shared task within [windowMinutes]
@@ -206,7 +335,7 @@ class ScheduleScreen extends ConsumerStatefulWidget {
     this.leading = const [],
   });
 
-  /// Rendered inside Runs & Schedule instead of as its own page.
+  /// Rendered inside Activity instead of as its own page.
   final bool embedded;
 
   /// Widgets shown above the schedule when [embedded].
@@ -240,7 +369,8 @@ class _ScheduleScreenState extends ConsumerState<ScheduleScreen> {
         await showDialog<bool>(
               context: context,
               builder: (c) => AlertDialog(
-                icon: const Icon(Icons.warning_amber_rounded),
+                scrollable: true,
+                icon: const LucideIcon('octagon-alert', size: s24),
                 title: const Text('Run for real?'),
                 content: Text(
                   '$what will email contacts and apply on your accounts now, within your daily caps.',
@@ -310,31 +440,13 @@ class _ScheduleScreenState extends ConsumerState<ScheduleScreen> {
   @override
   Widget build(BuildContext context) {
     if (ref.watch(clientProvider) == null) {
-      if (widget.embedded) {
-        return ListView(
-          controller: _scrollController,
-          padding: nrScreenPadding,
-          children: [
-            ...widget.leading,
-            const NotConnectedCard(
-              message: 'Connect your server to create alarms and run scheduled tasks.',
-            ),
-          ],
-        );
-      }
-      return Scaffold(
-        appBar: AppBar(title: const Text('Schedule')),
-        body: ContentFrame(
-          maxWidth: 960,
-          child: ListView(
-            padding: const EdgeInsets.all(16),
-            children: const [
-              NotConnectedCard(
-                message: 'Connect your server to create alarms and run scheduled tasks.',
-              ),
-            ],
+      return _page(
+        children: [
+          ...widget.leading,
+          const NotConnectedCard(
+            message: 'Connect your server to set alarms that search and apply for you.',
           ),
-        ),
+        ],
       );
     }
     final alarms = ref.watch(alarmsProvider);
@@ -348,146 +460,12 @@ class _ScheduleScreenState extends ConsumerState<ScheduleScreen> {
         setState(_confirmedAlarms.clear);
       }
     });
-    if (widget.embedded) return _embedded(context, alarms);
-    return Scaffold(
-      appBar: AppBar(title: const Text('Schedule')),
-      floatingActionButton: !alarms.hasValue || alarms.hasError
-          ? null
-          : FloatingActionButton.extended(
-              onPressed: () => _edit(
-                context,
-                ref,
-                null,
-                alarms.value?['tasks'] is Map
-                    ? (alarms.value!['tasks'] as Map).cast<String, dynamic>()
-                    : const {},
-              ),
-              icon: const Icon(Icons.alarm_add_rounded),
-              label: const Text('New alarm'),
-            ),
-      body: ContentFrame(
-        maxWidth: 960,
-        child: AsyncBody<Map<String, dynamic>>(
-          value: alarms,
-          onRetry: () => ref.invalidate(alarmsProvider),
-          data: (d) {
-            final list = [
-              ..._confirmedAlarms.values.toList().reversed,
-              for (final al
-                  in ((d['alarms'] as List?) ?? const [])
-                      .cast<Map<String, dynamic>>())
-                if (!_confirmedAlarms.containsKey(al['id'])) al,
-            ];
-            final rawTasks = d['tasks'];
-            final tasks = rawTasks is Map
-                ? rawTasks.cast<String, dynamic>()
-                : const <String, dynamic>{};
-            return RefreshIndicator(
-              onRefresh: () {
-                ref.invalidate(statusProvider);
-                return ref.refresh(alarmsProvider.future);
-              },
-              child: ListView(
-                controller: _scrollController,
-                padding: const EdgeInsets.fromLTRB(16, 12, 16, 96),
-                children: [
-                  _ScheduleSummary(list),
-                  const QueueBanner(),
-                  Text(
-                    'Server time ${'${d['server_time']}'.replaceFirst('T', ' ')}',
-                    style: TextStyle(
-                      color: AppTheme.textMutedOf(context),
-                      fontSize: 12,
-                    ),
-                  ),
-                  const SizedBox(height: 8),
-                  Card(
-                    child: ListTile(
-                      leading: Container(
-                        padding: const EdgeInsets.all(8),
-                        decoration: BoxDecoration(
-                          color: AppTheme.primary.withValues(alpha: 0.15),
-                          borderRadius: BorderRadius.circular(10),
-                        ),
-                        child: Icon(
-                          Icons.play_circle_fill_rounded,
-                          color: AppTheme.primaryOf(context),
-                          size: 22,
-                        ),
-                      ),
-                      title: const Text(
-                        'Run all daily tasks now',
-                        style: TextStyle(fontWeight: FontWeight.w700),
-                      ),
-                      subtitle: const Text(
-                        'Spawns up to 6 concurrent tasks: HR search, email sending, LinkedIn, Naukri',
-                      ),
-                      trailing: PopupMenuButton<bool>(
-                        icon: const Icon(Icons.more_vert),
-                        onSelected: (preview) => _runNow(context, ref, {
-                          'tasks': ['all'],
-                          'dry_run': preview,
-                        }, 'Running every daily task'),
-                        itemBuilder: (_) => const [
-                          PopupMenuItem(
-                            value: true,
-                            child: Text('Preview (dry run)'),
-                          ),
-                          PopupMenuItem(value: false, child: Text('Run live')),
-                        ],
-                      ),
-                    ),
-                  ),
-                  const SizedBox(height: 12),
-                  if (list.isEmpty)
-                    Padding(
-                      padding: EdgeInsets.all(24),
-                      child: Text(
-                        'No alarms yet. Tap New alarm, pick a time and the tasks, and the server runs them every day by itself.',
-                        textAlign: TextAlign.center,
-                        style: TextStyle(
-                          color: AppTheme.textSecondaryOf(context),
-                        ),
-                      ),
-                    ),
-                  for (final al in list)
-                    Semantics(
-                      key: ValueKey(
-                        'alarm:${al['label']}:${al['time']}:${al['id']}',
-                      ),
-                      container: true,
-                      explicitChildNodes: true,
-                      label:
-                          'Alarm: ${al['label'] ?? 'Alarm'}, ${al['time']}, ${al['id']}',
-                      child: _AlarmCard(
-                        al: al,
-                        tasks: tasks,
-                        onEdit: () => _edit(context, ref, al, tasks),
-                        onRun: _runNow,
-                      ),
-                    ),
-                ],
-              ),
-            );
-          },
-        ),
-      ),
-    );
-  }
-
-  /// The Schedule view inside Runs & Schedule (no app bar or FAB; the
-  /// Runs header and segmented control come in as [ScheduleScreen.leading]).
-  Widget _embedded(
-    BuildContext context,
-    AsyncValue<Map<String, dynamic>> alarms,
-  ) {
     final ready = alarms.hasValue && !alarms.hasError;
-    final rawTasks = alarms.value?['tasks'];
+    final d = alarms.value;
+    final rawTasks = d?['tasks'];
     final tasks = rawTasks is Map
         ? rawTasks.cast<String, dynamic>()
         : const <String, dynamic>{};
-    final muted = AppTheme.textMutedOf(context);
-    final d = alarms.value;
     final list = d == null
         ? const <Map<String, dynamic>>[]
         : [
@@ -497,164 +475,157 @@ class _ScheduleScreenState extends ConsumerState<ScheduleScreen> {
                     .cast<Map<String, dynamic>>())
               if (!_confirmedAlarms.containsKey(al['id'])) al,
           ];
-    return RefreshIndicator(
-      onRefresh: () {
+    final small = nrType(
+      context,
+      NrType.small,
+      color: AppTheme.textSecondaryOf(context),
+    );
+    return _page(
+      onRefresh: () async {
         ref.invalidate(statusProvider);
-        return ref.refresh(alarmsProvider.future);
+        try {
+          await ref.refresh(alarmsProvider.future).then<void>((_) {});
+        } catch (_) {
+          // The page shows the failure and a way to try again.
+        }
       },
-      child: ListView(
-        controller: _scrollController,
-        physics: const AlwaysScrollableScrollPhysics(),
-        padding: nrScreenPadding,
-        children: [
-          ...widget.leading,
-          _ScheduleSummary(list),
-          Row(
+      children: [
+        ...widget.leading,
+        _ScheduleSummary(list),
+        NrSection(
+          title: 'Alarms',
+          trailing: NrLink(
+            key: const ValueKey('schedule:new-alarm'),
+            'New alarm',
+            onPressed: ready ? () => _edit(context, ref, null, tasks) : null,
+          ),
+          child: alarms.isLoading && !alarms.hasValue
+              ? const NrSkeletonList(
+                  rows: 3,
+                  leading: false,
+                  padding: EdgeInsets.zero,
+                )
+              : alarms.hasError && !alarms.hasValue
+              ? ErrorPanel(
+                  error: alarms.error!,
+                  onRetry: () => ref.invalidate(alarmsProvider),
+                )
+              : list.isEmpty
+              ? NrCard(
+                  child: Text(
+                    'No alarms yet. Pick a time and what to do, and your server does it every day by itself.',
+                    style: nrType(context, NrType.text),
+                  ),
+                )
+              : NrGroup(
+                  dividerIndent: s16,
+                  children: [
+                    for (final al in list)
+                      Semantics(
+                        key: ValueKey(
+                          'alarm:${al['label']}:${al['time']}:${al['id']}',
+                        ),
+                        container: true,
+                        explicitChildNodes: true,
+                        label:
+                            'Alarm: ${al['label'] ?? 'Alarm'}, ${al['time']}, ${al['id']}',
+                        child: _AlarmRow(
+                          al: al,
+                          tasks: tasks,
+                          onEdit: () => _edit(context, ref, al, tasks),
+                          onRun: _runNow,
+                        ),
+                      ),
+                  ],
+                ),
+        ),
+        if (alarms.hasValue) ...[
+          if (alarms.hasError) ...[
+            const SizedBox(height: s8),
+            NrPartError(
+              'This list may be old. It could not be refreshed.',
+              onRetry: () => ref.invalidate(alarmsProvider),
+            ),
+          ],
+          const SizedBox(height: nrBlockGap),
+          NrGroup(
             children: [
-              Expanded(
-                child: Text(
-                  'Scheduled alarms',
-                  style: nrText(
-                    context,
-                    size: 11.5,
-                    weight: FontWeight.w700,
-                    color: muted,
-                  ),
-                ),
-              ),
-              Material(
-                key: const ValueKey('schedule:new-alarm'),
-                color: AppTheme.primarySoftOf(context),
-                borderRadius: BorderRadius.circular(12),
-                child: InkWell(
-                  borderRadius: BorderRadius.circular(12),
-                  onTap: ready ? () => _edit(context, ref, null, tasks) : null,
-                  child: Padding(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 12,
-                      vertical: 6,
-                    ),
-                    child: Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        LucideIcon(
-                          'plus',
-                          size: 14,
-                          color: AppTheme.primaryTextOf(context),
-                        ),
-                        const SizedBox(width: 4),
-                        Text(
-                          'New Alarm',
-                          style: nrText(
-                            context,
-                            size: 11.5,
-                            weight: FontWeight.w700,
-                            color: AppTheme.primaryTextOf(context),
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                ),
+              NrListRow(
+                key: const ValueKey('schedule:run-all'),
+                icon: 'play',
+                tint: NrTint.times,
+                title: 'Run all daily tasks now',
+                subtitle:
+                    'HR search, emails, LinkedIn and Naukri, up to 6 at once',
+                onTap: () => _runAll(context),
               ),
             ],
           ),
-          const SizedBox(height: 10),
-          if (alarms.isLoading && !alarms.hasValue)
-            const Padding(
-              padding: EdgeInsets.all(32),
-              child: Center(child: CircularProgressIndicator()),
-            )
-          else if (alarms.hasError && !alarms.hasValue)
-            InfoNotice(
-              attention: true,
-              message: 'Alarms could not be loaded: ${alarms.error}',
-              action: TextButton(
-                onPressed: () => ref.invalidate(alarmsProvider),
-                child: const Text('Try again'),
-              ),
-            )
-          else ...[
-            if (list.isEmpty)
-              NrCard(
-                padding: const EdgeInsets.all(20),
-                child: Text(
-                  'No alarms yet. Tap New Alarm, pick a time and the tasks, and the server runs them every day by itself.',
-                  textAlign: TextAlign.center,
-                  style: nrText(context, size: 12, color: muted),
-                ),
-              ),
-            for (final al in list)
-              Semantics(
-                key: ValueKey('alarm:${al['label']}:${al['time']}:${al['id']}'),
-                container: true,
-                explicitChildNodes: true,
-                label:
-                    'Alarm: ${al['label'] ?? 'Alarm'}, ${al['time']}, ${al['id']}',
-                child: _AlarmCard(
-                  al: al,
-                  tasks: tasks,
-                  onEdit: () => _edit(context, ref, al, tasks),
-                  onRun: _runNow,
-                ),
-              ),
-            NrCard(
-              padding: const EdgeInsets.fromLTRB(14, 6, 4, 6),
-              child: Row(
-                children: [
-                  NrIconTile(
-                    'play',
-                    background: AppTheme.primarySoftOf(context),
-                    foreground: AppTheme.primaryTextOf(context),
-                  ),
-                  const SizedBox(width: 10),
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          'Run all daily tasks now',
-                          style: nrText(
-                            context,
-                            size: 12.5,
-                            weight: FontWeight.w700,
-                          ),
-                        ),
-                        Text(
-                          'Up to 6 tasks at once: HR search, email sending, LinkedIn, Naukri',
-                          style: nrText(context, size: 10.5, color: muted),
-                        ),
-                      ],
-                    ),
-                  ),
-                  PopupMenuButton<bool>(
-                    icon: const Icon(Icons.more_vert),
-                    onSelected: (preview) => _runNow(context, ref, {
-                      'tasks': ['all'],
-                      'dry_run': preview,
-                    }, 'Running every daily task'),
-                    itemBuilder: (_) => const [
-                      PopupMenuItem(
-                        value: true,
-                        child: Text('Preview (dry run)'),
-                      ),
-                      PopupMenuItem(value: false, child: Text('Run live')),
-                    ],
-                  ),
-                ],
+          const QueueBanner(),
+          if (nrTime(d?['server_time']) case final now when now.isNotEmpty)
+            Padding(
+              padding: const EdgeInsets.only(top: nrBlockGap),
+              child: Text(
+                'Alarms follow your server\'s clock. It is $now there now.',
+                style: small,
               ),
             ),
-            const SizedBox(height: 10),
-            const QueueBanner(),
-            if (d?['server_time'] != null)
-              Text(
-                'Server time ${'${d!['server_time']}'.replaceFirst('T', ' ')}',
-                style: nrText(context, size: 10.5, color: muted),
-              ),
-          ],
         ],
+      ],
+    );
+  }
+
+  /// Inside Activity the tabs come in as [ScheduleScreen.leading].
+  Widget _page({
+    required List<Widget> children,
+    Future<void> Function()? onRefresh,
+  }) {
+    final page = NrPage(
+      controller: _scrollController,
+      header: widget.embedded
+          ? const NrHeader(title: 'Activity', back: false)
+          : const NrHeader(title: 'Start times'),
+      onRefresh: onRefresh,
+      children: children,
+    );
+    return widget.embedded
+        ? Material(type: MaterialType.transparency, child: page)
+        : Scaffold(body: page);
+  }
+
+  /// Practice or for real, asked before anything starts. The real run still
+  /// goes through the confirmation in [_runNow].
+  Future<void> _runAll(BuildContext context) async {
+    final preview = await showNrSheet<bool>(
+      context,
+      builder: (sheet) => NrSheet(
+        title: 'Run all daily tasks now',
+        card: false,
+        child: NrGroup(
+          children: [
+            NrListRow(
+              key: const ValueKey('run-all:practice'),
+              icon: 'shield-check',
+              title: 'Practice run',
+              subtitle: 'Goes through every step. Nothing is sent.',
+              onTap: () => Navigator.pop(sheet, true),
+            ),
+            NrListRow(
+              key: const ValueKey('run-all:live'),
+              icon: 'send',
+              title: 'Run for real',
+              subtitle: 'Emails contacts and applies on your accounts, within your daily caps.',
+              onTap: () => Navigator.pop(sheet, false),
+            ),
+          ],
+        ),
       ),
     );
+    if (preview == null || !context.mounted) return;
+    await _runNow(context, ref, {
+      'tasks': ['all'],
+      'dry_run': preview,
+    }, 'Running every daily task');
   }
 
   Future<void> _edit(
@@ -670,12 +641,8 @@ class _ScheduleScreenState extends ConsumerState<ScheduleScreen> {
           in ((d?['alarms'] as List?) ?? const []).cast<Map<String, dynamic>>())
         if (!_confirmedAlarms.containsKey(a['id'])) a,
     ];
-    final saved = await showModalBottomSheet<Map<String, dynamic>>(
-      context: context,
-      useRootNavigator: true,
-      isScrollControlled: true,
-      useSafeArea: true,
-      showDragHandle: true,
+    final saved = await showNrSheet<Map<String, dynamic>>(
+      context,
       builder: (_) => _AlarmEditor(al: al, tasks: tasks, existing: existing),
     );
     if (saved == null || !context.mounted) return;
@@ -686,13 +653,17 @@ class _ScheduleScreenState extends ConsumerState<ScheduleScreen> {
     });
     if (_scrollController.hasClients) _scrollController.jumpTo(0);
     ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(content: Text('Saved: ${saved['label']} at ${saved['time']}')),
+      SnackBar(
+        content: Text(
+          'Saved: ${_alarmName(saved)} at ${alarmClock(saved['time'])}',
+        ),
+      ),
     );
   }
 }
 
-class _AlarmCard extends ConsumerStatefulWidget {
-  const _AlarmCard({
+class _AlarmRow extends ConsumerStatefulWidget {
+  const _AlarmRow({
     required this.al,
     required this.tasks,
     required this.onEdit,
@@ -710,10 +681,10 @@ class _AlarmCard extends ConsumerStatefulWidget {
   onRun;
 
   @override
-  ConsumerState<_AlarmCard> createState() => _AlarmCardState();
+  ConsumerState<_AlarmRow> createState() => _AlarmRowState();
 }
 
-class _AlarmCardState extends ConsumerState<_AlarmCard> {
+class _AlarmRowState extends ConsumerState<_AlarmRow> {
   bool _toggling = false;
 
   Future<void> _toggle(bool v) async {
@@ -742,6 +713,7 @@ class _AlarmCardState extends ConsumerState<_AlarmCard> {
     final ok = await showDialog<bool>(
       context: context,
       builder: (c) => AlertDialog(
+        scrollable: true,
         title: const Text('Delete this alarm?'),
         actions: [
           TextButton(
@@ -772,182 +744,147 @@ class _AlarmCardState extends ConsumerState<_AlarmCard> {
     }
   }
 
+  static String _mode(Object? dry) => switch (dry) {
+    true => 'Practice, nothing is sent',
+    false => 'Sends for real',
+    _ => 'Follows your profile setting',
+  };
+
+  /// What it does, when it ran last, and the actions for it.
+  Future<void> _open() async {
+    final al = widget.al;
+    final last = (al['last'] as Map?)?.cast<String, dynamic>();
+    final failed = ((last?['runs'] as List?) ?? const [])
+        .where((r) => r is Map && r['error'] != null)
+        .length;
+    final next = nrWhen(al['next'], fallback: '${al['next'] ?? ''}');
+    final lastAt = nrWhen(last?['at'], fallback: '${last?['at'] ?? ''}');
+    final name = _alarmName(al);
+    final action = await showNrSheet<String>(
+      context,
+      builder: (sheet) {
+        final small = nrType(
+          sheet,
+          NrType.small,
+          color: AppTheme.textSecondaryOf(sheet),
+        );
+        return NrSheet(
+          title: alarmClock(al['time']),
+          subtitle: name,
+          card: false,
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              NrCard(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Text(
+                      _taskText(al, widget.tasks),
+                      style: nrType(sheet, NrType.text),
+                    ),
+                    const SizedBox(height: s8),
+                    Text(_dayText(_alarmDays(al)), style: small),
+                    Text(_mode(al['dry_run']), style: small),
+                    if (al['enabled'] == true && next.isNotEmpty)
+                      Text('Next: $next', style: small),
+                    if (last != null) Text('Last ran: $lastAt', style: small),
+                    if (failed > 0)
+                      Text(
+                        '$failed failed last time',
+                        style: nrType(
+                          sheet,
+                          NrType.small,
+                          strong: true,
+                          color: AppTheme.errorOf(sheet),
+                        ),
+                      ),
+                  ],
+                ),
+              ),
+              const SizedBox(height: nrBlockGap),
+              NrGroup(
+                children: [
+                  NrListRow(
+                    icon: 'play',
+                    title: 'Run now',
+                    onTap: () => Navigator.pop(sheet, 'run'),
+                  ),
+                  NrListRow(
+                    icon: 'pencil',
+                    title: 'Edit',
+                    onTap: () => Navigator.pop(sheet, 'edit'),
+                  ),
+                  NrListRow(
+                    icon: 'trash-2',
+                    danger: true,
+                    title: 'Delete',
+                    onTap: () => Navigator.pop(sheet, 'delete'),
+                  ),
+                ],
+              ),
+            ],
+          ),
+        );
+      },
+    );
+    if (!mounted) return;
+    switch (action) {
+      case 'run':
+        await widget.onRun(context, ref, {
+          'id': al['id'],
+          'dry_run': al['dry_run'] == true,
+        }, '“$name”');
+      case 'edit':
+        widget.onEdit();
+      case 'delete':
+        await _delete();
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final al = widget.al;
-    final tasks = widget.tasks;
     final enabled = al['enabled'] == true;
-    final days = ((al['days'] as List?) ?? const []).cast<String>();
-    final last = (al['last'] as Map?)?.cast<String, dynamic>();
-    final lastRuns = ((last?['runs'] as List?) ?? const [])
-        .cast<Map<String, dynamic>>();
-    final failed = lastRuns.where((r) => r['error'] != null).length;
-    final dry = al['dry_run'];
-    final taskList = ((al['tasks'] as List?) ?? const []).cast<String>();
-    final muted = AppTheme.textMutedOf(context);
-    final status = [
-      if (enabled && al['next'] != null)
-        'Next: ${'${al['next']}'.replaceFirst('T', ' ')}',
-      if (!enabled) 'Alarm disabled',
-      if (last != null)
-        'Last run: ${'${last['at']}'.replaceFirst('T', ' ')}${failed > 0 ? ' ($failed failed)' : ''}',
-    ].join('  ·  ');
-
-    return Padding(
-      padding: const EdgeInsets.only(bottom: 10),
-      child: NrCard(
-        padding: const EdgeInsets.all(14),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Row(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        alarmClock(al['time']),
-                        style: nrText(
-                          context,
-                          size: 16,
-                          weight: FontWeight.w800,
-                          height: 1.1,
-                          color: enabled ? null : muted,
-                        ),
-                      ),
-                      const SizedBox(height: 4),
-                      Text(
-                        '${al['label'] ?? 'Alarm'}',
-                        maxLines: 2,
-                        overflow: TextOverflow.ellipsis,
-                        style: nrText(
-                          context,
-                          size: 12.5,
-                          weight: FontWeight.w700,
-                        ),
-                      ),
-                      Text(
-                        days.isEmpty
-                            ? 'Every day'
-                            : days.map((d) => _dayLabel[d] ?? d).join(' · '),
-                        style: nrText(context, size: 10.5, color: muted),
-                      ),
-                      Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          ExcludeSemantics(
-                            child: Icon(
-                              dry == true
-                                  ? Icons.shield_outlined
-                                  : (dry == false
-                                        ? Icons.bolt_rounded
-                                        : Icons.tune_rounded),
-                              size: 12,
-                              color: muted,
-                            ),
-                          ),
-                          const SizedBox(width: 4),
-                          Flexible(
-                            child: Text(
-                              dry == true
-                                  ? 'Preview only (dry run)'
-                                  : (dry == false
-                                        ? 'Live actions'
-                                        : 'Uses Safety settings'),
-                              style: nrText(context, size: 10.5, color: muted),
-                            ),
-                          ),
-                        ],
-                      ),
-                    ],
-                  ),
-                ),
-                const SizedBox(width: 8),
-                MergeSemantics(
-                  child: Semantics(
-                    toggled: enabled,
-                    label:
-                        'Enable alarm ${al['label'] ?? 'Alarm'} at ${alarmClock(al['time'])}',
-                    child: Switch(
-                      value: enabled,
-                      onChanged: _toggling ? null : _toggle,
-                    ),
-                  ),
-                ),
-              ],
-            ),
-            const SizedBox(height: 8),
-            Wrap(
-              spacing: 4,
-              runSpacing: 4,
-              children: [
-                for (final t in taskList)
-                  NrBadge(
-                    '${tasks[t] ?? t}',
-                    background: AppTheme.primarySoftOf(context),
-                    foreground: AppTheme.primaryTextOf(context),
-                    fontSize: 10,
-                    radius: 6,
-                  ),
-              ],
-            ),
-            const SizedBox(height: 6),
-            Text(
-              alarmSummary(al, tasks),
-              key: ValueKey('alarm-summary:${al['id']}'),
-              style: nrText(context, size: 10.5, color: muted),
-            ),
-            if (status.isNotEmpty) ...[
-              const SizedBox(height: 4),
-              Text(status, style: nrText(context, size: 10.5, color: muted)),
-            ],
-            const SizedBox(height: 10),
-            Row(
-              children: [
-                Expanded(
-                  child: OutlinedButton(
-                    onPressed: widget.onEdit,
-                    style: OutlinedButton.styleFrom(
-                      foregroundColor: AppTheme.textSecondaryOf(context),
-                      side: BorderSide(color: AppTheme.borderOf(context)),
-                      visualDensity: VisualDensity.compact,
-                      shape: RoundedRectangleBorder(
-                        borderRadius: BorderRadius.circular(8),
-                      ),
-                      textStyle: nrText(
-                        context,
-                        size: 11,
-                        weight: FontWeight.w700,
-                      ),
-                    ),
-                    child: const Text('Edit'),
-                  ),
-                ),
-                const SizedBox(width: 8),
-                NrSoftButton(
-                  label: 'Run Now',
-                  fontSize: 11,
-                  onPressed: () => widget.onRun(context, ref, {
-                    'id': al['id'],
-                    'dry_run': dry == true,
-                  }, '“${al['label']}”'),
-                ),
-                IconButton(
-                  tooltip: 'Delete alarm',
-                  visualDensity: VisualDensity.compact,
-                  icon: Icon(
-                    Icons.delete_outline_rounded,
-                    size: 18,
-                    color: muted,
-                  ),
-                  onPressed: _delete,
-                ),
-              ],
-            ),
-          ],
+    final failed = ((((al['last'] as Map?)?['runs'] as List?) ?? const []))
+        .where((r) => r is Map && r['error'] != null)
+        .length;
+    final name = _alarmName(al);
+    final clock = alarmClock(al['time']);
+    final small = nrType(
+      context,
+      NrType.small,
+      color: AppTheme.textSecondaryOf(context),
+    );
+    return NrListRow(
+      key: ValueKey('alarm-menu:${al['id']}'),
+      title: clock,
+      titleType: NrType.title,
+      minHeight: 72,
+      onTap: _open,
+      lines: [
+        Text(name, style: nrType(context, NrType.text, strong: true)),
+        Text(
+          _dayText(_alarmDays(al)),
+          key: ValueKey('alarm-summary:${al['id']}'),
+          style: small,
         ),
+        Text(enabled ? _mode(al['dry_run']) : 'Turned off', style: small),
+        if (failed > 0)
+          Text(
+            '$failed failed last time',
+            style: nrType(
+              context,
+              NrType.small,
+              strong: true,
+              color: AppTheme.errorOf(context),
+            ),
+          ),
+      ],
+      trailing: NrSwitch(
+        value: enabled,
+        semanticLabel: 'Turn on alarm $name at $clock',
+        onChanged: _toggling ? null : _toggle,
       ),
     );
   }
@@ -1008,7 +945,7 @@ class _AlarmEditorState extends ConsumerState<_AlarmEditor> {
       context: context,
       builder: (c) => AlertDialog(
         key: const ValueKey('alarm-conflict-dialog'),
-        icon: const Icon(Icons.warning_amber_rounded),
+        icon: const LucideIcon('octagon-alert', size: s24),
         title: Text(exact ? 'Duplicate alarm' : 'Overlapping alarm'),
         content: SingleChildScrollView(
           child: Column(
@@ -1020,15 +957,14 @@ class _AlarmEditorState extends ConsumerState<_AlarmEditor> {
                     ? 'An alarm with the same days, time and tasks already exists.'
                     : 'Another alarm runs at an overlapping time on the same days.',
               ),
-              const SizedBox(height: 8),
+              const SizedBox(height: s8),
               for (final h in hits)
                 Padding(
-                  padding: const EdgeInsets.only(bottom: 6),
+                  padding: const EdgeInsets.only(bottom: s8),
                   child: Text(
-                    '• ${h.alarm['label'] ?? 'Alarm'}: ${alarmSummary(h.alarm, widget.tasks)}',
+                    '• ${_alarmName(h.alarm)}: ${alarmSummary(h.alarm, widget.tasks)}',
                   ),
                 ),
-              const SizedBox(height: 4),
               const Text('Existing alarms are not changed.'),
             ],
           ),
@@ -1057,7 +993,9 @@ class _AlarmEditorState extends ConsumerState<_AlarmEditor> {
       hour: int.tryParse(parts[0]) ?? 9,
       minute: int.tryParse(parts.length > 1 ? parts[1] : '0') ?? 0,
     );
+    // No days means every day; the seven are then all marked.
     _daySet = ((a?['days'] as List?) ?? const []).cast<String>().toSet();
+    if (_daySet.isEmpty) _daySet = _days.toSet();
     _taskSet =
         ((a?['tasks'] as List?) ??
                 const ['find_emails', 'send_emails', 'bulk_email'])
@@ -1070,8 +1008,20 @@ class _AlarmEditorState extends ConsumerState<_AlarmEditor> {
   String get _hhmm =>
       '${_time.hour.toString().padLeft(2, '0')}:${_time.minute.toString().padLeft(2, '0')}';
 
+  /// As the server wants them: an empty list is every day.
+  List<String> get _pickedDays => _daySet.length == _days.length
+      ? const []
+      : [
+          for (final d in _days)
+            if (_daySet.contains(d)) d,
+        ];
+
   Future<void> _save() async {
     if (_saving) return;
+    if (_daySet.isEmpty) {
+      setState(() => _error = 'Pick at least one day.');
+      return;
+    }
     if (_taskSet.isEmpty) {
       setState(() => _error = 'Pick at least one task.');
       return;
@@ -1079,7 +1029,7 @@ class _AlarmEditorState extends ConsumerState<_AlarmEditor> {
     final candidate = <String, dynamic>{
       if (widget.al != null) 'id': widget.al!['id'],
       'time': _hhmm,
-      'days': _daySet.toList(),
+      'days': _pickedDays,
       'tasks': _taskSet.toList(),
     };
     if (!await _confirmDuplicates(candidate) || !mounted || _saving) return;
@@ -1087,10 +1037,11 @@ class _AlarmEditorState extends ConsumerState<_AlarmEditor> {
       final ok = await showDialog<bool>(
         context: context,
         builder: (c) => AlertDialog(
+          scrollable: true,
           title: const Text('Run live every time?'),
           content: const Text(
             'This alarm will send real emails and apply on your accounts each time it fires, within your daily caps. '
-            'You can switch to preview only.',
+            'Go back to turn on practice mode instead.',
           ),
           actions: [
             TextButton(
@@ -1115,7 +1066,7 @@ class _AlarmEditorState extends ConsumerState<_AlarmEditor> {
         if (widget.al != null) 'id': widget.al!['id'],
         if (_preset != null) 'label': _preset!.label,
         'time': _hhmm,
-        'days': _daySet.toList(),
+        'days': _pickedDays,
         'tasks': _taskSet.toList(),
         'auto_apply': _autoApply,
         'dry_run': _preview ? true : null,
@@ -1151,217 +1102,262 @@ class _AlarmEditorState extends ConsumerState<_AlarmEditor> {
 
   @override
   Widget build(BuildContext context) {
-    return Padding(
-      padding: EdgeInsets.only(
-        bottom: MediaQuery.of(context).viewInsets.bottom,
-      ),
-      child: SingleChildScrollView(
-        padding: const EdgeInsets.fromLTRB(20, 0, 20, 20),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text(
-              widget.al == null ? 'New alarm' : 'Edit alarm',
-              style: Theme.of(context).textTheme.titleLarge,
-            ),
-            const SizedBox(height: 12),
-            if (widget.al == null) ...[
-              const Text(
-                'Templates',
-                style: TextStyle(fontWeight: FontWeight.w700),
+    final muted = nrType(
+      context,
+      NrType.small,
+      color: AppTheme.textSecondaryOf(context),
+    );
+    final canApplyToFinds =
+        _taskSet.contains('scan_posts') || _taskSet.contains('global_search');
+    return NrSheet(
+      title: widget.al == null ? 'New alarm' : 'Edit alarm',
+      card: false,
+      footer: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          if (_error != null)
+            Padding(
+              padding: const EdgeInsets.only(bottom: s8),
+              child: Semantics(
+                liveRegion: true,
+                child: Text(
+                  _error!,
+                  style: nrType(
+                    context,
+                    NrType.small,
+                    strong: true,
+                    color: AppTheme.errorOf(context),
+                  ),
+                ),
               ),
-              Wrap(
-                spacing: 6,
-                runSpacing: 4,
+            ),
+          NrButton(label: 'Save alarm', busy: _saving, onPressed: _save),
+        ],
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          NrCard(
+            key: const ValueKey('alarm-editor-time'),
+            onTap: () async {
+              final t = await showTimePicker(
+                context: context,
+                initialTime: _time,
+              );
+              if (t != null && mounted) setState(() => _time = t);
+            },
+            child: Row(
+              children: [
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        alarmClock(_hhmm),
+                        style: nrType(context, NrType.display),
+                      ),
+                      Text('Server time. Tap to change.', style: muted),
+                    ],
+                  ),
+                ),
+                const SizedBox(width: s16),
+                LucideIcon(
+                  'pencil',
+                  size: s24,
+                  color: AppTheme.textSecondaryOf(context),
+                ),
+              ],
+            ),
+          ),
+          NrSection(
+            title: 'Repeat',
+            child: NrCard(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  for (final p in alarmPresets)
-                    ActionChip(
-                      key: ValueKey('alarm-preset:${p.id}'),
-                      label: Text(p.label),
-                      tooltip: p.description,
-                      onPressed: () => _applyPreset(p),
-                    ),
+                  Row(
+                    children: [
+                      for (final d in _days) ...[
+                        if (d != _days.first) const SizedBox(width: s4),
+                        Expanded(
+                          child: _DayToggle(
+                            key: ValueKey('alarm-day:$d'),
+                            label: _dayLabel[d]!,
+                            selected: _daySet.contains(d),
+                            onTap: () => setState(() {
+                              if (!_daySet.remove(d)) _daySet.add(d);
+                              if (_error == 'Pick at least one day.') {
+                                _error = null;
+                              }
+                            }),
+                          ),
+                        ),
+                      ],
+                    ],
+                  ),
+                  const SizedBox(height: s8),
+                  Text(
+                    _daySet.isEmpty
+                        ? 'No day picked yet.'
+                        : _dayText(_days.where(_daySet.contains).toList()),
+                    style: muted,
+                  ),
                 ],
               ),
-              if (_preset != null)
-                Text(
-                  _preset!.description,
-                  style: TextStyle(
-                    color: AppTheme.textMutedOf(context),
-                    fontSize: 12,
-                  ),
-                ),
-              const SizedBox(height: 12),
-            ],
-            InkWell(
-              key: const ValueKey('alarm-editor-time'),
-              borderRadius: BorderRadius.circular(14),
-              onTap: () async {
-                final t = await showTimePicker(
-                  context: context,
-                  initialTime: _time,
-                );
-                if (t != null) setState(() => _time = t);
-              },
-              child: Container(
-                padding: const EdgeInsets.symmetric(
-                  horizontal: 16,
-                  vertical: 12,
-                ),
-                decoration: BoxDecoration(
-                  color: AppTheme.surfaceOf(context),
-                  borderRadius: BorderRadius.circular(14),
-                ),
-                child: Row(
-                  children: [
-                    const Icon(Icons.access_time_rounded),
-                    const SizedBox(width: 12),
-                    Text(
-                      _hhmm,
-                      style: const TextStyle(
-                        fontSize: 30,
-                        fontWeight: FontWeight.w800,
+            ),
+          ),
+          if (widget.al == null)
+            NrSection(
+              title: 'Ready-made',
+              child: NrCard(
+                child: NrChoiceGrid<AlarmPreset>(
+                  columns: 1,
+                  choices: [
+                    for (final p in alarmPresets)
+                      NrChoice(
+                        p,
+                        p.title,
+                        detail: p.description,
+                        key: ValueKey('alarm-preset:${p.id}'),
                       ),
-                    ),
-                    const SizedBox(width: 8),
-                    Flexible(
-                      child: Text(
-                        'Tap to change',
-                        style: TextStyle(
-                          color: AppTheme.textMutedOf(context),
-                          fontSize: 12,
-                        ),
-                      ),
-                    ),
                   ],
+                  selected: {?_preset},
+                  onSelected: _applyPreset,
                 ),
               ),
             ),
-            const SizedBox(height: 14),
-            const Text('Repeat', style: TextStyle(fontWeight: FontWeight.w700)),
-            Wrap(
-              spacing: 6,
-              children: [
-                for (final d in _days)
-                  FilterChip(
-                    label: Text(_dayLabel[d]!),
-                    selected: _daySet.contains(d),
-                    onSelected: (v) =>
-                        setState(() => v ? _daySet.add(d) : _daySet.remove(d)),
-                  ),
-              ],
+          NrSection(
+            title: 'Tasks',
+            trailing: NrLink(
+              'Pick all daily tasks',
+              onPressed: () => setState(() {
+                _preset = null;
+                _taskSet = {
+                  'find_emails',
+                  'send_emails',
+                  'bulk_email',
+                  'linkedin_apply',
+                  'naukri_apply',
+                };
+              }),
             ),
-            Text(
-              'No day selected = every day',
-              style: TextStyle(
-                color: AppTheme.textMutedOf(context),
-                fontSize: 12,
-              ),
-            ),
-            const SizedBox(height: 14),
-            Row(
-              children: [
-                const Text(
-                  'Tasks',
-                  style: TextStyle(fontWeight: FontWeight.w700),
-                ),
-                const Spacer(),
-                Flexible(
-                  child: TextButton(
-                    onPressed: () => setState(() {
-                      _preset = null;
-                      _taskSet = {
-                        'find_emails',
-                        'send_emails',
-                        'bulk_email',
-                        'linkedin_apply',
-                        'naukri_apply',
-                      };
-                    }),
-                    child: const Text('All daily tasks'),
-                  ),
-                ),
-              ],
-            ),
-            Wrap(
-              spacing: 6,
-              runSpacing: 4,
+            child: NrGroup(
               children: [
                 for (final e in widget.tasks.entries)
-                  FilterChip(
-                    label: Text('${e.value}'),
-                    selected: _taskSet.contains(e.key),
-                    onSelected: (v) => setState(() {
-                      _preset = null;
-                      v ? _taskSet.add(e.key) : _taskSet.remove(e.key);
-                    }),
+                  Semantics(
+                    checked: _taskSet.contains(e.key),
+                    child: NrListRow(
+                      minHeight: s48,
+                      title: '${e.value}',
+                      onTap: () => setState(() {
+                        _preset = null;
+                        if (!_taskSet.remove(e.key)) _taskSet.add(e.key);
+                      }),
+                      trailing: ExcludeSemantics(
+                        child: NrCheck(value: _taskSet.contains(e.key)),
+                      ),
+                    ),
                   ),
               ],
             ),
-            const SizedBox(height: 8),
-            if (_taskSet.contains('scan_posts') ||
-                _taskSet.contains('global_search'))
-              SwitchListTile(
-                contentPadding: EdgeInsets.zero,
-                title: const Text('Apply to what the scan / search finds'),
-                value: _autoApply,
-                onChanged: (v) => setState(() => _autoApply = v),
+          ),
+          const SizedBox(height: nrBlockGap),
+          NrGroup(
+            children: [
+              if (canApplyToFinds)
+                NrSwitchRow(
+                  title: 'Also apply to the jobs it finds',
+                  value: _autoApply,
+                  onChanged: (v) => setState(() => _autoApply = v),
+                ),
+              NrSwitchRow(
+                switchKey: const ValueKey('alarm-practice'),
+                title: 'Practice mode',
+                subtitle: _preview ? 'Nothing is sent or submitted.' : 'Off: follows your profile. If sending is on there, real emails and applications go out.',
+                value: _preview,
+                onChanged: (v) => setState(() => _preview = v),
               ),
-            SwitchListTile(
-              contentPadding: EdgeInsets.zero,
-              title: const Text('Preview only (dry run)'),
-              subtitle: Text(
-                _preview ? 'Nothing is sent or submitted.' : 'Off: uses your profile safety setting. If live actions are confirmed there, real emails go out.',
-              ),
-              value: _preview,
-              onChanged: (v) => setState(() => _preview = v),
-            ),
-            if (_error != null)
-              Text(
-                _error!,
-                style: TextStyle(color: Theme.of(context).colorScheme.error),
-              ),
-            Text(
+            ],
+          ),
+          const SizedBox(height: nrBlockGap),
+          NrCard(
+            child: Text(
               key: const ValueKey('alarm-editor-summary'),
               alarmSummary({
                 'time': _hhmm,
-                'days': _days.where(_daySet.contains).toList(),
+                'days': _pickedDays,
                 'tasks': _taskSet.toList(),
                 'dry_run': _preview ? true : null,
                 if (widget.al != null) 'enabled': widget.al!['enabled'],
               }, widget.tasks),
-              style: TextStyle(
-                color: AppTheme.textMutedOf(context),
-                fontSize: 12,
-              ),
+              style: nrType(context, NrType.small),
             ),
-            const SizedBox(height: 8),
-            Row(
-              children: [
-                TextButton(
-                  onPressed: () => context.pop(),
-                  child: const Text('Cancel'),
-                ),
-                const Spacer(),
-                Flexible(
-                  child: FilledButton.icon(
-                    onPressed: _saving ? null : _save,
-                    icon: _saving
-                        ? const SizedBox(
-                            width: 16,
-                            height: 16,
-                            child: CircularProgressIndicator(strokeWidth: 2),
-                          )
-                        : const Icon(Icons.alarm_on_rounded),
-                    label: const Text(
-                      'Save alarm',
-                      overflow: TextOverflow.ellipsis,
-                    ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// One weekday in a row of seven that always fits the width.
+class _DayToggle extends StatelessWidget {
+  const _DayToggle({
+    super.key,
+    required this.label,
+    required this.selected,
+    required this.onTap,
+  });
+  final String label;
+  final bool selected;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = NrColors.of(context);
+    return Semantics(
+      button: true,
+      selected: selected,
+      child: Material(
+        color: selected ? c.selected : c.card,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(AppTheme.radiusObject),
+          side: BorderSide(
+            color: selected ? c.selectedEdge : c.controlEdge,
+            width: selected ? 2 : 1,
+          ),
+        ),
+        clipBehavior: Clip.antiAlias,
+        child: InkWell(
+          onTap: onTap,
+          child: SizedBox(
+            height: s48,
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: s4),
+              child: FittedBox(
+                fit: BoxFit.scaleDown,
+                child: Text(
+                  // "Mo" when seven full names would not fit at one size.
+                  MediaQuery.textScalerOf(context).scale(1) *
+                              390 /
+                              MediaQuery.sizeOf(context).width >
+                          1.05
+                      ? label.substring(0, 2)
+                      : label,
+                  semanticsLabel: label,
+                  // All seven at one size.
+                  textScaler: MediaQuery.textScalerOf(context)
+                      .clamp(maxScaleFactor: 1.3),
+                  style: nrType(
+                    context,
+                    NrType.small,
+                    strong: true,
+                    color: selected ? c.link : c.text,
                   ),
                 ),
-              ],
+              ),
             ),
-          ],
+          ),
         ),
       ),
     );

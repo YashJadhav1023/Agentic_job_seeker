@@ -4,6 +4,7 @@ import 'package:agentic_job_seeker/state/providers.dart';
 import 'package:agentic_job_seeker/ui/screens/profile_screen.dart';
 import 'package:agentic_job_seeker/ui/screens/runs_screen.dart';
 import 'package:agentic_job_seeker/ui/theme.dart';
+import 'package:agentic_job_seeker/ui/widgets/nextrole.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -43,8 +44,8 @@ void main() {
         find.byType(TextFormField),
         'fixture@example.invalid',
       );
-      await reveal(tester, find.text('Run'));
-      await tester.tap(find.text('Run'));
+      await reveal(tester, find.text('Start now'));
+      await tester.tap(find.text('Start now'));
       await tester.pumpAndSettle();
       expect(find.text(entry.value).hitTestable(), findsOneWidget);
       expect(find.text('Finished'), findsNothing);
@@ -90,8 +91,8 @@ void main() {
       ),
     );
     await tester.pumpAndSettle();
-    expect(find.text('Lookup only'), findsOneWidget);
-    expect(find.text('Preview'), findsOneWidget);
+    // Only the practice run is marked: a lookup never sends anything.
+    expect(find.textContaining('Practice'), findsOneWidget);
     expect(
       find.text('Contact discovery finished. This does not send emails.'),
       findsOneWidget,
@@ -104,12 +105,10 @@ void main() {
   ) async {
     const rawIso = '2026-12-17T10:20:15-05:00';
     final local = DateTime.parse(rawIso).toLocal();
+    final hour = local.hour % 12 == 0 ? 12 : local.hour % 12;
     final expected =
-        '${local.year.toString().padLeft(4, '0')}-'
-        '${local.month.toString().padLeft(2, '0')}-'
-        '${local.day.toString().padLeft(2, '0')} '
-        '${local.hour.toString().padLeft(2, '0')}:'
-        '${local.minute.toString().padLeft(2, '0')}';
+        '$hour:${local.minute.toString().padLeft(2, '0')} '
+        '${local.hour < 12 ? 'AM' : 'PM'}';
 
     await tester.pumpWidget(
       ProviderScope(
@@ -149,7 +148,7 @@ void main() {
           'applications_submitted': 1,
         },
       }),
-      '1 applied - 2 closed',
+      '1 applied, 2 closed',
     );
     await tester.pumpWidget(
       ProviderScope(
@@ -192,8 +191,8 @@ void main() {
       ),
     );
     await tester.pumpAndSettle();
-    expect(find.text('Lookup only'), findsOneWidget);
-    expect(find.text('Preview'), findsNothing);
+    expect(find.text('Search only'), findsOneWidget);
+    expect(find.text('Practice'), findsNothing);
     expect(
       find.text('Contact discovery finished. This does not send emails.'),
       findsOneWidget,
@@ -233,22 +232,10 @@ void main() {
       ),
     );
     await tester.pumpAndSettle();
-    await openProfileDetails(tester);
-    final section = find.byKey(const ValueKey('screening-answers'));
-    final scroll = find
-        .descendant(
-          of: find.byType(SingleChildScrollView).first,
-          matching: find.byType(Scrollable),
-        )
-        .first;
-    await tester.scrollUntilVisible(section, 300, scrollable: scroll);
-    await tester.ensureVisible(find.text('Screening answers'));
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('Screening answers'));
-    await tester.pumpAndSettle();
+    await openProfileDetails(tester, 'Screening answers');
     await reveal(tester, find.text('Preferred work mode'));
     expect(
-      find.text("Any lets the bot pick the job's own work mode."),
+      find.text("Any lets the agent pick the job's own work mode."),
       findsOneWidget,
     );
     final fallback = find.text(
@@ -265,11 +252,18 @@ void main() {
       find.text('Previously employed by hiring company (default)'),
       findsNothing,
     );
-    final field = find.ancestor(
-      of: fallback,
-      matching: find.byType(DropdownButtonFormField<String>),
+    final answers = tester.widget<NrChoiceGrid<String>>(
+      find.descendant(
+        of: find.byKey(
+          const ValueKey(
+            'choice:Previously employed by hiring company (fallback)',
+          ),
+        ),
+        matching: find.byType(NrChoiceGrid<String>),
+      ),
     );
-    expect(tester.state<FormFieldState<String>>(field).value, 'Yes');
+    expect([for (final c in answers.choices) c.label], ['Yes', 'No']);
+    expect(answers.selected, {'Yes'});
     await tester.pumpWidget(const SizedBox());
   });
 }

@@ -7,7 +7,6 @@ import 'package:agentic_job_seeker/ui/screens/runs_screen.dart';
 import 'package:agentic_job_seeker/ui/theme.dart';
 import 'package:agentic_job_seeker/ui/widgets/job_widgets.dart';
 import 'package:agentic_job_seeker/ui/widgets/lucide_icon.dart';
-import 'package:agentic_job_seeker/ui/widgets/nextrole.dart';
 import 'package:agentic_job_seeker/ui/widgets/review_widgets.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -69,96 +68,70 @@ void _phone(WidgetTester tester) {
   addTearDown(tester.view.resetDevicePixelRatio);
 }
 
+Finder _icon(String name) =>
+    find.byWidgetPredicate((w) => w is LucideIcon && w.name == name);
+
 void main() {
-  group('Fix 1: Home setup readiness requires all platforms linked', () {
-    testWidgets(
-      'missing LinkedIn shows 2 / 3 Ready with warn badge and alert icon',
-      (tester) async {
-        _phone(tester);
-        await tester.pumpWidget(
-          _homeApp(
-            _statusWithSessions({
-              'linkedin': false,
-              'naukri': true,
-              'indeed': true,
-            }),
+  group('Fix 1: Home asks for one signed-in job site, not for all three', () {
+    testWidgets('no site signed in leaves that step open, without a tick', (
+      tester,
+    ) async {
+      _phone(tester);
+      await tester.pumpWidget(
+        _homeApp(
+          _statusWithSessions({
+            'linkedin': false,
+            'naukri': false,
+            'indeed': false,
+          }),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('1 step left'), findsOneWidget);
+      final sites = find.byKey(const ValueKey('home-setup:sites'));
+      Finder inSites(Finder f) => find.descendant(of: sites, matching: f);
+      expect(inSites(find.text('Sign in to one job site')), findsOneWidget);
+      expect(
+        inSites(
+          find.textContaining(
+            'With Naukri and Indeed you finish applying on your phone.',
           ),
-        );
-        await tester.pumpAndSettle();
+        ),
+        findsOneWidget,
+      );
+      // A step number, not the done tick.
+      expect(inSites(find.text('3')), findsOneWidget);
+      expect(inSites(_icon('circle-check')), findsNothing);
+      // The resume is there, so its step has the tick in the confirmed colour.
+      final resume = find.byKey(const ValueKey('home-setup:resume'));
+      final tick = tester.widget<LucideIcon>(
+        find.descendant(of: resume, matching: _icon('circle-check')),
+      );
+      expect(tick.color, NrColors.of(tester.element(resume)).confirmed);
+    });
 
-        expect(find.text('2 / 3 Ready'), findsOneWidget);
-        expect(find.text('3 / 3 Ready'), findsNothing);
-        expect(
-          find.text('2. Naukri & Indeed linked · add LinkedIn'),
-          findsOneWidget,
-        );
-        expect(find.text('Naukri · Phone apply'), findsOneWidget);
-
-        final readyBadge = tester.widget<NrBadge>(
-          find.widgetWithText(NrBadge, '2 / 3 Ready'),
-        );
-        final ctx = tester.element(find.byKey(const ValueKey('home-setup')));
-        expect(readyBadge.background, AppTheme.warnSoftOf(ctx));
-        expect(readyBadge.foreground, AppTheme.warnOf(ctx));
-
-        final platformRow = find.ancestor(
-          of: find.text('2. Naukri & Indeed linked · add LinkedIn'),
-          matching: find.byType(NrSoftRow),
-        );
-        final icon = tester.widget<LucideIcon>(
-          find.descendant(of: platformRow, matching: find.byType(LucideIcon)),
-        );
-        expect(icon.name, 'circle-alert');
-        expect(icon.color, AppTheme.warnAccentOf(ctx));
-      },
-    );
-
-    testWidgets(
-      'all three platforms linked shows 3 / 3 Ready with check icon',
-      (tester) async {
+    for (final sessions in [
+      {'linkedin': false, 'naukri': true, 'indeed': false},
+      {'linkedin': true, 'naukri': true, 'indeed': true},
+    ]) {
+      testWidgets('setup leaves Home once a site is signed in: $sessions', (
+        tester,
+      ) async {
         _phone(tester);
-        await tester.pumpWidget(
-          _homeApp(
-            _statusWithSessions({
-              'linkedin': true,
-              'naukri': true,
-              'indeed': true,
-            }),
-          ),
-        );
+        await tester.pumpWidget(_homeApp(_statusWithSessions(sessions)));
         await tester.pumpAndSettle();
-
-        expect(find.text('3 / 3 Ready'), findsOneWidget);
-        expect(
-          find.text('2. LinkedIn, Naukri & Indeed linked'),
-          findsOneWidget,
-        );
-
-        final readyBadge = tester.widget<NrBadge>(
-          find.widgetWithText(NrBadge, '3 / 3 Ready'),
-        );
-        final ctx = tester.element(find.byKey(const ValueKey('home-setup')));
-        expect(readyBadge.background, AppTheme.successSoftOf(ctx));
-        expect(readyBadge.foreground, AppTheme.successOf(ctx));
-
-        final platformRow = find.ancestor(
-          of: find.text('2. LinkedIn, Naukri & Indeed linked'),
-          matching: find.byType(NrSoftRow),
-        );
-        final icon = tester.widget<LucideIcon>(
-          find.descendant(of: platformRow, matching: find.byType(LucideIcon)),
-        );
-        expect(icon.name, 'circle-check');
-      },
-    );
+        expect(find.byKey(const ValueKey('home-setup')), findsNothing);
+        expect(find.text('Start applying'), findsOneWidget);
+      });
+    }
   });
 
   group('Fix 2: Runs titles, mode chip, and login completion copy', () {
-    test('runTitle maps send HR email variants to Send HR Emails', () {
-      expect(runTitle('task-send_hr_emails'), 'Send HR Emails');
-      expect(runTitle('task_send_hr_emails'), 'Send HR Emails');
-      expect(runTitle('send-hr-emails'), 'Send HR Emails');
-      expect(runTitle('send_hr_emails'), 'Send HR Emails');
+    test('runTitle maps send HR email variants to Recruiter emails', () {
+      expect(runTitle('task-send_hr_emails'), 'Recruiter emails');
+      expect(runTitle('task_send_hr_emails'), 'Recruiter emails');
+      expect(runTitle('send-hr-emails'), 'Recruiter emails');
+      expect(runTitle('send_hr_emails'), 'Recruiter emails');
     });
 
     testWidgets(
@@ -208,11 +181,7 @@ void main() {
               clientProvider.overrideWithValue(_mockClient()),
               runsProvider.overrideWith((ref) async => runs),
               queueProvider.overrideWith(
-                (ref) async => {
-                  'running': [],
-                  'queued': [],
-                  'max_parallel': 4,
-                },
+                (ref) async => {'running': [], 'queued': [], 'max_parallel': 4},
               ),
             ],
             child: MaterialApp(
@@ -223,18 +192,18 @@ void main() {
         );
         await tester.pumpAndSettle();
 
-        expect(find.text('Send HR Emails'), findsOneWidget);
+        expect(find.text('Recruiter emails'), findsOneWidget);
         expect(find.text('Sign-in saved on your server.'), findsNWidgets(2));
-        // Only the autopilot dry-run keeps the Preview badge and preview copy.
-        expect(find.text('Preview'), findsOneWidget);
+        // Only the autopilot dry-run says Practice, as the start of its line.
+        expect(find.textContaining('Practice'), findsOneWidget);
         expect(
-          find.text('Preview finished. No emails or applications submitted.'),
+          find.text('Practice finished. No emails or applications were sent.'),
           findsOneWidget,
         );
         // Failed login run does not claim sign-in was saved.
         expect(
-          find.text(
-            'This task could not finish. Open details to see what happened.',
+          find.textContaining(
+            'The sign-in to Naukri was not finished, so nothing was saved.',
           ),
           findsOneWidget,
         );
@@ -254,7 +223,8 @@ void main() {
           ProviderScope(
             overrides: [
               clientProvider.overrideWithValue(_mockClient()),
-              runDetailProvider('login-detail-1').overrideWith((ref) async => run),
+              runDetailProvider('login-detail-1')
+                  .overrideWith((ref) async => run),
               runsProvider.overrideWith((ref) async => [run]),
               statusProvider.overrideWith(
                 (ref) async => _statusWithSessions({
@@ -265,11 +235,7 @@ void main() {
               ),
               attentionProvider.overrideWith((ref) async => []),
               queueProvider.overrideWith(
-                (ref) async => {
-                  'running': [],
-                  'queued': [],
-                  'max_parallel': 4,
-                },
+                (ref) async => {'running': [], 'queued': [], 'max_parallel': 4},
               ),
               profileProvider.overrideWith((ref) async => {'profile': {}}),
             ],
@@ -283,13 +249,13 @@ void main() {
 
         expect(find.text('LinkedIn sign-in'), findsOneWidget);
         expect(find.text('Sign-in saved on your server.'), findsOneWidget);
-        expect(find.text('Preview'), findsNothing);
+        expect(find.text('Practice'), findsNothing);
         expect(
-          find.text('Preview only. Nothing was sent to employers.'),
+          find.text('Practice mode: nothing was sent to employers.'),
           findsNothing,
         );
         expect(
-          find.text('Preview finished. No emails or applications submitted.'),
+          find.text('Practice finished. No emails or applications were sent.'),
           findsNothing,
         );
       },

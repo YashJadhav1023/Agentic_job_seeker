@@ -8,6 +8,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 
 import 'screen_regressions_test.dart' show phoneSize, reveal;
+import 'search_activity_helpers.dart';
 import 'ui_regression_test.dart' show testApp, testClient;
 
 http.Response _toolResponse(
@@ -55,7 +56,9 @@ void main() {
           client: testClient(
             handler: (request) async {
               final tool = request.url.path.split('/').last;
-              if (tool == 'profile') return http.Response('{"profile":{}}', 200);
+              if (tool == 'profile') {
+                return http.Response('{"profile":{}}', 200);
+              }
               if (tool == 'global_search') searchCalls++;
               return _toolResponse(tool, {});
             },
@@ -66,42 +69,34 @@ void main() {
 
       // Switch is visible on the form without opening any collapsed panel.
       expect(find.text('Application preferences'), findsNothing);
-      final autoTitle = find.text('Apply to matching jobs automatically');
+      final autoTitle = find.text('Apply automatically');
       await reveal(tester, autoTitle);
       expect(autoTitle, findsOneWidget);
-      expect(
-        find.text('Off: you pick the jobs, then tap Review selected.'),
-        findsOneWidget,
-      );
-      expect(find.text('Preview only'), findsNothing);
-      expect(find.text('Find matching jobs'), findsOneWidget);
+      expect(find.text('Off. You pick the jobs.'), findsOneWidget);
+      expect(find.text('Practice mode'), findsNothing);
+      expect(find.text('Find jobs'), findsOneWidget);
 
-      // Turning auto-apply on reveals Preview only, defaulting to on.
+      // Turning auto-apply on reveals Practice mode, defaulting to on.
       await tester.tap(autoTitle);
       await tester.pumpAndSettle();
-      final previewTitle = find.text('Preview only');
+      final previewTitle = find.text('Practice mode');
       await reveal(tester, previewTitle);
       expect(previewTitle, findsOneWidget);
       final previewSwitch = tester.widget<NrSwitch>(
-        find.byWidgetPredicate(
-          (w) => w is NrSwitch && w.semanticLabel == 'Preview only',
-        ),
+        find.byKey(const ValueKey('search-practice')),
       );
       expect(previewSwitch.value, isTrue);
-      expect(find.text('Search and prepare previews'), findsOneWidget);
+      expect(find.text('Find jobs and practice applying'), findsOneWidget);
 
-      // Turning Preview only off changes CTA and keeps live confirmation dialog.
+      // Turning Practice mode off changes CTA and keeps live confirmation dialog.
       await tester.tap(previewTitle);
       await tester.pumpAndSettle();
-      final liveCta = find.text('Search and apply live');
+      final liveCta = find.text('Find jobs and apply for real');
       await reveal(tester, liveCta);
       expect(liveCta, findsOneWidget);
       await tester.tap(liveCta);
       await tester.pumpAndSettle();
-      expect(
-        find.text('Apply to new matches automatically?'),
-        findsOneWidget,
-      );
+      expect(find.text('Apply to new matches automatically?'), findsOneWidget);
       await tester.tap(find.text('Keep reviewing'));
       await tester.pumpAndSettle();
       expect(searchCalls, 0);
@@ -120,7 +115,9 @@ void main() {
           client: testClient(
             handler: (request) async {
               final tool = request.url.path.split('/').last;
-              if (tool == 'profile') return http.Response('{"profile":{}}', 200);
+              if (tool == 'profile') {
+                return http.Response('{"profile":{}}', 200);
+              }
               if (tool == 'global_search') {
                 final body = jsonDecode(request.body) as Map<String, dynamic>;
                 postedSites = (body['sites'] as List).cast<String>();
@@ -142,30 +139,35 @@ void main() {
       );
       await tester.pumpAndSettle();
 
-      for (final name in ['LinkedIn', 'Indeed', 'Naukri']) {
-        final chip = find.widgetWithText(FilterChip, name);
-        await reveal(tester, chip);
-        expect(tester.widget<FilterChip>(chip).selected, isTrue);
+      await openBoardSheet(tester);
+      for (final id in ['linkedin', 'indeed', 'naukri']) {
+        expect(boardPicked(tester, id), isTrue, reason: id);
       }
-      for (final name in ['Google Jobs', 'Glassdoor']) {
-        final chip = find.widgetWithText(FilterChip, name);
-        await reveal(tester, chip);
-        expect(tester.widget<FilterChip>(chip).selected, isFalse);
+      for (final id in ['google', 'glassdoor']) {
+        expect(boardPicked(tester, id), isFalse, reason: id);
+        // Each board that needs a key says so on its own row.
+        expect(
+          find.descendant(
+            of: boardRow(id),
+            matching: find.text('Needs a key, add it in Settings'),
+          ),
+          findsOneWidget,
+        );
       }
       expect(
-        find.text('Free Feeds need no key. Google Jobs & Glassdoor use OpenWeb Ninja with SerpApi fallback.'),
+        find.text(
+          'The key comes from OpenWeb Ninja or SerpApi. Free Feeds need no key.',
+        ),
         findsOneWidget,
       );
 
       // Both remain selectable and are sent when selected.
-      for (final name in ['Google Jobs', 'Glassdoor']) {
-        final chip = find.widgetWithText(FilterChip, name);
-        await reveal(tester, chip);
-        await tester.tap(chip);
-        await tester.pumpAndSettle();
-        expect(tester.widget<FilterChip>(chip).selected, isTrue);
+      for (final id in ['google', 'glassdoor']) {
+        await toggleBoardRow(tester, id);
+        expect(boardPicked(tester, id), isTrue, reason: id);
       }
-      final start = find.text('Find matching jobs');
+      await closeSheet(tester);
+      final start = find.text('Find jobs');
       await reveal(tester, start);
       await tester.tap(start);
       await tester.pumpAndSettle();
@@ -188,7 +190,9 @@ void main() {
           client: testClient(
             handler: (request) async {
               final tool = request.url.path.split('/').last;
-              if (tool == 'profile') return http.Response('{"profile":{}}', 200);
+              if (tool == 'profile') {
+                return http.Response('{"profile":{}}', 200);
+              }
               if (tool == 'global_search') {
                 return _toolResponse(tool, {'run_id': 'search-s3'});
               }
@@ -207,27 +211,33 @@ void main() {
         ),
       );
       await tester.pumpAndSettle();
-      final start = find.text('Find matching jobs');
+      final start = find.text('Find jobs');
       await reveal(tester, start);
       await tester.tap(start);
       await tester.pumpAndSettle();
 
+      expect(find.text('Tap a job to read it and apply'), findsOneWidget);
       const hint = 'Tick jobs, then tap Review selected to apply.';
+      expect(find.text(hint), findsNothing);
+      await tester.tap(find.text('Select several'));
+      await tester.pumpAndSettle();
       expect(find.text(hint), findsOneWidget);
       final hintTop = tester.getTopLeft(find.text(hint)).dy;
       final firstCardTop = tester.getTopLeft(find.byType(JobCard).first).dy;
       expect(hintTop, lessThan(firstCardTop));
 
       // Ticking a job hides the hint; unticking restores it.
-      await tester.tap(find.byType(Checkbox).first);
+      await tester.tap(find.byType(JobCard).first);
       await tester.pumpAndSettle();
       expect(find.text(hint), findsNothing);
-      await tester.tap(find.byType(Checkbox).first);
+      await tester.tap(find.byType(JobCard).first);
       await tester.pumpAndSettle();
       expect(find.text(hint), findsOneWidget);
 
       // When no jobs are listed, the hint is not shown.
-      await tester.tap(find.text('New search'));
+      await tester.tap(find.text('Cancel'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byTooltip('New search'));
       await tester.pumpAndSettle();
       returnedJobs = const [];
       await reveal(tester, start);

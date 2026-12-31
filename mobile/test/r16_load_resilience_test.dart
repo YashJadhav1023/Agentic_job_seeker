@@ -18,7 +18,8 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 
-import 'ui_regression_test.dart' show testApp, testClient, sampleJob, sampleStatus;
+import 'ui_regression_test.dart'
+    show testApp, testClient, sampleJob, sampleStatus;
 
 void _phone(WidgetTester tester) {
   tester.view.physicalSize = const Size(1080, 2400);
@@ -56,7 +57,9 @@ void main() {
             final rows = f.status == null || f.status == jobsToApplyGroup
                 ? all
                 : f.status == jobsAppliedGroup
-                ? all.where((j) => jobsAppliedStatuses.contains(j['status'])).toList()
+                ? all
+                      .where((j) => jobsAppliedStatuses.contains(j['status']))
+                      .toList()
                 : all.where((j) => j['status'] == f.status).toList();
             return {
               'jobs': rows.skip(f.offset).take(30).toList(),
@@ -70,7 +73,16 @@ void main() {
       );
       await tester.pumpAndSettle();
     });
+    // The page range stands under the list, between Previous and Next.
+    Future<void> toEnd(String range) => tester.dragUntilVisible(
+      find.text(range),
+      find.byType(Scrollable).last,
+      const Offset(0, -600),
+    );
+    await toEnd('1–30 of 1000 jobs');
     expect(find.text('1–30 of 1000 jobs'), findsOneWidget);
+    await tester.drag(find.byType(Scrollable).last, const Offset(0, 9000));
+    await tester.pumpAndSettle();
     final filter = await _timed(() async {
       final applied = find.byKey(const ValueKey('jobs-stage:applied'));
       await tester.ensureVisible(applied);
@@ -78,16 +90,23 @@ void main() {
       await tester.tap(applied);
       await tester.pumpAndSettle();
     });
+    await toEnd('1–30 of 500 jobs');
     expect(find.text('1–30 of 500 jobs'), findsOneWidget);
     final scroll = await _timed(() async {
       for (var i = 0; i < 10; i++) {
-        await tester.fling(find.byType(Scrollable).last, const Offset(0, -1500), 3000);
+        await tester.fling(
+          find.byType(Scrollable).last,
+          const Offset(0, -1500),
+          3000,
+        );
         await tester.pumpAndSettle();
       }
     });
     expect(tester.takeException(), isNull);
     // ignore: avoid_print
-    print('LOAD: jobs 1000 first-render ${ms}ms, 10 flings ${scroll}ms, filter ${filter}ms');
+    print(
+      'LOAD: jobs 1000 first-render ${ms}ms, 10 flings ${scroll}ms, filter ${filter}ms',
+    );
     expect(ms, lessThan(15000));
     expect(filter, lessThan(5000));
   });
@@ -117,7 +136,11 @@ void main() {
     });
     final scroll = await _timed(() async {
       for (var i = 0; i < 15; i++) {
-        await tester.fling(find.byType(Scrollable).last, const Offset(0, -1500), 3000);
+        await tester.fling(
+          find.byType(Scrollable).last,
+          const Offset(0, -1500),
+          3000,
+        );
         await tester.pumpAndSettle();
       }
     });
@@ -141,7 +164,8 @@ void main() {
           'running': i < 2,
           'exit_code': i >= 2 && i % 3 == 1 ? 1 : 0,
           'dry_run': true,
-          'started': '2026-12-21T10:${(i % 60).toString().padLeft(2, '0')}:00+05:30',
+          'started':
+              '2026-12-21T10:${(i % 60).toString().padLeft(2, '0')}:00+05:30',
         },
     ];
     await tester.pumpWidget(
@@ -150,7 +174,11 @@ void main() {
           clientProvider.overrideWithValue(testClient()),
           runsProvider.overrideWith((ref) async => runs),
           queueProvider.overrideWith(
-            (ref) async => {'running': const [], 'queued': const [], 'max_parallel': 6},
+            (ref) async => {
+              'running': const [],
+              'queued': const [],
+              'max_parallel': 6,
+            },
           ),
         ],
         child: const MaterialApp(home: RunsScreen()),
@@ -158,16 +186,25 @@ void main() {
     );
     await tester.pumpAndSettle();
     final ms = await _timed(() async {
-      for (final key in ['runs-filter:failed', 'runs-filter:active', 'runs-filter:all']) {
+      for (final key in [
+        'runs-filter:failed',
+        'runs-filter:active',
+        'runs-filter:all',
+      ]) {
+        await tester.tap(find.byKey(const ValueKey('runs-filter-pills')));
+        await tester.pumpAndSettle(const Duration(milliseconds: 50));
         final f = find.byKey(ValueKey(key));
         expect(f, findsOneWidget, reason: key);
-        await tester.ensureVisible(f);
         await tester.tap(f);
         await tester.pumpAndSettle(const Duration(milliseconds: 50));
       }
     });
     for (var i = 0; i < 8; i++) {
-      await tester.fling(find.byType(Scrollable).last, const Offset(0, -1500), 3000);
+      await tester.fling(
+        find.byType(Scrollable).last,
+        const Offset(0, -1500),
+        3000,
+      );
       await tester.pump(const Duration(milliseconds: 300));
     }
     expect(tester.takeException(), isNull);
@@ -190,7 +227,11 @@ void main() {
           statusProvider.overrideWith((ref) async => sampleStatus),
           runsProvider.overrideWith((ref) async => const []),
           queueProvider.overrideWith(
-            (ref) async => {'running': const [], 'queued': const [], 'max_parallel': 6},
+            (ref) async => {
+              'running': const [],
+              'queued': const [],
+              'max_parallel': 6,
+            },
           ),
           attentionProvider.overrideWith((ref) async => const []),
           jobsProvider.overrideWith(
@@ -204,7 +245,7 @@ void main() {
     const tabs = ['Home', 'Search', 'Jobs', 'Runs', 'Menu'];
     final ms = await _timed(() async {
       for (var i = 0; i < 60; i++) {
-        await tester.tap(find.text(tabs[i % tabs.length]).last);
+        await tester.tap(find.byKey(ValueKey('nav:${tabs[i % tabs.length]}')));
         await tester.pump(const Duration(milliseconds: 16));
       }
       await tester.pumpAndSettle();
@@ -254,7 +295,7 @@ void main() {
     );
     await tester.pumpAndSettle();
     await tester.enterText(find.byType(TextFormField).first, 'hr@acme.example');
-    await tester.tap(find.text('Run'));
+    await tester.tap(find.text('Start now'));
     await tester.pump();
     await tester.tap(find.text('Running…'), warnIfMissed: false);
     await tester.tap(find.text('Running…'), warnIfMissed: false);
@@ -294,6 +335,14 @@ void main() {
       );
       await tester.pumpAndSettle();
       expect(tester.takeException(), isNull);
+      // An unreachable server is explained first; the cause is one tap away.
+      final details = find.text('Technical details');
+      if (details.evaluate().isNotEmpty) {
+        expect(find.text('Could not reach your server'), findsOneWidget);
+        await tester.ensureVisible(details);
+        await tester.tap(details);
+        await tester.pump();
+      }
       if (message != null) {
         expect(find.textContaining(message), findsWidgets);
       }
@@ -303,24 +352,21 @@ void main() {
     testWidgets('HTTP 401 bad token', (tester) async {
       await runWith(
         tester,
-        (_) async => http.Response(jsonEncode({'detail': 'invalid token'}), 401),
+        (_) async =>
+            http.Response(jsonEncode({'detail': 'invalid token'}), 401),
         'invalid token',
       );
     });
 
     testWidgets('HTTP 500 server error', (tester) async {
-      await runWith(
-        tester,
-        (_) async => http.Response('boom', 500),
-        null,
-      );
+      await runWith(tester, (_) async => http.Response('boom', 500), null);
     });
 
     testWidgets('offline / DNS failure', (tester) async {
       await runWith(
         tester,
         (_) async => throw const SocketLikeException('Failed host lookup'),
-        'Cannot reach server',
+        'Failed host lookup',
       );
     });
   });

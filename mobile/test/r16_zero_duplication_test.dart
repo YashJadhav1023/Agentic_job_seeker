@@ -4,6 +4,7 @@ import 'package:agentic_job_seeker/state/providers.dart';
 import 'package:agentic_job_seeker/ui/app.dart';
 import 'package:agentic_job_seeker/ui/screens/feature_menu_screen.dart';
 import 'package:agentic_job_seeker/ui/screens/tool_run_screen.dart';
+import 'package:agentic_job_seeker/ui/widgets/nextrole.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -75,18 +76,21 @@ void main() {
       await tester.pumpAndSettle();
 
       // Plain title and description, no raw tool name or server jargon.
-      expect(find.text('Apply to Jobs'), findsOneWidget);
+      expect(find.text('Apply to jobs'), findsOneWidget);
       expect(find.textContaining('poll run_status'), findsNothing);
       // The board is chosen with chips, not a platform field.
       expect(find.byKey(const ValueKey('apply-board-bar')), findsOneWidget);
       expect(find.text('Platform *'), findsNothing);
       // Technical switches are tucked under Advanced options.
       expect(find.text('Headless'), findsNothing);
-      expect(find.byKey(const ValueKey('tool-advanced-options')), findsOneWidget);
+      expect(
+        find.byKey(const ValueKey('tool-advanced-options')),
+        findsOneWidget,
+      );
 
       await tester.tap(find.byKey(const ValueKey('apply-board:all')));
       await tester.pumpAndSettle();
-      await tester.tap(find.text('Run'));
+      await tester.tap(find.text('Start practice run'));
       await tester.pumpAndSettle();
 
       // Preview mode: no live confirmation, one request per board.
@@ -127,7 +131,7 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.byKey(const ValueKey('apply-board:linkedin')));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('Run'));
+    await tester.tap(find.text('Start practice run'));
     await tester.pumpAndSettle();
     expect(find.text('Choose at least one job board.'), findsOneWidget);
     expect(posts, 0);
@@ -138,7 +142,10 @@ void main() {
     expect(tabHomesMatching('alarm').single.route, '/runs?view=schedule');
     expect(tabHomesMatching('hr emails').single.label, 'Search > HR Emails');
     expect(tabHomesMatching('saved jobs').single.label, 'Jobs');
-    expect(tabHomesMatching('run history').single.label, 'Runs > Live Timeline');
+    expect(
+      tabHomesMatching('run history').single.label,
+      'Runs > Live Timeline',
+    );
     expect(tabHomesMatching('ab'), isEmpty);
   });
 
@@ -161,9 +168,9 @@ void main() {
     );
     await tester.pumpAndSettle();
     expect(router.routerDelegate.currentConfiguration.uri.path, '/runs');
-    expect(find.text('Runs & Schedule'), findsOneWidget);
-    expect(find.text('New Alarm'), findsOneWidget);
-    // Only one New Alarm action exists: no floating duplicate.
+    expect(find.text('Alarms'), findsOneWidget);
+    expect(find.text('New alarm'), findsOneWidget);
+    // Only one New alarm action exists: no floating duplicate.
     expect(find.byType(FloatingActionButton), findsNothing);
   });
 
@@ -201,7 +208,7 @@ void main() {
       ),
     );
     await tester.pumpAndSettle();
-    expect(find.text('Settings & Linked Accounts'), findsWidgets);
+    expect(find.widgetWithText(NrHeader, 'Settings'), findsOneWidget);
     await tester.binding.handlePopRoute();
     await tester.pumpAndSettle();
     expect(router.routerDelegate.currentConfiguration.uri.path, '/menu');

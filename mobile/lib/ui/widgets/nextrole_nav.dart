@@ -1,27 +1,36 @@
+import 'dart:math' as math;
+
 import 'package:flutter/material.dart';
+import 'package:flutter/scheduler.dart';
+import 'package:flutter/services.dart';
 
 import '../theme.dart';
 import 'lucide_icon.dart';
 import 'nextrole.dart';
+import 'nr_glass.dart';
 
 class NrNavItem {
-  const NrNavItem(this.icon, this.label);
+  const NrNavItem(this.icon, this.label, {String? id}) : id = id ?? label;
   final String icon;
   final String label;
+
+  /// Stable name used in the `nav:<id>` key when the visible label changes.
+  final String id;
 }
 
-/// The five NextRole tabs, in the HTML order with the HTML Lucide icons.
+/// The five NextRole destinations in order.
 const nextRoleNavItems = <NrNavItem>[
   NrNavItem('house', 'Home'),
   NrNavItem('search', 'Search'),
   NrNavItem('briefcase', 'Jobs'),
-  NrNavItem('activity', 'Runs'),
-  NrNavItem('layout-grid', 'Menu'),
+  NrNavItem('activity', 'Activity', id: 'Runs'),
+  NrNavItem('layout-grid', 'More', id: 'Menu'),
 ];
 
-/// Bottom navigation matching the HTML `.bottom-nav`: translucent surface,
-/// 1px top border, padding 8 / 8 / 14, 44 x 28 pill, 18px icon and a
-/// 10.5px / 700 label. 80px tall plus the bottom system inset.
+/// Bottom navigation: five equal places on a glass bar over the full width,
+/// always with all five names. The open one has a filled icon on a solid pill.
+/// The shell uses `extendBody`, so a tab reads the space it covers from
+/// `MediaQuery.padding.bottom`.
 class NextRoleNavBar extends StatelessWidget {
   const NextRoleNavBar({
     super.key,
@@ -33,40 +42,49 @@ class NextRoleNavBar extends StatelessWidget {
   final int selectedIndex;
   final ValueChanged<int> onSelected;
 
-  /// Tabs that show the small amber dot (e.g. Jobs with pending answers).
+  /// Tabs that show the orange "needs you" dot.
   final Set<int> badgeIndexes;
 
-  static const height = 80.0;
+  /// Height above the system inset, at normal text size.
+  static const height = s64;
+
+  static const _maxTextScale = 1.15;
+
+  /// What the bar covers now, system inset included.
+  static double heightOf(BuildContext context) =>
+      height -
+      NrType.small.line +
+      NrType.small.line *
+          MediaQuery.textScalerOf(context)
+              .clamp(maxScaleFactor: _maxTextScale)
+              .scale(NrType.small.size) /
+          NrType.small.size +
+      MediaQuery.paddingOf(context).bottom;
 
   @override
-  Widget build(BuildContext context) {
-    final bottom = MediaQuery.paddingOf(context).bottom;
-    return MediaQuery.removePadding(
-      context: context,
-      removeTop: true,
-      child: Container(
-        height: height + bottom,
-        padding: EdgeInsets.fromLTRB(8, 8, 8, 14 + bottom),
-        decoration: BoxDecoration(
-          color: AppTheme.surfaceOf(context),
-          border: Border(top: BorderSide(color: AppTheme.borderOf(context))),
-        ),
-        child: Material(
-          type: MaterialType.transparency,
+  Widget build(BuildContext context) => NrGlass(
+    edge: NrGlassEdge.top,
+    tint: NrColors.of(context).glassBar,
+    child: Padding(
+      padding: EdgeInsets.only(bottom: MediaQuery.paddingOf(context).bottom),
+      child: Center(
+        heightFactor: 1,
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(minHeight: height, maxWidth: 720),
           child: MediaQuery.withClampedTextScaling(
-            maxScaleFactor: 1.15,
+            maxScaleFactor: _maxTextScale,
             child: Row(
               children: [
                 for (var i = 0; i < nextRoleNavItems.length; i++)
                   Expanded(
-                    child: Padding(
-                      padding: const EdgeInsets.symmetric(horizontal: 1),
-                      child: _NavButton(
-                        item: nextRoleNavItems[i],
-                        selected: i == selectedIndex,
-                        badge: badgeIndexes.contains(i),
-                        onTap: () => onSelected(i),
-                      ),
+                    child: _NavButton(
+                      item: nextRoleNavItems[i],
+                      selected: i == selectedIndex,
+                      badge: badgeIndexes.contains(i),
+                      onTap: () {
+                        HapticFeedback.selectionClick();
+                        onSelected(i);
+                      },
                     ),
                   ),
               ],
@@ -74,8 +92,8 @@ class NextRoleNavBar extends StatelessWidget {
           ),
         ),
       ),
-    );
-  }
+    ),
+  );
 }
 
 class _NavButton extends StatelessWidget {
@@ -93,74 +111,171 @@ class _NavButton extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final color = selected
-        ? AppTheme.navActiveOf(context)
-        : AppTheme.textMutedOf(context);
+    final c = NrColors.of(context);
     return Semantics(
-      key: ValueKey('nav:${item.label}'),
+      key: ValueKey('nav:${item.id}'),
       button: true,
       selected: selected,
       label: item.label,
+      value: badge ? 'Needs you' : null,
       onTap: onTap,
       excludeSemantics: true,
-      child: InkWell(
-        borderRadius: BorderRadius.circular(14),
+      child: InkResponse(
         onTap: onTap,
-        child: Padding(
-          padding: const EdgeInsets.symmetric(vertical: 5, horizontal: 2),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              AnimatedContainer(
-                duration: MediaQuery.disableAnimationsOf(context)
-                    ? Duration.zero
-                    : const Duration(milliseconds: 160),
-                width: 44,
-                height: 28,
-                decoration: BoxDecoration(
-                  color: selected ? AppTheme.nextRoleBlue : Colors.transparent,
-                  borderRadius: BorderRadius.circular(11),
-                ),
-                child: Stack(
-                  alignment: Alignment.center,
-                  children: [
-                    LucideIcon(
-                      item.icon,
-                      size: 19,
-                      color: selected ? Colors.white : color,
-                    ),
-                    if (badge)
-                      Positioned(
-                        top: 3,
-                        right: 6,
-                        child: Container(
-                          width: 8,
-                          height: 8,
-                          decoration: BoxDecoration(
-                            color: AppTheme.warnAccentOf(context),
-                            shape: BoxShape.circle,
-                          ),
-                        ),
-                      ),
-                  ],
-                ),
+        containedInkWell: true,
+        highlightShape: BoxShape.rectangle,
+        borderRadius: BorderRadius.circular(AppTheme.radiusObject),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            const SizedBox(height: s4),
+            AnimatedContainer(
+              duration: nrMotion(context, 160),
+              width: s64,
+              height: s32,
+              decoration: ShapeDecoration(
+                color: selected ? c.selected : c.selected.withValues(alpha: 0),
+                shape: const StadiumBorder(),
               ),
-              const SizedBox(height: 3),
-              Text(
-                item.label,
-                maxLines: 1,
-                overflow: TextOverflow.clip,
-                style: nrText(
-                  context,
-                  size: 10.5,
-                  weight: FontWeight.w700,
-                  color: color,
-                ),
+              child: Stack(
+                alignment: Alignment.center,
+                clipBehavior: Clip.none,
+                children: [
+                  if (selected)
+                    CustomPaint(
+                      size: const Size.square(s24),
+                      painter: _FilledGlyph(item.icon, c.link, c.selected),
+                    )
+                  else
+                    LucideIcon(item.icon, size: s24, color: c.text),
+                  if (badge)
+                    const Positioned(top: -2, right: 10, child: NrDot()),
+                ],
               ),
-            ],
-          ),
+            ),
+            const SizedBox(height: s4),
+            Text(
+              item.label,
+              maxLines: 1,
+              style: nrType(context, NrType.small, strong: true),
+            ),
+            const SizedBox(height: s8),
+          ],
         ),
       ),
     );
   }
+}
+
+/// Solid versions of the five navigation icons, on the Lucide 24 grid.
+class _FilledGlyph extends CustomPainter {
+  const _FilledGlyph(this.name, this.color, this.cut);
+  final String name;
+  final Color color;
+
+  /// The ground behind the icon, for the lines cut out of it.
+  final Color cut;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    canvas.scale(size.width / 24, size.height / 24);
+    final solid = Paint()..color = color;
+    Paint line(Color c, double width) => Paint()
+      ..color = c
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = width
+      ..strokeCap = StrokeCap.round
+      ..strokeJoin = StrokeJoin.round;
+    RRect box(double x, double y, double w, double h, double r) =>
+        RRect.fromRectAndRadius(Rect.fromLTWH(x, y, w, h), Radius.circular(r));
+    switch (name) {
+      case 'house':
+        final body = parseSvgPath(
+          'M3 10a2 2 0 0 1 .709-1.528l7-5.999a2 2 0 0 1 2.582 0l7 5.999A2 2 0 0 1 21 10v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z',
+        );
+        canvas
+          ..drawPath(body, solid)
+          ..drawPath(body, line(color, 2))
+          ..drawRRect(box(9.4, 13, 5.2, 9, 1.4), Paint()..color = cut);
+      case 'search':
+        canvas
+          ..drawCircle(const Offset(11, 11), 9, solid)
+          ..drawArc(
+            Rect.fromCircle(center: const Offset(11, 11), radius: 5),
+            math.pi,
+            math.pi / 2,
+            false,
+            line(cut, 2),
+          )
+          ..drawLine(
+            const Offset(17.5, 17.5),
+            const Offset(21, 21),
+            line(color, 3),
+          );
+      case 'briefcase':
+        canvas
+          ..drawPath(
+            parseSvgPath('M16 7V4a2 2 0 0 0-2-2h-4a2 2 0 0 0-2 2v3'),
+            line(color, 2),
+          )
+          ..drawRRect(box(1, 6, 22, 15, 3), solid)
+          ..drawLine(const Offset(1, 13), const Offset(9, 13), line(cut, 1.6))
+          ..drawLine(
+            const Offset(15, 13),
+            const Offset(23, 13),
+            line(cut, 1.6),
+          );
+      case 'activity':
+        canvas
+          ..drawRRect(box(1.5, 1.5, 21, 21, 6), solid)
+          ..drawPath(
+            parseSvgPath('M5 12.5h3l2.2-6 3.6 11 2.2-5H19'),
+            line(cut, 2.2),
+          );
+      default:
+        for (final (x, y) in const [
+          (2.5, 2.5),
+          (13.0, 2.5),
+          (2.5, 13.0),
+          (13.0, 13.0),
+        ]) {
+          canvas.drawRRect(box(x, y, 8.5, 8.5, 2.4), solid);
+        }
+    }
+  }
+
+  @override
+  bool shouldRepaint(_FilledGlyph old) =>
+      old.name != name || old.color != color || old.cut != cut;
+}
+
+/// Counts the open bottom sheets. The shell takes the navigation bar away while
+/// one is up: glass never lies on glass.
+class NrSheetObserver extends NavigatorObserver {
+  NrSheetObserver(this.open);
+  final ValueNotifier<int> open;
+
+  void _add(Route<dynamic>? route, int delta) {
+    if (route is! ModalBottomSheetRoute) return;
+    void apply() => open.value = math.max(0, open.value + delta);
+    // A page change can drop a sheet while the tree is building.
+    if (SchedulerBinding.instance.schedulerPhase ==
+        SchedulerPhase.persistentCallbacks) {
+      SchedulerBinding.instance.addPostFrameCallback((_) => apply());
+    } else {
+      apply();
+    }
+  }
+
+  @override
+  void didPush(Route<dynamic> route, Route<dynamic>? previousRoute) =>
+      _add(route, 1);
+
+  @override
+  void didPop(Route<dynamic> route, Route<dynamic>? previousRoute) =>
+      _add(route, -1);
+
+  @override
+  void didRemove(Route<dynamic> route, Route<dynamic>? previousRoute) =>
+      _add(route, -1);
 }

@@ -40,7 +40,7 @@ void main() {
       ],
     );
     expect(summary.next, contains('Early'));
-    expect(summary.next, endsWith('Preview'));
+    expect(summary.next, endsWith('Practice'));
     expect(summary.mode(), 'Live sends on');
   });
 

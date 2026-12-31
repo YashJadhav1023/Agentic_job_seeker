@@ -47,7 +47,7 @@ class AutomationStatus {
 
   String mode([Object? override]) {
     final dry = override ?? data['dry_run_default'];
-    if (dry == true) return 'Preview';
+    if (dry == true) return 'Practice';
     if (dry != false || data['real_actions_allowed'] == null) {
       return 'Mode unknown';
     }

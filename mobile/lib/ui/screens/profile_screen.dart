@@ -1,16 +1,22 @@
+import 'dart:convert';
+
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../state/providers.dart';
 import '../../models/profile_patch.dart';
-import '../widgets/common.dart';
 import '../theme.dart';
+import '../widgets/common.dart';
+import '../widgets/lucide_icon.dart';
+import '../widgets/multi_item_input.dart';
+import '../widgets/nextrole.dart';
+import 'site_logins_screen.dart' show WaitingLine;
 import 'tool_run_screen.dart' show requireClientFrom;
 
 typedef _FormDraft = ({
   bool liveConfirmed,
   bool autopilotSends,
-  bool noApplyLimits,
   String servingNotice,
   String willingToRelocate,
   String workAuth,
@@ -24,8 +30,28 @@ typedef _FormDraft = ({
   List<(String, String)> skills,
 });
 
-/// Modern collapsible accordion Profile Editor supporting structured compensation,
-/// experience, ATS facts, demographics, and screening Q&A.
+/// One screen at a time; back from any of them returns to the overview.
+enum _Page {
+  overview,
+  master,
+  answers,
+  contact,
+  role,
+  pay,
+  education,
+  links,
+  screening,
+  yaml,
+}
+
+/// A fact job forms ask for often, and where to fill it in.
+typedef _Fact = ({
+  String label,
+  _Page page,
+  TextEditingController? field,
+  bool filled,
+});
+
 /// Singular "1 year" for 1 / 1.0, plural otherwise.
 @visibleForTesting
 String resumeExperienceLabel(String est, String internNote) {
@@ -33,6 +59,8 @@ String resumeExperienceLabel(String est, String internNote) {
   return 'Your resume shows about ${one ? '1 year' : '$est years'}$internNote';
 }
 
+/// The owner's facts: an overview of what is filled in and what is missing,
+/// and one page for each part.
 class ProfileEditorScreen extends ConsumerWidget {
   const ProfileEditorScreen({super.key, this.initialSection});
 
@@ -42,17 +70,21 @@ class ProfileEditorScreen extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final client = ref.watch(clientProvider);
     if (client == null) {
-      return Scaffold(
-        appBar: AppBar(title: const Text('Profile')),
-        body: const SingleChildScrollView(
-          padding: EdgeInsets.all(16),
-          child: NotConnectedCard(
-            message: 'Connect your server to load and edit your profile.',
-          ),
+      return const Scaffold(
+        body: NrPage(
+          header: NrHeader(title: 'Profile'),
+          children: [
+            NotConnectedCard(
+              message: 'Connect your server to load and edit your profile.',
+            ),
+          ],
         ),
       );
     }
-    return _ConnectedProfile(key: ObjectKey(client), initialSection: initialSection);
+    return _ConnectedProfile(
+      key: ObjectKey(client),
+      initialSection: initialSection,
+    );
   }
 }
 
@@ -62,15 +94,26 @@ class _ConnectedProfile extends ConsumerStatefulWidget {
   final String? initialSection;
 
   @override
-  ConsumerState<_ConnectedProfile> createState() =>
-      _ProfileEditorScreenState();
+  ConsumerState<_ConnectedProfile> createState() => _ProfileEditorScreenState();
 }
 
 class _ProfileEditorScreenState extends ConsumerState<_ConnectedProfile> {
-  final _savedAnswersKey = GlobalKey();
-  bool _scrolledToInitialSection = false;
+  static const _savedAnswersKey = ValueKey('saved-answers');
+  static const _sendingKey = ValueKey('profile-sending');
+
+  /// Where the screen opened; leaving it closes the screen.
+  late final _Page _entry = widget.initialSection == 'answers'
+      ? _Page.answers
+      : _Page.overview;
+  late _Page _page = _entry;
+
+  /// Opened at the switches for real sending; done once they have been shown.
+  late bool _showSending = widget.initialSection == 'sending';
+  final _sendingAnchor = GlobalKey();
+  final _focusNodes = <TextEditingController, FocusNode>{};
   bool _loading = true;
   bool _loadFailed = false;
+  Object? _loadError;
   bool _saving = false;
   bool _reloadBeforeSave = false;
   bool _unresolvedSafetyWrite = false;
@@ -79,8 +122,6 @@ class _ProfileEditorScreenState extends ConsumerState<_ConnectedProfile> {
   bool _liveConfirmed = false;
   // ON means safety.dry_run_default is false: the scheduled autopilot sends.
   bool _autopilotSends = false;
-  bool _noApplyLimits = false;
-  bool _loadedNoApplyLimits = false;
   String? _msg;
   bool _isError = false;
 
@@ -196,6 +237,10 @@ class _ProfileEditorScreenState extends ConsumerState<_ConnectedProfile> {
   List<dynamic> _qaList = [];
   bool _loadingQa = false;
   bool _qaBusy = false;
+  bool _qaFailed = false;
+  Object? _qaError;
+  final _openCompanies = <String>{'All companies'};
+  final _qaSearchCtrl = TextEditingController();
   String _qaQuery = '';
   String _qaFilter = 'all'; // 'all' | 'unresolved' | 'answered'
 
@@ -248,6 +293,10 @@ class _ProfileEditorScreenState extends ConsumerState<_ConnectedProfile> {
     _briefNoteCtrl.dispose();
     _previewQuestionCtrl.dispose();
     _yamlCtrl.dispose();
+    _qaSearchCtrl.dispose();
+    for (final node in _focusNodes.values) {
+      node.dispose();
+    }
     super.dispose();
   }
 
@@ -289,7 +338,6 @@ class _ProfileEditorScreenState extends ConsumerState<_ConnectedProfile> {
   _FormDraft _captureFormDraft() => (
     liveConfirmed: _liveConfirmed,
     autopilotSends: _autopilotSends,
-    noApplyLimits: _noApplyLimits,
     servingNotice: _servingNotice,
     willingToRelocate: _willingToRelocate,
     workAuth: _workAuth,
@@ -328,9 +376,6 @@ class _ProfileEditorScreenState extends ConsumerState<_ConnectedProfile> {
       _autopilotSends = draft.autopilotSends;
     }
     if (!_liveConfirmed) _autopilotSends = false;
-    if (draft.noApplyLimits != baseline.noApplyLimits) {
-      _noApplyLimits = draft.noApplyLimits;
-    }
     if (draft.servingNotice != baseline.servingNotice) {
       _servingNotice = draft.servingNotice;
     }
@@ -414,18 +459,8 @@ class _ProfileEditorScreenState extends ConsumerState<_ConnectedProfile> {
     _rawYaml = '${p['yaml'] ?? ''}';
     _yamlCtrl.text = _rawYaml;
     _profile = _safeMap(p['profile']);
-    _liveConfirmed =
-        _safeMap(_profile['safety'])['confirmed_by_user'] == true;
-    _autopilotSends =
-        _safeMap(_profile['safety'])['dry_run_default'] == false;
-    // In the profile, null means no limit; a missing daily limit blocks live runs.
-    final limits = _safeMap(_profile['limits']);
-    final perRun = _safeMap(_safeMap(_profile['autopilot'])['apply_limits']);
-    _noApplyLimits = _loadedNoApplyLimits =
-        limits.containsKey('max_applies_per_day_total') &&
-        limits['max_applies_per_day_total'] == null &&
-        perRun['linkedin'] == null &&
-        perRun['naukri'] == null;
+    _liveConfirmed = _safeMap(_profile['safety'])['confirmed_by_user'] == true;
+    _autopilotSends = _safeMap(_profile['safety'])['dry_run_default'] == false;
 
     // Populate form controllers from profile dictionary safely
     final applicant = _safeMap(_profile['applicant']);
@@ -488,9 +523,7 @@ class _ProfileEditorScreenState extends ConsumerState<_ConnectedProfile> {
     _keywordsCtrl.text = _safeList(search['keywords'])
         .map((e) => '$e')
         .join(', ');
-    _skillsCtrl.text = _safeList(search['skills'])
-        .map((e) => '$e')
-        .join(', ');
+    _skillsCtrl.text = _safeList(search['skills']).map((e) => '$e').join(', ');
 
     // Contact & Location
     _nameCtrl.text = '${applicant['name'] ?? ''}';
@@ -592,25 +625,21 @@ class _ProfileEditorScreenState extends ConsumerState<_ConnectedProfile> {
       // Load QA items
       _loadQa();
     } catch (e) {
-      _msg = 'Error loading profile: $e';
-      _isError = true;
+      _loadError = e;
       _loadFailed = true;
     } finally {
       if (mounted) {
         setState(() => _loading = false);
-        if (!_loadFailed &&
-            widget.initialSection == 'answers' &&
-            !_scrolledToInitialSection) {
-          _scrolledToInitialSection = true;
+        if (_showSending && !_loadFailed) {
+          _showSending = false;
           WidgetsBinding.instance.addPostFrameCallback((_) {
-            final ctx = _savedAnswersKey.currentContext;
-            if (ctx != null) {
-              Scrollable.ensureVisible(
-                ctx,
-                duration: const Duration(milliseconds: 250),
-                curve: Curves.easeOut,
-              );
-            }
+            final target = _sendingAnchor.currentContext;
+            if (target == null || !target.mounted) return;
+            Scrollable.ensureVisible(
+              target,
+              alignment: .2, // Clear of the header.
+              duration: nrMotion(target),
+            );
           });
         }
       }
@@ -634,37 +663,6 @@ class _ProfileEditorScreenState extends ConsumerState<_ConnectedProfile> {
         );
       }
       final suggestion = _safeMap(_safeMap(result.result)['suggestion']);
-      final accepted = await showDialog<bool>(
-        context: context,
-        builder: (dialogContext) => AlertDialog(
-          title: const Text('Review resume suggestions'),
-          scrollable: true,
-          content: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              const Text(
-                'These are suggestions extracted from your resume. Check them for accuracy. Only empty fields will be filled; saving remains a separate step.',
-              ),
-              const SizedBox(height: 16),
-              JsonView({
-                'applicant': suggestion['applicant'],
-                'search': suggestion['search'],
-              }),
-            ],
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(dialogContext, false),
-              child: const Text('Cancel'),
-            ),
-            FilledButton(
-              onPressed: () => Navigator.pop(dialogContext, true),
-              child: const Text('Use in empty fields'),
-            ),
-          ],
-        ),
-      );
-      if (!mounted || accepted != true) return;
       final applicant = _safeMap(suggestion['applicant']);
       final search = _safeMap(suggestion['search']);
       final values = <TextEditingController, dynamic>{
@@ -683,6 +681,57 @@ class _ProfileEditorScreenState extends ConsumerState<_ConnectedProfile> {
             ? (search['keywords'] as List).join(', ')
             : null,
       };
+      const labels = [
+        'Full name',
+        'Email address',
+        'Phone number',
+        'Headline',
+        'Years of experience',
+        'City',
+        'LinkedIn',
+        'GitHub',
+        'Skills',
+        'Target job titles',
+      ];
+      final accepted = await showDialog<bool>(
+        context: context,
+        builder: (dialogContext) => AlertDialog(
+          title: const Text('Review resume suggestions'),
+          scrollable: true,
+          content: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              const Text(
+                'These are suggestions extracted from your resume. Check them for accuracy. Only empty fields will be filled; saving remains a separate step.',
+              ),
+              for (final (i, entry) in values.entries.indexed)
+                if ('${entry.value ?? ''}'.trim().isNotEmpty) ...[
+                  const SizedBox(height: s16),
+                  _quiet(
+                    entry.key.text.trim().isEmpty
+                        ? labels[i]
+                        : '${labels[i]} (already filled in, stays as it is)',
+                  ),
+                  Text(
+                    '${entry.value}',
+                    style: nrType(dialogContext, NrType.text, strong: true),
+                  ),
+                ],
+            ],
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(dialogContext, false),
+              child: const Text('Cancel'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.pop(dialogContext, true),
+              child: const Text('Use in empty fields'),
+            ),
+          ],
+        ),
+      );
+      if (!mounted || accepted != true) return;
       setState(() {
         for (final entry in values.entries) {
           if (entry.key.text.trim().isEmpty && entry.value != null) {
@@ -756,7 +805,8 @@ class _ProfileEditorScreenState extends ConsumerState<_ConnectedProfile> {
           minVal >= 0 &&
           maxVal <= 30 &&
           minVal > maxVal) {
-        errors[_minJobYearsCtrl] = 'Min years cannot be greater than max years.';
+        errors[_minJobYearsCtrl] =
+            'Min years cannot be greater than max years.';
       }
     }
     bounded(_noticeDaysCtrl, 'Notice period', 180);
@@ -808,6 +858,10 @@ class _ProfileEditorScreenState extends ConsumerState<_ConnectedProfile> {
       if (errors.isNotEmpty) {
         _isError = true;
         _msg = errors.values.join(' ');
+        // Show the first field to correct.
+        if (!errors.keys.any((c) => _pageOfField(c) == _page)) {
+          _page = _pageOfField(errors.keys.first);
+        }
       }
     });
     return errors.isEmpty;
@@ -815,7 +869,10 @@ class _ProfileEditorScreenState extends ConsumerState<_ConnectedProfile> {
 
   Future<void> _loadQa() async {
     if (!mounted) return;
-    setState(() => _loadingQa = true);
+    setState(() {
+      _loadingQa = true;
+      _qaFailed = false;
+    });
     try {
       final client = requireClientFrom(ref);
       final qList = await client.formQuestions(all: true);
@@ -823,8 +880,13 @@ class _ProfileEditorScreenState extends ConsumerState<_ConnectedProfile> {
     } catch (error) {
       if (mounted) {
         setState(() {
-          _isError = true;
-          _msg = 'Screening questions could not be loaded: $error';
+          _qaFailed = true;
+          _qaError = error;
+          // Older answers stay on screen, so say they may be out of date.
+          if (_qaList.isNotEmpty) {
+            _isError = true;
+            _msg = 'Saved answers could not be refreshed: $error';
+          }
         });
       }
     } finally {
@@ -957,11 +1019,12 @@ class _ProfileEditorScreenState extends ConsumerState<_ConnectedProfile> {
       final confirmed = await showDialog<bool>(
         context: context,
         builder: (c) => AlertDialog(
+          scrollable: true,
           title: const Text('Confirm your application profile'),
           content: const Text(
             'Enable this only after reviewing your resume, contact details, salary and notice period. '
             'Live emails, applications and existing live scheduled tasks can run using this profile when permitted by your settings. '
-            'Dry runs will still send nothing.',
+            'Practice runs still send nothing.',
           ),
           actions: [
             TextButton(
@@ -981,7 +1044,7 @@ class _ProfileEditorScreenState extends ConsumerState<_ConnectedProfile> {
       setState(() {
         _liveConfirmed = enabled;
         // Without live confirmation the server refuses live runs, so sending
-        // goes back to preview; re-enabling it later asks again.
+        // goes back to practice mode; re-enabling it later asks again.
         if (!enabled) _autopilotSends = false;
       });
     }
@@ -994,20 +1057,19 @@ class _ProfileEditorScreenState extends ConsumerState<_ConnectedProfile> {
       final every = hours is num && hours > 0
           ? 'every ${hours == hours.roundToDouble() ? hours.toInt() : hours} hours'
           : 'on its schedule';
-      final limit = _noApplyLimits
-          ? 'with no daily limit'
-          : cap is num
+      final limit = cap is num
           ? 'up to your daily limit of ${cap.toInt()}'
           : 'up to your daily limit';
       final confirmed = await showDialog<bool>(
         context: context,
         builder: (c) => AlertDialog(
+          scrollable: true,
           title: const Text('Send real applications?'),
           content: Text(
             'Full Autopilot will send real applications $every, $limit. '
             'This changes your shared default, so scheduled emails and '
             'scheduled application alarms that use the default also become real. '
-            'You can stop it any time with the Stop button on Home.',
+            'You can stop it any time with the Automatic mode switch on Home.',
           ),
           actions: [
             TextButton(
@@ -1043,11 +1105,7 @@ class _ProfileEditorScreenState extends ConsumerState<_ConnectedProfile> {
         final fresh = await requireClientFrom(ref).profile();
         if (!mounted) return;
         _applyLoadedProfile(fresh);
-        _reapplyDraftChanges(
-          baseline,
-          draft,
-          ambiguousSafetyKeys: ambiguous,
-        );
+        _reapplyDraftChanges(baseline, draft, ambiguousSafetyKeys: ambiguous);
         _reloadBeforeSave = false;
         _unresolvedSafetyWrite = false;
         _ambiguousSafetyKeys.clear();
@@ -1057,29 +1115,6 @@ class _ProfileEditorScreenState extends ConsumerState<_ConnectedProfile> {
         _initialFormProfile,
         _buildProfileJson(),
       );
-      if (_noApplyLimits != _loadedNoApplyLimits) {
-        // Explicit nulls: comparing with a missing value would drop them.
-        patch['limits'] = {
-          ..._safeMap(patch['limits']),
-          'max_applies_per_day_total': _noApplyLimits ? null : 100,
-        };
-        if (_noApplyLimits) {
-          patch['autopilot'] = {
-            ..._safeMap(patch['autopilot']),
-            'apply_limits': {'linkedin': null, 'naukri': null},
-            // LinkedIn jobs that lead to a company form count here too.
-            'career_apply_max_per_day': null,
-          };
-        } else if (_safeMap(_profile['autopilot'])
-                .containsKey('career_apply_max_per_day') &&
-            _safeMap(_profile['autopilot'])['career_apply_max_per_day'] ==
-                null) {
-          patch['autopilot'] = {
-            ..._safeMap(patch['autopilot']),
-            'career_apply_max_per_day': 40,
-          };
-        }
-      }
       if (_jobYearsMode == 'auto' && _initialJobYearsMode == 'legacy') {
         final sp = _safeMap(patch['search']);
         sp['min_job_years'] = null;
@@ -1093,6 +1128,8 @@ class _ProfileEditorScreenState extends ConsumerState<_ConnectedProfile> {
         }
         if (!mounted) return;
         setState(() {
+          // Only spacing or number style differed from what is saved.
+          _initialFormDraft = _captureFormDraft();
           _isError = false;
           _msg = 'No profile changes to save.';
         });
@@ -1119,7 +1156,7 @@ class _ProfileEditorScreenState extends ConsumerState<_ConnectedProfile> {
         _isError = false;
         _msg = missing.isEmpty
             ? 'Profile changes saved.$recheckNote Review each application before submitting.'
-            : 'Changes saved.$recheckNote Still needed: ${missing.join(', ')}';
+            : 'Changes saved.$recheckNote Still needed: ${missing.map((f) => profileFieldName('$f')).join(', ')}.';
       });
     } catch (error) {
       _reloadBeforeSave = true;
@@ -1155,8 +1192,8 @@ class _ProfileEditorScreenState extends ConsumerState<_ConnectedProfile> {
       setState(() {
         _isError = false;
         _msg = miss.isEmpty
-            ? 'YAML Profile saved!'
-            : 'Saved with missing fields: ${miss.join(', ')}';
+            ? 'Profile file saved.'
+            : 'Saved. Still needed: ${miss.map((f) => profileFieldName('$f')).join(', ')}.';
       });
       ref.invalidate(statusProvider);
       await _load();
@@ -1166,7 +1203,7 @@ class _ProfileEditorScreenState extends ConsumerState<_ConnectedProfile> {
       if (!mounted) return;
       setState(() {
         _isError = true;
-        _msg = 'YAML error: $e';
+        _msg = 'The file was not saved: $e';
       });
     } finally {
       if (mounted) setState(() => _saving = false);
@@ -1174,28 +1211,19 @@ class _ProfileEditorScreenState extends ConsumerState<_ConnectedProfile> {
   }
 
   void _showAddCustomQaModal() {
-    showModalBottomSheet<void>(
-      context: context,
-      useRootNavigator: true,
-      isScrollControlled: true,
-      useSafeArea: true,
-      backgroundColor: AppTheme.surfaceOf(context),
-      shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
-      ),
+    showNrSheet<void>(
+      context,
       builder: (_) => _AddCustomQaSheet(
         onSave: (question, answer) async {
           final saved = await requireClientFrom(ref)
               .addCustomFormQuestion(question, answer);
           if (!saved) throw StateError('The answer was not saved.');
           if (!mounted) return;
+          ref.invalidate(memoryVaultProvider);
           await _loadQa();
           if (mounted) {
-            ScaffoldMessenger.of(context).showSnackBar(
-              const SnackBar(
-                content: Text('Screening answer saved!'),
-              ),
-            );
+            ScaffoldMessenger.of(context)
+                .showSnackBar(const SnackBar(content: Text('Answer saved')));
           }
         },
         onError: (error) {
@@ -1208,760 +1236,986 @@ class _ProfileEditorScreenState extends ConsumerState<_ConnectedProfile> {
     );
   }
 
-  @override
-  Widget build(BuildContext context) {
-    return Scaffold(
-      appBar: AppBar(
-        title: const Text('Profile'),
+  // ---------------------------------------------------------------------
+  // Pages
+
+  void _open(_Page page, {TextEditingController? focus}) {
+    FocusManager.instance.primaryFocus?.unfocus();
+    setState(() {
+      _page = page;
+      if (!_isError) _msg = null;
+    });
+    if (page == _Page.master) _loadAdditions();
+    if (focus == null) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) _focusFor(focus).requestFocus();
+    });
+  }
+
+  /// Something typed here that the server does not have yet. The years the app
+  /// read from the resume by itself do not count: they come back.
+  bool get _wouldLose =>
+      !_loadFailed &&
+      (_editedBesides(_prefilledExpFromResume ? _experienceYearsCtrl : null) ||
+          _yamlCtrl.text != _rawYaml);
+
+  /// The page keeps what was typed only while it is open.
+  Future<void> _askToLeave() async {
+    final leave = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        scrollable: true,
+        title: const Text('Leave without saving?'),
+        content: const Text('Your changes are not saved and would be lost.'),
         actions: [
-          Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-            child: FilledButton.icon(
-              onPressed: _saving || _loading || _loadFailed ? null : _saveForm,
-              icon: _saving
-                  ? const SizedBox(
-                      width: 14,
-                      height: 14,
-                      child: CircularProgressIndicator(
-                        strokeWidth: 2,
-                        color: Colors.white,
-                      ),
-                    )
-                  : const Icon(Icons.check_rounded, size: 18),
-              label: Text(_saving ? 'Saving...' : 'Save Profile'),
-            ),
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext, true),
+            child: const Text('Leave'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(dialogContext, false),
+            child: const Text('Keep editing'),
           ),
         ],
       ),
-      body: ContentFrame(
-        maxWidth: 960,
-        child: _loading
-            ? Center(
-                child: CircularProgressIndicator(color: AppTheme.primaryOf(context)),
-              )
-            : _loadFailed
-            ? Center(
-                child: Padding(
-                  padding: const EdgeInsets.all(24),
-                  child: Column(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      const Icon(Icons.cloud_off_outlined, size: 40),
-                      const SizedBox(height: 12),
-                      Text(
-                        _msg ?? 'Could not load your profile.',
-                        textAlign: TextAlign.center,
-                      ),
-                      const SizedBox(height: 12),
-                      FilledButton.icon(
-                        onPressed: _load,
-                        icon: const Icon(Icons.refresh),
-                        label: const Text('Retry loading profile'),
-                      ),
-                    ],
-                  ),
+    );
+    if (leave == true && mounted) Navigator.of(context).pop();
+  }
+
+  void _back() {
+    FocusManager.instance.primaryFocus?.unfocus();
+    setState(() => _page = _entry);
+  }
+
+  FocusNode _focusFor(TextEditingController controller) =>
+      _focusNodes.putIfAbsent(controller, FocusNode.new);
+
+  bool get _hasUnsavedEdits => _editedBesides(null);
+
+  bool _editedBesides(TextEditingController? skip) {
+    final before = _initialFormDraft;
+    if (before == null) return false;
+    final skipped = skip == null ? -1 : _formControllers.indexOf(skip);
+    List<String> texts(_FormDraft d) => [
+      for (var i = 0; i < d.texts.length; i++)
+        if (i != skipped) d.texts[i],
+    ];
+    final now = _captureFormDraft();
+    return before.liveConfirmed != now.liveConfirmed ||
+        before.autopilotSends != now.autopilotSends ||
+        before.servingNotice != now.servingNotice ||
+        before.willingToRelocate != now.willingToRelocate ||
+        before.workAuth != now.workAuth ||
+        before.sponsorship != now.sponsorship ||
+        before.gender != now.gender ||
+        before.disability != now.disability ||
+        before.veteran != now.veteran ||
+        before.jobYearsMode != now.jobYearsMode ||
+        !mapEquals(before.screeningChoices, now.screeningChoices) ||
+        !listEquals(texts(before), texts(now)) ||
+        !_sameSkills(before.skills, now.skills);
+  }
+
+  /// After a failed save the server may hold something else, so Save stays
+  /// available even when the form looks unchanged.
+  bool get _canSave =>
+      _hasUnsavedEdits || _reloadBeforeSave || _unresolvedSafetyWrite;
+
+  /// The facts job forms ask for most. Counted from what is in the form, so
+  /// the figure moves as the owner types.
+  List<_Fact> get _facts {
+    _Fact text(String label, _Page page, TextEditingController c) =>
+        (label: label, page: page, field: c, filled: c.text.trim().isNotEmpty);
+    return [
+      text('Master profile', _Page.master, _masterPromptCtrl),
+      text('Full name', _Page.contact, _nameCtrl),
+      text('Email address', _Page.contact, _emailCtrl),
+      text('Phone number', _Page.contact, _phoneCtrl),
+      text('City', _Page.contact, _cityCtrl),
+      text('Current job title', _Page.role, _currentTitleCtrl),
+      text('Years of experience', _Page.role, _experienceYearsCtrl),
+      text('Target job titles', _Page.role, _keywordsCtrl),
+      text('Skills', _Page.role, _skillsCtrl),
+      text('Preferred locations', _Page.contact, _prefLocationsCtrl),
+      text('Current pay', _Page.pay, _currentCtcCtrl),
+      text('Expected pay', _Page.pay, _expectedCtcCtrl),
+      text('Notice period', _Page.pay, _noticeDaysCtrl),
+      text('Degree', _Page.education, _degreeCtrl),
+      (
+        label: 'Right to work',
+        page: _Page.education,
+        field: null,
+        filled: _workAuth.isNotEmpty,
+      ),
+    ];
+  }
+
+  _Page _pageOfField(TextEditingController c) {
+    if (c == _masterPromptCtrl) return _Page.master;
+    if (_screeningText.values.contains(c) ||
+        _skillRows.any((r) => r.$1 == c || r.$2 == c)) {
+      return _Page.screening;
+    }
+    if ([
+      _currentCtcCtrl,
+      _expectedCtcCtrl,
+      _minCtcCtrl,
+      _noticeDaysCtrl,
+      _lastWorkingDayCtrl,
+    ].contains(c)) {
+      return _Page.pay;
+    }
+    if ([
+      _degreeCtrl,
+      _branchCtrl,
+      _universityCtrl,
+      _gradYearCtrl,
+      _gpaCtrl,
+    ].contains(c)) {
+      return _Page.education;
+    }
+    if ([
+      _linkedinCtrl,
+      _githubCtrl,
+      _portfolioCtrl,
+      _coverNoteCtrl,
+    ].contains(c)) {
+      return _Page.links;
+    }
+    if ([
+      _nameCtrl,
+      _emailCtrl,
+      _phoneCtrl,
+      _cityCtrl,
+      _stateCtrl,
+      _countryCtrl,
+      _postalCodeCtrl,
+      _prefLocationsCtrl,
+    ].contains(c)) {
+      return _Page.contact;
+    }
+    return _Page.role;
+  }
+
+  Future<void> _refresh() async {
+    if (_hasUnsavedEdits || _yamlCtrl.text != _rawYaml) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Save your changes before refreshing.')),
+      );
+      return;
+    }
+    await _load();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final sub = _page != _entry;
+    final edits = Listenable.merge([
+      ..._formControllers,
+      _yamlCtrl,
+      for (final r in _skillRows) ...[r.$1, r.$2],
+    ]);
+    return ListenableBuilder(
+      listenable: edits,
+      builder: (context, page) => PopScope(
+        canPop: !sub && !_wouldLose,
+        onPopInvokedWithResult: (didPop, _) {
+          if (didPop) return;
+          if (_page != _entry) {
+            _back();
+          } else {
+            _askToLeave();
+          }
+        },
+        child: page!,
+      ),
+      child: Scaffold(
+        extendBody: true,
+        body: NrPage(
+          key: ValueKey(_page),
+          header: NrHeader(
+            title: _pageTitle(_page),
+            onBack: sub ? _back : null,
+            actions: [
+              if (_page == _Page.answers && !_loading && !_loadFailed)
+                NrIconButton(
+                  key: const ValueKey('add-saved-answer'),
+                  icon: 'plus',
+                  tooltip: 'Add an answer',
+                  onPressed: _showAddCustomQaModal,
                 ),
-              )
-            : RefreshIndicator(
-                onRefresh: _load,
-                child: SingleChildScrollView(
-                  physics: const AlwaysScrollableScrollPhysics(),
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 16,
-                    vertical: 12,
+            ],
+          ),
+          onRefresh: _loadFailed
+              ? null
+              : switch (_page) {
+                  _Page.overview => _refresh,
+                  _Page.answers => _loadQa,
+                  _ => null,
+                },
+          children: _loadFailed
+              ? [
+                  ErrorPanel(
+                    error: _loadError ?? 'Could not load your profile.',
+                    onRetry: _load,
                   ),
-                  child: Column(
+                ]
+              : _loading && _initialFormDraft == null
+              ? const [
+                  NrSkeleton(height: 72, radius: AppTheme.radiusObject),
+                  SizedBox(height: nrBlockGap),
+                  NrSkeletonList(padding: EdgeInsets.zero),
+                ]
+              : _page == _Page.answers
+              ? _answersPage()
+              : [
+                  // One block, so that every field is there to be focused.
+                  Column(
                     crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [
-                  if (_msg != null)
-                    Container(
-                      margin: const EdgeInsets.only(bottom: 12),
-                      padding: const EdgeInsets.all(12),
-                      decoration: BoxDecoration(
-                        color: _isError
-                            ? AppTheme.errorSoftOf(context)
-                            : AppTheme.successSoftOf(context),
-                        borderRadius: BorderRadius.circular(12),
-                        border: Border.all(
-                          color: _isError
-                              ? AppTheme.errorOf(context)
-                              : AppTheme.successOf(context),
-                        ),
-                      ),
-                      child: Row(
-                        children: [
-                          Icon(
-                            _isError
-                                ? Icons.error_outline_rounded
-                                : Icons.check_circle_outline_rounded,
-                            color: _isError
-                                ? AppTheme.errorOf(context)
-                                : AppTheme.successOf(context),
-                            size: 20,
-                          ),
-                          const SizedBox(width: 8),
-                          Expanded(
-                            child: Text(
-                              _msg!,
-                              style: TextStyle(
-                                color: _isError
-                                    ? AppTheme.errorOf(context)
-                                    : AppTheme.successOf(context),
-                                fontSize: 13,
-                                fontWeight: FontWeight.w600,
-                              ),
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-
-                  Card(
-                    clipBehavior: Clip.antiAlias,
-                    child: Column(children: [
-                    SwitchListTile(
-                      title: const Text('Enable live emails and applications'),
-                      subtitle: const Text(
-                        'Review your details, confirm, then tap Save Profile.',
-                      ),
-                      value: _liveConfirmed,
-                      onChanged: _saving ? null : _changeLivePermission,
-                    ),
-                    const Divider(height: 1, indent: 16, endIndent: 16),
-                    SwitchListTile(
-                      title: const Text(
-                        'Scheduled autopilot sends real applications',
-                      ),
-                      subtitle: Text(
-                        _liveConfirmed
-                            ? 'Off: Full Autopilot only previews. Tap Save Profile after a change.'
-                            : 'Turn on live emails and applications first.',
-                      ),
-                      value: _autopilotSends,
-                      onChanged: _saving || !_liveConfirmed
-                          ? null
-                          : _changeAutopilotSends,
-                    ),
-                    const Divider(height: 1, indent: 16, endIndent: 16),
-                    SwitchListTile(
-                      title: const Text('No limit on applications'),
-                      subtitle: const Text(
-                        'On: every ready LinkedIn and Naukri job is tried, with a short wait between jobs. '
-                        'The sites can still set their own limits. Off: at most 100 applications a day.',
-                      ),
-                      value: _noApplyLimits,
-                      onChanged: _saving
-                          ? null
-                          : (on) => setState(() => _noApplyLimits = on),
-                    ),
-                    ]),
+                    children: _fields(),
                   ),
-                  const SizedBox(height: 12),
-                  _buildAccordion(
-                    key: const ValueKey('master-profile-prompt'),
-                    icon: Icons.auto_awesome_outlined,
-                    iconColor: AppTheme.primaryOf(context),
-                    title: 'Master Profile Prompt',
-                    onExpansionChanged: (open) {
-                      if (open) _loadAdditions();
-                    },
-                    subtitle: _masterPromptCtrl.text.trim().isEmpty
-                        ? 'Add your experience, skills and preferences in one place'
-                        : '${_masterPromptCtrl.text.trim().length} / 24000 characters · edit or test answers',
-                    children: _buildMasterPromptChildren(),
-                  ),
-
-                  const SizedBox(height: 12),
-
-                  _buildAccordion(
-                    key: _savedAnswersKey,
-                    initiallyExpanded: widget.initialSection == 'answers',
-                    icon: Icons.quiz_outlined,
-                    iconColor: AppTheme.warnOf(context),
-                    title: 'Saved form answers',
-                    subtitle: () {
-                      final unresolved = _qaList
-                          .whereType<Map>()
-                          .where((q) => '${q['answer'] ?? ''}'.trim().isEmpty)
-                          .length;
-                      if (_qaList.isEmpty) {
-                        return 'Questions encountered on previous forms that the AI remembers';
-                      }
-                      return unresolved > 0
-                          ? '${_qaList.length} saved · $unresolved waiting for answer'
-                          : '${_qaList.length} saved · all answered';
-                    }(),
-                    children: _buildQaSectionChildren(),
-                  ),
-
-                  const SizedBox(height: 12),
-
-                  _buildAccordion(
-                    key: const ValueKey('advanced-profile-details'),
-                    icon: Icons.tune_rounded,
-                    iconColor: AppTheme.textSecondaryOf(context),
-                    title: 'Advanced details',
-                    subtitle: 'Contact, pay, eligibility, job filters and other individual fields',
-                    children: [
-                      // Header Explanation Card with Sync Resume option
-                      Container(
-                        margin: const EdgeInsets.only(bottom: 16),
-                        padding: const EdgeInsets.all(16),
-                        decoration: BoxDecoration(
-                          color: AppTheme.surfaceOf(context),
-                          borderRadius: BorderRadius.circular(16),
-                          border: Border.all(color: AppTheme.borderOf(context)),
-                        ),
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.stretch,
-                          children: [
-                            Row(
-                              children: [
-                                Icon(
-                                  Icons.auto_awesome_rounded,
-                                  color: AppTheme.textSecondaryOf(context),
-                                  size: 24,
-                                ),
-                                SizedBox(width: 12),
-                                Expanded(
-                                  child: Column(
-                                    crossAxisAlignment: CrossAxisAlignment.start,
-                                    children: [
-                                      Text(
-                                        'Your application facts',
-                                        style: TextStyle(
-                                          fontSize: 15,
-                                          fontWeight: FontWeight.w700,
-                                          color: AppTheme.textOf(context),
-                                        ),
-                                      ),
-                                      SizedBox(height: 2),
-                                      Text(
-                                        'These fields fill gaps in your Master Profile. You can also review suggestions from your resume.',
-                                        style: TextStyle(
-                                          fontSize: 12.5,
-                                          color: AppTheme.textSecondaryOf(context),
-                                        ),
-                                      ),
-                                    ],
-                                  ),
-                                ),
-                              ],
-                            ),
-                            const SizedBox(height: 14),
-                            FilledButton.tonalIcon(
-                              onPressed: _syncingResume || _loading || _saving
-                                  ? null
-                                  : _syncResume,
-                              icon: _syncingResume
-                                  ? SizedBox(
-                                      width: 16,
-                                      height: 16,
-                                      child: CircularProgressIndicator(
-                                        strokeWidth: 2,
-                                        color: AppTheme.primaryOf(context),
-                                      ),
-                                    )
-                                  : const Icon(Icons.sync_rounded, size: 18),
-                              label: Text(
-                                _syncingResume
-                                    ? 'Reviewing Resume with AI...'
-                                    : 'Review suggestions from resume',
-                                style: const TextStyle(fontWeight: FontWeight.w600),
-                              ),
-                              style: FilledButton.styleFrom(
-                                padding: const EdgeInsets.symmetric(
-                                  vertical: 12,
-                                  horizontal: 16,
-                                ),
-                                backgroundColor: AppTheme.primarySoftOf(context),
-                                foregroundColor: AppTheme.primaryOf(context),
-                                shape: RoundedRectangleBorder(
-                                  borderRadius: BorderRadius.circular(12),
-                                ),
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
-
-                      // Structured details remain available for clients that use individual fields.
-                      _buildAccordion(
-                        icon: Icons.payments_outlined,
-                        iconColor: AppTheme.textSecondaryOf(context),
-                        title: 'Compensation & Notice Period',
-                        subtitle:
-                            'Current CTC, expected salary, and notice days for ATS',
-                        initiallyExpanded: true,
-                        children: [
-                          _ResponsiveFields(
-                            children: [
-                              Expanded(
-                                child: _buildTextField(
-                                  controller: _currentCtcCtrl,
-                                  label: 'Current CTC (INR)',
-                                  hint: 'e.g. 600000',
-                                  keyboardType: TextInputType.number,
-                                  prefixIcon: Icons.currency_rupee_rounded,
-                                ),
-                              ),
-                              const SizedBox(width: 12),
-                              Expanded(
-                                child: _buildTextField(
-                                  controller: _expectedCtcCtrl,
-                                  label: 'Expected CTC (INR)',
-                                  hint: 'e.g. 1200000',
-                                  keyboardType: TextInputType.number,
-                                  prefixIcon: Icons.trending_up_rounded,
-                                ),
-                              ),
-                            ],
-                          ),
-                          const SizedBox(height: 12),
-                          _ResponsiveFields(
-                            children: [
-                              Expanded(
-                                child: _buildTextField(
-                                  controller: _minCtcCtrl,
-                                  label: 'Minimum CTC (INR)',
-                                  hint: 'e.g. 900000',
-                                  keyboardType: TextInputType.number,
-                                  prefixIcon: Icons.lock_outline_rounded,
-                                ),
-                              ),
-                              const SizedBox(width: 12),
-                              Expanded(
-                                child: _buildTextField(
-                                  controller: _noticeDaysCtrl,
-                                  label: 'Notice Period (Days)',
-                                  hint: 'e.g. 15, 30, 60, 90',
-                                  keyboardType: TextInputType.number,
-                                  prefixIcon: Icons.calendar_today_rounded,
-                                ),
-                              ),
-                            ],
-                          ),
-                          const SizedBox(height: 12),
-                          _ResponsiveFields(
-                            children: [
-                              Expanded(
-                                child: _buildDropdown(
-                                  label: 'Currently Serving Notice?',
-                                  value: _servingNotice,
-                                  items: const ['No', 'Yes', 'Immediate'],
-                                  onChanged: (v) =>
-                                      setState(() => _servingNotice = v ?? ''),
-                                ),
-                              ),
-                              const SizedBox(width: 12),
-                              Expanded(
-                                child: _buildTextField(
-                                  controller: _lastWorkingDayCtrl,
-                                  label: 'Last Working Day (if any)',
-                                  hint: 'YYYY-MM-DD',
-                                  prefixIcon: Icons.event_available_rounded,
-                                ),
-                              ),
-                            ],
-                          ),
-                        ],
-                      ),
-
-                      const SizedBox(height: 12),
-
-                      // 2. Accordion: Role & Experience
-                      _buildAccordion(
-                        icon: Icons.work_outline_rounded,
-                        iconColor: AppTheme.primaryOf(context),
-                        title: 'Current Role & Experience',
-                        subtitle: 'Current title, company, years, and target roles',
-                        children: [
-                          _ResponsiveFields(
-                            children: [
-                              Expanded(
-                                child: _buildTextField(
-                                  controller: _currentTitleCtrl,
-                                  label: 'Current Job Title',
-                                  hint: 'e.g. DevOps Engineer',
-                                ),
-                              ),
-                              const SizedBox(width: 12),
-                              Expanded(
-                                child: _buildTextField(
-                                  controller: _currentCompanyCtrl,
-                                  label: 'Current Company',
-                                  hint: 'e.g. Acme Tech',
-                                ),
-                              ),
-                            ],
-                          ),
-                          const SizedBox(height: 12),
-                          _ResponsiveFields(
-                            children: [
-                              Expanded(
-                                flex: 1,
-                                child: _buildTextField(
-                                  controller: _experienceYearsCtrl,
-                                  label: 'Total Exp (Years)',
-                                  hint: 'e.g. 2.5',
-                                  keyboardType: TextInputType.number,
-                                  onChanged: (_) => setState(() {
-                                    _prefilledExpFromResume = false;
-                                  }),
-                                ),
-                              ),
-                              const SizedBox(width: 12),
-                              Expanded(
-                                flex: 2,
-                                child: _buildTextField(
-                                  controller: _headlineCtrl,
-                                  label: 'Professional Headline',
-                                  hint: 'e.g. DevOps & Cloud Engineer',
-                                ),
-                              ),
-                            ],
-                          ),
-                          ..._buildResumeExperienceHint(context),
-                          const SizedBox(height: 12),
-                          _buildJobYearsSection(context),
-                          const SizedBox(height: 12),
-                          _buildTextField(
-                            controller: _keywordsCtrl,
-                            label: 'Target Job Titles (comma separated)',
-                            hint: 'DevOps Engineer, Cloud Engineer, SRE, Platform Engineer',
-                            helperText: 'Titles searched and matched on LinkedIn, Naukri, & Career pages',
-                          ),
-                          const SizedBox(height: 12),
-                          _buildTextField(
-                            controller: _skillsCtrl,
-                            label: 'Core Skills (comma separated)',
-                            hint: 'AWS, Docker, Kubernetes, Terraform, CI/CD, Python, Linux',
-                            helperText: 'Used to score job match relevance',
-                          ),
-                        ],
-                      ),
-
-                      const SizedBox(height: 12),
-
-                      // 3. Accordion: Location & Contact
-                      _buildAccordion(
-                        icon: Icons.location_on_outlined,
-                        iconColor: AppTheme.textSecondaryOf(context),
-                        title: 'Location & Contact Details',
-                        subtitle:
-                            'Full name, email, phone, and relocation preferences',
-                        children: [
-                          _ResponsiveFields(
-                            children: [
-                              Expanded(
-                                child: _buildTextField(
-                                  controller: _nameCtrl,
-                                  label: 'Full Name',
-                                  hint: 'Candidate Name',
-                                ),
-                              ),
-                              const SizedBox(width: 12),
-                              Expanded(
-                                child: _buildTextField(
-                                  controller: _phoneCtrl,
-                                  label: 'Phone Number',
-                                  hint: '+91 9876543210',
-                                  keyboardType: TextInputType.phone,
-                                ),
-                              ),
-                            ],
-                          ),
-                          const SizedBox(height: 12),
-                          _buildTextField(
-                            controller: _emailCtrl,
-                            label: 'Email Address',
-                            hint: 'you@example.com',
-                            keyboardType: TextInputType.emailAddress,
-                          ),
-                          const SizedBox(height: 12),
-                          _ResponsiveFields(
-                            children: [
-                              Expanded(
-                                child: _buildTextField(
-                                  controller: _cityCtrl,
-                                  label: 'City',
-                                  hint: 'Your city',
-                                ),
-                              ),
-                              const SizedBox(width: 12),
-                              Expanded(
-                                child: _buildTextField(
-                                  controller: _stateCtrl,
-                                  label: 'State',
-                                  hint: 'State or region',
-                                ),
-                              ),
-                            ],
-                          ),
-                          const SizedBox(height: 12),
-                          _ResponsiveFields(
-                            children: [
-                              Expanded(
-                                child: _buildTextField(
-                                  controller: _countryCtrl,
-                                  label: 'Country',
-                                  hint: 'Your country',
-                                ),
-                              ),
-                              const SizedBox(width: 12),
-                              Expanded(
-                                child: _buildTextField(
-                                  controller: _postalCodeCtrl,
-                                  label: 'Postal Code',
-                                  hint: 'Postal / ZIP code',
-                                ),
-                              ),
-                            ],
-                          ),
-                          const SizedBox(height: 12),
-                          _ResponsiveFields(
-                            children: [
-                              Expanded(
-                                child: _buildDropdown(
-                                  label: 'Willing to Relocate?',
-                                  value: _willingToRelocate,
-                                  items: const [
-                                    'Yes',
-                                    'No',
-                                    'Remote Only',
-                                    'Hybrid Only',
-                                  ],
-                                  onChanged: (v) =>
-                                      setState(() => _willingToRelocate = v ?? ''),
-                                ),
-                              ),
-                            ],
-                          ),
-                          const SizedBox(height: 12),
-                          _buildTextField(
-                            controller: _prefLocationsCtrl,
-                            label: 'Preferred Target Locations (comma separated)',
-                            hint: 'Any city, state, country, or Remote',
-                          ),
-                        ],
-                      ),
-
-                      const SizedBox(height: 12),
-
-                      // 4. Accordion: Education & Work Eligibility (ATS EEO)
-                      _buildAccordion(
-                        icon: Icons.school_outlined,
-                        iconColor: AppTheme.primaryOf(context),
-                        title: 'Education & Work Eligibility',
-                        subtitle: 'Education, eligibility and optional demographic answers',
-                        children: [
-                          _ResponsiveFields(
-                            children: [
-                              Expanded(
-                                child: _buildTextField(
-                                  controller: _degreeCtrl,
-                                  label: 'Degree',
-                                  hint: 'B.Tech / B.E. / BCA / M.S.',
-                                ),
-                              ),
-                              const SizedBox(width: 12),
-                              Expanded(
-                                child: _buildTextField(
-                                  controller: _branchCtrl,
-                                  label: 'Branch / Major',
-                                  hint: 'Computer Science',
-                                ),
-                              ),
-                            ],
-                          ),
-                          const SizedBox(height: 12),
-                          _buildTextField(
-                            controller: _universityCtrl,
-                            label: 'College / University',
-                            hint: 'e.g. Pune University',
-                          ),
-                          const SizedBox(height: 12),
-                          _ResponsiveFields(
-                            children: [
-                              Expanded(
-                                child: _buildTextField(
-                                  controller: _gradYearCtrl,
-                                  label: 'Graduation Year',
-                                  hint: '2024',
-                                  keyboardType: TextInputType.number,
-                                ),
-                              ),
-                              const SizedBox(width: 12),
-                              Expanded(
-                                child: _buildTextField(
-                                  controller: _gpaCtrl,
-                                  label: 'GPA / Percentage',
-                                  hint: '8.2 or 78%',
-                                ),
-                              ),
-                            ],
-                          ),
-                          const SizedBox(height: 12),
-                          _ResponsiveFields(
-                            children: [
-                              Expanded(
-                                child: _buildDropdown(
-                                  label:
-                                      'Authorized to work in the country you live in?',
-                                  value: _workAuth,
-                                  items: const ['Yes', 'No'],
-                                  onChanged: (v) =>
-                                      setState(() => _workAuth = v ?? ''),
-                                ),
-                              ),
-                              const SizedBox(width: 12),
-                              Expanded(
-                                child: _buildDropdown(
-                                  label: 'Requires Sponsorship?',
-                                  value: _sponsorship,
-                                  items: const ['No', 'Yes'],
-                                  onChanged: (v) =>
-                                      setState(() => _sponsorship = v ?? ''),
-                                ),
-                              ),
-                            ],
-                          ),
-                          const SizedBox(height: 12),
-                          _ResponsiveFields(
-                            children: [
-                              Expanded(
-                                child: _buildDropdown(
-                                  label: 'Gender (EEO)',
-                                  value: _gender,
-                                  items: const [
-                                    'Prefer not to say',
-                                    'Male',
-                                    'Female',
-                                    'Non-binary',
-                                  ],
-                                  onChanged: (v) =>
-                                      setState(() => _gender = v ?? ''),
-                                ),
-                              ),
-                              const SizedBox(width: 12),
-                              Expanded(
-                                child: _buildDropdown(
-                                  label: 'Disability Status',
-                                  value: _disability,
-                                  items: const ['Prefer not to say', 'No', 'Yes'],
-                                  onChanged: (v) =>
-                                      setState(() => _disability = v ?? ''),
-                                ),
-                              ),
-                            ],
-                          ),
-                        ],
-                      ),
-
-                      const SizedBox(height: 12),
-
-                      // 5. Accordion: Links & Portfolio
-                      _buildAccordion(
-                        icon: Icons.link_rounded,
-                        iconColor: AppTheme.textSecondaryOf(context),
-                        title: 'Social & Portfolio Links',
-                        subtitle:
-                            'LinkedIn, GitHub, portfolio website, and cover note',
-                        children: [
-                          _buildTextField(
-                            controller: _linkedinCtrl,
-                            label: 'LinkedIn Profile URL',
-                            hint: 'https://linkedin.com/in/username',
-                            prefixIcon: Icons.business_center_rounded,
-                          ),
-                          const SizedBox(height: 12),
-                          _buildTextField(
-                            controller: _githubCtrl,
-                            label: 'GitHub Profile URL',
-                            hint: 'https://github.com/username',
-                            prefixIcon: Icons.code_rounded,
-                          ),
-                          const SizedBox(height: 12),
-                          _buildTextField(
-                            controller: _portfolioCtrl,
-                            label: 'Portfolio / Personal Website',
-                            hint: 'https://yourwebsite.com',
-                            prefixIcon: Icons.language_rounded,
-                          ),
-                          const SizedBox(height: 12),
-                          _buildTextField(
-                            controller: _coverNoteCtrl,
-                            label: 'Default Cover Note / Note to Recruiter',
-                            hint: 'Hello! I am excited to apply for this role. My resume is attached...',
-                            maxLines: 3,
-                          ),
-                        ],
-                      ),
-
-                      const SizedBox(height: 12),
-
-                      // 6. Accordion: Pre-Answered ATS Screening Questions (form_qa)
-                      _buildAccordion(
-                        key: const ValueKey('screening-answers'),
-                        icon: Icons.fact_check_outlined,
-                        iconColor: AppTheme.primaryOf(context),
-                        title: 'Screening answers',
-                        subtitle:
-                            'Reusable answers for common application questions',
-                        children: _screeningFields(),
-                      ),
-                      const SizedBox(height: 12),
-                      // 7. Accordion: Raw YAML View
-                      _buildAccordion(
-                        icon: Icons.code_rounded,
-                        iconColor: AppTheme.textSecondaryOf(context),
-                        title: 'Advanced: Raw YAML File',
-                        subtitle:
-                            'View and manually edit profile.yaml directly on disk',
-                        children: [
-                          TextField(
-                            controller: _yamlCtrl,
-                            maxLines: 15,
-                            style: TextStyle(
-                              fontFamily: 'monospace',
-                              fontSize: 12,
-                              height: 1.4,
-                              color: AppTheme.textOf(context),
-                            ),
-                            decoration: const InputDecoration(
-                              hintText: '# YAML profile contents',
-                            ),
-                          ),
-                          const SizedBox(height: 12),
-                          Row(
-                            mainAxisAlignment: MainAxisAlignment.end,
-                            children: [
-                              OutlinedButton.icon(
-                                icon: const Icon(Icons.refresh_rounded, size: 16),
-                                label: const Text('Save form & refresh YAML'),
-                                onPressed: _saving ? null : _saveForm,
-                              ),
-                              const SizedBox(width: 8),
-                              FilledButton.icon(
-                                icon: const Icon(Icons.save_rounded, size: 16),
-                                label: const Text('Save Raw YAML'),
-                                onPressed: _saving ? null : _saveRawYaml,
-                              ),
-                            ],
-                          ),
-                        ],
-                      ),
-
-                    ],
-                  ),
-
-                  const SizedBox(height: 32),
-                    ],
-                  ),
+                ],
+        ),
+        bottomNavigationBar: _loadFailed || _initialFormDraft == null
+            ? null
+            : ListenableBuilder(
+                listenable: edits,
+                builder: (context, _) => Padding(
+                  // Above the keyboard.
+                  padding: MediaQuery.viewInsetsOf(context),
+                  child: _saveBar(),
                 ),
               ),
       ),
     );
+  }
+
+  static String _pageTitle(_Page page) => switch (page) {
+    _Page.overview => 'Profile',
+    _Page.master => 'Master profile',
+    _Page.answers => 'Saved form answers',
+    _Page.contact => 'Contact and location',
+    _Page.role => 'Role and experience',
+    _Page.pay => 'Pay and notice period',
+    _Page.education => 'Education and eligibility',
+    _Page.links => 'Links and cover note',
+    _Page.screening => 'Screening answers',
+    _Page.yaml => 'Raw profile file',
+  };
+
+  List<Widget> _fields() => switch (_page) {
+    _Page.overview => _overview(),
+    _Page.answers => const [],
+    _Page.master => _masterFields(),
+    _Page.contact => _contactFields(),
+    _Page.role => _roleFields(),
+    _Page.pay => _payFields(),
+    _Page.education => _educationFields(),
+    _Page.links => _linkFields(),
+    _Page.screening => _screeningFields(),
+    _Page.yaml => _yamlFields(),
+  };
+
+  /// Pinned result and Save. Absent while there is nothing to say or save.
+  Widget _saveBar() {
+    // Answers and the raw file are saved from their own pages.
+    final unsaved = _canSave && _page != _Page.answers && _page != _Page.yaml;
+    final msg = _msg;
+    final show = unsaved || _saving || msg != null;
+    final ink = _isError ? AppTheme.errorOf(context) : AppTheme.textOf(context);
+    return AnimatedSize(
+      duration: nrMotion(context),
+      curve: Curves.easeOutCubic,
+      alignment: Alignment.topCenter,
+      child: !show
+          ? const SizedBox(width: double.infinity)
+          : NrActionBar(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  if (msg != null)
+                    Semantics(
+                      liveRegion: true,
+                      child: Row(
+                        children: [
+                          LucideIcon(
+                            _isError ? 'circle-alert' : 'info',
+                            size: s24,
+                            color: ink,
+                          ),
+                          const SizedBox(width: s8),
+                          Expanded(
+                            child: Text(
+                              msg,
+                              style: nrType(
+                                context,
+                                NrType.text,
+                                strong: true,
+                                color: ink,
+                              ),
+                            ),
+                          ),
+                          NrIconButton(
+                            icon: 'x',
+                            tooltip: 'Dismiss',
+                            onPressed: () => setState(() => _msg = null),
+                          ),
+                        ],
+                      ),
+                    ),
+                  if (msg == null &&
+                      _prefilledExpFromResume &&
+                      _page == _Page.overview)
+                    Padding(
+                      padding: const EdgeInsets.only(bottom: s8),
+                      child: Text(
+                        'Years of experience came from your resume. Save to keep it.',
+                        style: nrType(context, NrType.small),
+                      ),
+                    ),
+                  if (msg != null && (unsaved || _saving))
+                    const SizedBox(height: s8),
+                  if (unsaved || _saving)
+                    NrButton(
+                      key: const ValueKey('save-profile'),
+                      label: _saving ? 'Saving' : 'Save profile',
+                      busy: _saving,
+                      onPressed: _loading || _syncingResume ? null : _saveForm,
+                    ),
+                ],
+              ),
+            ),
+    );
+  }
+
+  // ---------------------------------------------------------------------
+  // Overview
+
+  List<Widget> _overview() {
+    final facts = _facts;
+    final missing = facts.where((f) => !f.filled).toList();
+    final waiting = _waitingQuestions.length;
+    final prompt = _masterPromptCtrl.text.trim();
+    final described = prompt.isNotEmpty;
+    return [
+      if (missing.isEmpty)
+        NrGroup(
+          children: [
+            NrListRow(
+              leading: NrIconTile(
+                'circle-check',
+                bare: true,
+                foreground: AppTheme.successOf(context),
+              ),
+              title: 'All ${facts.length} details filled in',
+              subtitle: _nameCtrl.text.trim(),
+            ),
+          ],
+        )
+      else
+        _missingBlock(missing, facts.length),
+      const SizedBox(height: nrBlockGap),
+      NrGroup(
+        dividerIndent: _rowIndent,
+        children: [
+          NrListRow(
+            key: const ValueKey('master-profile-prompt'),
+            icon: 'square-pen',
+            tint: NrTint.profile,
+            title: 'Master profile',
+            subtitle: described ? prompt : 'Describe your experience, skills and preferences once. The agent answers questions and writes emails from it.',
+            // The owner's own text, whole on its page.
+            subtitleMaxLines: described ? 2 : null,
+            onTap: () => _open(_Page.master),
+          ),
+          _navRow(
+            key: _savedAnswersKey,
+            icon: 'brain',
+            title: 'Saved form answers',
+            subtitle: _qaFailed
+                ? 'Could not be loaded. Open to try again.'
+                : _loadingQa && _qaList.isEmpty
+                ? 'Loading your answers'
+                : _qaList.isEmpty
+                ? 'Answer a question once and it is reused.'
+                : '${_qaList.length - waiting} answered',
+            need: waiting == 0 ? null : '$waiting waiting',
+            onTap: () => _open(_Page.answers),
+          ),
+        ],
+      ),
+      KeyedSubtree(key: _sendingAnchor, child: _sendingBlock()),
+      NrSection(
+        title: 'Your details',
+        child: NrGroup(
+          dividerIndent: _rowIndent,
+          children: [
+            for (final page in const [
+              _Page.contact,
+              _Page.role,
+              _Page.pay,
+              _Page.education,
+              _Page.links,
+              _Page.screening,
+            ])
+              _detailRow(page, missing.where((f) => f.page == page).length),
+          ],
+        ),
+      ),
+      const SizedBox(height: nrBlockGap),
+      NrButton(
+        label: _syncingResume
+            ? 'Reading your resume'
+            : 'Review suggestions from resume',
+        kind: NrButtonKind.tonal,
+        busy: _syncingResume,
+        onPressed: _loading || _saving ? null : _syncResume,
+      ),
+      const SizedBox(height: nrBlockGap),
+      NrGroup(
+        children: [
+          NrListRow(
+            key: const ValueKey('advanced-profile-details'),
+            icon: 'sliders-horizontal',
+            title: 'Advanced',
+            subtitle: 'Edit the raw profile file',
+            onTap: () => _open(_Page.yaml),
+          ),
+        ],
+      ),
+    ];
+  }
+
+  /// Start of the words in a row with a tile.
+  double get _rowIndent => nrVeryLargeText(context) ? s16 : 72;
+
+  Widget _sendingBlock() => NrSection(
+    key: _sendingKey,
+    title: 'Sending for real',
+    child: NrGroup(
+      children: [
+        NrSwitchRow(
+          title: 'Enable live emails and applications',
+          subtitle: _liveConfirmed != _initialFormDraft?.liveConfirmed
+              ? 'Save your profile to turn this ${_liveConfirmed ? 'on' : 'off'}.'
+              : _liveConfirmed
+              ? 'On. The agent may send for real.'
+              : 'Off. Nothing real is sent. Check your details first.',
+          value: _liveConfirmed,
+          onChanged: _saving || _loading ? null : _changeLivePermission,
+        ),
+        NrSwitchRow(
+          title: 'Scheduled autopilot sends real applications',
+          subtitle: !_liveConfirmed
+              ? 'Turn on live emails and applications first.'
+              : _autopilotSends != _initialFormDraft?.autopilotSends
+              ? 'Save your profile to turn this ${_autopilotSends ? 'on' : 'off'}.'
+              : _autopilotSends
+              ? 'On. Full Autopilot applies for real on its schedule.'
+              : 'Practice mode. Full Autopilot sends nothing.',
+          value: _autopilotSends,
+          onChanged: _saving || _loading || !_liveConfirmed
+              ? null
+              : _changeAutopilotSends,
+        ),
+      ],
+    ),
+  );
+  Widget _missingBlock(List<_Fact> missing, int total) {
+    const shown = 6;
+    final first = missing.first;
+    final rest = missing.length - shown;
+    // A resume fills most of a nearly empty profile faster than typing.
+    final useResume =
+        missing.length > shown &&
+        '${_safeMap(_profile['applicant'])['resume_path'] ?? ''}'
+            .trim()
+            .isNotEmpty;
+    return NrNeedsYou(
+      title: missing.length == 1
+          ? '1 detail is missing'
+          : '${missing.length} details are missing',
+      titleType: NrType.title,
+      // Save profile is the filled button while there is something to save.
+      quiet: _canSave || _saving,
+      message:
+          '${total - missing.length} of $total filled in. Job forms often ask for these.',
+      actionLabel: useResume
+          ? 'Fill in from my resume'
+          : 'Add ${first.label.toLowerCase()}',
+      busy: useResume && _syncingResume,
+      onAction: useResume
+          ? _syncResume
+          : () => _open(first.page, focus: first.field),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          ExcludeSemantics(
+            child: NrProgressBar(value: (total - missing.length) / total),
+          ),
+          const SizedBox(height: s8),
+          Wrap(
+            spacing: s8,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            children: [
+              for (final fact in missing.take(shown))
+                ActionChip(
+                  label: Text(fact.label),
+                  backgroundColor: AppTheme.surfaceOf(context),
+                  labelStyle: nrType(context, NrType.text, strong: true),
+                  onPressed: () => _open(fact.page, focus: fact.field),
+                ),
+              if (rest > 0)
+                Text('and $rest more', style: nrType(context, NrType.text)),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _navRow({
+    Key? key,
+    required String icon,
+    required String title,
+    required String subtitle,
+    required VoidCallback onTap,
+    String? need,
+  }) {
+    return NrListRow(
+      key: key,
+      icon: icon,
+      tint: NrTint.profile,
+      title: title,
+      subtitle: need == null ? subtitle : null,
+      lines: [if (need != null) WaitingLine('$subtitle, ', need)],
+      onTap: onTap,
+    );
+  }
+
+  Widget _detailRow(_Page page, int missing) {
+    String joined(List<String> parts, String empty) {
+      final used = parts.where((p) => p.trim().isNotEmpty).toList();
+      return used.isEmpty ? empty : used.join(', ');
+    }
+
+    final years = _experienceYearsCtrl.text.trim();
+    final notice = _noticeDaysCtrl.text.trim();
+    final pay = _payInWords(_expectedCtcCtrl.text);
+    final (icon, subtitle) = switch (page) {
+      _Page.contact => (
+        'map-pin',
+        joined([
+          _cityCtrl.text.trim(),
+          _phoneCtrl.text.trim(),
+        ], 'Name, email, phone and where you want to work'),
+      ),
+      _Page.role => (
+        'briefcase',
+        joined([
+          _currentTitleCtrl.text.trim(),
+          if (years.isNotEmpty) '$years ${years == '1' ? 'year' : 'years'}',
+        ], 'Your job now, your years and the roles you want'),
+      ),
+      _Page.pay => (
+        'calendar-clock',
+        joined([
+          if (pay != null) 'Wants $pay',
+          if (notice.isNotEmpty) '$notice days notice',
+        ], 'Current and expected pay, and notice days'),
+      ),
+      _Page.education => (
+        'bookmark',
+        joined([
+          _degreeCtrl.text.trim(),
+          _universityCtrl.text.trim(),
+        ], 'Degree, right to work and optional answers'),
+      ),
+      _Page.links => (
+        'link',
+        joined([
+          if (_linkedinCtrl.text.trim().isNotEmpty) 'LinkedIn',
+          if (_githubCtrl.text.trim().isNotEmpty) 'GitHub',
+          if (_portfolioCtrl.text.trim().isNotEmpty) 'Website',
+          if (_coverNoteCtrl.text.trim().isNotEmpty) 'Cover note',
+        ], 'LinkedIn, GitHub, website and cover note'),
+      ),
+      _ => ('list-checks', '$_screeningAnswered of $_screeningTotal answered'),
+    };
+    return _navRow(
+      key: page == _Page.screening ? const ValueKey('screening-answers') : null,
+      icon: icon,
+      title: _pageTitle(page),
+      subtitle: subtitle,
+      need: missing == 0 ? null : '$missing missing',
+      onTap: () => _open(page),
+    );
+  }
+
+  int get _screeningTotal =>
+      _screeningText.length + _screeningBooleans.length + 1;
+
+  int get _screeningAnswered =>
+      _screeningText.values.where((c) => c.text.trim().isNotEmpty).length +
+      _screeningChoices.values.where((v) => v.isNotEmpty).length;
+
+  // ---------------------------------------------------------------------
+  // Detail pages
+
+  static const _gap = SizedBox(height: s16);
+
+  List<Widget> _payFields() => [
+    _buildTextField(
+      controller: _currentCtcCtrl,
+      label: 'Current CTC (INR)',
+      hint: 'e.g. 600000',
+      helperText: _yearly(_currentCtcCtrl.text),
+      keyboardType: TextInputType.number,
+      onChanged: (_) => setState(() {}),
+    ),
+    _gap,
+    _buildTextField(
+      controller: _expectedCtcCtrl,
+      label: 'Expected CTC (INR)',
+      hint: 'e.g. 1200000',
+      helperText: _yearly(_expectedCtcCtrl.text),
+      keyboardType: TextInputType.number,
+      onChanged: (_) => setState(() {}),
+    ),
+    _gap,
+    _buildTextField(
+      controller: _minCtcCtrl,
+      label: 'Minimum CTC (INR)',
+      hint: 'e.g. 900000',
+      helperText: _yearly(_minCtcCtrl.text),
+      keyboardType: TextInputType.number,
+      onChanged: (_) => setState(() {}),
+    ),
+    _gap,
+    _buildTextField(
+      controller: _noticeDaysCtrl,
+      label: 'Notice period (days)',
+      hint: 'e.g. 15, 30, 60, 90',
+      keyboardType: TextInputType.number,
+    ),
+    const SizedBox(height: s24),
+    _buildChoice(
+      label: 'Currently serving notice?',
+      value: _servingNotice,
+      items: const ['No', 'Yes', 'Immediate'],
+      onChanged: (v) => setState(() => _servingNotice = v),
+    ),
+    _gap,
+    _buildTextField(
+      controller: _lastWorkingDayCtrl,
+      label: 'Last working day',
+      helperText: 'Leave empty if you have not resigned.',
+      hint: 'YYYY-MM-DD',
+      pickDate: true,
+    ),
+  ];
+
+  List<Widget> _roleFields() => [
+    _ResponsiveFields(
+      children: [
+        Expanded(
+          child: _buildTextField(
+            controller: _currentTitleCtrl,
+            label: 'Current job title',
+            hint: 'e.g. DevOps Engineer',
+          ),
+        ),
+        const SizedBox(width: s16),
+        Expanded(
+          child: _buildTextField(
+            controller: _currentCompanyCtrl,
+            label: 'Current company',
+            hint: 'e.g. Acme Tech',
+          ),
+        ),
+      ],
+    ),
+    _gap,
+    _buildTextField(
+      controller: _experienceYearsCtrl,
+      label: 'Total experience (years)',
+      hint: 'e.g. 2.5',
+      keyboardType: const TextInputType.numberWithOptions(decimal: true),
+      onChanged: (_) => setState(() => _prefilledExpFromResume = false),
+    ),
+    ..._buildResumeExperienceHint(context),
+    _gap,
+    _buildTextField(
+      controller: _headlineCtrl,
+      label: 'Professional headline',
+      hint: 'e.g. DevOps & Cloud Engineer',
+    ),
+    _heading('Jobs you want'),
+    _buildTextField(
+      controller: _keywordsCtrl,
+      label: 'Target job titles',
+      hint: 'DevOps Engineer, Cloud Engineer, SRE',
+      helperText: 'Searched on LinkedIn, Naukri and company sites. Separate with commas.',
+      maxLines: 4,
+      minLines: 1,
+    ),
+    _gap,
+    _buildTextField(
+      controller: _skillsCtrl,
+      label: 'Core skills',
+      hint: 'AWS, Docker, Kubernetes, Terraform',
+      helperText:
+          'Used to work out how well a job matches you. Separate with commas.',
+      maxLines: 6,
+      minLines: 1,
+    ),
+    const SizedBox(height: s24),
+    _buildJobYearsSection(context),
+  ];
+
+  List<Widget> _contactFields() => [
+    _buildTextField(
+      controller: _nameCtrl,
+      label: 'Full name',
+      hint: 'As on your resume',
+      keyboardType: TextInputType.name,
+    ),
+    _gap,
+    _buildTextField(
+      controller: _emailCtrl,
+      label: 'Email address',
+      hint: 'you@example.com',
+      keyboardType: TextInputType.emailAddress,
+    ),
+    _gap,
+    _buildTextField(
+      controller: _phoneCtrl,
+      label: 'Phone number',
+      hint: '+91 9876543210',
+      keyboardType: TextInputType.phone,
+    ),
+    _heading('Where you live'),
+    _ResponsiveFields(
+      children: [
+        Expanded(
+          child: _buildTextField(
+            controller: _cityCtrl,
+            label: 'City',
+            hint: 'Your city',
+          ),
+        ),
+        const SizedBox(width: s16),
+        Expanded(
+          child: _buildTextField(
+            controller: _stateCtrl,
+            label: 'State',
+            hint: 'State or region',
+          ),
+        ),
+      ],
+    ),
+    _gap,
+    _ResponsiveFields(
+      children: [
+        Expanded(
+          child: _buildTextField(
+            controller: _countryCtrl,
+            label: 'Country',
+            hint: 'Your country',
+          ),
+        ),
+        const SizedBox(width: s16),
+        Expanded(
+          child: _buildTextField(
+            controller: _postalCodeCtrl,
+            label: 'Postal code',
+            hint: 'Postal or ZIP code',
+          ),
+        ),
+      ],
+    ),
+    _heading('Where you want to work'),
+    _buildTextField(
+      controller: _prefLocationsCtrl,
+      label: 'Preferred locations',
+      hint: 'Pune, Bengaluru, Remote',
+      helperText: 'Any city, state, country or Remote. Separate with commas.',
+      maxLines: 3,
+      minLines: 1,
+    ),
+    const SizedBox(height: s24),
+    _buildChoice(
+      label: 'Willing to relocate?',
+      value: _willingToRelocate,
+      items: const ['Yes', 'No', 'Remote Only', 'Hybrid Only'],
+      onChanged: (v) => setState(() => _willingToRelocate = v),
+    ),
+  ];
+
+  List<Widget> _educationFields() => [
+    _ResponsiveFields(
+      children: [
+        Expanded(
+          child: _buildTextField(
+            controller: _degreeCtrl,
+            label: 'Degree',
+            hint: 'B.Tech, B.E., BCA or M.S.',
+          ),
+        ),
+        const SizedBox(width: s16),
+        Expanded(
+          child: _buildTextField(
+            controller: _branchCtrl,
+            label: 'Branch or major',
+            hint: 'Computer Science',
+          ),
+        ),
+      ],
+    ),
+    _gap,
+    _buildTextField(
+      controller: _universityCtrl,
+      label: 'College or university',
+      hint: 'e.g. Pune University',
+    ),
+    _gap,
+    _ResponsiveFields(
+      children: [
+        Expanded(
+          child: _buildTextField(
+            controller: _gradYearCtrl,
+            label: 'Graduation year',
+            hint: '2024',
+            keyboardType: TextInputType.number,
+          ),
+        ),
+        const SizedBox(width: s16),
+        Expanded(
+          child: _buildTextField(
+            controller: _gpaCtrl,
+            label: 'GPA or percentage',
+            hint: '8.2 or 78%',
+          ),
+        ),
+      ],
+    ),
+    _heading('Right to work'),
+    _buildChoice(
+      label: 'Authorized to work in the country you live in?',
+      value: _workAuth,
+      items: const ['Yes', 'No'],
+      onChanged: (v) => setState(() => _workAuth = v),
+    ),
+    _gap,
+    _buildChoice(
+      label: 'Requires sponsorship?',
+      value: _sponsorship,
+      items: const ['No', 'Yes'],
+      onChanged: (v) => setState(() => _sponsorship = v),
+    ),
+    _heading('Optional equal-opportunity answers'),
+    _buildChoice(
+      label: 'Gender',
+      value: _gender,
+      items: const ['Prefer not to say', 'Male', 'Female', 'Non-binary'],
+      onChanged: (v) => setState(() => _gender = v),
+    ),
+    _gap,
+    _buildChoice(
+      label: 'Disability status',
+      value: _disability,
+      items: const ['Prefer not to say', 'No', 'Yes'],
+      onChanged: (v) => setState(() => _disability = v),
+    ),
+  ];
+
+  List<Widget> _linkFields() => [
+    _buildTextField(
+      controller: _linkedinCtrl,
+      label: 'LinkedIn profile URL',
+      hint: 'https://linkedin.com/in/username',
+      keyboardType: TextInputType.url,
+    ),
+    _gap,
+    _buildTextField(
+      controller: _githubCtrl,
+      label: 'GitHub profile URL',
+      hint: 'https://github.com/username',
+      keyboardType: TextInputType.url,
+    ),
+    _gap,
+    _buildTextField(
+      controller: _portfolioCtrl,
+      label: 'Portfolio or personal website',
+      hint: 'https://yourwebsite.com',
+      keyboardType: TextInputType.url,
+    ),
+    _gap,
+    _buildTextField(
+      controller: _coverNoteCtrl,
+      label: 'Default cover note',
+      hint:
+          'Hello! I am excited to apply for this role. My resume is attached.',
+      helperText: 'Used when a form asks for a note to the recruiter.',
+      maxLines: 8,
+      minLines: 3,
+    ),
+  ];
+
+  List<Widget> _yamlFields() => [
+    Text(
+      'This is the file on your server. A mistake here can stop the agent from reading your profile.',
+      style: nrType(context, NrType.text),
+    ),
+    _gap,
+    TextField(
+      controller: _yamlCtrl,
+      maxLines: 18,
+      minLines: 8,
+      style: nrType(context, NrType.small).copyWith(fontFamily: 'monospace'),
+      decoration: const InputDecoration(hintText: '# Profile file contents'),
+    ),
+    _gap,
+    NrButton(label: 'Save raw file', busy: _saving, onPressed: _saveRawYaml),
+    const SizedBox(height: s8),
+    NrButton(
+      label: 'Save form changes and reload this file',
+      kind: NrButtonKind.plain,
+      onPressed: _saving ? null : _saveForm,
+    ),
+  ];
+
+  Widget _heading(String text) => Padding(
+    padding: const EdgeInsets.only(top: s24, bottom: s16),
+    child: NrSectionTitle(text),
+  );
+
+  Widget _quiet(String text) => Text(
+    text,
+    style: nrType(
+      context,
+      NrType.small,
+      color: AppTheme.textSecondaryOf(context),
+    ),
+  );
+
+  static String? _yearly(String text) {
+    final words = _payInWords(text);
+    return words == null ? null : '$words a year';
+  }
+
+  /// "INR 24 lakh" for 2400000; null when it is not a whole amount.
+  static String? _payInWords(String text) {
+    final n = int.tryParse(
+      text.trim().replaceAll(',', '').replaceAll('₹', '').trim(),
+    );
+    if (n == null || n <= 0) return null;
+    String short(double v) =>
+        v.toStringAsFixed(2).replaceFirst(RegExp(r'\.?0+$'), '');
+    if (n >= 10000000) return 'INR ${short(n / 10000000)} crore';
+    if (n >= 100000) return 'INR ${short(n / 100000)} lakh';
+    return 'INR $n';
   }
 
   Future<void> _loadAdditions() async {
@@ -2011,14 +2265,14 @@ class _ProfileEditorScreenState extends ConsumerState<_ConnectedProfile> {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(
           content: Text(
-            'Draft ready. Review it and tap Save Profile to keep it.',
+            'Draft ready. Review it, then save your profile to keep it.',
           ),
         ),
       );
     } catch (e) {
       if (!mounted) return;
       setState(() {
-        _msg = 'Could not generate Master Profile Prompt: $e';
+        _msg = 'The draft could not be written: $e';
         _isError = true;
       });
     } finally {
@@ -2044,255 +2298,204 @@ class _ProfileEditorScreenState extends ConsumerState<_ConnectedProfile> {
       setState(() => _previewResult = _safeMap(res['result']));
     } catch (e) {
       if (!mounted || draft != _masterPromptCtrl.text.trim()) return;
-      setState(() => _previewResult = {
-        'status': 'needs_user',
-        'missing_reason': '$e',
-      });
+      setState(
+        () => _previewResult = {'status': 'needs_user', 'missing_reason': '$e'},
+      );
     } finally {
       if (mounted) setState(() => _previewingQa = false);
     }
   }
 
-  List<Widget> _buildMasterPromptChildren() {
+  List<Widget> _masterFields() {
     final preview = _previewResult;
-    final muted = AppTheme.textSecondaryOf(context);
+    final answered = preview?['status'] == 'answered';
+    final empty = _masterPromptCtrl.text.trim().isEmpty;
+    final quote = '${preview?['source_quote'] ?? ''}';
     return [
       Text(
-        'Enter one fact per line, such as “AWS: 1 year” or “Notice period: 30 days”. '
-        'Test a question before saving. Your AI provider can draft longer answers. '
-        'Keep passwords and codes out of your profile.',
-        style: TextStyle(fontSize: 12, color: muted),
+        'The agent answers forms and writes emails from this text. '
+        'Put one fact on each line, such as “AWS: 1 year” or “Notice period: 30 days”.',
+        style: nrType(context, NrType.text),
       ),
-      const SizedBox(height: 12),
-      _buildTextField(
-        controller: _briefNoteCtrl,
-        label: 'Optional quick note for generator',
-        hint:
-            'e.g. 3 yrs AWS/EKS/Terraform, notice 30d negotiable, ok with hybrid, CTC in INR LPA...',
-        maxLines: 2,
-      ),
-      const SizedBox(height: 8),
-      Wrap(
-        spacing: 8,
-        runSpacing: 8,
-        children: [
-          FilledButton.icon(
-            key: const ValueKey('generate-master-prompt'),
-            onPressed: (_generatingMaster || _saving)
-                ? null
-                : _generateMasterPrompt,
-            icon: _generatingMaster
-                ? const SizedBox(
-                    width: 14,
-                    height: 14,
-                    child: CircularProgressIndicator(strokeWidth: 2),
-                  )
-                : const Icon(Icons.auto_awesome_rounded, size: 16),
-            label: Text(
-              _masterPromptCtrl.text.trim().isEmpty
-                  ? 'Generate from resume'
-                  : 'Merge from resume',
-            ),
-          ),
-        ],
-      ),
-      if (_missingMasterItems.isNotEmpty) ...[
-        const SizedBox(height: 10),
-        Container(
-          width: double.infinity,
-          padding: const EdgeInsets.all(10),
-          decoration: BoxDecoration(
-            color: AppTheme.warnOf(context).withValues(alpha: 0.1),
-            borderRadius: BorderRadius.circular(10),
-          ),
-          child: Text(
-            'Optional details to review\n• ${_missingMasterItems.join('\n• ')}',
-            style: TextStyle(fontSize: 12, color: AppTheme.textOf(context)),
-          ),
-        ),
-      ],
-      const SizedBox(height: 12),
+      _gap,
       _buildTextField(
         controller: _masterPromptCtrl,
-        label: 'Master Profile Prompt',
-        hint:
-            'Tap Generate from resume above, or paste your structured profile facts here...',
+        label: 'Master profile',
+        hint: 'Write or paste your facts here, or let the agent draft it from your resume below.',
         helperText:
-            'Tap Save Profile to use these changes in applications.',
-        maxLines: 8,
+            '${_grouped(_masterPromptCtrl.text.trim().length)} of 24,000 characters. '
+            'Never put passwords or codes here.',
+        minLines: 8,
+        maxLines: 16,
         onChanged: (_) => setState(() {
           _previewResult = null;
           _missingMasterItems = const [];
         }),
       ),
-      const SizedBox(height: 14),
-      Row(
-        children: [
-          Expanded(
-            child: TextField(
-              controller: _previewQuestionCtrl,
-              minLines: 1,
-              maxLines: 5,
-              onChanged: (_) => setState(() => _previewResult = null),
-              enabled: !_previewingQa,
-              decoration: const InputDecoration(
-                labelText: 'Test a question',
-                hintText: 'e.g. Describe a cloud challenge you solved',
-              ),
-            ),
-          ),
-          const SizedBox(width: 8),
-          OutlinedButton(
-            key: const ValueKey('preview-master-prompt'),
-            onPressed: _previewingQa || _previewQuestionCtrl.text.trim().isEmpty
-                ? null
-                : _previewMasterPrompt,
-            child: _previewingQa
-                ? const SizedBox(
-                    width: 14,
-                    height: 14,
-                    child: CircularProgressIndicator(strokeWidth: 2),
-                  )
-                : const Text('Test'),
-          ),
-        ],
-      ),
-      if (preview != null) ...[
-        const SizedBox(height: 8),
-        Container(
-          width: double.infinity,
-          padding: const EdgeInsets.all(10),
-          decoration: BoxDecoration(
-            color: (preview['status'] == 'answered'
-                    ? AppTheme.successOf(context)
-                    : AppTheme.warnOf(context))
-                .withValues(alpha: 0.1),
-            borderRadius: BorderRadius.circular(10),
-          ),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(
-                preview['status'] == 'answered'
-                    ? 'Answer'
-                    : 'Needs your input',
-                style: const TextStyle(
-                  fontSize: 12,
-                  fontWeight: FontWeight.w700,
-                ),
-              ),
-              const SizedBox(height: 4),
-              Text(
-                preview['status'] == 'answered'
-                    ? '${preview['answer'] ?? ''}'
-                    : '${preview['missing_reason'] ?? 'Not stated in Master Profile Prompt.'}',
-                style: const TextStyle(fontSize: 12),
-              ),
-              if ('${preview['source_quote'] ?? ''}'.isNotEmpty) ...[
-                const SizedBox(height: 4),
-                Text(
-                  'Based on ${preview['source_quote']}',
-                  style: TextStyle(fontSize: 11, color: muted),
-                ),
-              ],
-            ],
-          ),
+      if (_missingMasterItems.isNotEmpty) ...[
+        const SizedBox(height: s16),
+        _panel(
+          NrTone.needsYou,
+          title: 'Worth adding',
+          lines: _missingMasterItems,
         ),
       ],
-      const SizedBox(height: 12),
-      ExpansionTile(
-        tilePadding: EdgeInsets.zero,
-        title: Text(
-          'Learned global answers (${_learnedAdditions.length})',
-          style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600),
+      _heading(empty ? 'Draft it for me' : 'Add facts from my resume'),
+      Text(
+        empty
+            ? 'The agent reads your resume and saved answers and writes a first draft. Nothing is kept until you save.'
+            : 'The agent merges your resume and saved answers into the text above. Nothing is kept until you save.',
+        style: nrType(
+          context,
+          NrType.small,
+          color: AppTheme.textSecondaryOf(context),
         ),
-        subtitle: Text(
-          _loadingAdditions
-              ? 'Loading...'
-              : 'Synced live from Saved form answers (employer-specific rows stay isolated)',
-          style: TextStyle(fontSize: 11, color: muted),
+      ),
+      _gap,
+      _buildTextField(
+        controller: _briefNoteCtrl,
+        label: 'Anything to include? (optional)',
+        hint:
+            'e.g. 3 years AWS and Terraform, notice 30 days, fine with hybrid',
+        minLines: 1,
+        maxLines: 3,
+      ),
+      const SizedBox(height: s16),
+      NrButton(
+        key: const ValueKey('generate-master-prompt'),
+        label: _generatingMaster
+            ? 'Writing your draft'
+            : empty
+            ? 'Generate from resume'
+            : 'Merge from resume',
+        icon: 'sparkles',
+        kind: NrButtonKind.tonal,
+        busy: _generatingMaster,
+        onPressed: _saving ? null : _generateMasterPrompt,
+      ),
+      _heading('Try a question'),
+      Text(
+        'See what the agent would answer from the text above, before you save it.',
+        style: nrType(
+          context,
+          NrType.small,
+          color: AppTheme.textSecondaryOf(context),
         ),
-        children: _learnedAdditions.isEmpty
-            ? [
+      ),
+      _gap,
+      NrLabelled(
+        'Test a question',
+        child: TextField(
+          controller: _previewQuestionCtrl,
+          minLines: 1,
+          maxLines: 5,
+          onChanged: (_) => setState(() => _previewResult = null),
+          enabled: !_previewingQa,
+          style: nrType(context, NrType.text),
+          decoration: const InputDecoration(
+            hintText: 'e.g. How many years of AWS?',
+          ),
+        ),
+      ),
+      const SizedBox(height: s16),
+      NrButton(
+        key: const ValueKey('preview-master-prompt'),
+        label: _previewingQa ? 'Thinking' : 'Show the answer',
+        kind: NrButtonKind.tonal,
+        busy: _previewingQa,
+        onPressed: _previewQuestionCtrl.text.trim().isEmpty
+            ? null
+            : _previewMasterPrompt,
+      ),
+      if (preview != null) ...[
+        const SizedBox(height: s16),
+        _panel(
+          key: const ValueKey('master-preview-result'),
+          answered ? NrTone.info : NrTone.needsYou,
+          title: answered ? 'Answer' : 'It would ask you',
+          lines: [
+            answered
+                ? '${preview['answer'] ?? ''}'
+                : '${preview['missing_reason'] ?? 'Your master profile does not say.'}',
+          ],
+          note: quote.isEmpty ? null : 'Based on $quote',
+        ),
+      ],
+      const SizedBox(height: nrBlockGap),
+      NrGroup(
+        children: [
+          NrDisclosure(
+            title: 'Learned from your answers',
+            subtitle: _loadingAdditions
+                ? 'Loading'
+                : _learnedAdditions.isEmpty
+                ? 'Answers that work for every company are used too. None yet.'
+                : '${_learnedAdditions.length} answers that work for every company are used too',
+            icon: 'brain',
+            children: [
+              if (_learnedAdditions.isEmpty)
                 Padding(
-                  padding: const EdgeInsets.only(bottom: 8),
-                  child: Align(
-                    alignment: Alignment.centerLeft,
-                    child: Text(
-                      'No global learned answers yet.',
-                      style: TextStyle(fontSize: 12, color: muted),
-                    ),
+                  padding: const EdgeInsets.fromLTRB(s16, 0, s16, s16),
+                  child: _quiet(
+                    'Answer questions for all companies and they appear here.',
                   ),
                 ),
-              ]
-            : _learnedAdditions
-                .take(15)
-                .map(
-                  (item) => ListTile(
-                    dense: true,
-                    contentPadding: EdgeInsets.zero,
-                    title: Text(
-                      '${item['question'] ?? ''}',
-                      style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600),
-                    ),
-                    subtitle: Text(
-                      '${item['answer'] ?? ''}',
-                      style: TextStyle(fontSize: 12, color: muted),
-                    ),
+              for (final item in _learnedAdditions.take(15))
+                NrListRow(
+                  title: '${item['question'] ?? ''}',
+                  subtitle: _readableAnswer('${item['answer'] ?? ''}'),
+                ),
+              if (_learnedAdditions.length > 15)
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(s16, 0, s16, s8),
+                  child: TextButton(
+                    onPressed: () => _open(_Page.answers),
+                    child: const Text('See all saved answers'),
                   ),
-                )
-                .toList(),
+                ),
+            ],
+          ),
+        ],
       ),
     ];
   }
 
-  Widget _buildAccordion({
+  static String _grouped(int n) =>
+      '$n'.replaceAllMapped(RegExp(r'\B(?=(\d{3})+$)'), (_) => ',');
+
+  Widget _panel(
+    NrTone tone, {
     Key? key,
-    required IconData icon,
-    required Color iconColor,
     required String title,
-    required String subtitle,
-    required List<Widget> children,
-    bool initiallyExpanded = false,
-    ValueChanged<bool>? onExpansionChanged,
+    required List<String> lines,
+    String? note,
   }) {
-    return Card(
+    final (fill, ink) = nrToneColors(context, tone);
+    return Semantics(
       key: key,
-      color: AppTheme.surfaceOf(context),
-      shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(20),
-        side: BorderSide(color: AppTheme.borderOf(context)),
-      ),
-      clipBehavior: Clip.antiAlias,
-      child: Theme(
-        data: Theme.of(context).copyWith(dividerColor: Colors.transparent),
-        child: ExpansionTile(
-          backgroundColor: AppTheme.primarySoftOf(context).withValues(alpha: .26),
-          initiallyExpanded: initiallyExpanded,
-          onExpansionChanged: onExpansionChanged,
-          tilePadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 7),
-          childrenPadding: const EdgeInsets.fromLTRB(16, 8, 16, 16),
-          leading: Container(
-            padding: const EdgeInsets.all(8),
-            decoration: BoxDecoration(
-              color: iconColor.withValues(alpha: 0.10),
-              borderRadius: BorderRadius.circular(13),
+      liveRegion: true,
+      child: Container(
+        padding: const EdgeInsets.all(s16),
+        decoration: BoxDecoration(
+          color: fill,
+          borderRadius: BorderRadius.circular(AppTheme.radiusObject),
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Text(
+              title,
+              style: nrType(context, NrType.small, strong: true, color: ink),
             ),
-            child: Icon(icon, color: iconColor, size: 20),
-          ),
-          title: Text(
-            title,
-            style: TextStyle(
-              fontWeight: FontWeight.w800,
-              fontSize: 15,
-              color: AppTheme.textOf(context),
-            ),
-          ),
-          subtitle: Text(
-            subtitle,
-            style: TextStyle(fontSize: 12, color: AppTheme.textSecondaryOf(context)),
-          ),
-          children: children,
+            for (final line in lines) ...[
+              const SizedBox(height: s4),
+              Text(line, style: nrType(context, NrType.text)),
+            ],
+            if (note != null) ...[
+              const SizedBox(height: s8),
+              Text(note, style: nrType(context, NrType.small)),
+            ],
+          ],
         ),
       ),
     );
@@ -2303,33 +2506,65 @@ class _ProfileEditorScreenState extends ConsumerState<_ConnectedProfile> {
     required String label,
     String? hint,
     String? helperText,
-    TextInputType keyboardType = TextInputType.text,
-    IconData? prefixIcon,
+    TextInputType? keyboardType,
     int maxLines = 1,
+    int? minLines,
+    bool pickDate = false,
     ValueChanged<String>? onChanged,
   }) {
-    return TextField(
-      controller: controller,
-      enabled: !_saving && !_syncingResume,
-      onChanged: (value) {
-        if (_fieldErrors.containsKey(controller)) {
-          setState(() => _fieldErrors.remove(controller));
-        }
-        onChanged?.call(value);
-      },
-      keyboardType: keyboardType,
-      maxLines: maxLines,
-      style: TextStyle(fontSize: 14, color: AppTheme.textOf(context)),
-      decoration: InputDecoration(
-        labelText: label,
-        errorText: _fieldErrors[controller],
-        errorMaxLines: 3,
-        hintText: hint,
-        helperText: helperText,
-        helperMaxLines: 2,
-        prefixIcon: prefixIcon != null
-            ? Icon(prefixIcon, size: 18, color: AppTheme.textMutedOf(context))
-            : null,
+    void changed(String value) {
+      if (_fieldErrors.containsKey(controller)) {
+        setState(() => _fieldErrors.remove(controller));
+      }
+      onChanged?.call(value);
+    }
+
+    final enabled = !_saving && !_syncingResume;
+    return NrLabelled(
+      label,
+      child: TextField(
+        controller: controller,
+        focusNode: _focusFor(controller),
+        enabled: enabled,
+        onChanged: changed,
+        keyboardType:
+            keyboardType ?? (maxLines > 1 ? TextInputType.multiline : null),
+        minLines: minLines,
+        maxLines: maxLines,
+        style: nrType(context, NrType.text),
+        decoration: InputDecoration(
+          errorText: _fieldErrors[controller],
+          errorMaxLines: 3,
+          hintText: hint,
+          hintMaxLines: maxLines > 1 ? 3 : 1,
+          helperText: helperText,
+          helperMaxLines: 3,
+          suffixIcon: !pickDate
+              ? null
+              : IconButton(
+                  tooltip: 'Pick a date',
+                  onPressed: enabled
+                      ? () async {
+                          final today = DateTime.now();
+                          final picked = await showDatePicker(
+                            context: context,
+                            initialDate:
+                                DateTime.tryParse(controller.text.trim()) ??
+                                today,
+                            firstDate: DateTime(today.year - 10),
+                            lastDate: DateTime(today.year + 10),
+                          );
+                          if (picked == null || !mounted) return;
+                          controller.text = picked.toIso8601String().substring(
+                            0,
+                            10,
+                          );
+                          changed(controller.text);
+                        }
+                      : null,
+                  icon: const LucideIcon('calendar', size: s24),
+                ),
+        ),
       ),
     );
   }
@@ -2363,46 +2598,41 @@ class _ProfileEditorScreenState extends ConsumerState<_ConnectedProfile> {
     final internNote = internNames.isNotEmpty
         ? ' (${internYrs.isNotEmpty ? '$internYrs yrs ' : ''}internship: ${internNames.join(', ')})'
         : '';
+    // As far in as the help text of a field.
+    const under = EdgeInsetsDirectional.only(start: s16);
     if (_prefilledExpFromResume && _experienceYearsCtrl.text.trim() == est) {
       return [
-        const SizedBox(height: 6),
-        Text(
-          'Pre-filled from your resume$internNote. Not saved until you tap Save Profile.',
-          style: TextStyle(
-            fontSize: 12,
-            color: AppTheme.textSecondaryOf(context),
+        const SizedBox(height: s8),
+        Padding(
+          padding: under,
+          child: _quiet(
+            'Pre-filled from your resume$internNote. Not saved until you tap Save profile.',
           ),
         ),
       ];
     }
     return [
-      const SizedBox(height: 6),
-      Wrap(
-        crossAxisAlignment: WrapCrossAlignment.center,
-        spacing: 8,
-        children: [
-          Text(
-            resumeExperienceLabel(est, internNote),
-            style: TextStyle(
-              fontSize: 12,
-              color: AppTheme.textSecondaryOf(context),
-            ),
-          ),
-          TextButton(
-            onPressed: (_saving || _syncingResume)
-                ? null
-                : () => setState(() {
-                    _experienceYearsCtrl.text = est;
-                    _prefilledExpFromResume = false;
-                  }),
-            style: TextButton.styleFrom(
-              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
-              minimumSize: Size.zero,
-              tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-            ),
-            child: const Text('Use this'),
-          ),
-        ],
+      Padding(
+        padding: under,
+        child: Wrap(
+          crossAxisAlignment: WrapCrossAlignment.center,
+          spacing: 8,
+          children: [
+            _quiet(resumeExperienceLabel(est, internNote)),
+            // Nothing to take over when the field already says the same.
+            if (_experienceYearsCtrl.text.trim() != est)
+              TextButton(
+                style: TextButton.styleFrom(padding: EdgeInsets.zero),
+                onPressed: (_saving || _syncingResume)
+                    ? null
+                    : () => setState(() {
+                        _experienceYearsCtrl.text = est;
+                        _prefilledExpFromResume = false;
+                      }),
+                child: const Text('Use this'),
+              ),
+          ],
+        ),
       ),
     ];
   }
@@ -2413,115 +2643,77 @@ class _ProfileEditorScreenState extends ConsumerState<_ConnectedProfile> {
     final autoMax = (curYears != null && curYears.isFinite && curYears >= 0)
         ? _fmtExpValue(curYears + 2)
         : '';
+    final locked = _saving || _syncingResume;
     return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         Text(
           'Experience of jobs you want',
-          style: TextStyle(
-            fontSize: 13,
-            fontWeight: FontWeight.w600,
-            color: AppTheme.textOf(context),
-          ),
+          style: nrType(context, NrType.text, strong: true),
         ),
-        const SizedBox(height: 8),
-        Wrap(
-          spacing: 8,
-          runSpacing: 8,
-          children: [
-            ChoiceChip(
-              label: const Text('Auto (from your years)'),
-              selected: _jobYearsMode == 'auto',
-              onSelected: (_saving || _syncingResume)
-                  ? null
-                  : (selected) {
-                      if (!selected) return;
-                      setState(() {
-                        _jobYearsMode = 'auto';
-                        _fieldErrors.remove(_minJobYearsCtrl);
-                        _fieldErrors.remove(_maxJobYearsCtrl);
-                      });
-                    },
-            ),
-            ChoiceChip(
-              label: const Text('Pick a range'),
-              selected: isRange,
-              onSelected: (_saving || _syncingResume)
-                  ? null
-                  : (selected) {
-                      if (!selected) return;
-                      setState(() {
-                        _jobYearsMode = 'range';
-                        if (_minJobYearsCtrl.text.trim().isEmpty &&
-                            _maxJobYearsCtrl.text.trim().isEmpty) {
-                          _minJobYearsCtrl.text = '0';
-                          final years = curYears != null && curYears.isFinite && curYears >= 0
-                              ? curYears
-                              : 0;
-                          _maxJobYearsCtrl.text = _fmtExpValue((years + 2).clamp(0, 30));
-                        }
-                      });
-                    },
-            ),
+        const SizedBox(height: s8),
+        NrChoiceGrid<String>(
+          choices: const [
+            NrChoice('auto', 'Auto (from your years)'),
+            NrChoice('range', 'Pick a range'),
           ],
+          selected: {_jobYearsMode},
+          onSelected: locked
+              ? null
+              : (mode) => setState(() {
+                  _jobYearsMode = mode;
+                  if (mode == 'auto') {
+                    _fieldErrors.remove(_minJobYearsCtrl);
+                    _fieldErrors.remove(_maxJobYearsCtrl);
+                    return;
+                  }
+                  if (_minJobYearsCtrl.text.trim().isEmpty &&
+                      _maxJobYearsCtrl.text.trim().isEmpty) {
+                    _minJobYearsCtrl.text = '0';
+                    final years =
+                        curYears != null && curYears.isFinite && curYears >= 0
+                        ? curYears
+                        : 0;
+                    _maxJobYearsCtrl.text = _fmtExpValue(
+                      (years + 2).clamp(0, 30),
+                    );
+                  }
+                }),
         ),
-        const SizedBox(height: 8),
+        const SizedBox(height: s8),
         if (!isRange)
-          Text(
+          _quiet(
             _jobYearsMode == 'legacy'
                 ? 'Using your current limit. Pick one to change it.'
                 : autoMax.isNotEmpty
-                    ? 'Shows jobs up to $autoMax years (your years + 2).'
-                    : 'Shows jobs up to your years + 2.',
-            style: TextStyle(
-              fontSize: 12,
-              color: AppTheme.textSecondaryOf(context),
-            ),
+                ? 'Shows jobs up to $autoMax years (your years + 2).'
+                : 'Shows jobs up to your years + 2.',
           )
         else ...[
-          const Text('Leave one limit blank for an open-ended range.'),
-          const SizedBox(height: 8),
+          _quiet('Leave one limit blank for an open-ended range.'),
+          const SizedBox(height: s16),
           Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Text(
-                'from',
-                style: TextStyle(
-                  fontSize: 13,
-                  color: AppTheme.textSecondaryOf(context),
-                ),
-              ),
-              const SizedBox(width: 8),
               Expanded(
                 child: _buildTextField(
                   controller: _minJobYearsCtrl,
                   label: 'Min years',
                   hint: '0',
-                  keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                  keyboardType: const TextInputType.numberWithOptions(
+                    decimal: true,
+                  ),
                 ),
               ),
-              const SizedBox(width: 8),
-              Text(
-                'to',
-                style: TextStyle(
-                  fontSize: 13,
-                  color: AppTheme.textSecondaryOf(context),
-                ),
-              ),
-              const SizedBox(width: 8),
+              const SizedBox(width: s16),
               Expanded(
                 child: _buildTextField(
                   controller: _maxJobYearsCtrl,
                   label: 'Max years',
                   hint: '30',
-                  keyboardType: const TextInputType.numberWithOptions(decimal: true),
-                ),
-              ),
-              const SizedBox(width: 8),
-              Text(
-                'years',
-                style: TextStyle(
-                  fontSize: 13,
-                  color: AppTheme.textSecondaryOf(context),
+                  keyboardType: const TextInputType.numberWithOptions(
+                    decimal: true,
+                  ),
                 ),
               ),
             ],
@@ -2546,66 +2738,66 @@ class _ProfileEditorScreenState extends ConsumerState<_ConnectedProfile> {
   }
 
   List<Widget> _screeningFields() {
-    final labels = <String, String>{
-      'nationality': 'Nationality',
-      'earliest_start_date': 'Earliest start date (YYYY-MM-DD)',
-      'willing_to_travel_percent': 'Willing to travel (%)',
-      'how_did_you_hear': 'How did you hear about the job?',
-      'languages': 'Languages (comma separated)',
-      'reason_for_change': 'Reason for change',
+    const labels = <String, (String, String?)>{
+      'nationality': ('Nationality', null),
+      'earliest_start_date': ('Earliest start date', 'YYYY-MM-DD'),
+      'willing_to_travel_percent': ('Willing to travel (%)', '0 to 100'),
+      'how_did_you_hear': ('How did you hear about the job?', null),
+      'languages': ('Languages', 'English, Hindi'),
+      'reason_for_change': ('Reason for change', null),
     };
     return [
-      const Text(
-        'Leave unknown answers blank. Total experience, notice days, current company, title, location and relocation are edited in the existing profile sections.',
+      Text(
+        'Forms ask these again and again. Leave anything you are unsure of blank and the agent will ask you instead.',
+        style: nrType(context, NrType.text),
       ),
-      const SizedBox(height: 12),
-      for (final entry in labels.entries) ...[
-        _buildTextField(
-          controller: _screeningText[entry.key]!,
-          label: entry.value,
-          keyboardType: entry.key == 'willing_to_travel_percent'
-              ? const TextInputType.numberWithOptions(decimal: true)
-              : TextInputType.text,
-        ),
-        const SizedBox(height: 12),
-      ],
-      _buildDropdown(
+      const SizedBox(height: s24),
+      _buildChoice(
         label: 'Preferred work mode',
-        helperText: "Any lets the bot pick the job's own work mode.",
+        helperText: "Any lets the agent pick the job's own work mode.",
         value: _screeningChoices['work_mode'] ?? '',
         items: const ['remote', 'hybrid', 'onsite', 'any'],
-        onChanged: (v) =>
-            setState(() => _screeningChoices['work_mode'] = v ?? ''),
+        onChanged: (v) => setState(() => _screeningChoices['work_mode'] = v),
       ),
-      const SizedBox(height: 12),
       for (final entry in _screeningBooleans.entries) ...[
-        _buildDropdown(
+        _gap,
+        _buildChoice(
           label: entry.value,
           helperText: entry.key == 'previously_employed_here'
               ? 'The bot checks past employers for each company using your work history. This answer is used only when your work history is empty.'
               : null,
           value: _screeningChoices[entry.key] ?? '',
           items: const ['Yes', 'No'],
-          onChanged: (v) =>
-              setState(() => _screeningChoices[entry.key] = v ?? ''),
+          onChanged: (v) => setState(() => _screeningChoices[entry.key] = v),
         ),
-        const SizedBox(height: 12),
       ],
-      const Text(
-        'Skill experience (years)',
-        style: TextStyle(fontWeight: FontWeight.w600),
-      ),
-      const SizedBox(height: 8),
+      _heading('In your words'),
+      for (final entry in labels.entries) ...[
+        if (entry.key != labels.keys.first) _gap,
+        _buildTextField(
+          controller: _screeningText[entry.key]!,
+          label: entry.value.$1,
+          hint: entry.value.$2,
+          helperText: entry.key == 'languages' ? 'Separate with commas.' : null,
+          pickDate: entry.key == 'earliest_start_date',
+          keyboardType: entry.key == 'willing_to_travel_percent'
+              ? const TextInputType.numberWithOptions(decimal: true)
+              : TextInputType.text,
+        ),
+      ],
+      _heading('Years with each skill'),
       for (final row in _skillRows) ...[
         Row(
           key: ObjectKey(row.$1),
+          crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             Expanded(
-              flex: 2,
+              flex: 3,
               child: _buildTextField(controller: row.$1, label: 'Skill'),
             ),
-            const SizedBox(width: 8),
+            const SizedBox(width: s8),
             Expanded(
+              flex: 2,
               child: _buildTextField(
                 controller: row.$2,
                 label: 'Years',
@@ -2622,14 +2814,21 @@ class _ProfileEditorScreenState extends ConsumerState<_ConnectedProfile> {
                       _skillRows.remove(row);
                       _retiredSkillRows.add(row);
                     }),
-              icon: const Icon(Icons.remove_circle_outline),
+              icon: LucideIcon(
+                'x',
+                size: s24,
+                color: AppTheme.textSecondaryOf(context),
+              ),
             ),
           ],
         ),
-        const SizedBox(height: 8),
+        const SizedBox(height: s16),
       ],
-      TextButton.icon(
+      NrButton(
         key: const ValueKey('add-screening-skill'),
+        label: 'Add skill',
+        icon: 'plus',
+        kind: NrButtonKind.tonal,
         onPressed: _saving
             ? null
             : () => setState(
@@ -2638,62 +2837,117 @@ class _ProfileEditorScreenState extends ConsumerState<_ConnectedProfile> {
                   TextEditingController(),
                 )),
               ),
-        icon: const Icon(Icons.add),
-        label: const Text('Add skill'),
       ),
     ];
   }
 
-  Widget _buildDropdown({
+  /// One question with its answers: Yes and No at its right, others below it.
+  /// With large text all stand below. An unanswered one stays unknown,
+  /// and a set one can be cleared again.
+  Widget _buildChoice({
     required String label,
     String? helperText,
     required String value,
     required List<String> items,
-    required ValueChanged<String?> onChanged,
+    required ValueChanged<String> onChanged,
   }) {
-    final options = <String>{'', ...items, if (value.isNotEmpty) value};
-    final validValue = value;
-    return DropdownButtonFormField<String>(
-      key: ValueKey('$label:$validValue'),
-      initialValue: validValue,
-      isExpanded: true,
-      decoration: InputDecoration(
-        labelText: label,
-        helperText: helperText,
-        helperMaxLines: 4,
-      ),
-      dropdownColor: AppTheme.surfaceOf(context),
-      items: options
-          .map(
-            (e) => DropdownMenuItem(
-              value: e,
-              child: Text(
-                e.isEmpty ? 'Not provided' : e,
-                style: TextStyle(
-                  fontSize: 13,
-                  color: AppTheme.textOf(context),
-                ),
+    final enabled = !_saving && !_syncingResume;
+    final saved = items.where((i) => i.toLowerCase() == value.toLowerCase());
+    String shown(String v) => switch (v) {
+      'onsite' => 'On-site',
+      _ when v.isEmpty => v,
+      _ => v[0].toUpperCase() + v.substring(1).replaceAll(' Only', ' only'),
+    };
+    final words = Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(label, style: nrType(context, NrType.text, strong: true)),
+        if (helperText != null) _quiet(helperText),
+      ],
+    );
+    final grid = NrChoiceGrid<String>(
+      choices: [
+        for (final item in [
+          ...items,
+          if (value.isNotEmpty && saved.isEmpty) value,
+        ])
+          NrChoice(item, shown(item)),
+      ],
+      selected: {if (value.isNotEmpty) saved.isEmpty ? value : saved.first},
+      columns: items.length == 2 && saved.length == (value.isEmpty ? 0 : 1)
+          ? 2
+          : null,
+      onSelected: enabled ? onChanged : null,
+    );
+    final clear = value.isEmpty
+        ? null
+        : Transform.translate(
+            offset: const Offset(-s8, 0),
+            child: TextButton(
+              style: TextButton.styleFrom(
+                padding: const EdgeInsets.symmetric(horizontal: s8),
               ),
+              onPressed: enabled ? () => onChanged('') : null,
+              child: Text('Clear', semanticsLabel: 'Clear $label'),
             ),
-          )
-          .toList(),
-      onChanged: _saving || _syncingResume ? null : onChanged,
+          );
+    return Semantics(
+      key: ValueKey('choice:$label'),
+      container: true,
+      explicitChildNodes: true,
+      child: LayoutBuilder(
+        builder: (context, box) {
+          final beside =
+              items.length == 2 &&
+              (value.isEmpty || saved.isNotEmpty) &&
+              !nrLargeText(context) &&
+              box.maxWidth >= 320;
+          if (beside) {
+            return Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [words, ?clear],
+                  ),
+                ),
+                const SizedBox(width: s16),
+                SizedBox(width: 184, child: grid),
+              ],
+            );
+          }
+          return Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              words,
+              const SizedBox(height: s8),
+              grid,
+              ?clear,
+            ],
+          );
+        },
+      ),
     );
   }
 
-  Future<void> _changeQa(
-    Future<bool> Function() change,
-    String failure,
-  ) async {
+  Future<void> _changeQa(Future<bool> Function() change, String failure) async {
     if (!mounted || _qaBusy) return;
     setState(() => _qaBusy = true);
     try {
       if (!await change()) throw StateError(failure);
-      if (mounted) await _loadQa();
+      if (mounted) {
+        // The counts on More and Home come from these.
+        ref.invalidate(memoryVaultProvider);
+        ref.invalidate(pendingQuestionsProvider);
+        await _loadQa();
+      }
     } catch (error) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('$error')),
+          SnackBar(
+            content: Text(error is StateError ? error.message : '$error'),
+          ),
         );
       }
     } finally {
@@ -2701,65 +2955,18 @@ class _ProfileEditorScreenState extends ConsumerState<_ConnectedProfile> {
     }
   }
 
-  Future<void> _editQa(int id, String question, String answer, {bool requiresCountry = false}) async {
-    final formKey = GlobalKey<FormState>();
-    var value = answer;
-    var country = '';
-    final edited = await showDialog<String>(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        backgroundColor: AppTheme.surfaceOf(context),
-        title: const Text('Update Answer'),
-        content: Form(
-          key: formKey,
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(question),
-              const SizedBox(height: 12),
-              TextFormField(
-                initialValue: answer,
-                decoration: const InputDecoration(labelText: 'Answer'),
-                onChanged: (text) => value = text,
-                validator: (text) => (text ?? '').trim().isEmpty
-                    ? 'Enter an answer'
-                    : null,
-              ),
-              if (requiresCountry)
-                TextFormField(
-                  decoration: const InputDecoration(labelText: 'Country of employment'),
-                  onChanged: (text) => country = text,
-                  validator: (text) => (text ?? '').trim().isEmpty
-                      ? 'Enter a country'
-                      : null,
-                ),
-            ],
-          ),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(ctx),
-            child: const Text('Cancel'),
-          ),
-          FilledButton(
-            onPressed: () {
-              if (formKey.currentState!.validate()) {
-                Navigator.pop(ctx, value.trim());
-              }
-            },
-            child: const Text('Save'),
-          ),
-        ],
-      ),
+  Future<void> _editQa(Map<String, dynamic> q, {String? choice}) async {
+    final id = q['id'] as int;
+    final edited = await showNrSheet<({String answer, String? country})>(
+      context,
+      builder: (_) =>
+          _AnswerSheet(question: q, scope: _scopeLine(q), choice: choice),
     );
     if (edited == null || !mounted) return;
     await _changeQa(
-      () => requireClientFrom(ref).answerFormQuestion(
-        id,
-        edited,
-        country: requiresCountry ? country.trim() : null,
-      ),
+      () =>
+          requireClientFrom(ref)
+              .answerFormQuestion(id, edited.answer, country: edited.country),
       'The answer was not saved.',
     );
   }
@@ -2768,7 +2975,7 @@ class _ProfileEditorScreenState extends ConsumerState<_ConnectedProfile> {
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
-        backgroundColor: AppTheme.surfaceOf(context),
+        scrollable: true,
         title: const Text('Delete saved question?'),
         content: Text('Remove the saved answer to "$question"?'),
         actions: [
@@ -2790,254 +2997,496 @@ class _ProfileEditorScreenState extends ConsumerState<_ConnectedProfile> {
     );
   }
 
-  List<Widget> _buildQaSectionChildren() {
-    final total = _qaList.length;
-    final unresolvedCount = _qaList
-        .whereType<Map>()
-        .where((q) => '${q['answer'] ?? ''}'.trim().isEmpty)
-        .length;
-    final answeredCount = total - unresolvedCount;
+  // ---------------------------------------------------------------------
+  // Saved form answers
+
+  static const _everyCompany = 'All companies';
+
+  List<Map<String, dynamic>> get _questions =>
+      _qaList.whereType<Map>().map(_safeMap).toList();
+
+  static bool _answeredQ(Map<String, dynamic> q) =>
+      '${q['answer'] ?? ''}'.trim().isNotEmpty;
+
+  List<Map<String, dynamic>> get _waitingQuestions =>
+      _questions.where((q) => !_answeredQ(q)).toList();
+
+  static String _companyOf(Map<String, dynamic> q) {
+    final company = '${q['company'] ?? ''}'.trim();
+    final scope = '${q['scope'] ?? company}'.trim();
+    return scope.isEmpty
+        ? _everyCompany
+        : scope == '__unknown_company__'
+        ? 'Company unknown'
+        : company.isNotEmpty
+        ? company
+        : scope;
+  }
+
+  static String _scopeLine(Map<String, dynamic> q) {
+    final company = _companyOf(q);
+    final job = '${q['source_job_title'] ?? ''}'.trim();
+    return company == _everyCompany
+        ? 'Used for all companies'
+        : job.isEmpty
+        ? 'Only for $company'
+        : 'Only for $company, $job';
+  }
+
+  static String _asked(Map<String, dynamic> q) {
+    final seen = (q['seen'] as num? ?? 0).toInt();
+    return seen <= 0
+        ? ''
+        : seen == 1
+        ? 'Asked once'
+        : 'Asked $seen times';
+  }
+
+  List<Widget> _answersPage() {
+    final all = _questions;
+    final waitingAll = _waitingQuestions.length;
     final query = _qaQuery.trim().toLowerCase();
-    final filtered = _qaList.whereType<Map>().where((q) {
-      final hasAnswer = '${q['answer'] ?? ''}'.trim().isNotEmpty;
-      if (_qaFilter == 'unresolved' && hasAnswer) return false;
-      if (_qaFilter == 'answered' && !hasAnswer) return false;
-      if (query.isEmpty) return true;
-      final hay = '${q['question'] ?? ''} ${q['context'] ?? ''} ${q['company'] ?? ''} ${q['answer'] ?? ''}'
-          .toLowerCase();
-      return hay.contains(query);
-    }).toList();
-
-    final grouped = <String, List<Map>>{};
-    for (final q in filtered) {
-      final rawCompany = '${q['company'] ?? ''}'.trim();
-      final rawScope = '${q['scope'] ?? rawCompany}'.trim();
-      final group = rawScope.isEmpty
-          ? 'General (All companies)'
-          : rawScope == '__unknown_company__'
-              ? 'Company unknown'
-              : rawCompany.isNotEmpty
-                  ? rawCompany
-                  : rawScope;
-      grouped.putIfAbsent(group, () => []).add(q);
+    final found = query.isEmpty
+        ? all
+        : all
+              .where(
+                (q) =>
+                    '${q['question'] ?? ''} ${q['context'] ?? ''} ${q['company'] ?? ''} ${q['answer'] ?? ''}'
+                        .toLowerCase()
+                        .contains(query),
+              )
+              .toList();
+    final waiting = _qaFilter == 'answered'
+        ? const <Map<String, dynamic>>[]
+        : found.where((q) => !_answeredQ(q)).toList();
+    final groups = <String, List<Map<String, dynamic>>>{};
+    if (_qaFilter != 'unresolved') {
+      for (final q in found.where(_answeredQ)) {
+        groups.putIfAbsent(_companyOf(q), () => []).add(q);
+      }
     }
-
-    final groupEntries = grouped.entries.toList()
-      ..sort((a, b) {
-        final aPending =
-            a.value.where((q) => '${q['answer'] ?? ''}'.trim().isEmpty).length;
-        final bPending =
-            b.value.where((q) => '${q['answer'] ?? ''}'.trim().isEmpty).length;
-        if (aPending != bPending) return bPending.compareTo(aPending);
-        return a.key.toLowerCase().compareTo(b.key.toLowerCase());
-      });
-
-    Widget filterChip(String value, String label) {
-      final selected = _qaFilter == value;
-      return ChoiceChip(
-        key: ValueKey('qa-filter-$value'),
-        label: Text(label),
-        selected: selected,
-        visualDensity: VisualDensity.compact,
-        onSelected: (_) => setState(() => _qaFilter = value),
+    // Answers for every company first: they are the ones worth keeping right.
+    final companies = groups.keys.toList()
+      ..sort(
+        (a, b) => a == b
+            ? 0
+            : a == _everyCompany
+            ? -1
+            : b == _everyCompany
+            ? 1
+            : a.toLowerCase().compareTo(b.toLowerCase()),
       );
+    if (_loadingQa && all.isEmpty) {
+      return const [NrSkeletonList(leading: false, padding: EdgeInsets.zero)];
     }
-
+    if (_qaFailed && all.isEmpty) {
+      return [ErrorPanel(error: _qaError ?? '', onRetry: _loadQa)];
+    }
+    if (all.isEmpty) {
+      return [
+        NrEmpty(
+          kind: NrIllustrationKind.done,
+          title: 'No saved answers yet',
+          message: 'When a form asks something new, it appears here. Answer once and the agent reuses it.',
+          actionLabel: 'Add an answer',
+          onAction: _showAddCustomQaModal,
+        ),
+      ];
+    }
     return [
-      Wrap(
-        alignment: WrapAlignment.spaceBetween,
-        crossAxisAlignment: WrapCrossAlignment.center,
-        spacing: 8,
-        runSpacing: 4,
-        children: [
-          Text(
-            '$total Saved Questions',
-            style: TextStyle(
-              fontWeight: FontWeight.w600,
-              fontSize: 13,
-              color: AppTheme.textSecondaryOf(context),
-            ),
+      NrSearchField(
+        fieldKey: const ValueKey('qa-search-field'),
+        controller: _qaSearchCtrl,
+        hint: 'Search questions or companies',
+        onChanged: (v) => setState(() => _qaQuery = v),
+      ),
+      const SizedBox(height: s8),
+      NrChipBar<String>(
+        padding: EdgeInsets.zero,
+        selected: _qaFilter,
+        onSelected: (v) => setState(() => _qaFilter = v),
+        items: [
+          NrChipItem(
+            'all',
+            'All',
+            count: all.length,
+            key: const ValueKey('qa-filter-all'),
           ),
-          TextButton.icon(
-            icon: const Icon(Icons.add_rounded, size: 18),
-            label: const Text('Add Answer'),
-            onPressed: _showAddCustomQaModal,
+          NrChipItem(
+            'unresolved',
+            'Waiting',
+            count: waitingAll,
+            needsYou: true,
+            key: const ValueKey('qa-filter-unresolved'),
+          ),
+          NrChipItem(
+            'answered',
+            'Answered',
+            count: all.length - waitingAll,
+            key: const ValueKey('qa-filter-answered'),
           ),
         ],
       ),
-      if (_loadingQa)
-        const Center(
-          child: Padding(
-            padding: EdgeInsets.all(12),
-            child: CircularProgressIndicator(strokeWidth: 2),
-          ),
-        )
-      else if (_qaList.isEmpty)
-        Container(
-          padding: const EdgeInsets.all(14),
-          decoration: BoxDecoration(
-            color: AppTheme.surfaceOf(context),
-            borderRadius: BorderRadius.circular(10),
-            border: Border.all(color: AppTheme.borderOf(context)),
-          ),
-          child: Text(
-            'No custom screening questions recorded yet. Tap "Add Answer" to pre-fill answers to tricky ATS screening questions.',
-            style: TextStyle(
-              fontSize: 12.5,
-              color: AppTheme.textMutedOf(context),
-            ),
-          ),
-        )
-      else ...[
-        TextField(
-          key: const ValueKey('qa-search-field'),
-          decoration: InputDecoration(
-            isDense: true,
-            prefixIcon: const Icon(Icons.search_rounded, size: 18),
-            hintText: 'Search questions or company...',
-            border: OutlineInputBorder(
-              borderRadius: BorderRadius.circular(10),
-            ),
-          ),
-          onChanged: (v) => setState(() => _qaQuery = v),
+      if (waiting.isEmpty && groups.isEmpty)
+        NrEmpty(
+          kind: query.isEmpty
+              ? NrIllustrationKind.done
+              : NrIllustrationKind.search,
+          title: query.isEmpty ? 'Nothing here' : 'No question matches that',
+          message: query.isEmpty && _qaFilter == 'unresolved'
+              ? 'Every question has an answer.'
+              : 'Try another word or choose All.',
         ),
-        const SizedBox(height: 8),
-        Wrap(
-          spacing: 8,
-          runSpacing: 6,
-          children: [
-            filterChip('all', 'All ($total)'),
-            filterChip('unresolved', 'Waiting ($unresolvedCount)'),
-            filterChip('answered', 'Answered ($answeredCount)'),
-          ],
+      if (waiting.isNotEmpty)
+        NrSection(
+          title: 'Waiting for you',
+          child: NrGroup(children: [for (final q in waiting) _waitingRow(q)]),
         ),
-        const SizedBox(height: 8),
-        if (groupEntries.isEmpty)
-          Padding(
-            padding: const EdgeInsets.symmetric(vertical: 12),
-            child: Text(
-              'No questions match your filter.',
-              style: TextStyle(
-                fontSize: 12.5,
-                color: AppTheme.textMutedOf(context),
-              ),
-            ),
-          )
-        else
-          for (final entry in groupEntries)
-            () {
-              final pending = entry.value
-                  .where((q) => '${q['answer'] ?? ''}'.trim().isEmpty)
-                  .length;
-              final autoExpand =
-                  query.isNotEmpty || _qaFilter == 'unresolved';
-              return ExpansionTile(
-                key: ValueKey('qa-group-${entry.key}-$_qaFilter-$query'),
-                tilePadding: const EdgeInsets.symmetric(horizontal: 6),
-                initiallyExpanded: autoExpand,
-                title: Text(
-                  entry.key,
-                  style: TextStyle(
-                    fontWeight: FontWeight.w600,
-                    fontSize: 13.5,
-                    color: AppTheme.textOf(context),
-                  ),
+      if (companies.isNotEmpty)
+        NrSection(
+          title: 'Answered',
+          child: NrGroup(
+            dividerIndent: _rowIndent,
+            children: [
+              for (final company in companies)
+                ..._companyRows(
+                  company,
+                  groups[company]!,
+                  forceOpen: query.isNotEmpty,
                 ),
-                subtitle: Text(
-                  pending > 0
-                      ? '${entry.value.length} questions · $pending waiting'
-                      : '${entry.value.length} answered',
-                  style: TextStyle(
-                    fontSize: 12,
-                    color: pending > 0
-                        ? AppTheme.warnOf(context)
-                        : AppTheme.textSecondaryOf(context),
-                  ),
-                ),
-                children: [
-                  for (final q in entry.value) _buildQaItem(q),
-                ],
-              );
-            }(),
-      ],
+            ],
+          ),
+        ),
     ];
   }
 
-  Widget _buildQaItem(dynamic q) {
-    final qMap = q as Map<String, dynamic>;
-    final question = questionLabel(qMap);
-    final answer = '${qMap['answer'] ?? ''}';
-    final qid = qMap['id'] as int;
-    final company = '${qMap['company'] ?? ''}'.trim();
-    final scope = '${qMap['scope'] ?? company}'.trim();
-    final scopeLabel = scope.isEmpty
-        ? 'All companies'
-        : scope == '__unknown_company__'
-            ? 'Company unknown'
-            : company.isNotEmpty ? company : scope;
-
-    return Container(
-      key: ValueKey('saved-question-$qid'),
-      margin: const EdgeInsets.only(bottom: 8),
-      padding: const EdgeInsets.all(12),
-      decoration: BoxDecoration(
-        color: AppTheme.surfaceOf(context),
-        borderRadius: BorderRadius.circular(10),
-        border: Border.all(color: AppTheme.borderOf(context)),
-      ),
+  Widget _waitingRow(Map<String, dynamic> q) {
+    final options = _optionsOf(q);
+    final asked = _asked(q);
+    // A short single choice is offered right here; the sheet only confirms it.
+    final quick =
+        options.isNotEmpty &&
+        options.length <= 4 &&
+        !_isListQuestion(q) &&
+        options.every((o) => o.length <= 24);
+    return Padding(
+      key: ValueKey('saved-question-${q['id']}'),
+      padding: const EdgeInsets.all(s16),
       child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          Text(
-            question,
-            style: TextStyle(
-              fontWeight: FontWeight.w600,
-              fontSize: 13,
-              color: AppTheme.textOf(context),
-            ),
-          ),
-          const SizedBox(height: 4),
-          Chip(
-            label: Text(scopeLabel, overflow: TextOverflow.ellipsis),
-            visualDensity: VisualDensity.compact,
-          ),
-          Text(
-            answer.isNotEmpty
-                ? 'Answer: $answer'
-                : 'Waiting for answer (unresolved)',
-            style: TextStyle(
-              fontSize: 12,
-              fontWeight: answer.isNotEmpty
-                  ? FontWeight.normal
-                  : FontWeight.w600,
-              color: answer.isNotEmpty
-                  ? AppTheme.textSecondaryOf(context)
-                  : AppTheme.warnOf(context),
-            ),
-          ),
-          Wrap(
-            spacing: 8,
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              TextButton.icon(
-                icon: const Icon(Icons.edit_rounded, size: 16),
-                label: const Text('Edit'),
-                onPressed: _qaBusy
-                    ? null
-                    : () => _editQa(qid, question, answer, requiresCountry: qMap['requires_country'] == true),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      questionLabel(q),
+                      style: nrType(context, NrType.text, strong: true),
+                    ),
+                    const SizedBox(height: s4),
+                    _quiet(
+                      [
+                        _scopeLine(q),
+                        if (asked.isNotEmpty) asked.toLowerCase(),
+                      ].join(', '),
+                    ),
+                  ],
+                ),
               ),
-              TextButton.icon(
-                icon: const Icon(Icons.delete_outline_rounded, size: 16),
-                label: const Text('Delete'),
-                onPressed: _qaBusy ? null : () => _deleteQa(qid, question),
+              Transform.translate(
+                offset: const Offset(s8, -s8),
+                child: _qaButton(
+                  'trash-2',
+                  'Delete',
+                  () => _deleteQa(q['id'] as int, questionLabel(q)),
+                ),
               ),
             ],
           ),
+          const SizedBox(height: s8),
+          if (quick)
+            NrChoiceGrid<String>(
+              choices: [for (final option in options) NrChoice(option, option)],
+              selected: const {},
+              onSelected: _qaBusy
+                  ? null
+                  : (option) => _editQa(q, choice: option),
+            )
+          else
+            Align(
+              alignment: Alignment.centerLeft,
+              child: Transform.translate(
+                offset: const Offset(-s8, 0),
+                child: NrButton(
+                  label: 'Answer',
+                  kind: NrButtonKind.needsYouPlain,
+                  expand: false,
+                  onPressed: _qaBusy ? null : () => _editQa(q),
+                ),
+              ),
+            ),
         ],
+      ),
+    );
+  }
+
+  Widget _qaButton(String icon, String tooltip, VoidCallback run) => IconButton(
+    tooltip: tooltip,
+    onPressed: _qaBusy ? null : run,
+    icon: LucideIcon(icon, size: s24, color: AppTheme.textSecondaryOf(context)),
+  );
+
+  List<Widget> _companyRows(
+    String company,
+    List<Map<String, dynamic>> rows, {
+    required bool forceOpen,
+  }) {
+    final open = forceOpen || _openCompanies.contains(company);
+    return [
+      Semantics(
+        key: ValueKey('qa-group-$company'),
+        button: true,
+        expanded: open,
+        child: NrListRow(
+          leading: company == _everyCompany
+              ? const NrIconTile('globe', tint: NrTint.profile)
+              : NrMonogram(company),
+          title: company,
+          subtitle: '${rows.length} ${rows.length == 1 ? 'answer' : 'answers'}',
+          trailing: AnimatedRotation(
+            turns: open ? .5 : 0,
+            duration: nrMotion(context),
+            child: LucideIcon(
+              'chevron-down',
+              size: s16,
+              color: AppTheme.textSecondaryOf(context),
+            ),
+          ),
+          onTap: () => setState(
+            () => open
+                ? _openCompanies.remove(company)
+                : _openCompanies.add(company),
+          ),
+        ),
+      ),
+      if (open)
+        for (final q in rows) _savedRow(q),
+    ];
+  }
+
+  Widget _savedRow(Map<String, dynamic> q) {
+    final question = questionLabel(q);
+    final asked = _asked(q);
+    return InkWell(
+      key: ValueKey('saved-question-${q['id']}'),
+      onTap: _qaBusy ? null : () => _editQa(q),
+      child: Padding(
+        padding: EdgeInsets.fromLTRB(_rowIndent, s8, s8, s8),
+        child: Row(
+          children: [
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  _quiet(question),
+                  Text(
+                    _readableAnswer('${q['answer'] ?? ''}'),
+                    style: nrType(context, NrType.text, strong: true),
+                  ),
+                  if (asked.isNotEmpty) _quiet(asked),
+                ],
+              ),
+            ),
+            _qaButton('pencil', 'Edit', () => _editQa(q)),
+            _qaButton(
+              'trash-2',
+              'Delete',
+              () => _deleteQa(q['id'] as int, question),
+            ),
+          ],
+        ),
       ),
     );
   }
 }
 
+List<String> _optionsOf(Map<String, dynamic> q) =>
+    (q['options'] as List? ?? const [])
+        .map((o) => '$o'.trim())
+        .where((o) => o.isNotEmpty)
+        .toList();
+
+/// Items of an answer saved as a list, or null for a plain answer.
+List<String>? _listAnswer(String answer) {
+  if (!answer.trimLeft().startsWith('[')) return null;
+  try {
+    if (jsonDecode(answer) is! List) return null;
+  } on FormatException {
+    return null;
+  }
+  return parseMultiItems(answer);
+}
+
+String _readableAnswer(String answer) =>
+    _listAnswer(answer)?.join(', ') ?? answer;
+
+bool _isListQuestion(Map<String, dynamic> q) =>
+    q['multi'] == true ||
+    isChipListQuestion(q) ||
+    _listAnswer('${q['answer'] ?? ''}') != null;
+
+/// Plain name of a server profile field such as "compensation.notice_period_days".
+String profileFieldName(String field) {
+  final key = field.split(' ').first.split('.').last;
+  return switch (key) {
+    'current_ctc_inr' => 'current pay',
+    'expected_ctc_inr' => 'expected pay',
+    'notice_period_days' => 'notice period',
+    'resume_path' => 'resume',
+    'phone' => 'phone number',
+    _ => key.replaceAll('_', ' '),
+  };
+}
+
+/// Answer one saved or waiting question.
+class _AnswerSheet extends StatefulWidget {
+  const _AnswerSheet({
+    required this.question,
+    required this.scope,
+    this.choice,
+  });
+
+  final Map<String, dynamic> question;
+  final String scope;
+
+  /// Option already tapped in the list.
+  final String? choice;
+
+  @override
+  State<_AnswerSheet> createState() => _AnswerSheetState();
+}
+
+class _AnswerSheetState extends State<_AnswerSheet> {
+  late final _options = _optionsOf(widget.question);
+  late final _isList = _isListQuestion(widget.question);
+  late final String _saved = '${widget.question['answer'] ?? ''}';
+  late final _text = TextEditingController(
+    text: _isList ? '' : widget.choice ?? _saved,
+  );
+  late List<String> _items = _isList && _saved.trim().isNotEmpty
+      ? parseMultiItems(_saved)
+      : const [];
+  final _country = TextEditingController();
+  String? _error;
+  String? _countryError;
+
+  bool get _needsCountry => widget.question['requires_country'] == true;
+
+  @override
+  void dispose() {
+    _text.dispose();
+    _country.dispose();
+    super.dispose();
+  }
+
+  void _save() {
+    final answer = _isList
+        ? encodeMultiItems(_items, pendingText: _text.text)
+        : _text.text.trim();
+    final country = _country.text.trim();
+    setState(() {
+      _error = answer.isEmpty ? 'Enter an answer' : null;
+      _countryError = _needsCountry && country.isEmpty
+          ? 'Enter a country'
+          : null;
+    });
+    if (_error != null || _countryError != null) return;
+    Navigator.pop(context, (
+      answer: answer,
+      country: _needsCountry ? country : null,
+    ));
+  }
+
+  @override
+  Widget build(BuildContext context) => NrSheet(
+    title: questionLabel(widget.question),
+    subtitle: widget.scope,
+    footer: NrButton(label: 'Save answer', onPressed: _save),
+    child: Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        if (_isList && _options.isNotEmpty)
+          MultiSelectChipGroup(
+            options: {..._options, ..._items}.toList(),
+            selected: _items,
+            onChanged: (items) => setState(() => _items = items),
+          )
+        else if (_isList)
+          MultiItemChipField(
+            items: _items,
+            controller: _text,
+            onChanged: (items) => setState(() => _items = items),
+          )
+        else ...[
+          if (_options.isNotEmpty) ...[
+            ListenableBuilder(
+              listenable: _text,
+              builder: (context, _) => NrChoiceGrid<String>(
+                choices: [
+                  for (final option in _options) NrChoice(option, option),
+                ],
+                selected: {_text.text.trim()},
+                onSelected: (option) => _text.text = option,
+              ),
+            ),
+            const SizedBox(height: s16),
+          ],
+          NrLabelled(
+            'Answer',
+            child: TextField(
+              controller: _text,
+              autofocus: _options.isEmpty,
+              minLines: 1,
+              maxLines: 6,
+              style: nrType(context, NrType.text),
+              decoration: InputDecoration(errorText: _error),
+            ),
+          ),
+        ],
+        if (_isList && _error != null) ...[
+          const SizedBox(height: s8),
+          Text(
+            _error!,
+            style: nrType(
+              context,
+              NrType.small,
+              color: AppTheme.errorOf(context),
+            ),
+          ),
+        ],
+        if (_needsCountry) ...[
+          const SizedBox(height: s16),
+          NrLabelled(
+            'Country of employment',
+            child: TextField(
+              controller: _country,
+              style: nrType(context, NrType.text),
+              decoration: InputDecoration(
+                helperText: 'The right answer depends on the country.',
+                errorText: _countryError,
+              ),
+            ),
+          ),
+        ],
+      ],
+    ),
+  );
+}
+
+/// Save an answer before any form asks for it.
 class _AddCustomQaSheet extends StatefulWidget {
   const _AddCustomQaSheet({required this.onSave, required this.onError});
 
@@ -3078,86 +3527,49 @@ class _AddCustomQaSheetState extends State<_AddCustomQaSheet> {
   }
 
   @override
-  Widget build(BuildContext context) {
-    return Padding(
-      padding: EdgeInsets.only(
-        left: 20,
-        right: 20,
-        top: 20,
-        bottom: MediaQuery.of(context).viewInsets.bottom + 20,
-      ),
-      child: SingleChildScrollView(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Row(
-              children: [
-                Icon(
-                  Icons.help_outline_rounded,
-                  color: AppTheme.primaryOf(context),
-                  size: 22,
-                ),
-                const SizedBox(width: 8),
-                Expanded(
-                  child: Text(
-                    'Pre-Answer ATS Question',
-                    style: TextStyle(
-                      fontSize: 18,
-                      fontWeight: FontWeight.w700,
-                      color: AppTheme.textOf(context),
-                    ),
-                  ),
-                ),
-                IconButton(
-                  tooltip: 'Close',
-                  icon: const Icon(Icons.close_rounded),
-                  onPressed: () => Navigator.pop(context),
-                ),
-              ],
+  Widget build(BuildContext context) => NrSheet(
+    title: 'Add an answer',
+    subtitle: 'For facts any company may ask, such as your notice period. Answer one company’s own question from its waiting row.',
+    footer: NrButton(label: 'Save answer', onPressed: _submit),
+    child: Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        NrLabelled(
+          'Question',
+          child: TextField(
+            controller: _qCtrl,
+            autofocus: true,
+            textInputAction: TextInputAction.next,
+            style: nrType(context, NrType.text),
+            onChanged: (_) {
+              if (_qError != null) setState(() => _qError = null);
+            },
+            decoration: InputDecoration(
+              hintText: 'e.g. Notice period (days)',
+              errorText: _qError,
             ),
-            const SizedBox(height: 12),
-            Text(
-              'Save reusable candidate facts, such as your notice period or total experience. Answer employer-specific screening questions from their pending request.',
-              style: TextStyle(fontSize: 13, color: AppTheme.textSecondaryOf(context)),
-            ),
-            const SizedBox(height: 16),
-            TextField(
-              controller: _qCtrl,
-              onChanged: (_) {
-                if (_qError != null) setState(() => _qError = null);
-              },
-              decoration: InputDecoration(
-                labelText: 'Question or Field Label',
-                hintText: 'e.g. Notice period (days)',
-                errorText: _qError,
-              ),
-            ),
-            const SizedBox(height: 12),
-            TextField(
-              controller: _aCtrl,
-              onChanged: (_) {
-                if (_aError != null) setState(() => _aError = null);
-              },
-              decoration: InputDecoration(
-                labelText: 'Your Saved Answer',
-                hintText: 'e.g. 30',
-                errorText: _aError,
-              ),
-            ),
-            const SizedBox(height: 16),
-            SizedBox(
-              width: double.infinity,
-              child: FilledButton(
-                onPressed: _submit,
-                child: const Text('Save Answer'),
-              ),
-            ),
-          ],
+          ),
         ),
-      ),
-    );
-  }
+        const SizedBox(height: s16),
+        NrLabelled(
+          'Your answer',
+          child: TextField(
+            controller: _aCtrl,
+            minLines: 1,
+            maxLines: 5,
+            style: nrType(context, NrType.text),
+            onChanged: (_) {
+              if (_aError != null) setState(() => _aError = null);
+            },
+            decoration: InputDecoration(
+              hintText: 'e.g. 30',
+              errorText: _aError,
+            ),
+          ),
+        ),
+      ],
+    ),
+  );
 }
 
 class _ResponsiveFields extends StatelessWidget {
@@ -3180,7 +3592,7 @@ class _ResponsiveFields extends StatelessWidget {
             if (child is Expanded)
               child.child
             else if (child is SizedBox)
-              const SizedBox(height: 12)
+              const SizedBox(height: s16)
             else
               child,
         ],

@@ -5,6 +5,7 @@ import 'package:agentic_job_seeker/state/providers.dart';
 import 'package:agentic_job_seeker/ui/screens/profile_screen.dart';
 import 'package:agentic_job_seeker/ui/screens/runs_screen.dart';
 import 'package:agentic_job_seeker/ui/theme.dart';
+import 'package:agentic_job_seeker/ui/widgets/nextrole.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -13,6 +14,7 @@ import 'package:http/http.dart' as http;
 
 import 'profile_details_helper.dart';
 import 'ui_regression_test.dart' show testApp, testClient;
+import 'field_finder.dart';
 
 const _sendsLabel = 'Scheduled autopilot sends real applications';
 
@@ -21,10 +23,7 @@ Map<String, dynamic> _profile({
   Object? dryRunDefault = true,
 }) => {
   'applicant': {'name': 'Fixture candidate'},
-  'safety': {
-    'confirmed_by_user': confirmed,
-    'dry_run_default': ?dryRunDefault,
-  },
+  'safety': {'confirmed_by_user': confirmed, 'dry_run_default': ?dryRunDefault},
   'autopilot': {'schedule_every_hours': 2},
   'limits': {'max_applies_per_day_total': 12},
 };
@@ -62,8 +61,8 @@ Future<List<Map<String, dynamic>>> _pumpProfile(
   return writes;
 }
 
-SwitchListTile _sendsSwitch(WidgetTester tester) =>
-    tester.widget<SwitchListTile>(find.widgetWithText(SwitchListTile, _sendsLabel));
+NrSwitchRow _sendsSwitch(WidgetTester tester) =>
+    tester.widget<NrSwitchRow>(find.widgetWithText(NrSwitchRow, _sendsLabel));
 
 Widget _runApp(Map<String, dynamic> run, Map<String, dynamic> profile) {
   final router = GoRouter(
@@ -82,19 +81,14 @@ Widget _runApp(Map<String, dynamic> run, Map<String, dynamic> profile) {
     overrides: [
       clientProvider.overrideWithValue(
         testClient(
-          handler: (request) async => http.Response(
-            jsonEncode({'profile': profile, 'yaml': ''}),
-            200,
-          ),
+          handler: (request) async =>
+              http.Response(jsonEncode({'profile': profile, 'yaml': ''}), 200),
         ),
       ),
       runDetailProvider.overrideWith((ref, id) async => run),
       attentionProvider.overrideWith((ref) async => []),
     ],
-    child: MaterialApp.router(
-      theme: AppTheme.darkTheme,
-      routerConfig: router,
-    ),
+    child: MaterialApp.router(theme: AppTheme.darkTheme, routerConfig: router),
   );
 }
 
@@ -123,14 +117,14 @@ void main() {
     (tester) async {
       final writes = await _pumpProfile(tester, _profile(confirmed: true));
       expect(_sendsSwitch(tester).value, isFalse);
-      await tester.tap(find.text(_sendsLabel));
+      await tapProfileText(tester, _sendsLabel);
       await tester.pumpAndSettle();
       expect(
         find.text(
           'Full Autopilot will send real applications every 2 hours, up to your '
           'daily limit of 12. This changes your shared default, so scheduled '
           'emails and scheduled application alarms that use the default also '
-          'become real. You can stop it any time with the Stop button on Home.',
+          'become real. You can stop it any time with the Automatic mode switch on Home.',
         ),
         findsOneWidget,
       );
@@ -138,13 +132,12 @@ void main() {
       await tester.pumpAndSettle();
       expect(_sendsSwitch(tester).value, isFalse);
 
-      await tester.tap(find.text(_sendsLabel));
+      await tapProfileText(tester, _sendsLabel);
       await tester.pumpAndSettle();
       await tester.tap(find.text('Turn on sending'));
       await tester.pumpAndSettle();
       expect(_sendsSwitch(tester).value, isTrue);
-      await tester.tap(find.text('Save Profile'));
-      await tester.pumpAndSettle();
+      await saveProfile(tester);
       expect(writes.single, {
         'safety': {'dry_run_default': false},
       });
@@ -160,12 +153,11 @@ void main() {
       _profile(confirmed: true, dryRunDefault: false),
     );
     expect(_sendsSwitch(tester).value, isTrue);
-    await tester.tap(find.text(_sendsLabel));
+    await tapProfileText(tester, _sendsLabel);
     await tester.pumpAndSettle();
     expect(find.byType(AlertDialog), findsNothing);
     expect(_sendsSwitch(tester).value, isFalse);
-    await tester.tap(find.text('Save Profile'));
-    await tester.pumpAndSettle();
+    await saveProfile(tester);
     expect(writes.single, {
       'safety': {'dry_run_default': true},
     });
@@ -179,47 +171,48 @@ void main() {
       tester,
       _profile(confirmed: true, dryRunDefault: false),
     );
-    await tester.tap(find.text('Enable live emails and applications'));
+    await tapProfileText(tester, 'Enable live emails and applications');
     await tester.pumpAndSettle();
     expect(_sendsSwitch(tester).value, isFalse);
     expect(_sendsSwitch(tester).onChanged, isNull);
-    await tester.tap(find.text('Save Profile'));
-    await tester.pumpAndSettle();
+    await saveProfile(tester);
     expect(writes.single, {
       'safety': {'confirmed_by_user': false, 'dry_run_default': true},
     });
     await tester.pumpWidget(const SizedBox());
   });
 
-  testWidgets('a finished preview says nothing was sent and links to the switch', (
-    tester,
-  ) async {
-    await tester.pumpWidget(_runApp(_previewRun, _profile(confirmed: true)));
-    await tester.pumpAndSettle();
-    expect(
-      find.text('Preview only. Nothing was sent to employers.'),
-      findsOneWidget,
-    );
-    await tester.tap(find.widgetWithText(TextButton, 'Turn on sending'));
-    await tester.pumpAndSettle();
-    expect(find.text('profile-page'), findsOneWidget);
-    await tester.pumpWidget(const SizedBox());
-  });
+  testWidgets(
+    'a finished preview says nothing was sent and links to the switch',
+    (tester) async {
+      await tester.pumpWidget(_runApp(_previewRun, _profile(confirmed: true)));
+      await tester.pumpAndSettle();
+      expect(
+        find.text('Practice mode: nothing was sent to employers.'),
+        findsOneWidget,
+      );
+      await tester.tap(find.widgetWithText(TextButton, 'Turn on sending'));
+      await tester.pumpAndSettle();
+      expect(find.text('profile-page'), findsOneWidget);
+      await tester.pumpWidget(const SizedBox());
+    },
+  );
 
-  testWidgets('a preview with sending already on shows the line but no button', (
-    tester,
-  ) async {
-    await tester.pumpWidget(
-      _runApp(_previewRun, _profile(confirmed: true, dryRunDefault: false)),
-    );
-    await tester.pumpAndSettle();
-    expect(
-      find.text('Preview only. Nothing was sent to employers.'),
-      findsOneWidget,
-    );
-    expect(find.widgetWithText(TextButton, 'Turn on sending'), findsNothing);
-    await tester.pumpWidget(const SizedBox());
-  });
+  testWidgets(
+    'a preview with sending already on shows the line but no button',
+    (tester) async {
+      await tester.pumpWidget(
+        _runApp(_previewRun, _profile(confirmed: true, dryRunDefault: false)),
+      );
+      await tester.pumpAndSettle();
+      expect(
+        find.text('Practice mode: nothing was sent to employers.'),
+        findsOneWidget,
+      );
+      expect(find.widgetWithText(TextButton, 'Turn on sending'), findsNothing);
+      await tester.pumpWidget(const SizedBox());
+    },
+  );
 
   testWidgets('a live run shows nothing extra', (tester) async {
     await tester.pumpWidget(
@@ -227,7 +220,7 @@ void main() {
     );
     await tester.pumpAndSettle();
     expect(
-      find.text('Preview only. Nothing was sent to employers.'),
+      find.text('Practice mode: nothing was sent to employers.'),
       findsNothing,
     );
     expect(find.text('Turn on sending'), findsNothing);
@@ -291,31 +284,28 @@ void main() {
       expect(profileGets, 1);
 
       // Enable live sending, save -> server commits false, then throws timeout.
-      await tester.tap(find.text(_sendsLabel));
+      await tapProfileText(tester, _sendsLabel);
       await tester.pumpAndSettle();
       await tester.tap(find.text('Turn on sending'));
       await tester.pumpAndSettle();
-      await tester.tap(find.text('Save Profile'));
-      await tester.pumpAndSettle();
+      await saveProfile(tester);
       expect(serverDryRunDefault, isFalse);
       expect(find.textContaining('Save failed'), findsOneWidget);
 
       // Switch back to preview. Next save fails profile reload -> must NOT say
       // "No profile changes to save."
-      await tester.tap(find.text(_sendsLabel));
+      await tapProfileText(tester, _sendsLabel);
       await tester.pumpAndSettle();
       expect(_sendsSwitch(tester).value, isFalse);
       failNextProfileGet = true;
-      await tester.tap(find.text('Save Profile'));
-      await tester.pumpAndSettle();
+      await saveProfile(tester);
       expect(find.text('No profile changes to save.'), findsNothing);
       expect(find.textContaining('Save failed'), findsOneWidget);
       expect(serverDryRunDefault, isFalse);
 
       // Try saving again: reload succeeds, sees server has false, sends true,
       // then _load() refreshes the saved profile!
-      await tester.tap(find.text('Save Profile'));
-      await tester.pumpAndSettle();
+      await saveProfile(tester);
       expect(profileGets, 4);
       expect(patches, [
         {
@@ -364,7 +354,8 @@ void main() {
                 confirmed: true,
                 dryRunDefault: serverDryRunDefault,
               );
-              (prof['applicant'] as Map<String, dynamic>)['phone'] = serverPhone;
+              (prof['applicant'] as Map<String, dynamic>)['phone'] =
+                  serverPhone;
               return http.Response(
                 jsonEncode({'profile': prof, 'yaml': ''}),
                 200,
@@ -377,20 +368,14 @@ void main() {
       expect(_sendsSwitch(tester).value, isTrue);
 
       // Edit only the name field (leave safety switches untouched).
-      await openProfileDetails(tester);
-      await tester.ensureVisible(find.text('Location & Contact Details'));
-      await tester.tap(find.text('Location & Contact Details'));
-      await tester.pumpAndSettle();
-      final nameField = find.byWidgetPredicate(
-        (w) => w is TextField && w.decoration?.labelText == 'Full Name',
-      );
+      await openProfileDetails(tester, 'Contact and location');
+      final nameField = fieldLabelled('Full name');
       await tester.ensureVisible(nameField);
       await tester.enterText(nameField, 'Updated candidate');
       await tester.pumpAndSettle();
 
       // First save fails.
-      await tester.tap(find.text('Save Profile'));
-      await tester.pumpAndSettle();
+      await saveProfile(tester);
       expect(patches, hasLength(1));
       expect(
         find.textContaining('Save failed', skipOffstage: false),
@@ -402,8 +387,7 @@ void main() {
       serverPhone = '+91 9876543210';
 
       // Retry the name-only save.
-      await tester.tap(find.text('Save Profile'));
-      await tester.pumpAndSettle();
+      await saveProfile(tester);
 
       expect(patches, [
         {
@@ -414,6 +398,8 @@ void main() {
         },
       ]);
       expect(patches.last.containsKey('safety'), isFalse);
+      await tester.tap(find.byTooltip('Back'));
+      await tester.pumpAndSettle();
       await tester.ensureVisible(find.text(_sendsLabel));
       await tester.pumpAndSettle();
       expect(_sendsSwitch(tester).value, isFalse);
@@ -466,12 +452,11 @@ void main() {
       );
       await tester.pumpAndSettle();
 
-      await tester.tap(find.text(_sendsLabel));
+      await tapProfileText(tester, _sendsLabel);
       await tester.pumpAndSettle();
       await tester.tap(find.text('Turn on sending'));
       await tester.pumpAndSettle();
-      await tester.tap(find.text('Save Profile'));
-      await tester.pumpAndSettle();
+      await saveProfile(tester);
       expect(patches, [
         {
           'safety': {'dry_run_default': false},
@@ -480,8 +465,7 @@ void main() {
 
       // Another client revokes confirmed_by_user before retry.
       serverConfirmed = false;
-      await tester.tap(find.text('Save Profile'));
-      await tester.pumpAndSettle();
+      await saveProfile(tester);
 
       expect(patches, hasLength(1));
       expect(find.text('No profile changes to save.'), findsOneWidget);

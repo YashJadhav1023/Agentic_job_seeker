@@ -1,6 +1,8 @@
 import 'dart:async';
+import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
@@ -29,15 +31,27 @@ import 'screens/tools_screen.dart';
 import 'theme.dart';
 import 'widgets/device_registration_scope.dart';
 import 'widgets/lucide_icon.dart';
+import 'widgets/nextrole.dart';
 import 'widgets/nextrole_nav.dart';
+import 'widgets/nr_glass.dart';
 import 'widgets/review_widgets.dart';
 
-GoRouter buildRouter({String initialLocation = '/'}) => GoRouter(
+GoRouter buildRouter({String initialLocation = '/'}) {
+  final openSheets = ValueNotifier<int>(0);
+  return _routerFor(initialLocation, openSheets);
+}
+
+GoRouter _routerFor(
+  String initialLocation,
+  ValueNotifier<int> openSheets,
+) => GoRouter(
   initialLocation: initialLocation,
+  // Every sheet opens on the root navigator.
+  observers: [NrSheetObserver(openSheets)],
   routes: [
     StatefulShellRoute.indexedStack(
       builder: (context, state, shell) =>
-          _Shell(shell: shell, path: state.uri.path),
+          _Shell(shell: shell, path: state.uri.path, openSheets: openSheets),
       branches: [
         StatefulShellBranch(
           routes: [GoRoute(path: '/', builder: (_, _) => const HomeScreen())],
@@ -115,6 +129,7 @@ GoRouter buildRouter({String initialLocation = '/'}) => GoRouter(
         key: ValueKey('settings:${s.uri.query}'),
         focusServer: s.uri.queryParameters['focus'] == 'server',
         focusToken: s.uri.queryParameters['focus'] == 'token',
+        focusAppearance: s.uri.queryParameters['focus'] == 'appearance',
       ),
     ),
     // Full-screen editor on the root navigator. It must be pushable from
@@ -253,23 +268,48 @@ class _ShellBack extends StatelessWidget {
   }
 }
 
-class _Shell extends ConsumerWidget {
-  const _Shell({required this.shell, required this.path});
+class _Shell extends ConsumerStatefulWidget {
+  const _Shell({
+    required this.shell,
+    required this.path,
+    required this.openSheets,
+  });
   final StatefulNavigationShell shell;
   final String path;
+  final ValueNotifier<int> openSheets;
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) =>
-      _ShellBack(shell: shell, path: path, child: _layout(context, ref));
+  ConsumerState<_Shell> createState() => _ShellState();
+}
 
-  Widget _layout(BuildContext context, WidgetRef ref) {
+class _ShellState extends ConsumerState<_Shell> {
+  final _bars = NrBarHost();
+
+  @override
+  void dispose() {
+    _bars.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => NrBarScope(
+    host: _bars,
+    child: _ShellBack(
+      shell: widget.shell,
+      path: widget.path,
+      child: _layout(context),
+    ),
+  );
+
+  Widget _layout(BuildContext context) {
+    final _Shell(:shell, :path, :openSheets) = widget;
     final width = MediaQuery.sizeOf(context).width;
-    final largeText = MediaQuery.textScalerOf(context).scale(14) > 21;
+    final largeText = nrVeryLargeText(context);
     void select(int index) => shell.goBranch(
       index,
       initialLocation: index == shell.currentIndex || index == 4,
     );
-    // Amber dot on Jobs matches Home's "N jobs need review" and the Needs review tab.
+    // The dot on Jobs matches Home's review count and the Needs review stage.
     final pending = ref.watch(clientProvider) == null
         ? 0
         : reviewNeedsCount(ref.watch(reviewProvider).value) ?? 0;
@@ -277,49 +317,56 @@ class _Shell extends ConsumerWidget {
       return Scaffold(
         body: Row(
           children: [
-            SafeArea(
-              child: LayoutBuilder(
-                builder: (context, constraints) => SingleChildScrollView(
-                  child: ConstrainedBox(
-                    constraints: BoxConstraints(minHeight: constraints.maxHeight),
-                    child: IntrinsicHeight(
-                      child: NavigationRail(
-                        selectedIndex: shell.currentIndex,
-                        onDestinationSelected: select,
-                        extended: width >= 1120 && !largeText,
-                        labelType: width >= 1120 && !largeText
-                            ? NavigationRailLabelType.none
-                            : NavigationRailLabelType.all,
-                        leading: Padding(
-                          padding: EdgeInsets.symmetric(
-                            vertical: constraints.maxHeight < 520 ? 8 : 20,
-                          ),
-                          child: Container(
-                            width: 32,
-                            height: 32,
-                            alignment: Alignment.center,
-                            decoration: BoxDecoration(
-                              color: AppTheme.primarySoftOf(context),
-                              borderRadius: BorderRadius.circular(10),
-                            ),
-                            child: Text(
-                              'NR',
-                              style: TextStyle(
-                                fontFamily: AppTheme.fontFamily,
-                                fontSize: 13,
-                                fontWeight: FontWeight.w800,
-                                color: AppTheme.primaryTextOf(context),
+            // The rail's colour reaches the edges of the screen, also behind
+            // the system bars.
+            ColoredBox(
+              color: NrColors.of(context).card,
+              child: SafeArea(
+                child: LayoutBuilder(
+                  builder: (context, constraints) => SingleChildScrollView(
+                    child: ConstrainedBox(
+                      constraints: BoxConstraints(
+                        minHeight: constraints.maxHeight,
+                      ),
+                      child: IntrinsicHeight(
+                        child: NavigationRail(
+                          selectedIndex: shell.currentIndex,
+                          onDestinationSelected: select,
+                          extended: width >= 1120 && !largeText,
+                          labelType: width >= 1120 && !largeText
+                              ? NavigationRailLabelType.none
+                              : NavigationRailLabelType.all,
+                          // A phone on its side has room for the five names or
+                          // for the mark, not for both.
+                          leading: constraints.maxHeight < 440
+                              ? null
+                              : const Padding(
+                                  padding: EdgeInsets.symmetric(vertical: s16),
+                                  child: NrBrandMark(),
+                                ),
+                          destinations: [
+                            for (final (i, item) in nextRoleNavItems.indexed)
+                              NavigationRailDestination(
+                                icon: i == 2 && pending > 0
+                                    ? Stack(
+                                        clipBehavior: Clip.none,
+                                        children: [
+                                          LucideIcon(item.icon, size: s24),
+                                          Positioned(
+                                            top: -2,
+                                            right: -6,
+                                            child: Semantics(
+                                              label: 'Needs you',
+                                              child: const NrDot(),
+                                            ),
+                                          ),
+                                        ],
+                                      )
+                                    : LucideIcon(item.icon, size: s24),
+                                label: Text(item.label),
                               ),
-                            ),
-                          ),
+                          ],
                         ),
-                        destinations: [
-                          for (final item in nextRoleNavItems)
-                            NavigationRailDestination(
-                              icon: LucideIcon(item.icon, size: 20),
-                              label: Text(item.label),
-                            ),
-                        ],
                       ),
                     ),
                   ),
@@ -332,16 +379,48 @@ class _Shell extends ConsumerWidget {
         ),
       );
     }
-    return Scaffold(
-      body: shell,
-      bottomNavigationBar: NextRoleNavBar(
-        selectedIndex: shell.currentIndex,
-        onSelected: select,
-        badgeIndexes: {if (pending > 0) 2},
+    // Pages with an action bar of their own, or with one task to finish.
+    final onlyPage = path == '/documents' || path == '/settings/resume';
+    return ListenableBuilder(
+      listenable: Listenable.merge([openSheets, _bars]),
+      builder: (context, _) => Scaffold(
+        extendBody: true,
+        // A page places its messages by the view padding, which knows nothing
+        // of the bar the page runs under.
+        body: Builder(
+          builder: (context) {
+            final media = MediaQuery.of(context);
+            return MediaQuery(
+              data: media.copyWith(
+                viewPadding: media.viewPadding.copyWith(
+                  bottom: math.max(
+                    media.viewPadding.bottom,
+                    media.padding.bottom,
+                  ),
+                ),
+              ),
+              child: shell,
+            );
+          },
+        ),
+        bottomNavigationBar: onlyPage || _bars.hasActionBar
+            ? null
+            : openSheets.value > 0
+            // Glass never lies on glass. The space stays, or a page that is
+            // scrolled to its end would jump.
+            ? SizedBox(height: NextRoleNavBar.heightOf(context))
+            : NextRoleNavBar(
+                selectedIndex: shell.currentIndex,
+                onSelected: select,
+                badgeIndexes: {if (pending > 0) 2},
+              ),
       ),
     );
   }
 }
+
+/// Colours of the first moment, before the saved theme is read.
+const _opening = NrColors.morningBlueLight;
 
 class JobSeekerApp extends ConsumerStatefulWidget {
   const JobSeekerApp({super.key, this.router});
@@ -402,8 +481,6 @@ class _JobSeekerAppState extends ConsumerState<JobSeekerApp> {
   bool _started = false;
   bool _openSettingsOnError = false;
   Uri? _lastRouteUri;
-  late final _light = AppTheme.lightTheme;
-  late final _dark = AppTheme.darkTheme;
 
   void _dismissRootPopups() {
     final nav = _router.routerDelegate.navigatorKey.currentState;
@@ -429,6 +506,9 @@ class _JobSeekerAppState extends ConsumerState<JobSeekerApp> {
     super.initState();
     _lastRouteUri = _router.routerDelegate.currentConfiguration.uri;
     _router.routerDelegate.addListener(_onRouteChanged);
+    // Android 15 draws behind the system bars by itself. Older versions leave
+    // a white strip under the glass bar unless they are asked.
+    unawaited(SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge));
   }
 
   void _startAlerts() {
@@ -465,7 +545,7 @@ class _JobSeekerAppState extends ConsumerState<JobSeekerApp> {
       if (!ref.read(settingsProvider).isLoading) {
         return MaterialApp(
           debugShowCheckedModeBanner: false,
-          theme: _light,
+          theme: AppTheme.lightTheme,
           home: Scaffold(
             body: Center(
               child: Column(
@@ -489,18 +569,17 @@ class _JobSeekerAppState extends ConsumerState<JobSeekerApp> {
           ),
         );
       }
-      return const Directionality(
+      return Directionality(
         textDirection: TextDirection.ltr,
-        child: ColoredBox(
-          color: AppTheme.lightBackground,
-          child: Center(
-            child: Text(
-              'Opening NextRole…',
-              style: TextStyle(
-                color: AppTheme.nextRoleBlue,
-                fontFamily: AppTheme.fontFamily,
-                fontWeight: FontWeight.w700,
-                fontSize: 20,
+        child: AnnotatedRegion<SystemUiOverlayStyle>(
+          value: nrOverlayStyle(Brightness.light),
+          child: ColoredBox(
+            // The saved theme is not known yet.
+            color: _opening.ground,
+            child: Center(
+              child: Text(
+                'Opening NextRole…',
+                style: NrType.title.style(color: _opening.button),
               ),
             ),
           ),
@@ -514,14 +593,33 @@ class _JobSeekerAppState extends ConsumerState<JobSeekerApp> {
       unawaited(_fcm.setClient(next));
     });
     final mode = ref.watch(themeModeProvider);
+    final bars = ref.watch(seeThroughBarsProvider);
     return DeviceRegistrationScope(
       controller: _fcm,
       child: MaterialApp.router(
         title: 'NextRole',
         debugShowCheckedModeBanner: false,
-        theme: mode == ThemeMode.dark ? _dark : _light,
+        theme: AppTheme.themeFor(
+          ref.watch(paletteProvider),
+          mode == ThemeMode.dark ? Brightness.dark : Brightness.light,
+        ),
         themeMode: mode,
+        themeAnimationDuration:
+            MediaQuery.maybeDisableAnimationsOf(context) ?? false
+            ? Duration.zero
+            : const Duration(milliseconds: 200),
         routerConfig: _router,
+        builder: (context, child) => AnnotatedRegion<SystemUiOverlayStyle>(
+          value: nrOverlayStyle(Theme.of(context).brightness),
+          child: NrGlassScope(
+            glass: bars.glass,
+            child: NrGlassGuard(
+              active: bars == SeeThroughBars.auto,
+              onSlow: ref.read(seeThroughBarsProvider.notifier).markSlow,
+              child: child ?? const SizedBox.shrink(),
+            ),
+          ),
+        ),
       ),
     );
   }

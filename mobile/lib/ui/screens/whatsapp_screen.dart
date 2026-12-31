@@ -10,11 +10,17 @@ import '../../api/client.dart';
 import '../../state/providers.dart';
 import '../theme.dart';
 import '../widgets/common.dart';
+import '../widgets/lucide_icon.dart';
+import '../widgets/nextrole.dart';
 import 'tool_run_screen.dart' show requireClientFrom;
 
-final whatsappProvider = FutureProvider.autoDispose<Map<String, dynamic>>((ref) async {
+final whatsappProvider = FutureProvider.autoDispose<Map<String, dynamic>>((
+  ref,
+) async {
   final r = await requireClient(ref).call('whatsapp_status');
-  if (r.isError || r.result is! Map) throw ApiException(r.error ?? 'whatsapp_status failed');
+  if (r.isError || r.result is! Map) {
+    throw ApiException(r.error ?? 'whatsapp_status failed');
+  }
   return (r.result as Map).cast<String, dynamic>();
 });
 
@@ -46,6 +52,8 @@ class _WhatsAppScreenState extends ConsumerState<WhatsAppScreen> {
   bool _busy = false;
   Map<String, dynamic>? _preview;
   final _template = TextEditingController();
+  final _scroll = ScrollController();
+  final _previewKey = GlobalKey();
 
   void _insertToken(String token) {
     final value = _template.value;
@@ -58,22 +66,31 @@ class _WhatsAppScreenState extends ConsumerState<WhatsAppScreen> {
       selection: TextSelection.collapsed(offset: start + token.length),
     );
   }
+
   bool _templateLoaded = false;
 
   @override
   void dispose() {
     _poll?.cancel();
     _template.dispose();
+    _scroll.dispose();
     super.dispose();
   }
 
   void _snack(String m) {
-    if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(m)));
+    if (mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(m)));
+    }
   }
 
-  Future<Map<String, dynamic>> _tool(String name, [Map<String, dynamic> args = const {}]) async {
+  Future<Map<String, dynamic>> _tool(
+    String name, [
+    Map<String, dynamic> args = const {},
+  ]) async {
     final r = await requireClientFrom(ref).call(name, args);
-    final res = r.result is Map ? (r.result as Map).cast<String, dynamic>() : <String, dynamic>{};
+    final res = r.result is Map
+        ? (r.result as Map).cast<String, dynamic>()
+        : <String, dynamic>{};
     if (r.isError) throw ApiException(r.error ?? '$name failed');
     return res;
   }
@@ -99,7 +116,9 @@ class _WhatsAppScreenState extends ConsumerState<WhatsAppScreen> {
           return;
         }
         setState(() {
-          _qr = (r['qr'] as String?)?.isNotEmpty == true ? r['qr'] as String : _qr;
+          _qr = (r['qr'] as String?)?.isNotEmpty == true
+              ? r['qr'] as String
+              : _qr;
           _linkNote = '${r['note'] ?? ''}';
         });
       } catch (e) {
@@ -114,7 +133,9 @@ class _WhatsAppScreenState extends ConsumerState<WhatsAppScreen> {
     }
 
     await step();
-    if (_linking) _poll = Timer.periodic(const Duration(seconds: 4), (_) => step());
+    if (_linking) {
+      _poll = Timer.periodic(const Duration(seconds: 4), (_) => step());
+    }
   }
 
   /// Same-phone linking: WhatsApp cannot scan a QR shown on its own screen, so ask for a pairing code instead.
@@ -184,14 +205,20 @@ class _WhatsAppScreenState extends ConsumerState<WhatsAppScreen> {
   }
 
   Future<void> _upload() async {
-    final picked = await FilePicker.pickFiles(type: FileType.custom, allowedExtensions: ['pdf', 'docx', 'xlsx', 'csv', 'txt']);
+    final picked = await FilePicker.pickFiles(
+      type: FileType.custom,
+      allowedExtensions: ['pdf', 'docx', 'xlsx', 'csv', 'txt'],
+    );
     final file = picked.singleOrNull;
     if (file == null || !mounted) return;
     setState(() => _busy = true);
     try {
-      final r = await requireClientFrom(ref).uploadWhatsappNumbers(await file.readAsBytes(), file.name);
+      final r = await requireClientFrom(ref)
+          .uploadWhatsappNumbers(await file.readAsBytes(), file.name);
       if (!mounted) return;
-      _snack('${r['found']} numbers found: ${r['new']} new, ${r['already_known']} already in the list');
+      _snack(
+        '${r['found']} numbers found: ${r['new']} new, ${r['already_known']} already in the list',
+      );
       ref.invalidate(whatsappProvider);
     } catch (e) {
       _snack('$e');
@@ -209,18 +236,39 @@ class _WhatsAppScreenState extends ConsumerState<WhatsAppScreen> {
     }
   }
 
+  /// The preview lands below the fold, so bring it into view.
+  void _showPreview() => WidgetsBinding.instance.addPostFrameCallback((_) {
+    final target = _previewKey.currentContext;
+    if (target != null) {
+      Scrollable.ensureVisible(
+        target,
+        duration: nrMotion(target, 250),
+        curve: Curves.easeOutCubic,
+      );
+    }
+  });
+
   Future<void> _send({required bool live}) async {
     if (live) {
       final ok = await showDialog<bool>(
         context: context,
         builder: (c) => AlertDialog(
-          icon: const Icon(Icons.warning_amber_rounded),
+          scrollable: true,
+          icon: const LucideIcon('octagon-alert', size: s24),
           title: const Text('Send real WhatsApp messages?'),
-          content: const Text('Each new number gets your message with your resume attached, with pauses between messages and your daily cap. '
-              'Unwanted messages can get a WhatsApp number restricted, so only send to people who expect to hear from you.'),
+          content: const Text(
+            'Each new number gets your message with your resume attached, with pauses between messages and your daily cap. '
+            'Unwanted messages can get a WhatsApp number restricted, so only send to people who expect to hear from you.',
+          ),
           actions: [
-            TextButton(onPressed: () => Navigator.pop(c, false), child: const Text('Cancel')),
-            FilledButton(onPressed: () => Navigator.pop(c, true), child: const Text('Send')),
+            TextButton(
+              onPressed: () => Navigator.pop(c, false),
+              child: const Text('Cancel'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.pop(c, true),
+              child: const Text('Send'),
+            ),
           ],
         ),
       );
@@ -232,6 +280,7 @@ class _WhatsAppScreenState extends ConsumerState<WhatsAppScreen> {
       if (!mounted) return;
       if (!live) {
         setState(() => _preview = r);
+        _showPreview();
       } else {
         _snack('${r['note'] ?? 'Started'}');
         ref.invalidate(runsProvider);
@@ -245,265 +294,475 @@ class _WhatsAppScreenState extends ConsumerState<WhatsAppScreen> {
     }
   }
 
-  @override
-  Widget build(BuildContext context) {
-    final st = ref.watch(whatsappProvider);
-    return Scaffold(
-      appBar: AppBar(
-        title: const Text('WhatsApp'),
+  Future<void> _unlink(String name) async {
+    final sure = await showDialog<bool>(
+      context: context,
+      builder: (c) => AlertDialog(
+        scrollable: true,
+        title: const Text('Are you sure?'),
+        content: Text(
+          'This unlinks WhatsApp${name.isEmpty ? '' : ' from $name'}. No message can be sent until you link a number again. Your list and your message stay.',
+        ),
         actions: [
-          IconButton(
-            tooltip: 'Refresh WhatsApp outreach',
-            icon: const Icon(Icons.refresh_rounded),
-            onPressed: () => ref.invalidate(whatsappProvider),
+          TextButton(
+            onPressed: () => Navigator.pop(c, false),
+            child: const Text('Keep it linked'),
+          ),
+          FilledButton(
+            key: const ValueKey('wa-unlink-confirm'),
+            onPressed: () => Navigator.pop(c, true),
+            child: const Text('Unlink'),
           ),
         ],
       ),
-      body: ContentFrame(
-        maxWidth: 960,
-        child: AsyncBody<Map<String, dynamic>>(
-          value: st,
-          onRetry: () => ref.invalidate(whatsappProvider),
+    );
+    if (sure != true || !mounted) return;
+    setState(() => _busy = true);
+    try {
+      final r = await _tool('whatsapp_unlink');
+      if (r['error'] != null) throw ApiException('${r['error']}');
+      if (mounted) setState(() => _linkNote = '');
+    } catch (e) {
+      _snack('WhatsApp was not unlinked. $e');
+    } finally {
+      if (mounted) {
+        setState(() => _busy = false);
+        ref.invalidate(whatsappProvider);
+      }
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final st = ref.watch(whatsappProvider);
+    final linked = st.value?['linked'] == true;
+    final preview = NrButton(
+      label: 'Preview',
+      kind: NrButtonKind.tonal,
+      onPressed: _busy ? null : () => _send(live: false),
+    );
+    final send = NrButton(
+      label: 'Send',
+      icon: 'send',
+      height: s48,
+      busy: _busy,
+      onPressed: () => _send(live: true),
+    );
+    final veryLarge = nrVeryLargeText(context);
+    return Scaffold(
+      extendBody: true,
+      bottomNavigationBar: !linked
+          ? null
+          : NrActionBar(child: veryLarge ? send : NrPair(preview, send)),
+      body: NrPage(
+        controller: _scroll,
+        header: NrHeader(
+          title: 'WhatsApp',
+          actions: [
+            NrIconButton(
+              icon: 'refresh-cw',
+              tooltip: 'Refresh WhatsApp outreach',
+              onPressed: () => ref.invalidate(whatsappProvider),
+            ),
+          ],
+        ),
+        children: st.when(
+          skipLoadingOnRefresh: true,
+          loading: () => const [
+            NrSkeletonList(rows: 4, padding: EdgeInsets.zero),
+          ],
+          error: (error, _) => [
+            ErrorPanel(
+              error: error,
+              onRetry: () => ref.invalidate(whatsappProvider),
+            ),
+          ],
           data: (s) {
-            final settings = ((s['settings'] as Map?) ?? const {}).cast<String, dynamic>();
+            final settings = ((s['settings'] as Map?) ?? const {})
+                .cast<String, dynamic>();
             if (!_templateLoaded) {
               _template.text = '${settings['template'] ?? ''}';
               _templateLoaded = true;
             }
-            final linked = s['linked'] == true;
-            final configured = s['configured'] == true;
-            final counts = ((s['contacts'] as Map?) ?? const {}).cast<String, dynamic>();
-            final rawCap = s['daily_cap'];
-            final cap = (rawCap is num ? rawCap : 20).toInt();
-          return ListView(
-            padding: const EdgeInsets.all(16),
-            children: [
-              Card(
-                color: linked ? AppTheme.primarySoftOf(context) : AppTheme.surfaceOf(context),
-                child: Padding(
-                  padding: const EdgeInsets.all(14),
-                  child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                    Row(children: [
-                      CircleAvatar(
-                        radius: 15,
-                        backgroundColor: AppTheme.surfaceOf(context),
-                        child: Icon(
-                          linked ? Icons.check_circle_rounded : Icons.link_off_rounded,
-                          size: 19,
-                          color: linked ? AppTheme.successOf(context) : AppTheme.textMutedOf(context),
-                        ),
-                      ),
-                      const SizedBox(width: 10),
-                      Expanded(
-                        child: Text(
-                          !configured
-                              ? 'Gateway not running'
-                              : linked
-                                  ? 'Linked${(s['name'] ?? '').toString().isNotEmpty ? ' as ${s['name']}' : ''}'
-                                  : 'Not linked',
-                          style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 15),
-                        ),
-                      ),
-                      if (configured && !linked)
-                        FilledButton(onPressed: _linking ? null : _link, child: const Text('Link WhatsApp')),
-                      if (linked)
-                        TextButton(
-                          onPressed: () async {
-                            await _tool('whatsapp_unlink');
-                            ref.invalidate(whatsappProvider);
-                          },
-                          child: const Text('Unlink'),
-                        ),
-                    ]),
-                    if (!configured)
-                      Padding(
-                        padding: const EdgeInsets.only(top: 8),
-                        child: Text('${s['hint'] ?? ''}', style: TextStyle(color: AppTheme.textSecondaryOf(context), fontSize: 12.5)),
-                      ),
-                    if ('${s['gateway_error'] ?? ''}'.trim().isNotEmpty)
-                      Padding(
-                        padding: const EdgeInsets.only(top: 8),
-                        child: Text(
-                          whatsappGatewayMessage('${s['gateway_error']}'),
-                          style: TextStyle(color: AppTheme.warnOf(context), fontSize: 12.5),
-                        ),
-                      ),
-                    if (configured && !linked)
-                      Padding(
-                        padding: const EdgeInsets.only(top: 8),
-                        child: Align(
-                          alignment: Alignment.centerLeft,
-                          child: TextButton.icon(
-                            onPressed: _linking && _code != null ? null : _linkWithCode,
-                            icon: const Icon(Icons.dialpad_rounded, size: 18),
-                            label: const Text('WhatsApp on this phone? Link with phone number'),
-                          ),
-                        ),
-                      ),
-                    if (_code != null)
-                      Center(
-                        child: Padding(
-                          padding: const EdgeInsets.only(top: 12),
-                          child: Column(children: [
-                            SelectableText(_code!,
-                                style: const TextStyle(fontSize: 34, fontWeight: FontWeight.w800, letterSpacing: 4, fontFamily: 'monospace')),
-                            TextButton.icon(
-                              onPressed: () {
-                                Clipboard.setData(ClipboardData(text: _code!.replaceAll('-', '')));
-                                _snack('Code copied');
-                              },
-                              icon: const Icon(Icons.copy_rounded, size: 18),
-                              label: const Text('Copy code'),
-                            ),
-                          ]),
-                        ),
-                      ),
-                    if (_qr != null)
-                      Center(
-                        child: Semantics(
-                          label: 'WhatsApp QR code. Scan it with WhatsApp on another phone.',
-                          image: true,
-                          child: Container(
-                            margin: const EdgeInsets.only(top: 12),
-                            color: Colors.white,
-                            padding: const EdgeInsets.all(8),
-                            child: ConstrainedBox(
-                              constraints: const BoxConstraints(maxWidth: 240, maxHeight: 240),
-                              child: Image.memory(
-                                base64Decode(_qr!.split(',').last),
-                                fit: BoxFit.contain,
-                                gaplessPlayback: true,
-                              ),
-                            ),
-                          ),
-                        ),
-                      ),
-                    if (_linkNote.isNotEmpty)
-                      Padding(padding: const EdgeInsets.only(top: 8), child: Text(_linkNote, style: const TextStyle(fontSize: 12.5))),
-                  ]),
-                ),
+            // One block, so a message being written is never thrown away
+            // while it is scrolled out of sight.
+            return [
+              Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  _connection(s),
+                  if (linked) ...[
+                    _numbers(s),
+                    _message(),
+                    _sending(s, settings),
+                    if (veryLarge) ...[
+                      const SizedBox(height: nrBlockGap),
+                      preview,
+                    ],
+                    if (_preview != null) _previewResult(_preview!),
+                  ],
+                ],
               ),
-              const SizedBox(height: 8),
-              Card(
-                child: Padding(
-                  padding: const EdgeInsets.all(14),
-                  child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                    const Text('Numbers', style: TextStyle(fontWeight: FontWeight.w700, fontSize: 15)),
-                    const SizedBox(height: 6),
-                    Wrap(spacing: 6, children: [
-                      for (final e in counts.entries) Chip(visualDensity: VisualDensity.compact, label: Text('${e.key}  ${e.value}')),
-                      if (counts.isEmpty) Text('No numbers yet.', style: TextStyle(color: AppTheme.textSecondaryOf(context))),
-                    ]),
-                    const SizedBox(height: 8),
-                    OutlinedButton.icon(
-                      onPressed: _busy ? null : _upload,
-                      icon: const Icon(Icons.upload_file_rounded),
-                      label: const Text('Upload list (PDF, Word, Excel, CSV)'),
-                    ),
-                  ]),
-                ),
-              ),
-              const SizedBox(height: 8),
-              Card(
-                child: Padding(
-                  padding: const EdgeInsets.all(14),
-                  child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                    const Text('Message', style: TextStyle(fontWeight: FontWeight.w700, fontSize: 15)),
-                    const SizedBox(height: 6),
-                    TextField(
-                      controller: _template,
-                      minLines: 3,
-                      maxLines: 6,
-                      decoration: const InputDecoration(
-                        labelText: 'Your message',
-                        helperText: 'Your resume is attached and a "reply STOP" line is added.',
-                        helperMaxLines: 2,
-                      ),
-                    ),
-                    const SizedBox(height: 6),
-                    // Tap a placeholder to insert it at the cursor.
-                    Wrap(spacing: 6, runSpacing: 4, children: [
-                      for (final token in const ['{name}', '{candidate}', '{role}', '{company}'])
-                        ActionChip(
-                          key: ValueKey('wa-token:$token'),
-                          label: Text(token),
-                          visualDensity: VisualDensity.compact,
-                          onPressed: () => _insertToken(token),
-                        ),
-                    ]),
-                    Align(
-                      alignment: Alignment.centerRight,
-                      child: TextButton(onPressed: () => _saveSettings({'template': _template.text}), child: const Text('Save message')),
-                    ),
-                    SwitchListTile(
-                      contentPadding: EdgeInsets.zero,
-                      title: const Text('These people expect to hear from me'),
-                      subtitle: const Text('Required before any real send. Do not message people who never shared their number for this.'),
-                      value: settings['recipients_expect_my_message'] == true,
-                      onChanged: (v) => _saveSettings({'recipients_expect_my_message': v}),
-                    ),
-                    Row(children: [
-                      Expanded(child: Text('Daily cap: $cap (max 50) · sent today ${s['sent_today'] ?? 0}')),
-                      IconButton(
-                        tooltip: 'Decrease daily cap',
-                        icon: const Icon(Icons.remove_circle_outline),
-                        onPressed: () => _saveSettings({'daily_cap': cap - 5 < 1 ? 1 : cap - 5}),
-                      ),
-                      IconButton(
-                        tooltip: 'Increase daily cap',
-                        icon: const Icon(Icons.add_circle_outline),
-                        onPressed: () => _saveSettings({'daily_cap': cap + 5}),
-                      ),
-                    ]),
-                    const SizedBox(height: 4),
-                    Row(children: [
-                      Expanded(
-                        child: OutlinedButton.icon(
-                          onPressed: _busy ? null : () => _send(live: false),
-                          icon: const Icon(Icons.visibility_rounded),
-                          label: const Text('Preview'),
-                        ),
-                      ),
-                      const SizedBox(width: 10),
-                      Expanded(
-                        child: FilledButton.icon(
-                          onPressed: _busy || !linked ? null : () => _send(live: true),
-                          icon: const Icon(Icons.send_rounded),
-                          label: const Text('Send'),
-                        ),
-                      ),
-                    ]),
-                  ]),
-                ),
-              ),
-              if (_preview != null) ...[
-                const SizedBox(height: 8),
-                Card(
-                  child: Padding(
-                    padding: const EdgeInsets.all(14),
-                    child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                      Text('Preview: ${_preview!['would_send']} would be sent (${_preview!['remaining_today']} left today)',
-                          style: const TextStyle(fontWeight: FontWeight.w700)),
-                      for (final d in ((_preview!['drafts'] as List?) ?? const []).cast<Map<String, dynamic>>())
-                        Padding(
-                          padding: const EdgeInsets.only(top: 10),
-                          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                            Text('To +${d['to']}${(d['name'] ?? '').toString().isEmpty ? '' : '  (${d['name']})'}',
-                                style: TextStyle(color: AppTheme.textSecondaryOf(context), fontSize: 12)),
-                            Text('${d['message']}'),
-                          ]),
-                        ),
-                    ]),
-                  ),
-                ),
-              ],
-            ],
-          );
-        },
+            ];
+          },
         ),
       ),
     );
   }
+
+  /// The linked number, or the one thing to do to link it.
+  Widget _connection(Map<String, dynamic> s) {
+    final linked = s['linked'] == true;
+    final configured = s['configured'] == true;
+    final name = '${s['name'] ?? ''}'.trim();
+    final gatewayError = '${s['gateway_error'] ?? ''}'.trim();
+    final problem = gatewayError.isEmpty
+        ? null
+        : Padding(
+            padding: const EdgeInsets.only(top: nrBlockGap),
+            child: InfoNotice(
+              message: whatsappGatewayMessage(gatewayError),
+              attention: true,
+            ),
+          );
+    final note = _linkNote.isEmpty
+        ? null
+        : Padding(
+            padding: const EdgeInsets.only(top: s8),
+            child: Text(
+              _linkNote,
+              style: nrType(
+                context,
+                NrType.small,
+                color: AppTheme.textSecondaryOf(context),
+              ),
+            ),
+          );
+
+    if (!configured || linked) {
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          NrGroup(
+            children: [
+              NrListRow(
+                icon: linked ? 'message-circle' : 'wifi-off',
+                title: linked
+                    ? 'Linked${name.isEmpty ? '' : ' as $name'}'
+                    : 'WhatsApp is not running on your server',
+                subtitle: linked ? null : '${s['hint'] ?? ''}',
+                trailing: !linked
+                    ? null
+                    : NrLink(
+                        'Unlink',
+                        key: const ValueKey('wa-unlink'),
+                        onPressed: _busy ? null : () => _unlink(name),
+                      ),
+              ),
+            ],
+          ),
+          ?problem,
+          ?note,
+        ],
+      );
+    }
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        NrNeedsYou(
+          title: 'Link your number',
+          message: 'WhatsApp on this phone gives you a code to type in. A QR code works when WhatsApp is on another phone.',
+          actionLabel: 'Link with phone number',
+          onAction: _linking && _code != null ? null : _linkWithCode,
+          child: _code == null && _qr == null && note == null
+              ? null
+              : Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    if (_code != null) _pairingCode(_code!),
+                    if (_qr != null) _qrCode(_qr!),
+                    ?note,
+                  ],
+                ),
+        ),
+        const SizedBox(height: s8),
+        NrButton(
+          label: 'Link with a QR code',
+          kind: NrButtonKind.plain,
+          onPressed: _linking ? null : _link,
+        ),
+        ?problem,
+      ],
+    );
+  }
+
+  Widget _pairingCode(String code) => Column(
+    children: [
+      FittedBox(
+        fit: BoxFit.scaleDown,
+        child: SelectableText(
+          code,
+          style: nrType(context, NrType.title).copyWith(letterSpacing: s4),
+        ),
+      ),
+      NrLink(
+        'Copy code',
+        onPressed: () {
+          Clipboard.setData(ClipboardData(text: code.replaceAll('-', '')));
+          _snack('Code copied');
+        },
+      ),
+    ],
+  );
+
+  Widget _qrCode(String qr) => Center(
+    child: Semantics(
+      label: 'WhatsApp QR code. Scan it with WhatsApp on another phone.',
+      image: true,
+      child: Container(
+        padding: const EdgeInsets.all(s16),
+        decoration: BoxDecoration(
+          // Scanners need dark modules on white in both themes.
+          color: Colors.white,
+          borderRadius: BorderRadius.circular(AppTheme.radiusObject),
+        ),
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 240, maxHeight: 240),
+          child: Image.memory(
+            base64Decode(qr.split(',').last),
+            fit: BoxFit.contain,
+            gaplessPlayback: true,
+          ),
+        ),
+      ),
+    ),
+  );
+
+  Widget _numbers(Map<String, dynamic> s) {
+    final counts = ((s['contacts'] as Map?) ?? const {})
+        .cast<String, dynamic>();
+    return NrSection(
+      title: 'Who to message',
+      child: NrCard(
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            if (counts.isEmpty)
+              Text(
+                'No numbers yet. Add a list to start.',
+                style: nrType(context, NrType.text),
+              )
+            else
+              Wrap(
+                spacing: s32,
+                runSpacing: s16,
+                children: [
+                  for (final e in counts.entries) _count(e.key, e.value),
+                ],
+              ),
+            const SizedBox(height: nrBlockGap),
+            NrButton(
+              label: 'Add numbers from a file',
+              icon: 'upload',
+              kind: NrButtonKind.tonal,
+              onPressed: _busy ? null : _upload,
+            ),
+            const SizedBox(height: s8),
+            Text(
+              'PDF, Word, Excel, CSV or text',
+              textAlign: TextAlign.center,
+              style: nrType(
+                context,
+                NrType.small,
+                color: AppTheme.textSecondaryOf(context),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _count(String key, Object? raw) {
+    final value = raw is num ? raw.toInt() : int.tryParse('$raw');
+    final red = key.toLowerCase() == 'failed' && (value ?? 0) > 0
+        ? AppTheme.errorOf(context)
+        : null;
+    return NrStatFigure(
+      value: value,
+      label: _countLabel(key),
+      color: red,
+      labelColor: red,
+    );
+  }
+
+  static String _countLabel(String key) => switch (key.toLowerCase()) {
+    'new' => 'Not messaged',
+    'sent' => 'Sent',
+    'failed' => 'Failed',
+    'optout' => 'Asked to stop',
+    'no_whatsapp' => 'Not on WhatsApp',
+    _ when key.isEmpty => 'Other',
+    _ => '${key[0].toUpperCase()}${key.substring(1).replaceAll('_', ' ')}',
+  };
+
+  /// The words that are replaced for each person, put in at the cursor.
+  Future<void> _insertMenu(BuildContext button) async {
+    final box = button.findRenderObject()! as RenderBox;
+    final overlay =
+        Navigator.of(button).overlay!.context.findRenderObject()! as RenderBox;
+    final corner = box.localToGlobal(
+      Offset(0, box.size.height),
+      ancestor: overlay,
+    );
+    final token = await showMenu<String>(
+      context: button,
+      position: RelativeRect.fromLTRB(
+        corner.dx,
+        corner.dy,
+        overlay.size.width - corner.dx - box.size.width,
+        0,
+      ),
+      items: [
+        for (final (token, label) in const [
+          ('{name}', 'Their name'),
+          ('{candidate}', 'Your name'),
+          ('{role}', 'Role'),
+          ('{company}', 'Company'),
+        ])
+          PopupMenuItem(
+            key: ValueKey('wa-token:$token'),
+            value: token,
+            child: Text(label, style: nrType(context, NrType.text)),
+          ),
+      ],
+    );
+    if (token != null && mounted) _insertToken(token);
+  }
+
+  Widget _message() => NrSection(
+    title: 'Your message',
+    trailing: Semantics(
+      label: 'Save message',
+      excludeSemantics: true,
+      button: true,
+      onTap: () => _saveSettings({'template': _template.text}),
+      child: NrLink(
+        'Save',
+        onPressed: () => _saveSettings({'template': _template.text}),
+      ),
+    ),
+    child: Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        TextField(
+          controller: _template,
+          minLines: 3,
+          maxLines: 8,
+          style: nrType(context, NrType.text),
+          decoration: const InputDecoration(hintText: 'Write your message'),
+        ),
+        Align(
+          alignment: AlignmentDirectional.centerStart,
+          child: Builder(
+            builder: (button) => NrLink(
+              'Insert',
+              key: const ValueKey('wa-insert'),
+              icon: 'chevron-down',
+              onPressed: () => _insertMenu(button),
+            ),
+          ),
+        ),
+        Text(
+          'Your resume is attached and a "reply STOP" line is added.',
+          style: nrType(
+            context,
+            NrType.small,
+            color: AppTheme.textSecondaryOf(context),
+          ),
+        ),
+      ],
+    ),
+  );
+
+  Widget _sending(Map<String, dynamic> s, Map<String, dynamic> settings) {
+    final rawCap = s['daily_cap'];
+    final cap = (rawCap is num ? rawCap : 20).toInt();
+    return NrSection(
+      title: 'Before you send',
+      child: NrGroup(
+        dividerIndent: s16,
+        children: [
+          NrSwitchRow(
+            title: 'These people expect to hear from me',
+            subtitle: 'Required before any real send. Do not message people who never shared their number for this.',
+            value: settings['recipients_expect_my_message'] == true,
+            onChanged: (v) =>
+                _saveSettings({'recipients_expect_my_message': v}),
+          ),
+          NrListRow(
+            title: 'Up to $cap a day',
+            subtitle: '${s['sent_today'] ?? 0} sent today. The most is 50.',
+            trailing: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                NrIconButton(
+                  icon: 'minus',
+                  tooltip: 'Decrease daily cap',
+                  onPressed: () =>
+                      _saveSettings({'daily_cap': cap - 5 < 1 ? 1 : cap - 5}),
+                ),
+                NrIconButton(
+                  icon: 'plus',
+                  tooltip: 'Increase daily cap',
+                  onPressed: () => _saveSettings({'daily_cap': cap + 5}),
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _previewResult(Map<String, dynamic> preview) => NrSection(
+    key: _previewKey,
+    title: 'Preview: nothing was sent',
+    child: Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Text(
+          '${preview['would_send']} would be sent (${preview['remaining_today']} left today)',
+          style: nrType(context, NrType.text),
+        ),
+        for (final d
+            in ((preview['drafts'] as List?) ?? const [])
+                .cast<Map<String, dynamic>>())
+          Padding(
+            padding: const EdgeInsets.only(top: nrBlockGap),
+            child: NrCard(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Text(
+                    'To +${d['to']}${(d['name'] ?? '').toString().isEmpty ? '' : '  (${d['name']})'}',
+                    style: nrType(
+                      context,
+                      NrType.small,
+                      strong: true,
+                      color: AppTheme.textSecondaryOf(context),
+                    ),
+                  ),
+                  const SizedBox(height: s4),
+                  Text('${d['message']}', style: nrType(context, NrType.text)),
+                ],
+              ),
+            ),
+          ),
+      ],
+    ),
+  );
 }
 
 class _WhatsAppPhoneDialog extends StatefulWidget {
@@ -537,20 +796,21 @@ class _WhatsAppPhoneDialogState extends State<_WhatsAppPhoneDialog> {
           children: [
             const Text(
               'Use this when WhatsApp is on this same phone. Enter the WhatsApp number to link, with country code.',
-              style: TextStyle(fontSize: 13),
             ),
-            const SizedBox(height: 12),
-            TextField(
-              controller: _ctl,
-              autofocus: true,
-              keyboardType: TextInputType.phone,
-              onChanged: (_) {
-                if (_phoneError != null) setState(() => _phoneError = null);
-              },
-              decoration: InputDecoration(
-                labelText: 'WhatsApp number',
-                hintText: '+91 98765 43210',
-                errorText: _phoneError,
+            const SizedBox(height: s16),
+            NrLabelled(
+              'WhatsApp number',
+              child: TextField(
+                controller: _ctl,
+                autofocus: true,
+                keyboardType: TextInputType.phone,
+                onChanged: (_) {
+                  if (_phoneError != null) setState(() => _phoneError = null);
+                },
+                decoration: InputDecoration(
+                  hintText: '+91 98765 43210',
+                  errorText: _phoneError,
+                ),
               ),
             ),
           ],
@@ -566,7 +826,8 @@ class _WhatsAppPhoneDialogState extends State<_WhatsAppPhoneDialog> {
             final val = _ctl.text.trim();
             if (val.isEmpty) {
               setState(
-                () => _phoneError = 'Enter your WhatsApp number with country code.',
+                () => _phoneError =
+                    'Enter your WhatsApp number with country code.',
               );
               return;
             }

@@ -24,41 +24,51 @@ class _SyncFcm extends NoopFcmClient {
   Stream<Map<String, dynamic>> get onForegroundMessageData => controller.stream;
 }
 
-Widget _phoneAlerts({required int devices, bool fcmConfigured = true}) => ProviderScope(
-  overrides: [
-    clientProvider.overrideWithValue(
-      ApiClient(
-        baseUrl: 'https://example.invalid',
-        token: 'test-token',
-        httpClient: MockClient((r) async {
-          switch (r.url.path) {
-            case '/api/v1/notifications/status':
-              return http.Response(
-                jsonEncode({
-                  'ntfy': {'configured': true},
-                  'telegram': {'configured': false},
-                  'fcm': {'configured': fcmConfigured, 'devices': devices},
-                }),
-                200,
-              );
-            case '/api/v1/notifications/test':
-              return http.Response(
-                jsonEncode({
-                  'sent': true,
-                  'channels': {'ntfy': true, 'telegram': false, 'fcm': true},
-                }),
-                200,
-              );
-          }
-          return http.Response('{}', 404);
-        }),
+Widget _phoneAlerts({required int devices, bool fcmConfigured = true}) =>
+    ProviderScope(
+      overrides: [
+        clientProvider.overrideWithValue(
+          ApiClient(
+            baseUrl: 'https://example.invalid',
+            token: 'test-token',
+            httpClient: MockClient((r) async {
+              switch (r.url.path) {
+                case '/api/v1/notifications/status':
+                  return http.Response(
+                    jsonEncode({
+                      'ntfy': {'configured': true},
+                      'telegram': {'configured': false},
+                      'fcm': {'configured': fcmConfigured, 'devices': devices},
+                    }),
+                    200,
+                  );
+                case '/api/v1/notifications/test':
+                  return http.Response(
+                    jsonEncode({
+                      'sent': true,
+                      'channels': {
+                        'ntfy': true,
+                        'telegram': false,
+                        'fcm': true,
+                      },
+                    }),
+                    200,
+                  );
+              }
+              return http.Response('{}', 404);
+            }),
+          ),
+        ),
+      ],
+      child: MaterialApp(
+        theme: AppTheme.darkTheme,
+        home: PhoneAlertsScreen(openUrl: (_) async => false),
       ),
-    ),
-  ],
-  child: MaterialApp(
-    theme: AppTheme.darkTheme,
-    home: PhoneAlertsScreen(openUrl: (_) async => false),
-  ),
+    );
+
+Finder _channel(String id, String text) => find.descendant(
+  of: find.byKey(ValueKey('alert-channel:$id')),
+  matching: find.text(text),
 );
 
 void main() {
@@ -74,6 +84,7 @@ void main() {
       {'kind': 'login', 'attention_id': '0'}: '/jobs?stage=review',
       {'kind': 'login', 'attention_id': '-2'}: '/jobs?stage=review',
       {'kind': 'login'}: '/jobs?stage=review',
+      {'kind': 'site_login'}: '/tools/login_platform',
       {'kind': 'email_reply'}: '/inbox',
       {'kind': 'reply'}: '/inbox',
       {'kind': 'job_match'}: '/jobs?stage=ready',
@@ -91,31 +102,34 @@ void main() {
     });
   });
 
-  test('FcmController syncs on foreground push and stops after dispose', () async {
-    final fcm = _SyncFcm();
-    final seen = <Map<String, dynamic>>[];
-    final c = FcmController(
-      fcm: fcm,
-      onOpenRoute: (_) {},
-      permissionAlreadyPrompted: true,
-      onSyncMessage: seen.add,
-    );
-    await c.start();
-    fcm.controller.add({'kind': 'question'});
-    await Future<void>.delayed(Duration.zero);
-    expect(seen, [
-      {'kind': 'question'},
-    ]);
-    expect(fcm.controller.hasListener, isTrue);
+  test(
+    'FcmController syncs on foreground push and stops after dispose',
+    () async {
+      final fcm = _SyncFcm();
+      final seen = <Map<String, dynamic>>[];
+      final c = FcmController(
+        fcm: fcm,
+        onOpenRoute: (_) {},
+        permissionAlreadyPrompted: true,
+        onSyncMessage: seen.add,
+      );
+      await c.start();
+      fcm.controller.add({'kind': 'question'});
+      await Future<void>.delayed(Duration.zero);
+      expect(seen, [
+        {'kind': 'question'},
+      ]);
+      expect(fcm.controller.hasListener, isTrue);
 
-    c.dispose();
-    await Future<void>.delayed(Duration.zero);
-    expect(fcm.controller.hasListener, isFalse);
-    fcm.controller.add({'kind': 'other'});
-    await Future<void>.delayed(Duration.zero);
-    expect(seen.length, 1);
-    await fcm.controller.close();
-  });
+      c.dispose();
+      await Future<void>.delayed(Duration.zero);
+      expect(fcm.controller.hasListener, isFalse);
+      fcm.controller.add({'kind': 'other'});
+      await Future<void>.delayed(Duration.zero);
+      expect(seen.length, 1);
+      await fcm.controller.close();
+    },
+  );
 
   testWidgets('server count does not hide a failed device registration', (
     t,
@@ -140,7 +154,7 @@ void main() {
       ),
     );
     await t.pumpAndSettle();
-    expect(find.textContaining('Connected · 2 device(s)'), findsOneWidget);
+    expect(find.textContaining('Connected, 2 devices'), findsOneWidget);
     expect(find.textContaining('Server rejected registration'), findsOneWidget);
     await t.tap(find.text('Retry registration'));
     await t.pumpAndSettle();
@@ -164,10 +178,10 @@ void main() {
     addTearDown(t.view.reset);
     await t.pumpWidget(_phoneAlerts(devices: 2));
     await t.pumpAndSettle();
-    expect(find.textContaining('NextRole App Push'), findsOneWidget);
-    expect(find.textContaining('Connected · 2 device(s)'), findsOneWidget);
-    expect(find.text('ntfy app alerts: on'), findsOneWidget);
-    expect(find.text('Telegram alerts: off'), findsOneWidget);
+    expect(_channel('fcm', 'On'), findsOneWidget);
+    expect(find.textContaining('Connected, 2 devices'), findsOneWidget);
+    expect(_channel('ntfy', 'On'), findsOneWidget);
+    expect(_channel('telegram', 'Off'), findsOneWidget);
     expect(find.textContaining('Battery → Unrestricted'), findsOneWidget);
 
     await t.ensureVisible(find.text('Send test alert'));
@@ -195,7 +209,7 @@ void main() {
     await t.pumpWidget(_phoneAlerts(devices: 2, fcmConfigured: false));
     await t.pumpAndSettle();
     expect(
-      find.textContaining('Server key missing · 2 device(s)'),
+      find.textContaining('Server key missing, 2 devices'),
       findsOneWidget,
     );
   });

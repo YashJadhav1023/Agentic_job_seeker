@@ -12,7 +12,9 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
-  testWidgets('RunsScreen shows standard 3-pill Run Receipt from outcome_summary', (tester) async {
+  testWidgets('RunsScreen shows one receipt line from outcome_summary', (
+    tester,
+  ) async {
     await tester.pumpWidget(
       ProviderScope(
         overrides: [
@@ -46,47 +48,60 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    expect(find.byKey(const ValueKey('run-receipt:gs-receipt-1')), findsOneWidget);
-    expect(find.text('Discovered: 33'), findsOneWidget);
-    // The outcome line already carries these counts; no second copy.
-    expect(find.text('Applied: 5'), findsNothing);
-    expect(find.text('Needs review: 2'), findsNothing);
-  });
-
-  testWidgets('JobsScreen shows Ready and one Failed (incl. retryable) pill with live counts', (tester) async {
-    await tester.pumpWidget(
-      ProviderScope(
-        overrides: [
-          clientProvider.overrideWithValue(
-            ApiClient(
-              baseUrl: 'https://example.com',
-              token: 'tok',
-              httpClient: MockClient((_) async => http.Response('{}', 200)),
-            ),
-          ),
-          jobsProvider.overrideWith((ref, filter) async {
-            if (filter.status == 'scored') return {'jobs': const [], 'total': 231};
-            if (filter.status == jobsFailedGroup) return {'jobs': const [], 'total': 28};
-            return {'jobs': const [], 'total': 785};
-          }),
-        ],
-        child: MaterialApp(
-          theme: AppTheme.lightTheme,
-          home: const JobsScreen(),
-        ),
-      ),
+    expect(
+      find.byKey(const ValueKey('run-receipt:gs-receipt-1')),
+      findsOneWidget,
     );
-    await tester.pumpAndSettle();
-
-    expect(find.byKey(const ValueKey('jobs-stage:to_apply')), findsOneWidget);
-    expect(find.byKey(const ValueKey('jobs-stage:review')), findsOneWidget);
-    expect(find.byKey(const ValueKey('jobs-stage:applied')), findsOneWidget);
-    expect(find.byKey(const ValueKey('jobs-stage:skipped')), findsOneWidget);
-    expect(find.byKey(const ValueKey('jobs-stage:retryable')), findsNothing);
-    expect(find.byKey(const ValueKey('jobs-stage:failed')), findsNothing);
+    // One line carries every count; there is no second copy.
+    expect(
+      find.text('33 jobs found, 5 applied, 2 need you'),
+      findsOneWidget,
+    );
   });
 
-  testWidgets('HomeScreen shows backlog-first queue card with real counts', (tester) async {
+  testWidgets(
+    'JobsScreen shows Ready and one Failed (incl. retryable) pill with live counts',
+    (tester) async {
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            clientProvider.overrideWithValue(
+              ApiClient(
+                baseUrl: 'https://example.com',
+                token: 'tok',
+                httpClient: MockClient((_) async => http.Response('{}', 200)),
+              ),
+            ),
+            jobsProvider.overrideWith((ref, filter) async {
+              if (filter.status == 'scored') {
+                return {'jobs': const [], 'total': 231};
+              }
+              if (filter.status == jobsFailedGroup) {
+                return {'jobs': const [], 'total': 28};
+              }
+              return {'jobs': const [], 'total': 785};
+            }),
+          ],
+          child: MaterialApp(
+            theme: AppTheme.lightTheme,
+            home: const JobsScreen(),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.byKey(const ValueKey('jobs-stage:to_apply')), findsOneWidget);
+      expect(find.byKey(const ValueKey('jobs-stage:review')), findsOneWidget);
+      expect(find.byKey(const ValueKey('jobs-stage:applied')), findsOneWidget);
+      expect(find.byKey(const ValueKey('jobs-stage:skipped')), findsOneWidget);
+      expect(find.byKey(const ValueKey('jobs-stage:retryable')), findsNothing);
+      expect(find.byKey(const ValueKey('jobs-stage:failed')), findsNothing);
+    },
+  );
+
+  testWidgets('HomeScreen shows backlog-first queue card with real counts', (
+    tester,
+  ) async {
     await tester.pumpWidget(
       ProviderScope(
         overrides: [
@@ -96,17 +111,29 @@ void main() {
               'candidate': 'Yash Jadhav',
               'resume': {'exists': true},
               'login_sessions_saved': {'linkedin': true, 'naukri': true},
-              'today': {'applications': 5, 'emails_sent': 16, 'caps': {'applications': 100, 'emails': 100}},
+              'today': {
+                'applications': 5,
+                'emails_sent': 16,
+                'caps': {'applications': 100, 'emails': 100},
+              },
               'autopilot': {'stopped': false},
             },
           ),
           runsProvider.overrideWith((ref) async => const []),
           attentionProvider.overrideWith((ref) async => const []),
-          queueProvider.overrideWith((ref) async => {'running': const [], 'queued': const []}),
-          reviewProvider.overrideWith((ref) async => {'items': const [], 'counts': {}}),
+          queueProvider.overrideWith(
+            (ref) async => {'running': const [], 'queued': const []},
+          ),
+          reviewProvider.overrideWith(
+            (ref) async => {'items': const [], 'counts': {}},
+          ),
           jobsProvider.overrideWith((ref, filter) async {
-            if (filter.status == 'scored') return {'jobs': const [], 'total': 231};
-            if (filter.status == 'retryable') return {'jobs': const [], 'total': 28};
+            if (filter.status == 'scored') {
+              return {'jobs': const [], 'total': 231};
+            }
+            if (filter.status == 'retryable') {
+              return {'jobs': const [], 'total': 28};
+            }
             return {'jobs': const [], 'total': 0};
           }),
         ],

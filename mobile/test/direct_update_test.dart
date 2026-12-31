@@ -77,10 +77,12 @@ void main() {
 
   testWidgets('build number decides, never download without a tap', (t) async {
     await show(t);
+    // The build and its notes open with the row.
+    await tap(t, 'New version ready');
     expect(find.textContaining('Build 21'), findsOneWidget);
     expect(find.text('A safer update'), findsOneWidget);
     expect(calls, ['check']);
-    await tap(t, 'Download update');
+    await tap(t, 'Download');
     expect(calls, ['check', 'download']);
     await tap(t, 'Install update');
     expect(calls.last, 'install');
@@ -117,7 +119,7 @@ void main() {
       waiting.complete(release);
       await t.pumpAndSettle();
       expect(find.textContaining('up to date'), findsOneWidget);
-      expect(find.text('Download update'), findsNothing);
+      expect(find.text('Download'), findsNothing);
     },
   );
 
@@ -125,8 +127,8 @@ void main() {
     testWidgets('no home banner for build $code', (t) async {
       release['code'] = code;
       await show(t);
-      expect(find.text('Download update'), findsNothing);
-      expect(find.byType(Card), findsNothing);
+      expect(find.text('Download'), findsNothing);
+      expect(find.byKey(const ValueKey('direct-update')), findsNothing);
       expect(calls, ['check']);
     });
   }
@@ -138,7 +140,7 @@ void main() {
     await show(t, settings: true);
     await tap(t, 'Check for updates');
     expect(find.textContaining('up to date'), findsOneWidget);
-    expect(find.text('Download update'), findsNothing);
+    expect(find.text('Download'), findsNothing);
   });
 
   testWidgets(
@@ -149,14 +151,14 @@ void main() {
       await tap(t, 'Check for updates');
       expect(find.textContaining('verification failed'), findsOneWidget);
       expect(find.textContaining('internal trace'), findsNothing);
-      expect(find.text('Download update'), findsNothing);
+      expect(find.text('Download'), findsNothing);
     },
   );
 
   testWidgets('failed verification cannot open installer', (t) async {
     failure = 'download';
     await show(t);
-    await tap(t, 'Download update');
+    await tap(t, 'Download');
     expect(find.text('Install update'), findsNothing);
     expect(calls, ['check', 'download']);
   });
@@ -166,7 +168,7 @@ void main() {
   ) async {
     needsPermission = true;
     await show(t);
-    await tap(t, 'Download update');
+    await tap(t, 'Download');
     await tap(t, 'Install update');
     expect(calls.last, 'install');
     expect(find.textContaining('Allow from this source'), findsOneWidget);
@@ -180,41 +182,42 @@ void main() {
   });
 
   for (final code in ['settings', 'installer']) {
-    testWidgets('$code error preserves ready release state and Install button', (
-      t,
-    ) async {
-      await show(t);
-      await tap(t, 'Download update');
-      final action = code == 'settings' ? 'permission' : 'install';
-      if (code == 'settings') {
-        needsPermission = true;
-        await tap(t, 'Install update');
-      }
-      t.binding.defaultBinaryMessenger.setMockMethodCallHandler(
-        const MethodChannel('nextrole/updates'),
-        (call) async {
-          calls.add(call.method);
-          if (call.method == action) {
-            throw PlatformException(code: code);
-          }
-          return null;
-        },
-      );
-      await tap(
-        t,
-        code == 'settings' ? 'Open Android settings' : 'Install update',
-      );
-      expect(find.text('Install update'), findsOneWidget);
-      expect(
-        find.textContaining(
-          code == 'settings'
-              ? 'Install unknown apps'
-              : 'could not open the installer',
-        ),
-        findsOneWidget,
-      );
-      expect(t.takeException(), isNull);
-    });
+    testWidgets(
+      '$code error preserves ready release state and Install button',
+      (t) async {
+        await show(t);
+        await tap(t, 'Download');
+        final action = code == 'settings' ? 'permission' : 'install';
+        if (code == 'settings') {
+          needsPermission = true;
+          await tap(t, 'Install update');
+        }
+        t.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+          const MethodChannel('nextrole/updates'),
+          (call) async {
+            calls.add(call.method);
+            if (call.method == action) {
+              throw PlatformException(code: code);
+            }
+            return null;
+          },
+        );
+        await tap(
+          t,
+          code == 'settings' ? 'Open Android settings' : 'Install update',
+        );
+        expect(find.text('Install update'), findsOneWidget);
+        expect(
+          find.textContaining(
+            code == 'settings'
+                ? 'Install unknown apps'
+                : 'could not open the installer',
+          ),
+          findsOneWidget,
+        );
+        expect(t.takeException(), isNull);
+      },
+    );
   }
 
   Widget host(Widget panel) => ProviderScope(
@@ -223,7 +226,9 @@ void main() {
 
   testWidgets('silent check waits for the first rasterized frame', (t) async {
     final gate = Completer<void>();
-    await t.pumpWidget(host(DirectUpdatePanel(afterFirstFrame: () => gate.future)));
+    await t.pumpWidget(
+      host(DirectUpdatePanel(afterFirstFrame: () => gate.future)),
+    );
     await t.pumpAndSettle();
     expect(calls, isEmpty);
     gate.complete();
@@ -235,7 +240,9 @@ void main() {
     t,
   ) async {
     final gate = Completer<void>();
-    await t.pumpWidget(host(DirectUpdatePanel(afterFirstFrame: () => gate.future)));
+    await t.pumpWidget(
+      host(DirectUpdatePanel(afterFirstFrame: () => gate.future)),
+    );
     await t.pumpWidget(host(const SizedBox()));
     gate.complete();
     await t.pumpAndSettle();

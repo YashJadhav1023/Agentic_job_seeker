@@ -262,6 +262,8 @@ def test_a_job_that_may_have_been_sent_is_not_continued_after_a_restart(prof, sp
     ("https://a.example/jobs/4711/platform-engineer", "https://a.example/apply?job=4711", True), ("https://a.example/jobs/4711/platform-engineer", "https://a.example/apply?job=4711&next=4712", False),
     ("https://a.example/2026/jobs/4711", "https://a.example/2026/apply/4712", False), ("https://a.example/2026/jobs/4711", "https://a.example/2026/apply/now", False),
     ("https://a.example/jobs/4711", "https://a.example/apply/47110", False), ("https://a.example/careers/platform-engineer", "https://a.example/careers/data-engineer/apply", False),
+    ("https://a.example/firm/90210/jobs/4711", "https://a.example/firm/90210/apply/4712", False), ("https://a.example/firm/90210/jobs/4711", "https://a.example/firm/90210/apply", False),
+    ("https://a.example/firm/90210/jobs/12", "https://a.example/firm/90210/apply/13", False), ("https://a.example/jobs/platform-engineer-4711", "https://a.example/apply/4711", True),
     ("https://a.example/jobs/r-88120-devops", "https://a.example/apply/R-88120-devops", True), ("https://a.example/jobs/4711", "https://a.example/apply/4711?utm_source=77812", True)])
 def test_an_address_with_the_number_of_the_posting_is_its_own(page, target, own):
     import career_apply_browser as cb
@@ -274,4 +276,10 @@ def test_an_address_with_the_number_of_the_posting_is_its_own(page, target, own)
     ("Already have an account with us?", ""), ("Your password Wolken7-Regen! is too common.", ""), ("Email\nPhone", ""), ("", "")])
 def test_the_words_of_the_site_about_an_account(said, words):
     import account_step
-    assert account_step._site_words(said, "Wolken7-Regen!") == words
+    assert account_step._first_sentence(said, "Wolken7-Regen!") == words
+
+
+@pytest.mark.parametrize("progress, sent", [({"submission_attempted": False}, False), ({"submission_attempted": True}, True), ({}, True)])
+def test_an_error_before_the_form_is_judged_like_a_run_out_of_time(progress, sent):
+    import selected_apply as sa
+    assert (sa.broken_off({"_last_stage": "form_scan", "_apply_progress": progress}, RuntimeError("x"), False)["status"] == "unconfirmed") == sent

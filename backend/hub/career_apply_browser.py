@@ -1327,7 +1327,7 @@ def _apply_link(page, job, buttons):
     return url, "not_ats"
 
 
-def _external_route(page, job, buttons, ctx=None, platform="", res=None, dry=True):
+def _external_route(page, job, buttons, ctx=None, platform="", res=None, dry=True, on_stage=None):
     """The employer URL a matched job detail advertises for applying, or "".
 
     Sources, in order: (1) the single explicit Apply link (<a href>, or on Naukri also passive data-* URL
@@ -1342,6 +1342,8 @@ def _external_route(page, job, buttons, ctx=None, platform="", res=None, dry=Tru
     LinkedIn tracking parameters (source=LinkedIn, trk, urlhash, refId, ...) are removed, so one destination
     repeated with and without them counts once and is handed off without them; any second distinct destination makes
     the result "". The caller re-verifies the route before any form is filled."""
+    mark = on_stage or (lambda stage: _report_stage(job, stage))
+
     def record(key: str, val: str) -> None:
         if res is not None:
             res[key] = val
@@ -1386,7 +1388,7 @@ def _external_route(page, job, buttons, ctx=None, platform="", res=None, dry=Tru
         prior_attempt = bool(res.get("submission_attempted")) if res is not None else False
         if res is not None:
             res["submission_attempted"] = True
-            _report_stage(job, "apply_click")
+            mark("apply_click")
         import career_apply_blanks as blanks
         traffic = blanks.traffic_of(page)
         if traffic is not None:
@@ -1414,7 +1416,7 @@ def _external_route(page, job, buttons, ctx=None, platform="", res=None, dry=Tru
         else:
             if res is not None:
                 res["submission_attempted"] = prior_attempt
-                _report_stage(job, "form_scan")
+                mark("filling")  # proven: this press sent nothing
             if dest:
                 record("external_source", "popup")
                 return dest
@@ -1439,7 +1441,14 @@ def _external_route(page, job, buttons, ctx=None, platform="", res=None, dry=Tru
     if dry:
         record("external_detail", "preview_no_click")
         return ""
+    prior_attempt = bool(res.get("submission_attempted")) if res is not None else False
+    if res is not None:
+        res["submission_attempted"] = True
+        mark("apply_click")
     popup = _popup_apply_url(ctx, page, candidates) if ctx is not None else ""
+    if res is not None:
+        res["submission_attempted"] = prior_attempt
+        mark("filling")
     record("external_source" if popup else "external_detail", "popup" if popup else "popup_none_or_unsafe")
     return popup
 
@@ -2458,13 +2467,14 @@ def _matching_listing(page, job, cands):
 
 
 def _same_number(page_url: str, target: str) -> bool:
-    """/jobs/4711/engineer and /apply/4711: the address carries the number of this posting and no other one. A year is no number."""
+    """/jobs/4711/engineer and /apply/4711: the address carries the number of this posting and no other one: the number of the
+    employer or a year alone, as in /firm/90210/apply/4712, proves nothing."""
     def numbers(url):
         u = urlparse(_strip_tracking(url))
-        return {x.casefold() for x in [*u.path.split("/"), *(v for _, v in parse_qsl(u.query))] if re.search(r"\d", x)}
-    from urllib.parse import parse_qsl
-    named = numbers(target)
-    return named <= numbers(page_url) and any(len(re.sub(r"\D", "", x)) >= 3 and not re.fullmatch(r"(?:19|20)\d\d", x) for x in named)
+        return set(re.findall(r"\d+", f"{u.path} {u.query}"))
+    named, page_named = numbers(target), re.findall(r"\d+", urlparse(page_url).path)
+    own = [n for n in page_named if len(n) >= 3 and not re.fullmatch(r"(?:19|20)\d\d", n)]
+    return bool(own) and own[-1] in named and named <= numbers(page_url)
 
 
 def _page_apply(page, job, cands):
@@ -2488,6 +2498,8 @@ def _page_apply(page, job, cands):
     for b in cands:
         if b.get("card_title") and _title_key(b["card_title"]) not in _title_keys(job):
             continue
+        if b.get("card_title") and b.get("card_location") and job.get("location") and norm(b["card_location"]) != norm(job["location"]):
+            continue  # a similar job below: the same title in another place
         if b.get("href"):
             target = urljoin(page.url, b["href"]).split("#")[0]
             if career_resolve.names_one_posting(target) and not target.split("?")[0].startswith(here) and not _same_number(page.url, target):
@@ -2498,9 +2510,7 @@ def _page_apply(page, job, cands):
     if own and len(own) < 4 and not any(b.get("href") or b.get("data_urls") for b in own) \
             and len({(b.get("tag"), norm(b.get("text"))) for b in own}) == 1:
         return own[:1]  # the same button above and below the description
-    # Similar jobs below can hold the same title in another place. The page's own Apply stands in no card of a job.
-    outer = [b for b in own if not b.get("card_title")]
-    return outer if headings and len(outer) == 1 else []
+    return []
 
 
 def _unique_apply(cands):
@@ -3696,9 +3706,8 @@ def _last_look(page, scope, platform: str, form_state) -> tuple[list[dict], list
 
 # A number that is never stored (a government id) must not stay in a picture of the filled form either.
 _HIDE_NUMBERS_JS = """([values, on]) => { for (const e of document.querySelectorAll('input,textarea')) {
-  if (on && values.includes(e.value)) { e.dataset.nrCover = e.style.webkitTextSecurity || ''; e.dataset.nrInk = e.style.webkitTextFillColor || '';
-    e.style.webkitTextSecurity = 'disc'; e.style.webkitTextFillColor = '#666'; }
-  else if (!on && 'nrCover' in e.dataset) { e.style.webkitTextSecurity = e.dataset.nrCover; e.style.webkitTextFillColor = e.dataset.nrInk; delete e.dataset.nrCover; delete e.dataset.nrInk; } } }"""
+  if (on && values.includes(e.value)) { e.dataset.nrCover = e.style.webkitTextSecurity || ''; e.style.webkitTextSecurity = 'disc'; }
+  else if (!on && 'nrCover' in e.dataset) { e.style.webkitTextSecurity = e.dataset.nrCover; delete e.dataset.nrCover; } } }"""
 
 
 def _picture(page, path, F: dict) -> None:
@@ -4291,7 +4300,7 @@ def _open_form(ctx, page, job: dict, res: dict, check_title, drawer, mark, press
                     _dismiss_cookies(page)
                     scope, descs = _find_form(page)
                     continue
-            external = (_external_route(page, job, buttons, ctx, platform, res=res, dry=bool(res.get("dry_run")))
+            external = (_external_route(page, job, buttons, ctx, platform, res=res, dry=bool(res.get("dry_run")), on_stage=mark)
                         if platform in ("linkedin", "naukri") and not res["submission_attempted"] else "")
             if external:
                 res.update(status="no_form", reason_code="external_route", external_url=external,
@@ -4678,7 +4687,7 @@ def _open_form(ctx, page, job: dict, res: dict, check_title, drawer, mark, press
                 hints = _aria_fallback_hints(page)
                 if hints:
                     res["aria_hints"] = hints
-                res.update(status="no_form", reason_code="unsupported_control", reason="no application form found")
+                res.update(status="no_form", reason="no application form found")
     elif _route_changed(job, res, page, scope, after_click=entry_click):
         return page, None, []
     elif platform == "career" and hops > 0 and entry_hash:
@@ -5328,9 +5337,8 @@ def apply_one(ctx, job: dict, F: dict, dry: bool, ask=None, shot_dir: Path = SHO
             issue = getattr(account, "last_issue", None)
             if outcome == "failed" and isinstance(issue, str) and issue:
                 res["account_issue"] = issue
-            res.pop("site_message", None)
-            if outcome == "failed" and isinstance(said := getattr(account, "last_said", None), str) and said:
-                res["site_message"] = said
+                if issue == "still_signup_form" and account_step.site_words():
+                    res["site_message"] = account_step.site_words()
             return outcome
         except Exception:  # noqa: BLE001 - a broken sign-up page falls back to the user
             return "failed"
@@ -6563,6 +6571,11 @@ def apply_one(ctx, job: dict, F: dict, dry: bool, ask=None, shot_dir: Path = SHO
                     advanced.discard(signature)
                     correct = True
                     break
+                if press is not None and form_account.issue in ("still_signup_form", "password_rule") and not _may_be_sent(before, _body_text(page)):
+                    res.update(status="login", submission_attempted=prior_attempt, account_issue=form_account.issue, reason="the form asks to create an account / log in")
+                    if form_account.issue == "still_signup_form" and account_step.site_words():
+                        res["site_message"] = account_step.site_words()
+                    return res
                 sc2, desc2 = _find_form(page, in_progress=True)
                 if sc2 is None and platform == "career":
                     sc2, desc2, found = _next_step(page, scope, signature)
@@ -6725,7 +6738,10 @@ def apply_one(ctx, job: dict, F: dict, dry: bool, ask=None, shot_dir: Path = SHO
 
 _HIDE_SECRETS_JS = r"""() => { for (const e of document.querySelectorAll('input')) {
   const t = [e.name, e.id, e.autocomplete, e.getAttribute('aria-label'), e.placeholder, ...[...(e.labels || [])].map(l => l.innerText)].join(' ');
-  if (e.type === 'password' || /passwor|passwort|kennwort|passcode|one.?time|\botp\b|verif|\bcode\b|\bpin\b/i.test(t)) e.style.webkitTextSecurity = 'disc'; } }"""
+  if (e.type === 'password' || /passwor|passwort|kennwort|passcode|one.?time|\botp\b|verif|\bcode\b|\bpin\b/i.test(t)) {
+    e.style.webkitTextSecurity = 'disc';
+    for (const p of ['color', '-webkit-text-fill-color']) e.style.setProperty(p, 'transparent', 'important');   // not even its length
+    e.style.setProperty('text-shadow', 'none', 'important'); } } }"""
 
 
 def _stop_picture(page, shot_dir: Path, job: dict, res: dict, F: dict) -> None:
@@ -6788,11 +6804,9 @@ def make_account(profile: dict, F: dict, job: dict):
 
     def account(page):
         host = urlparse(page.url).hostname or ""
-        account.last_issue = account.last_said = ""
+        account.last_issue = ""
 
         def account_log(message):
-            if words := re.search(r"account step: the site said: (.+)$", message):
-                account.last_said = words[1]
             match = re.search(r"\(([a-z_]{3,50})\)$", message)
             if match:
                 account.last_issue = match[1]

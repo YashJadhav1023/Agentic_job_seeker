@@ -18,6 +18,7 @@ _actions = ContextVar("account_layout_actions", default=None)
 # What this run really did to get in (password accepted, account made, code or link used); empty = nothing proven.
 _proof = ContextVar("account_sign_in_proof", default=None)
 _account_key = ContextVar("account_store_key", default="")  # set once per run: later pages may not name the employer
+_site_words = ContextVar("account_site_words", default="")  # what the site itself said when it did not make the account
 # What a sign-up form may need beyond the profile: {"job", "ask", "ask_user", "budget"} (career_apply_browser.make_account).
 form_help = ContextVar("account_form_help", default=None)
 WRONG_PASSWORD_RX = re.compile(
@@ -133,6 +134,20 @@ def _says(rx, text: str) -> bool:
     """A statement of the page matches. A question ("Already have an account?") states nothing."""
     return any(rx.search(part) and not part.rstrip().endswith("?")
                for line in (text or "").splitlines() for part in re.findall(r"[^.!?]+[.!?]*", line))
+
+
+_NO_ACCOUNT_RX = re.compile(r"\b(?:could ?n[o'\u2019]t|could not|cannot|can['\u2019]t|unable to|not able to|failed to)\b[^.\n]{0,40}\b(?:account|profile|regist\w+|sign(?:ed)? you up)\b|\b(?:registration|sign-?up|account creation)\b[^.\n]{0,20}\b(?:failed|unsuccessful|not possible)\b", re.I)
+
+
+def _keep_words(said: str, secret: str) -> None:
+    """The line in which the site says why there is no account. Never one that repeats the password."""
+    lines = [" ".join(x.split()) for x in (said or "").splitlines()]
+    _site_words.set(next((x for rx in (_NO_ACCOUNT_RX, LATER_RX, FORM_ERROR_RX) for x in lines
+                          if 6 <= len(x) <= 200 and _says(rx, x) and not (secret and secret in x)), "") or _first_sentence(said, secret))  # any language
+
+
+def site_words() -> str:
+    return _site_words.get()
 
 
 def in_account_recovery(url: str, body: str) -> bool:
@@ -569,7 +584,7 @@ class FormAccount:
         if not self.password or not application_sign_up(page):
             return ""
         said = _new_text(before, _blockers(page)["body"])
-        self.said = _site_words(said, self.password)
+        self.said = _first_sentence(said, self.password)
         if _says(EXISTS_RX, said):
             claim = site_accounts.open_claim(self.key) or {}
             if claim.get("tested") or claim.get("sign_ups", 0) < 2:  # else an earlier, cut-off run may have made it: tested first
@@ -584,6 +599,11 @@ class FormAccount:
             self.tries += 1
             self.password = _next_password(self.key, said, self.password)
             return "rule"
+        if _says(_NO_ACCOUNT_RX, said):  # pressing again would only be refused again
+            site_accounts.mark_refused(self.key, self.password)
+            _keep_words(said, self.password)
+            self.issue = "still_signup_form"
+            return "failed"
         return ""
 
     def refused(self) -> None:
@@ -635,7 +655,7 @@ def _new_text(before: str, after: str) -> str:
     return ca._new_text(before, after)
 
 
-def _site_words(said: str, secret: str) -> str:
+def _first_sentence(said: str, secret: str) -> str:
     """The first new line of the page that is a sentence, for the owner. A line that repeats the password is never told."""
     lines = (" ".join(line.split()) for line in str(said or "").splitlines())
     return next((x for x in lines if 12 <= len(x) <= 200 and x.count(" ") >= 2 and not x.endswith("?") and not (secret and secret in x)), "")
@@ -781,8 +801,7 @@ def _sign_up(page, F: dict, host: str, log) -> str:
         if not _says(PW_RULE_RX, said):
             if _says(FORM_ERROR_RX, said):
                 site_accounts.mark_refused(key, pw)
-            if words := _site_words(said, pw):
-                log(f"  account step: the site said: {words}")
+            _keep_words(said, pw)
             log(f"  account step: sign-up stopped on {host} (still_signup_form)")
             return "failed"  # still the sign-up form (a field the site rejected): no account was made
         site_accounts.mark_refused(key, pw)
@@ -1112,6 +1131,7 @@ def run(page, F: dict, host: str, dry: bool, ask_value=None, wait_mail=None, log
     """Remember only account controls that completed a verified same-site transition."""
     actions, proof = [], []
     wall_url = "" if dry or _stopped() else getattr(page, "url", "") or ""  # under STOP the page is not touched
+    _site_words.set("")
     token, proof_token = _actions.set(actions), _proof.set(proof)
     key_token = _account_key.set(site_accounts.account_key(wall_url, host) if wall_url and host else "")
     try:

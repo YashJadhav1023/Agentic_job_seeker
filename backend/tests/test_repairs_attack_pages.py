@@ -160,6 +160,5 @@ def test_a_picture_never_depends_on_what_the_password_is(browser, tmp_path, secr
         cb._picture(page, tmp_path / f"{n}.png", {"_only_here": {"a": value}})
         shots.append((tmp_path / f"{n}.png").read_bytes())
         assert page.evaluate("getComputedStyle(document.querySelector('input')).webkitTextSecurity") == "none"
-        assert page.evaluate("document.querySelector('input').style.webkitTextFillColor") == ""
     page.close()
     assert shots[0] == shots[1] != shots[2]

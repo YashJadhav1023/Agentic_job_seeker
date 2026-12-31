@@ -1253,7 +1253,7 @@ def _wants(plain: str, options: list) -> str:
     return next((w for rx, w in ((r"how (?:many|much)\b", "number"), (r"how long\b", "duration"), (r"when\b|(?:what|which) date\b", "date"), (r"rate\b", "rating")) if re.match(rx, plain)), "prose")
 
 
-@lru_cache(maxsize=8192)
+@qc.cached_reading(maxsize=8192)
 def _english(question: str, options: tuple, company: str) -> tuple[str, str, bool, str]:
     """(English text, language, may it be used, category)"""
     read = qc.canonical(question, options, {"company": company, "known": ()})
@@ -1907,7 +1907,7 @@ def _compared(d: dict, job: dict) -> _Compared:
     return _compared_once(parts, options, int(d.get("entry") or 0), tuple(clean(p) for p in d.get("peers") or ()), str(d.get("type") or ""), place)
 
 
-@lru_cache(maxsize=8192)
+@qc.cached_reading(maxsize=8192)
 def _compared_once(parts: tuple, options: tuple, entry: int, peers: tuple, kind: str, place: tuple) -> _Compared:
     d, job = {**dict(parts), "options": [{"text": o} for o in options], "entry": entry, "peers": list(peers), "type": kind}, dict(place)
     d = _label(d)

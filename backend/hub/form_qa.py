@@ -19,6 +19,7 @@ import requests
 
 import core
 from locale_options import CITY_ALIAS, CITY_COUNTRY, _NAMES
+from question_canonical import cached_reading
 from screening_answers import NEGATION_RX, experience_skills, skill_presence, skill_question, number
 
 _TABLE = """CREATE TABLE IF NOT EXISTS form_qa(
@@ -832,7 +833,7 @@ def _own_employer_answer(question: str, company: str, location: str, opts: list,
     return None
 
 
-@lru_cache(maxsize=65536)
+@cached_reading(maxsize=65536)
 def _same(new: str, saved: str, options: tuple = (), saved_options: tuple = (), kind: str = "text", company: str = "", saved_company: str = "",
           location: str = "", saved_location: str = "") -> str:
     """question_meaning.same_question for two questions with the choices they offer: same, different or unknown."""
@@ -1296,7 +1297,7 @@ _ONE_THING_RX = re.compile(r"(?:(?:what|which) (?:is|are)|(?:please )?(?:tell us
                            r"(?:hobby|hobbies|strengths?|weakness(?:es)?|strong points?|weak points?|interests|pastimes)")
 
 
-@lru_cache(maxsize=16384)
+@cached_reading(maxsize=16384)
 def _read_place(label: str, section: str = "", entry: int = 0, parent: str = "", kind: str = "", options: tuple = ()) -> tuple[str, str, bool]:
     """(question alone, its context, does the question say by itself what is asked) of one field."""
     from question_meaning import split_label, stands_alone, understand

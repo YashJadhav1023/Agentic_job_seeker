@@ -124,3 +124,17 @@ def test_the_preview_uses_the_same_standing_answers_as_the_form():
     got = {r["id"]: r for r in master_profile_qa.answer_questions(rows, profile=ME, job=JOB)}
     assert (got["a"]["status"], got["a"]["answer"], got["a"]["source"]) == ("answered", "Yes", "rule")
     assert got["b"]["status"] != "answered"
+
+
+def test_a_question_read_before_its_translation_came_is_read_again(monkeypatch):
+    """A server that runs for days read the saved question once without a translation. It must not stay "not the same"."""
+    import question_canonical as qc
+    calls = []
+
+    @qc.cached_reading(maxsize=8)
+    def read(text):
+        calls.append(text)
+        return len(calls)
+    assert (read("a"), read("a")) == (1, 1)
+    monkeypatch.setattr(qc, "TRANSLATED", [qc.TRANSLATED[0] + 1])
+    assert (read("a"), read("a")) == (2, 2)

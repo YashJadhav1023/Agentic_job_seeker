@@ -620,7 +620,7 @@ def _in_use(need: frozenset, clause: _Clause, words: tuple = ()) -> bool:
         if need & {body[i].stem for i in phrase} and (at in _NOT_THE_SAME or {body[i].stem for i in phrase} & _NAME_TOKENS & need and at in (("at", "for") if employed else ("at",))):
             return False   # "Worked at Oracle" says nothing about its database
         if at == "for" and not employed and need & {body[i].stem for i in phrase} and not need & _NAME_TOKENS:
-            return False   # "Resolved tickets for a billing platform": he served it, that he worked with it stands nowhere
+            return False   # "Resolved tickets for a billing platform": whom it was done for, not what he worked with
     if not need & _NAME_TOKENS and _IN_A_PLACE.search(" ".join(w.raw for w in words)):  # "bank reconciliation" is no work in a bank
         return employed and any(at in ("at", "for", "in", "inside", "within") and (h := _head(body, p)) and h.stem in need for at, p in there)
     if _EMPLOYED.search(" ".join(w.raw for w in words)):

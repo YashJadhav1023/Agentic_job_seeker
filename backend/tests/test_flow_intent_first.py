@@ -99,10 +99,10 @@ def test_a_task_of_an_older_version_stays_uncertain(prof, spawned, monkeypatch):
 
 def test_every_click_that_can_send_is_announced_first():
     """A new click path that sets submission_attempted without storing the stage would look 'not sent' after a crash.
-    None is left out: a run whose time is over counts as "nothing was sent" because of that (test_hunt_breaks)."""
+    A run out of time counts as 'not sent' only because of this, see selected_apply.timeout_outcome."""
     lines = (Path(sa.__file__).with_name("career_apply_browser.py")).read_text(encoding="utf-8").splitlines()
     unmarked = [n for n, line in enumerate(lines) if '["submission_attempted"] = True' in line
-                and not any('mark("apply_click")' in x or '_report_stage(job, "apply_click")' in x for x in lines[n:n + 9])]
+                and not any('mark("apply_click")' in x for x in lines[n:n + 9])]
     assert not unmarked, [lines[n - 1:n + 4] for n in unmarked]
     assert not any(durable.may_be_sent({"stage": s}) for s in ("claimed", "waiting", "navigation"))
     assert "form_scan" not in sa._PRE_FORM_STAGES

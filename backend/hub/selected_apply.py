@@ -1323,14 +1323,12 @@ def review_reason(result, method, url):
                                      "Sign in with an email and password, or choose to create an account.",
             "signup_question": "The sign-up form asks something the app has no answer for.",
             "password_rule": "The site did not accept the passwords the app made.",
-            "still_signup_form": "The site showed the sign-up form again.",
+            "still_signup_form": "The site showed the sign-up form again." + (f' It said: "{result["site_message"]}".' if result.get("site_message") else ""),
             "mail_timeout": "The confirmation mail did not arrive in time. Confirm it, then retry.",
             "sign_in_unavailable": "The site could not sign in at this moment. Try again later.",
             "no_password_field": "The sign-in form was not found on this page.",
             "no_signin_link": "The sign-in form was not found on this page.",
         }.get(result.get("account_issue"), "Open the site on your phone to finish signing in.")
-        if result.get("account_issue") in ("still_signup_form", "password_rule") and result.get("site_message"):
-            detail = f'{detail} It said: "{result["site_message"]}".'
         result = {**result, "status": "no_form", "reason_code": "account_required",
                   "reason": f"Automatic sign-up/sign-in could not finish on {site_label}. {detail} {url}"}
     elif (method == "career" and result.get("status") == "no_form" and result.get("ats") == "workday"

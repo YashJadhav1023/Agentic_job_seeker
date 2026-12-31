@@ -6,7 +6,6 @@ import 'package:agentic_job_seeker/notifications/fcm_service.dart';
 import 'package:agentic_job_seeker/state/decisions.dart';
 import 'package:agentic_job_seeker/state/providers.dart';
 import 'package:agentic_job_seeker/ui/app.dart';
-import 'package:agentic_job_seeker/ui/theme.dart';
 import 'package:agentic_job_seeker/ui/widgets/decision_widgets.dart';
 import 'package:agentic_job_seeker/ui/widgets/nextrole.dart';
 import 'package:flutter/material.dart';
@@ -86,6 +85,12 @@ class _World {
   Map<String, Object?> answers = {};
   Set<String> broken = {};
 
+  /// No connection for these.
+  Set<String> offline = {};
+
+  /// A server before the answer "this mail is not for this job".
+  bool keepsNo = true;
+
   /// How long the server takes for these.
   Map<String, Duration> slow = {};
   final calls = <(String, Map<String, dynamic>)>[];
@@ -102,6 +107,26 @@ class _World {
     calls.add((path == '/review/actions' ? '${args['action']}' : name, args));
     if (slow[name] ?? slow[args['action']] case final wait?) {
       await Future<void>.delayed(wait);
+    }
+    if (offline.contains(name) || offline.contains(args['action'])) {
+      throw http.ClientException('Connection refused');
+    }
+    if (args['action'] == 'not_this_mail' && !answers.containsKey(name)) {
+      if (!keepsNo) {
+        return http.Response(
+          '{"detail":"action must be retry, skip, mark_applied, or not_applied"}',
+          422,
+        );
+      }
+      if (!answers.containsKey('not_this_mail')) {
+        for (final job in review) {
+          if ((args['job_ids'] as List).contains(job['job_id'])) {
+            job
+              ..remove('maybe_receipt')
+              ..['reason'] = 'The bot pressed Submit but saw no confirmation.';
+          }
+        }
+      }
     }
     if (broken.contains(name)) {
       return http.Response('{"detail":"The server had a problem"}', 400);
@@ -521,11 +546,146 @@ void main() {
       await _close(tester);
     });
 
-    testWidgets('No changes nothing on the server and is remembered', (
+    testWidgets('No is kept by the server and the job stays open', (
       tester,
     ) async {
       final store = _Receipts();
-      final w = _World()..review = [_unconfirmed(5, mail: _receipt)];
+      final w = _World()
+        ..review = [
+          _unconfirmed(5, mail: {..._receipt, 'key': 'a1'}),
+        ];
+      await _open(tester, w, at: '/jobs?stage=review', receipts: store);
+      await _tap(tester, _key('receipt-no'));
+      expect(w.sent('not_this_mail').single['job_ids'], [5]);
+      expect(w.sent('mark_applied'), isEmpty);
+      expect(w.sent('not_applied'), isEmpty);
+      expect(find.textContaining('Noted. This mail is not for'), findsOne);
+      expect(find.byType(ReceiptQuestion), findsNothing);
+      expect(find.text('Platform Engineer 5'), findsOneWidget);
+      expect(store.kept, isEmpty, reason: 'the server keeps it');
+      // Another mail for the same job, even of the same second, is asked.
+      w.review = [
+        _unconfirmed(5, mail: {..._receipt, 'key': 'b2'}),
+      ];
+      await _close(tester);
+      await _open(tester, w, at: '/jobs?stage=review', receipts: store);
+      expect(find.byType(ReceiptQuestion), findsOneWidget);
+      await _close(tester);
+    });
+
+    for (final at in [
+      '/',
+      '/jobs?stage=review',
+      '/jobs?stage=review&job_id=5',
+    ]) {
+      testWidgets('without a connection a No is not saved, at $at', (
+        tester,
+      ) async {
+        final store = _Receipts();
+        final w = _World()
+          ..review = [_unconfirmed(5, mail: _receipt)]
+          ..offline = {'not_this_mail'};
+        await _open(tester, w, at: at, receipts: store);
+        if (at == '/') await _tap(tester, _key('home-receipt'));
+        // The job's own sheet lies above the list, which asks the same.
+        Finder top(String key) => _key(key).last;
+        await _tap(tester, top('receipt-no'));
+        // In the card itself: a message under a sheet is not seen.
+        expect(
+          find.textContaining('Your No was not saved.').hitTestable(),
+          findsOneWidget,
+        );
+        expect(find.textContaining('Noted'), findsNothing);
+        expect(find.byType(ReceiptQuestion), findsWidgets);
+        expect(store.kept, isEmpty);
+        w.offline = {};
+        await _tap(tester, top('receipt-again'));
+        expect(w.sent('not_this_mail'), hasLength(2));
+        expect(find.textContaining('was not saved'), findsNothing);
+        expect(find.byType(ReceiptQuestion), findsNothing);
+        expect(find.textContaining('Noted. This mail is not for'), findsOne);
+        await _close(tester);
+      });
+    }
+
+    testWidgets('a failed Yes stays in the card and is tried again', (
+      tester,
+    ) async {
+      final w = _World()
+        ..review = [_unconfirmed(5, mail: _receipt)]
+        ..offline = {'mark_applied'};
+      await _open(tester, w);
+      await _tap(tester, _key('home-receipt'));
+      await _tap(tester, _key('receipt-yes'));
+      expect(
+        find.textContaining('Your Yes was not saved.').hitTestable(),
+        findsOneWidget,
+      );
+      expect(find.textContaining('marked as applied.'), findsNothing);
+      w.offline = {};
+      await _tap(tester, _key('receipt-again'));
+      expect(w.sent('mark_applied'), hasLength(2));
+      expect(w.sent('not_this_mail'), isEmpty);
+      expect(find.text('This job is now marked as applied.'), findsOneWidget);
+      await _close(tester);
+    });
+
+    testWidgets('a No of which the reply was lost is not a failure', (
+      tester,
+    ) async {
+      final w = _World()
+        ..review = [_unconfirmed(5, mail: _receipt)]
+        ..answers = {
+          'not_this_mail': {
+            'done': const [],
+            'skipped': [
+              {'job_id': 5, 'reason': 'no mail is waiting for an answer'},
+            ],
+          },
+        };
+      await _open(tester, w, at: '/jobs?stage=review');
+      await _tap(tester, _key('receipt-no'));
+      expect(
+        find.text('This mail question was already answered.'),
+        findsOneWidget,
+      );
+      expect(find.byType(ReceiptQuestion), findsNothing);
+      await _close(tester);
+    });
+
+    testWidgets('a slow No is sent once, and told after the sheet is closed', (
+      tester,
+    ) async {
+      final w = _World()
+        ..review = [_unconfirmed(5, mail: _receipt)]
+        ..slow = {'not_this_mail': const Duration(seconds: 4)};
+      await _open(tester, w);
+      await _tap(tester, _key('home-receipt'));
+      await _tap(tester, _key('receipt-no'));
+      await tester.tap(_key('receipt-no'), warnIfMissed: false);
+      await tester.tap(_key('receipt-yes'), warnIfMissed: false);
+      await tester.tap(_key('receipt-look'), warnIfMissed: false);
+      await _settle(tester);
+      expect(find.text('The mail'), findsNothing);
+      expect(find.textContaining('Noted'), findsNothing);
+      await tester.tapAt(const Offset(20, 20));
+      await _settle(tester);
+      expect(find.byType(ReceiptQuestion), findsNothing);
+      expect(_key('home-receipt'), findsOneWidget);
+      await tester.pump(const Duration(seconds: 4));
+      await _settle(tester);
+      expect(find.textContaining('Noted. This mail is not for'), findsOne);
+      expect(_key('home-receipt'), findsNothing);
+      expect(w.sent('not_this_mail'), hasLength(1));
+      expect(w.sent('mark_applied'), isEmpty);
+      await _close(tester);
+    });
+
+    testWidgets('an older server: the phone remembers the No', (tester) async {
+      final store = _Receipts();
+      final w = _World()
+        ..keepsNo = false
+        ..review = [_unconfirmed(5, mail: _receipt)];
       await _open(tester, w, at: '/jobs?stage=review', receipts: store);
       await _tap(tester, _key('receipt-no'));
       expect(w.sent('mark_applied'), isEmpty);
@@ -634,19 +794,21 @@ void main() {
       );
     });
 
-    test('one failure is no outage, except where it is certain', () {
+    test('what the server lists is down, whatever its count', () {
       List<String> ids(Map<String, dynamic> s) => [
         for (final p in pausedServices(s, now: now)) p.id,
       ];
-      expect(ids(down('browser', failures: 1)), isEmpty);
-      expect(ids(down('browser', failures: 2)), ['browser']);
-      expect(ids(down('naukri_search', failures: 1)), isEmpty);
-      expect(ids(down('naukri_search', failures: 2)), ['naukri_search']);
-      expect(ids(down('mail_read', failures: 5)), isEmpty);
-      expect(ids(down('mail_read', failures: 6)), ['mail']);
-      expect(ids(down('mail', failures: 1)), ['mail']);
-      expect(ids(down('disk', failures: 1)), ['disk']);
-      expect(ids(down('whatsapp', failures: 1)), ['whatsapp']);
+      for (final (name, id) in const [
+        ('mail', 'mail'),
+        ('mail_read', 'mail'),
+        ('whatsapp', 'whatsapp'),
+        ('browser', 'browser'),
+        ('naukri_search', 'naukri_search'),
+        ('disk', 'disk'),
+      ]) {
+        expect(ids(down(name, failures: 1)), [id]);
+      }
+      expect(ids(const {'services_down': <String, dynamic>{}}), isEmpty);
       expect(
         ids({
           ...down('naukri_search'),
@@ -722,6 +884,66 @@ void main() {
     });
   });
 
+  group('a page left before the server answers', () {
+    for (final fails in [false, true]) {
+      testWidgets(fails ? 'still says it failed' : 'still says it is done', (
+        tester,
+      ) async {
+        final w = _World()
+          ..decisions = {
+            'messages': [_message('email', 7)],
+            'outage_jobs': [_outage(1)],
+          }
+          ..offline = fails ? {'decide_message'} : {}
+          ..slow = {'decide_message': const Duration(seconds: 4)};
+        await _open(tester, w);
+        await _tap(tester, _key('decide-messages'));
+        await _tap(tester, _key('sent-email-7'));
+        await tester.binding.handlePopRoute();
+        await _settle(tester);
+        expect(find.text('Please check'), findsNothing);
+        await tester.pump(const Duration(seconds: 4));
+        await _settle(tester);
+        expect(
+          find.text('Noted as sent. It is not sent again.'),
+          fails ? findsNothing : findsOneWidget,
+        );
+        expect(
+          find.textContaining('Cannot reach server'),
+          fails ? findsOneWidget : findsNothing,
+        );
+        expect(_key('decide-messages'), fails ? findsOneWidget : findsNothing);
+        await _close(tester);
+      });
+    }
+
+    testWidgets('an answered message asks no more while the list is slow', (
+      tester,
+    ) async {
+      final w = _World()
+        ..decisions = {
+          'messages': [_message('email', 7)],
+          'outage_jobs': [_outage(1), _outage(2)],
+        };
+      await _open(tester, w, at: '/decisions');
+      w.slow = {'waiting_decisions': const Duration(seconds: 6)};
+      await _tap(tester, _key('sent-email-7'));
+      expect(find.text('Noted as sent.'), findsOneWidget);
+      expect(_key('not-sent-email-7'), findsNothing);
+      await tester.pump(const Duration(seconds: 6));
+      await _settle(tester);
+      expect(_key('unsure-email-7'), findsNothing);
+      await _tap(tester, _key('outage-retry-1'));
+      await _tap(tester, _key('outage-confirm'));
+      expect(_key('outage-1'), findsNothing);
+      expect(_key('outage-2'), findsOneWidget);
+      await tester.pump(const Duration(seconds: 6));
+      await _settle(tester);
+      expect(w.sent('retry_outage_jobs'), hasLength(1));
+      await _close(tester);
+    });
+  });
+
   group('a first-time user', () {
     Map<String, List<Map<String, dynamic>>> both() => {
       'messages': [_message('email', 7), _message('whatsapp', 8)],
@@ -784,22 +1006,21 @@ void main() {
     testWidgets('answers one mail question with a double tap, not two', (
       tester,
     ) async {
-      final store = _Receipts();
       final w = _World()
         ..review = [
           _unconfirmed(5, mail: _receipt),
           _unconfirmed(6, mail: _receipt),
         ];
-      await _open(tester, w, at: '/jobs?stage=review', receipts: store);
+      await _open(tester, w, at: '/jobs?stage=review');
       final no = tester.getCenter(_key('receipt-no'));
       await tester.tapAt(no);
       await tester.pump(const Duration(milliseconds: 120));
       await tester.tapAt(no);
       await _settle(tester);
-      expect(store.kept, hasLength(1));
+      expect(w.sent('not_this_mail').single['job_ids'], [5]);
       expect(find.text('Job: Platform Engineer 6, Kestrel Systems'), findsOne);
       await _tap(tester, _key('receipt-no'));
-      expect(store.kept, hasLength(2));
+      expect(w.sent('not_this_mail').last['job_ids'], [6]);
       await _close(tester);
     });
 
@@ -1005,7 +1226,11 @@ void main() {
         final w = _World()
           ..decisions = {
             'messages': [
-              {..._message('email', 1), 'to': '$word@x.example', 'subject': long},
+              {
+                ..._message('email', 1),
+                'to': '$word@x.example',
+                'subject': long,
+              },
               {..._message('reply', 2), 'at': null, 'subject': null},
             ],
             'outage_jobs': [
@@ -1061,6 +1286,10 @@ void main() {
           await _close(tester);
           await open('/');
           await _tap(tester, _key('home-receipt'));
+          w.offline = {'not_this_mail'};
+          await _tap(tester, _key('receipt-no'));
+          expect(_key('receipt-again'), findsOneWidget);
+          w.offline = {};
           await _close(tester);
           await open('/');
           await _tap(tester, _key('home-bell'));

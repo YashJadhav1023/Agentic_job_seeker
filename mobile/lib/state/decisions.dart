@@ -133,8 +133,11 @@ Map<String, dynamic>? maybeReceipt(Map<String, dynamic> item) {
       : null;
 }
 
-String _receiptKey(Map<String, dynamic> item) =>
-    '${item['task_id'] ?? item['job_id']}|${maybeReceipt(item)?['at'] ?? ''}';
+String _receiptKey(Map<String, dynamic> item) {
+  final mail = maybeReceipt(item);
+  return '${item['task_id'] ?? item['job_id']}|'
+      '${mail?['key'] ?? mail?['at'] ?? ''}';
+}
 
 /// Where the phone keeps the mails the owner said No to.
 abstract class ReceiptStore {
@@ -162,8 +165,8 @@ final receiptStoreProvider = Provider<ReceiptStore>(
   (ref) => const SecureReceiptStore(),
 );
 
-/// Mails that are not for the job they were asked about. The server has no
-/// place for this answer, so the phone remembers it and does not ask again.
+/// Mails that are not for the job they were asked about. The server keeps this
+/// answer. An older one has no place for it: then the phone remembers it.
 class RefusedReceipts extends Notifier<Set<String>> {
   @override
   Set<String> build() {
@@ -180,8 +183,12 @@ class RefusedReceipts extends Notifier<Set<String>> {
     }
   }
 
+  /// The server has the No: the question goes now, not after the next look.
+  void hide(Map<String, dynamic> item) => state = {...state, _receiptKey(item)};
+
+  /// For a server that cannot keep the No.
   Future<void> refuse(Map<String, dynamic> item) async {
-    state = {...state, _receiptKey(item)};
+    hide(item);
     try {
       final all = state.toList();
       await ref
@@ -241,14 +248,9 @@ List<PausedService> pausedServices(
   final down = status['services_down'] is Map
       ? status['services_down'] as Map
       : const {};
-  // One slow page is no outage. The server counts from the first failure, and
-  // sends its own alert only after this many.
-  Map? of(String name, int after) {
-    final entry = down[name];
-    if (entry is! Map) return null;
-    final failures = entry['failures'];
-    return failures is num && failures < after ? null : entry;
-  }
+  // The server lists a service only when it is really down, not after one slow
+  // page.
+  bool isDown(String name) => down[name] is Map;
 
   final refused = ['mail', 'mail_read'].any((name) {
     final entry = down[name];
@@ -266,7 +268,7 @@ List<PausedService> pausedServices(
         route: '/settings',
       ),
     );
-  } else if (of('mail', 1) != null) {
+  } else if (isDown('mail')) {
     out.add(
       const PausedService(
         id: 'mail',
@@ -276,7 +278,7 @@ List<PausedService> pausedServices(
             'it works again. Nothing for you to do.',
       ),
     );
-  } else if (of('mail_read', 6) != null) {
+  } else if (isDown('mail_read')) {
     out.add(
       const PausedService(
         id: 'mail',
@@ -288,7 +290,7 @@ List<PausedService> pausedServices(
     );
   }
 
-  if (of('whatsapp', 1) != null) {
+  if (isDown('whatsapp')) {
     out.add(
       const PausedService(
         id: 'whatsapp',
@@ -334,7 +336,7 @@ List<PausedService> pausedServices(
     );
   }
 
-  if (of('browser', 2) != null) {
+  if (isDown('browser')) {
     out.add(
       const PausedService(
         id: 'browser',
@@ -351,7 +353,7 @@ List<PausedService> pausedServices(
       : null);
   final naukriPaused =
       cooldowns is Map && cooldowns.containsKey('naukri_search');
-  if (!naukriPaused && of('naukri_search', 2) != null) {
+  if (!naukriPaused && isDown('naukri_search')) {
     out.add(
       const PausedService(
         id: 'naukri_search',
@@ -364,7 +366,7 @@ List<PausedService> pausedServices(
     );
   }
 
-  if (of('disk', 1) != null) {
+  if (isDown('disk')) {
     final free = status['disk_free_mb'];
     out.add(
       PausedService(

@@ -481,6 +481,8 @@ class _NeedsYouBlock extends ConsumerWidget {
                   '${receipts.first['company'] ?? ''}'.trim(),
                 ].where((s) => s.isNotEmpty).join(', ')
               : 'A Yes marks the job as applied.',
+          // The question itself shows the whole name.
+          subtitleMaxLines: 2,
           onTap: receipts.length == 1
               ? () => _askReceipt(context, receipts.first)
               : openReview,

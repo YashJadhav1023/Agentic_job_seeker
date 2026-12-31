@@ -88,13 +88,20 @@ class DecisionsScreen extends ConsumerWidget {
   }
 }
 
-/// Everything a decision can change on other pages.
-void _refreshAfter(WidgetRef ref) {
-  ref.invalidate(waitingDecisionsProvider);
-  ref.invalidate(jobsProvider);
-  ref.invalidate(reviewProvider);
-  ref.invalidate(contactsProvider);
-  ref.invalidate(recruiterInboxProvider);
+/// Everything a decision can change on other pages. Takes the app and not the
+/// card, which is gone when the owner left the page before the server answered.
+void _refreshAfter(ProviderContainer app) {
+  app.invalidate(waitingDecisionsProvider);
+  app.invalidate(jobsProvider);
+  app.invalidate(reviewProvider);
+  app.invalidate(contactsProvider);
+  app.invalidate(recruiterInboxProvider);
+}
+
+void _say(ScaffoldMessengerState messenger, String text) {
+  if (!messenger.mounted) return;
+  messenger.clearSnackBars();
+  messenger.showSnackBar(SnackBar(content: Text(text), showCloseIcon: true));
 }
 
 class _MessageCard extends ConsumerStatefulWidget {
@@ -109,6 +116,10 @@ class _MessageCardState extends ConsumerState<_MessageCard> {
   /// The answer that is being saved.
   bool? _saving;
 
+  /// The answer the server has. Until the list is read again the card asks no
+  /// more.
+  bool? _noted;
+
   UnsureMessage get _m => widget.message;
 
   String get _notSentMeans => switch (_m.kind) {
@@ -120,8 +131,9 @@ class _MessageCardState extends ConsumerState<_MessageCard> {
 
   Future<void> _decide(bool sent) async {
     final client = ref.read(clientProvider);
-    if (_saving != null || client == null) return;
+    if (_saving != null || _noted != null || client == null) return;
     final messenger = ScaffoldMessenger.of(context);
+    final app = ProviderScope.containerOf(context, listen: false);
     if (!sent) {
       final sure = await showDialog<bool>(
         context: context,
@@ -163,25 +175,20 @@ class _MessageCardState extends ConsumerState<_MessageCard> {
           r.error ?? 'Your answer was not saved. Please try again.',
         );
       }
-      if (!mounted) return;
-      messenger.clearSnackBars();
-      messenger.showSnackBar(
-        SnackBar(
-          content: Text(
-            sent
-                ? 'Noted as sent. It is not sent again.'
-                : _m.kind == 'reply'
-                ? 'Noted as not sent. The reply is back in the Recruiter inbox.'
-                : 'Noted as not sent. It is back in line.',
-          ),
-        ),
+      if (mounted) setState(() => _noted = sent);
+      _say(
+        messenger,
+        sent
+            ? 'Noted as sent. It is not sent again.'
+            : _m.kind == 'reply'
+            ? 'Noted as not sent. The reply is back in the Recruiter inbox.'
+            : 'Noted as not sent. It is back in line.',
       );
-      _refreshAfter(ref);
+      _refreshAfter(app);
     } catch (error) {
-      if (!mounted) return;
       // Another phone may have answered, or the answer arrived after all.
-      _refreshAfter(ref);
-      showLaunchError(context, error, messenger: messenger);
+      _refreshAfter(app);
+      _say(messenger, stopRefusalMessage(error) ?? '$error');
     } finally {
       if (mounted) setState(() => _saving = null);
     }
@@ -239,22 +246,28 @@ class _MessageCardState extends ConsumerState<_MessageCard> {
           const SizedBox(height: s4),
           means('Not sent', _notSentMeans),
           const SizedBox(height: s16),
-          NrPair(
-            NrButton(
-              key: ValueKey('sent-${_m.kind}-${_m.id}'),
-              label: 'Sent',
-              kind: NrButtonKind.tonal,
-              busy: _saving == true,
-              onPressed: _saving == null ? () => _decide(true) : null,
+          if (_noted case final sent?)
+            Text(
+              sent ? 'Noted as sent.' : 'Noted as not sent.',
+              style: nrType(context, NrType.text, strong: true),
+            )
+          else
+            NrPair(
+              NrButton(
+                key: ValueKey('sent-${_m.kind}-${_m.id}'),
+                label: 'Sent',
+                kind: NrButtonKind.tonal,
+                busy: _saving == true,
+                onPressed: _saving == null ? () => _decide(true) : null,
+              ),
+              NrButton(
+                key: ValueKey('not-sent-${_m.kind}-${_m.id}'),
+                label: 'Not sent',
+                kind: NrButtonKind.outlined,
+                busy: _saving == false,
+                onPressed: _saving == null ? () => _decide(false) : null,
+              ),
             ),
-            NrButton(
-              key: ValueKey('not-sent-${_m.kind}-${_m.id}'),
-              label: 'Not sent',
-              kind: NrButtonKind.outlined,
-              busy: _saving == false,
-              onPressed: _saving == null ? () => _decide(false) : null,
-            ),
-          ),
         ],
       ),
     );
@@ -279,6 +292,15 @@ class _OutageJobsState extends ConsumerState<_OutageJobs> {
   /// The jobs that are being put back, or empty.
   Set<int> _busy = const {};
 
+  /// Back in line, but still in the list until it is read again.
+  Set<int> _gone = const {};
+
+  @override
+  void didUpdateWidget(_OutageJobs old) {
+    super.didUpdateWidget(old);
+    if (!identical(old.jobs, widget.jobs)) _gone = const {};
+  }
+
   /// What may still hold the work back after a retry.
   String _held() {
     final status = ref.read(statusProvider).value;
@@ -296,6 +318,7 @@ class _OutageJobsState extends ConsumerState<_OutageJobs> {
     final client = ref.read(clientProvider);
     if (_busy.isNotEmpty || jobs.isEmpty || client == null) return;
     final messenger = ScaffoldMessenger.of(context);
+    final app = ProviderScope.containerOf(context, listen: false);
     final one = jobs.length == 1;
     final job = jobs.first;
     final name = [job.title, job.company].where((s) => s.isNotEmpty).join(', ');
@@ -345,30 +368,26 @@ class _OutageJobsState extends ConsumerState<_OutageJobs> {
           throw ApiException(r.error ?? 'The jobs were not put back in line.');
         }
         done += (result['done'] as List).length;
+        if (mounted) {
+          _gone = {..._gone, ...(result['done'] as List).whereType<int>()};
+        }
         left += (result['skipped'] as List? ?? const []).length;
       }
-      if (!mounted) return;
-      messenger.clearSnackBars();
-      messenger.showSnackBar(
-        SnackBar(
-          content: Text(
-            done == 0
-                ? 'Nothing was put back in line. ${one ? 'This job' : 'These jobs'} changed in the meantime.'
-                : '${done == 1 ? '1 job is' : '$done jobs are'} back in line.'
-                      '${left > 0 ? ' $left changed in the meantime and ${left == 1 ? 'was' : 'were'} left alone.' : ''}',
-          ),
-        ),
-      );
-      _refreshAfter(ref);
-    } catch (error) {
-      if (!mounted) return;
-      _refreshAfter(ref);
-      showLaunchError(
-        context,
+      _say(
+        messenger,
         done == 0
-            ? error
+            ? 'Nothing was put back in line. ${one ? 'This job' : 'These jobs'} changed in the meantime.'
+            : '${done == 1 ? '1 job is' : '$done jobs are'} back in line.'
+                  '${left > 0 ? ' $left changed in the meantime and ${left == 1 ? 'was' : 'were'} left alone.' : ''}',
+      );
+      _refreshAfter(app);
+    } catch (error) {
+      _refreshAfter(app);
+      _say(
+        messenger,
+        done == 0
+            ? '$error'
             : '${done == 1 ? '1 job is' : '$done jobs are'} back in line. For the others: $error',
-        messenger: messenger,
       );
     } finally {
       if (mounted) setState(() => _busy = const {});
@@ -380,7 +399,11 @@ class _OutageJobsState extends ConsumerState<_OutageJobs> {
     // An alert opens this page without Home: the question before a retry needs
     // to know what holds the work back.
     ref.listen(statusProvider, (_, _) {});
-    final jobs = widget.jobs;
+    final jobs = [
+      for (final job in widget.jobs)
+        if (!_gone.contains(job.jobId)) job,
+    ];
+    if (jobs.isEmpty) return const SizedBox.shrink();
     final safe = [
       for (final job in jobs)
         if (!job.maybeSent) job,

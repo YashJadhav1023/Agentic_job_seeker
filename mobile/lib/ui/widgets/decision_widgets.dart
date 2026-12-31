@@ -5,11 +5,11 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
+import '../../api/client.dart';
 import '../../state/decisions.dart';
 import '../../state/providers.dart';
 import '../theme.dart';
 import 'attention_banner.dart' show WarmLink;
-import 'common.dart';
 import 'conversion.dart';
 import 'job_widgets.dart';
 import 'nextrole.dart';
@@ -46,7 +46,7 @@ class ReceiptQuestion extends ConsumerStatefulWidget {
   final bool showJob;
   final ScaffoldMessengerState? messenger;
 
-  /// After a Yes the server took, or a No.
+  /// After a Yes or a No that is saved.
   final VoidCallback? onAnswered;
 
   @override
@@ -54,7 +54,13 @@ class ReceiptQuestion extends ConsumerStatefulWidget {
 }
 
 class _ReceiptQuestionState extends ConsumerState<ReceiptQuestion> {
-  bool _busy = false;
+  /// The answer that is being saved: true for Yes.
+  bool? _saving;
+
+  /// Why the last answer was not saved. It stands in the card, because a
+  /// message at the bottom of the page is behind a sheet.
+  String? _failed;
+  bool _last = false;
 
   /// The next question takes the place of the answered one: the second tap of
   /// a double tap must not answer it unread.
@@ -64,10 +70,7 @@ class _ReceiptQuestionState extends ConsumerState<ReceiptQuestion> {
   @override
   void initState() {
     super.initState();
-    _read = Timer(
-      const Duration(milliseconds: 500),
-      () => _fresh = false,
-    );
+    _read = Timer(const Duration(milliseconds: 500), () => _fresh = false);
   }
 
   @override
@@ -76,73 +79,91 @@ class _ReceiptQuestionState extends ConsumerState<ReceiptQuestion> {
     super.dispose();
   }
 
-  Future<void> _yes() async {
-    final id = jobId(widget.job);
+  Future<void> _answer(bool yes) async {
+    final job = widget.job;
+    final id = jobId(job);
     final client = ref.read(clientProvider);
-    if (_busy || _fresh || id == null || client == null) return;
+    if (_saving != null || _fresh || id == null || client == null) return;
     final messenger = widget.messenger ?? ScaffoldMessenger.of(context);
-    setState(() => _busy = true);
+    // The owner can close the sheet before the server answers. What happened
+    // is said all the same.
+    final app = ProviderScope.containerOf(context, listen: false);
+    final refused = ref.read(refusedReceiptsProvider.notifier);
+    void say(String text) {
+      if (!messenger.mounted) return;
+      messenger.clearSnackBars();
+      messenger.showSnackBar(SnackBar(content: Text(text)));
+    }
+
+    void reload() {
+      app.invalidate(reviewProvider);
+      app.invalidate(jobsProvider);
+      if (!yes) return;
+      app.invalidate(conversionProvider);
+      app.invalidate(attentionProvider);
+    }
+
+    setState(() {
+      _saving = yes;
+      _last = yes;
+      _failed = null;
+    });
+    String? problem;
     try {
-      final result = await client.reviewAction('mark_applied', [id]);
+      final result = await client.reviewAction(
+        yes ? 'mark_applied' : 'not_this_mail',
+        [id],
+      );
       final why = (result['skipped'] as List? ?? const [])
           .whereType<Map>()
           .map((s) => '${s['reason'] ?? ''}'.trim())
           .where((s) => s.isNotEmpty)
           .join(', ');
-      // The first Yes arrived and only its reply was lost, or the job was
-      // marked elsewhere.
-      final before = why == 'already applied';
-      final done =
-          before || (result['done'] as List? ?? const []).contains(id);
-      if (!mounted) return;
-      ref.invalidate(reviewProvider);
-      ref.invalidate(conversionProvider);
-      ref.invalidate(jobsProvider);
-      ref.invalidate(attentionProvider);
-      if (messenger.mounted) {
-        messenger.clearSnackBars();
-        messenger.showSnackBar(
-          SnackBar(
-            content: Text(
-              before
-                  ? 'This job was already marked as applied.'
-                  : done
-                  ? 'This job is now marked as applied.'
-                  : 'Not marked as applied${why.isEmpty ? '. Try again.' : ': $why'}',
-            ),
-          ),
-        );
+      final done = (result['done'] as List? ?? const []).contains(id);
+      // The first answer arrived and only its reply was lost, or the owner
+      // answered elsewhere.
+      final before =
+          !done &&
+          why == (yes ? 'already applied' : 'no mail is waiting for an answer');
+      if (done || before) {
+        if (!yes) refused.hide(job);
+        say(switch ((yes, before)) {
+          (true, false) => 'This job is now marked as applied.',
+          (true, true) => 'This job was already marked as applied.',
+          (false, false) => 'Noted. This mail is not for this job. The job stays open under Check if it was sent.',
+          (false, true) => 'This mail question was already answered.',
+        });
+      } else {
+        problem =
+            '${yes ? 'Not marked as applied' : 'Your No was not saved'}'
+            '${why.isEmpty ? '. Try again.' : ': $why'}';
       }
-      if (done) widget.onAnswered?.call();
-    } catch (error) {
-      if (mounted) {
-        ref.invalidate(reviewProvider);
-        ref.invalidate(jobsProvider);
-        showLaunchError(
-          context,
-          error,
-          messenger: messenger.mounted ? messenger : null,
-        );
+      reload();
+    } on ApiException catch (error) {
+      if (!yes && error.status == 422) {
+        // An older server does not know this answer. The phone keeps it.
+        await refused.refuse(job);
+        say('Nothing was changed. The job stays under Check if it was sent.');
+      } else {
+        final answer = yes ? 'Yes' : 'No';
+        problem = error.maybeDone
+            ? 'Your server did not answer, so your $answer may not be saved. Try again.'
+            : 'Your $answer was not saved. ${error.message}';
+        // An answer that arrived after all takes the question away.
+        if (error.maybeDone) reload();
       }
-    } finally {
-      if (mounted) setState(() => _busy = false);
+    } catch (_) {
+      problem = 'Your ${yes ? 'Yes' : 'No'} was not saved. Try again.';
     }
-  }
-
-  void _no() {
-    if (_busy || _fresh) return;
-    final messenger = widget.messenger ?? ScaffoldMessenger.of(context);
-    final done = widget.onAnswered;
-    ref.read(refusedReceiptsProvider.notifier).refuse(widget.job);
-    messenger.clearSnackBars();
-    messenger.showSnackBar(
-      const SnackBar(
-        content: Text(
-          'Nothing was changed. The job stays under Check if it was sent.',
-        ),
-      ),
-    );
-    done?.call();
+    if (!mounted) {
+      if (problem != null) say(problem);
+      return;
+    }
+    setState(() {
+      _saving = null;
+      _failed = problem;
+    });
+    if (problem == null) widget.onAnswered?.call();
   }
 
   @override
@@ -185,23 +206,46 @@ class _ReceiptQuestionState extends ConsumerState<ReceiptQuestion> {
             child: WarmLink(
               'Look at the mail',
               key: const ValueKey('receipt-look'),
-              onPressed: () => _showMail(context, mail),
+              // The answer closes the sheet on top, which must be its own.
+              onPressed: () {
+                if (_saving == null) _showMail(context, mail);
+              },
             ),
           ),
+          if (_failed case final failed?) ...[
+            const SizedBox(height: s8),
+            Semantics(
+              liveRegion: true,
+              child: Text(
+                failed,
+                key: const ValueKey('receipt-failed'),
+                style: nrType(context, NrType.small, strong: true),
+              ),
+            ),
+            Align(
+              alignment: Alignment.centerLeft,
+              child: WarmLink(
+                'Try again',
+                key: const ValueKey('receipt-again'),
+                onPressed: () => _answer(_last),
+              ),
+            ),
+          ],
           const SizedBox(height: s8),
           NrPair(
             NrButton(
               key: const ValueKey('receipt-yes'),
               label: 'Yes',
               kind: NrButtonKind.needsYou,
-              busy: _busy,
-              onPressed: _yes,
+              busy: _saving == true,
+              onPressed: _saving == false ? null : () => _answer(true),
             ),
             NrButton(
               key: const ValueKey('receipt-no'),
               label: 'No',
               kind: NrButtonKind.needsYouPlain,
-              onPressed: _busy ? null : _no,
+              busy: _saving == false,
+              onPressed: _saving == true ? null : () => _answer(false),
             ),
           ),
         ],

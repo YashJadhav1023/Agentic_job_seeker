@@ -104,6 +104,7 @@ class _World {
     this.noLimit = false,
     this.waits = false,
     this.oldServer = false,
+    this.offlineAnswer = false,
   });
 
   final bool noRuns;
@@ -125,6 +126,9 @@ class _World {
 
   /// A server without the parts that came with the no-limit switch.
   final bool oldServer;
+
+  /// The answer to a mail question does not reach the server.
+  final bool offlineAnswer;
 
   final _Net net;
 
@@ -323,6 +327,18 @@ final _shots = <_Shot>[
     '/jobs?stage=review',
     world: const _World(decide: true),
     steps: (t) => _tap(t, _key('receipt-look')),
+  ),
+  _Shot(
+    'receipt-no',
+    '/jobs?stage=review',
+    world: const _World(decide: true),
+    steps: _sayNo,
+  ),
+  _Shot(
+    'receipt-not-saved',
+    '/jobs?stage=review&job_id=203',
+    world: const _World(decide: true, offlineAnswer: true),
+    steps: _sayNo,
   ),
   const _Shot(
     'service-home',
@@ -646,6 +662,12 @@ Future<void> _reveal(WidgetTester tester, Finder finder) async {
   if (finder.hitTestable().evaluate().isEmpty) {
     throw TestFailure('Not on screen: ${finder.describeMatch(Plurality.one)}');
   }
+}
+
+/// The question takes no tap in its first half second.
+Future<void> _sayNo(WidgetTester tester) async {
+  await tester.pump(const Duration(milliseconds: 600));
+  await _tap(tester, _key('receipt-no').last);
 }
 
 Future<void> _tap(WidgetTester tester, Finder finder) async {
@@ -2660,6 +2682,9 @@ class _FakeServer {
   /// Questions that were answered in this picture.
   final _answered = <Object?>{};
 
+  /// Jobs whose mail question was answered in this picture.
+  final _decided = <Object?>{};
+
   late final client = MockClient((request) {
     switch (world.net) {
       case _Net.loading:
@@ -2669,6 +2694,14 @@ class _FakeServer {
       case _Net.error || _Net.disconnected:
         throw http.ClientException('Connection refused', request.url);
       case _Net.live || _Net.empty:
+        if (request.url.path.endsWith('/review/actions')) {
+          if (world.offlineAnswer) {
+            throw http.ClientException('Connection refused', request.url);
+          }
+          final ids = (jsonDecode(request.body) as Map)['job_ids'] as List;
+          _decided.addAll(ids);
+          return Future.value(_json({'done': ids, 'skipped': const []}));
+        }
         return Future.value(_answer(request));
     }
   });
@@ -3061,10 +3094,13 @@ class _FakeServer {
                   'retry_blocked_reason':
                       'LinkedIn asked for a break. You can retry later today.',
                 },
-                if (world.decide && item['id'] == 203) ...{
+                if (world.decide &&
+                    item['id'] == 203 &&
+                    !_decided.contains(203)) ...{
                   'reason':
                       'Is this for this job? careers@meridian.example wrote.',
                   'maybe_receipt': {
+                    'key': 'f1x7ure0',
                     'subject': 'Thank you for applying to Meridian Bank',
                     'from': 'careers@meridian.example',
                     'at': DateTime.parse(_past(1, 16, 20))

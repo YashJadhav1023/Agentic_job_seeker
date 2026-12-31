@@ -284,15 +284,18 @@ FILL = r"""(() => {
   const probe = () => (__GUARD__);
 """ + SITE + COMMON + RESUME_FIND + LABELS + r"""
   // What the owner touched and what we wrote stays known to every later script on this page.
-  let spent, wroteAt, agreed, asked;
-  try { ({spent, wroteAt, agreed, asked} = window.__nrCopilot); window.__nrCopilot.stop(); } catch (_) {}
+  let spent, wroteAt, agreed, asked, ids;
+  try { ({spent, wroteAt, agreed, asked, ids} = window.__nrCopilot); window.__nrCopilot.stop(); } catch (_) {}
+  // Which control each id was given to. of: control -> {at, id}; twice: descriptions more than one control had; told: id -> the question as listed.
+  if (!(ids && ids.of instanceof WeakMap)) ids = {of: new WeakMap(), twice: new Set(), told: new Map(), page: Math.random(), n: 0};
   let surface = probe();
   if (surface.state !== 'form') return JSON.stringify({...surface, filled: 0, missing: 0});
 """ + WATCH + r"""
   const owner = window.__nrOwner;
   // quick: the server's answers to labels that need no further reading. drafts: the server's answers to fields listed
-  // before. also: other full spellings of the same answer, for lists that are only read while typing. The page script
-  // decides nothing about the meaning of a question; it only compares complete texts.
+  // before; questions: the question each of them answers, as it was listed. also: other full spellings of the same answer,
+  // for lists that are only read while typing. The page script decides nothing about the meaning of a question; it only
+  // compares complete texts.
   const DATA = __DATA__;
   const NEUTRAL = new Set(DATA.neutral), IDENTITY = new Set(DATA.identity), STEADY = new Set(DATA.steady), KNOWN = new Set(DATA.known), SURNAME = new Set(DATA.surname), OTHERS = new RegExp(DATA.others, 'i');
 
@@ -400,7 +403,15 @@ FILL = r"""(() => {
       const nth = (seen.get(at) || 0) + 1;
       seen.set(at, nth);
       it.entry = d.entry || (nth > 1 ? nth : 0);
-      it.id = hash(nth > 1 ? at + '#' + nth : at);
+      it.at = at;
+      if (nth > 1) ids.twice.add(at);
+    }
+    // One description on one control names it on every page load. Controls that look the same are told apart by the control
+    // itself: such an id is never given to another one, also not when a box is added, removed or drawn again.
+    for (const it of items) {
+      const was = ids.of.get(it.el);
+      it.id = was && was.at === it.at ? was.id : ids.twice.has(it.at) ? hash([it.at, ids.page, ++ids.n].join('#')) : hash(it.at);
+      ids.of.set(it.el, {at: it.at, id: it.id});
     }
     return items;
   };
@@ -418,11 +429,19 @@ FILL = r"""(() => {
     else if (it.codeBefore || /\btel-national\b/.test(d.autocomplete || '')) say('autocomplete', 'tel-national');
     // The boxes beside it, only when they can change whose answer is asked for.
     const peers = (d.peers || []).map(bare).filter(p => fold(p) !== fold(it.label) && !PRIVATE.test(fold(p))), odd = peers.filter(p => OTHERS.test(fold(p)) || SURNAME.has(quickKey(p)) && /\bname\b/.test(fold(it.label)));
+    it.odd = [];
     const named = peers.filter(p => IDENTITY.has(quickKey(p))), plainForm = named.length || peers.every(p => KNOWN.has(quickKey(p)));
-    if (peers.length && it.label.split(' ').length < 5 && !STEADY.has(quickKey(it.label)) && !OTHERS.test(fold(it.label)) && (odd.length || !plainForm)) notes.push('beside: ' + [...new Set([...odd, ...named, ...peers])].slice(0, 5).map(p => p.slice(0, 60).replaceAll(';', ',')).join('; '));
+    if (peers.length && it.label.split(' ').length < 5 && !STEADY.has(quickKey(it.label)) && !OTHERS.test(fold(it.label)) && (odd.length || !plainForm)) {
+      const short = p => p.slice(0, 60).replaceAll(';', ',');
+      it.odd = odd.slice(0, 5).map(p => tidy(short(p)).replaceAll('|', '\u00a6'));
+      notes.push('beside: ' + [...new Set([...odd, ...named, ...peers])].slice(0, 5).map(short).join('; '));
+    }
     const place = it.plain && it.entry < 2 ? '' : d.section;
     return joinLabel(place, place || it.entry > 1 ? it.entry : 0, it.label.slice(0, 300), notes.join(' | '), clean(now).slice(0, 120)).slice(0, 900);
   };
+
+  // The question in words for a person, without the notes for the server.
+  const spoken = it => ((it.plain || !it.d.section ? '' : clean(it.d.section) + (it.entry > 1 && !clean(it.d.section).endsWith(String(it.entry)) ? ' ' + it.entry : '') + ': ') + it.label + (it.role ? ' (' + it.role + ')' : '')).slice(0, 300);
 
   // ---- choosing an option: the same text, and only one of them
   const only = (opts, test) => { const hits = opts.filter(test); return hits.length === 1 ? hits[0] : null; };
@@ -446,9 +465,17 @@ FILL = r"""(() => {
     if (it.options.length ? !chooseOne(it.options, hit.value) : it.el.maxLength > 0 && it.el.maxLength < hit.value.length) return null;
     return {value: hit.value, from: 'profile'};
   };
-  const draft = it => it.id in DATA.drafts && !it.tie && (own || !it.role || partsReady(it)) ? {value: DATA.drafts[it.id], also: DATA.also[it.id], from: 'draft'} : null;
+  // An answer belongs to one control AND to the question that was asked there: the same words in the same place, with the
+  // same unit, format and part. When any of it is different or unknown the answer is not used and the field stays listed.
+  const terms = label => clean(label).split(/\s[|\u00a6]\s/).filter((x, k) => !k || /^(?:unit|format|after|part|autocomplete): /.test(x)).join(' | ');
+  const answered = it => {
+    if (!Object.hasOwn(DATA.drafts, it.id)) return false;
+    const q = Object.hasOwn(DATA.questions, it.id) ? DATA.questions[it.id] : ids.told.get(it.id), now = wireLabel(it, '');
+    return typeof q === 'string' && terms(q) === terms(now) && (own || it.odd.every(p => q.includes(p)));  // odd: a box beside it that changes whose answer is asked for
+  };
+  const draft = it => !it.tie && answered(it) && (own || !it.role || partsReady(it)) ? {value: DATA.drafts[it.id], also: DATA.also[it.id], from: 'draft'} : null;
   // A date in three boxes: all of them or none.
-  const partsReady = it => { const all = new Set(it.d.parts.map(p => p.i)), mine = items.filter(o => all.has(o.d.i) && o.el.ownerDocument === it.el.ownerDocument); return mine.length === all.size && mine.every(o => o.id in DATA.drafts); };
+  const partsReady = it => { const all = new Set(it.d.parts.map(p => p.i)), mine = items.filter(o => all.has(o.d.i) && o.el.ownerDocument === it.el.ownerDocument); return mine.length === all.size && mine.every(answered); };
   let items = [];
 
   // ---- what stands in the field already
@@ -654,7 +681,7 @@ FILL = r"""(() => {
   // the app runs the same script again for later taps.
   const used = spent instanceof Set ? spent : new Set(), own = !!DATA.own && !used.has(DATA.own);
   if (DATA.own) used.add(DATA.own);
-  const mine = it => own && it.id in DATA.drafts && !done.has(it.el);
+  const mine = it => own && !done.has(it.el) && answered(it);
   const kept = it => (it.els || [it.el]).some(e => touched.has(e)) && !mine(it);
   const watchers = [], listening = new WeakSet();
   const mark = (el, colour, gap) => { const s = (el.offsetWidth < 4 && el.labels && el.labels[0] || el).style; s.outline = '2px solid ' + colour; s.outlineOffset = gap; };
@@ -674,7 +701,7 @@ FILL = r"""(() => {
     items.forEach(it => seenIds.add(it.id));
     let missing = 0, firstMissing = null;
     const missingLabels = [], manual = [], questions = [], combos = [], open = new Map();
-    const byHand = (it, reason) => manual.push({id: it.id, label: (it.plain || !it.d.section ? it.label : clean(it.d.section) + ': ' + it.label).slice(0, 120), reason, now: it.value()});
+    const byHand = (it, reason) => manual.push({id: it.id, label: spoken(it).slice(0, 120), reason, now: it.value()});
     for (const it of items) {
       const now = it.value(), a = draft(it);
       const t = fold(it.label + ' ' + it.hint + ' ' + (it.kind === 'check' ? it.d.group || it.d.section || '' : ''));
@@ -724,7 +751,7 @@ FILL = r"""(() => {
           it.kind === 'text' ? {number: 'number', range: 'number', date: 'date', month: 'date', url: 'url', email: 'email', tel: 'tel'}[it.el.type] || 'text' : it.kind);
         if (options.length > 400) { if (it.req && !now) byHand(it, 'control'); }
         else if (it.kind === 'check' || !/^(?:select|radio)$/.test(kind) || names.length)
-          questions.push({id: it.id, label: wireLabel(it, now), kind, options: names, multi: it.multi, required: it.req, now,
+          ids.told.set(it.id, wireLabel(it, '')), questions.push({id: it.id, label: wireLabel(it, now), title: spoken(it), kind, options: names, multi: it.multi, required: it.req, now,
             ...(it.el.maxLength > 0 ? {max_chars: it.el.maxLength} : {})});
       }
       if (!it.req || now) continue;
@@ -801,7 +828,7 @@ FILL = r"""(() => {
       watchers.push(o);
     }
   };
-  Object.defineProperty(window, '__nrCopilot', {value: Object.freeze({status: report, stop: finish, show, peek, touched, spent: used, wroteAt, agreed, asked: listed}), configurable: true, enumerable: false});
+  Object.defineProperty(window, '__nrCopilot', {value: Object.freeze({status: report, stop: finish, show, peek, touched, spent: used, wroteAt, agreed, asked: listed, ids}), configurable: true, enumerable: false});
   watch();
   const combos = pass();
   if (combos.length) step(combos);

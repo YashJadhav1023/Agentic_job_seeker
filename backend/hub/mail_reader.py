@@ -91,7 +91,7 @@ def messages(m, box: str, since: float, newest: int = NEWEST):
     """Parsed messages of one mailbox from the day before `since`, newest first. A message that cannot be fetched or
     parsed is counted and passed over."""
     opened = m.select(box, readonly=True)
-    if opened and opened[0] != "OK":
+    if opened and opened[0] == "NO":  # e.g. no such mailbox
         return
     day = (datetime.fromtimestamp(since) - timedelta(days=1)).strftime("%d-%b-%Y")
     typ, data = m.search(None, f'(SINCE "{day}")')

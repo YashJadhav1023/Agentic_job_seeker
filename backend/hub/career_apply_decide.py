@@ -1041,6 +1041,15 @@ def _from_his_life(d: dict, a, job: dict) -> tuple | None:
     return found[0] if len({norm(x).strip(" .") for x, _ in found}) == 1 else None
 
 
+_RELATION_RX = re.compile(r"\b(?:work(?:ed|ing)?|employed|experience) (in|with|for|at|as) (?:an? |the |any )?(\w+)")
+
+
+def _other_relation(one: str, other: str) -> bool:
+    """"Working in a bank" and "working with a bank": the same words around another relation to the same thing."""
+    a, b = _RELATION_RX.search(norm(one)), _RELATION_RX.search(norm(other))
+    return bool(a and b) and a[2] == b[2] and a[1] != b[1]
+
+
 def _from_other_words(d: dict, a, it, F: dict, job: dict, ask=None) -> tuple | None:
     """His saved answer to the same question in other words, also from another form."""
     import form_qa
@@ -1053,6 +1062,8 @@ def _from_other_words(d: dict, a, it, F: dict, job: dict, ask=None) -> tuple | N
                           or skill_question(label) or not form_qa.is_semantic_eligible(label, it or "")):
         found = form_qa.semantic_match(label, company=job.get("company", ""), options=opts, kind=kind, intent_name=it or "",
                                        location=job.get("location", ""), context=context, **({"allow_model": True} if ask is not None else {}))
+    if found and _other_relation(label, found[1]) and qm.same_question(dict(d, value=""), found[1], job) != "same":
+        found = None
     found = found or _from_his_life(d, a, job)
     if not found or a.wants == "money" and opts:
         return None

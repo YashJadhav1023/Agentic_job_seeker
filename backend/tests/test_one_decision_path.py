@@ -204,6 +204,8 @@ def test_his_full_name_in_a_name_box_is_kept_when_a_first_name_box_appears_besid
     ("Have you ever worked with GraphQL?", "Yes", "Do you have GraphQL experience?", True),
     ("Have you ever worked with GraphQL?", "Yes", "Do you have relevant experience?", False),
     ("Do you have experience with C?", "Yes", "Do you have experience with C #?", False),
+    ("Do you have experience working in a bank?", "Yes", "Do you have experience working with a bank?", False),
+    ("Do you have experience working in a bank?", "Yes", "Do you have any experience working in a bank?", True),
     ("Which shift do you prefer?", "Morning", "What is your preferred shift?", True),
     ("Which shift do you prefer?", "Morning", "Which shift do you work now?", False),
     ("Are you currently employed?", "Yes", "Do you currently have a job?", True),

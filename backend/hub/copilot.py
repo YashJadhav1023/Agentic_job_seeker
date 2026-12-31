@@ -19,7 +19,7 @@ What the app does with the payload (older versions use only url, probe_js and js
   js               returns {state, filled, missing, missingLabels, filledLabels, drafted, manual, questions, resume, pending}
                    at once, then keeps filling custom dropdowns and late fields for at most 20 s.
   status_js        the current result of js (and of resume_js). Poll about every 500 ms while `pending`.
-  questions        unanswered fields. `label` also carries where the field stands and what is printed beside it:
+  questions        unanswered fields. `title` is the question in words for the owner: show that one. `label` also carries where the field stands and what is printed beside it:
                    "Reference 1 > Name | as on ID | unit: INR | now: Asha Rao" (question_meaning.join_label). `manual` lists
                    what only the owner can do (reason private, consent or control); `more` counts what did not fit in the lists.
                    POST the questions unchanged to /copilot/draft-answers. Its `js` fills the grounded answers.
@@ -321,13 +321,14 @@ def _instant_from(fields: dict, saved_answers: list[dict], title: str) -> dict:
 
 
 def _build_autofill_js(fields: dict, saved_answers: list[dict], *, posting: str | None = None, sites: list[dict] | None = None,
-                       title: str = "", drafts: dict | None = None, own: str = "", also: dict | None = None, quick: dict | None = None) -> str:
-    """`own`: a new value for each answer the owner gave himself; it may go into a field he had cleared.
+                       title: str = "", drafts: dict | None = None, own: str = "", also: dict | None = None, quick: dict | None = None, questions: dict | None = None) -> str:
+    """`questions`: the label each draft answers, exactly as it was listed. A draft is filled only where the page still asks that.
+    `own`: a new value for each answer the owner gave himself; it may go into a field he had cleared.
     `quick`: the finished answers of _instant; without it they are made from `fields` and `saved_answers`."""
     guard = _surface_js(posting, sites, title) if posting is not None else _Raw("{state:'form'}")
     if quick is None:
         quick = _instant_from(fields, saved_answers, title)
-    data = {"quick": quick, **_words_for_the_page(), "drafts": drafts or {}, "also": also or {}, "own": own}
+    data = {"quick": quick, **_words_for_the_page(), "drafts": drafts or {}, "questions": questions or {}, "also": also or {}, "own": own}
     return _render(copilot_js.FILL, GUARD=guard, READER=_Raw(_READER), DATA=data, SITES=sites or [], TITLE=title)
 
 
@@ -601,9 +602,10 @@ def draft_answers(job_id: int, questions: list[dict], profile: dict | None = Non
     # The same page script again, with the answers added. It finds each field by the id the page gave it.
     ready = {a["id"]: a["answer"] for a in answers
              if a.get("status") == "answered" and a.get("answer") and re.fullmatch(r"q[0-9a-z]{4,20}", str(a["id"]))}
+    sent = {str(q.get("id")): str(q.get("label") or q.get("question") or "") for q in questions}
     also = {qid: more for qid, answer in ready.items() if isinstance(answer, str) and (more := _spelled(fields[qid], answer, F, page_job))}
     page = _context(job, task)
-    js = (_build_autofill_js(_safe_fields(prof), [], drafts=ready, also=also, quick=_instant(F, page_job), **page)
+    js = (_build_autofill_js(_safe_fields(prof), [], drafts=ready, questions={qid: sent[qid] for qid in ready}, also=also, quick=_instant(F, page_job), **page)
           if ready and page["posting"] else "")
     return {"job_id": job["id"], "answers": answers, "js": js}
 
@@ -662,7 +664,7 @@ def owner_answer(job_id: int, question: dict, answer, *, save: bool = False) -> 
                 note = str(exc)
     page, prof = _context(job, task), core.load_profile()
     F = _facts_for(prof, dict(job))
-    js = (_build_autofill_js(_safe_fields(prof), [], drafts={qid: picked if multi else picked[0]}, own=uuid.uuid4().hex,
+    js = (_build_autofill_js(_safe_fields(prof), [], drafts={qid: picked if multi else picked[0]}, questions={qid: str(question.get("label") or "")}, own=uuid.uuid4().hex,
                              also={} if multi else {qid: _spelled(d, picked[0], F, dict(job))}, quick=_instant(F, dict(job)), **page) if page["posting"] else "")
     return {"job_id": job["id"], "saved": saved, "note": note, "js": js}
 

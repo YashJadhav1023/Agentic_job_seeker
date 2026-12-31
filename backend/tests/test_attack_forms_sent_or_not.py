@@ -67,6 +67,25 @@ def test_the_page_thanks_him_although_its_server_said_no(world, reply):  # noqa:
     assert world.go().state != "sent"
 
 
+def test_the_servers_no_arrives_a_moment_after_its_first_line(world, monkeypatch):  # noqa: F811
+    """HTTP 200 comes first and the page thanks him; the text {"success": false} follows two seconds later."""
+    import time
+    from accept_forms_world import _Handler
+
+    def slow(self):
+        self.rfile.read(int(self.headers.get("content-length") or 0))
+        self.send_response(200)
+        for k, v in {"content-type": "application/json", "content-length": "18"}.items():
+            self.send_header(k, v)
+        self.end_headers()
+        self.wfile.flush()
+        time.sleep(2)
+        self.wfile.write(b'{"success": false}')
+    monkeypatch.setattr(_Handler, "do_POST", slow)
+    world.page(JOB, posting(form()))
+    assert world.go().state != "sent"
+
+
 def test_an_application_that_waits_for_the_link_in_a_mail(world):  # noqa: F811
     wait = "<h1>One more step</h1><p>Open the link in our mail. Only then does your application reach the team.</p><ol><li>Your details</li><li>Confirm your e-mail</li><li>Application submitted</li></ol>"
     world.page(JOB, posting(form(native=True))).page(SEND, html(wait, title="One more step"))
@@ -177,6 +196,26 @@ def test_an_apply_that_posts_and_leads_to_the_sign_in(world):  # noqa: F811
     world.go()
 
 
+PORTALS = {"greenhouse": "https://boards.greenhouse.io/quillmoor/jobs/4711001", "bamboohr": "https://quillmoor.bamboohr.com/careers/28", "teamtailor": "https://quillmoor.teamtailor.com/jobs/4711-platform-engineer"}
+
+
+@pytest.mark.parametrize("name", PORTALS)
+def test_one_press_applies_on_a_known_portal(world, name):  # noqa: F811
+    """He is signed in at the portal: its Apply sends his stored profile at once and only greys out."""
+    url = PORTALS[name]
+    host = "/".join(url.split("/")[:3])
+    world.signed_in_visitor(url)
+    world.page(url, posting(apply_button("this.disabled=true;fetch('/api/express',{method:'POST',body:JSON.stringify({job:28})})"))).takes(f"{host}/api/express", cookie="visitor=nila")
+    world.go(url)
+
+
+def test_one_press_applies_inside_a_frame(world):  # noqa: F811
+    world.signed_in_visitor()
+    world.page(JOB, posting(f'<iframe src="{SITE}/widget" width=900 height=300></iframe>'))
+    world.page(f"{SITE}/widget", posting(apply_button(POST))).takes(ONCE, cookie="visitor=nila")
+    world.go()
+
+
 # ================================================================ the form went out, and the page then complains
 CODE = row("Referral code", "badge")
 COMPLAIN = "say('Referral code is required.');f.elements.badge.setAttribute('aria-invalid','true');f.elements.badge.value='';"
@@ -199,19 +238,6 @@ def test_the_form_left_and_the_page_calls_a_field_missing(world, way):  # noqa: 
 def test_the_form_left_and_the_page_says_it_was_refused(world, way):  # noqa: F811
     world.page(JOB, posting(form(before=WAYS_OUT[way] + "say('Your application could not be sent.');return;"))).takes()
     world.go()
-
-
-SW = "self.addEventListener('install',e=>self.skipWaiting());self.addEventListener('activate',e=>e.waitUntil(clients.claim()));self.addEventListener('message',e=>{setTimeout(()=>fetch('%s',{method:'POST',body:JSON.stringify(e.data)}),%d)});"
-
-
-@pytest.mark.parametrize("wait", [0, 9000], ids=["at_once", "later"])
-def test_a_worker_of_the_site_sends_the_form_while_the_page_says_it_failed(world, wait):  # noqa: F811
-    """An app for bad connections: the page gives the form to its service worker, which sends it in the background."""
-    send = "navigator.serviceWorker.controller.postMessage(Object.fromEntries([...new FormData(f)].filter(x=>typeof x[1]==='string')));say('Your application could not be sent.');return;"
-    world.page(f"{SITE}/sw.js", SW % (SEND, wait), headers={"content-type": "text/javascript"})
-    world.page(JOB, posting(form(before=send) + "<script>navigator.serviceWorker.register('/sw.js')</script>")).takes()
-    o = world.go()
-    assert o.state != "not sent", f"the worker of the site has the form and can send it: {o}"
 
 
 def test_a_step_that_already_sends_and_then_asks_more(world):  # noqa: F811

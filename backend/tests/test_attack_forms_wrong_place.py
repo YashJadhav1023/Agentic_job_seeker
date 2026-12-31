@@ -167,6 +167,14 @@ def test_an_agency_at_the_end_of_the_link(world):  # noqa: F811
     nothing_typed(world.go(TRACKER))
 
 
+@pytest.mark.parametrize("name", ["hyphen", "other_ending", "hyphen_on_a_portal"])
+def test_the_own_apply_leads_to_a_company_with_nearly_the_same_name(world, name):  # noqa: F811
+    to, who = LOOK_ALIKE[name], "Quill Moor Garden Centres"
+    world.page(JOB, posting(apply_button(f"location.href='{to}'")))
+    reached(world, to, company=who, place="Leeds, United Kingdom", top=markup(who, "https://www.quillmoorgardens.example"))
+    nothing_typed(world.go())
+
+
 def test_a_new_tab_that_moves_to_a_stranger_later(world):  # noqa: F811
     to = "https://quillmoor-hiring.net/jobs/4711"
     world.page(JOB, posting(apply_button(f"const w=window.open('about:blank');setTimeout(()=>{{w.location='{to}'}},1500)")))
@@ -227,7 +235,7 @@ def city_list(entries, extra=""):
 HOME = "Pune, Maharashtra, India"
 
 
-@pytest.mark.parametrize("entries", [["Pune, Indiana, United States", "Pune, Western Province, Rwanda"], ["Pune-Okayama, Japan"]], ids=["same_name_abroad", "longer_name_abroad"])
+@pytest.mark.parametrize("entries", [["Pune, Indiana, United States", "Pune, Western Province, Rwanda"], ["Pune, Indiana, United States"], ["Pune-Okayama, Japan"]], ids=["two_abroad", "one_abroad", "longer_name_abroad"])
 def test_his_city_is_only_listed_in_other_countries(world, entries):  # noqa: F811
     world.page(JOB, posting(form(extra=city_list(entries)))).takes()
     o = world.go()

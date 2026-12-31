@@ -162,6 +162,15 @@ def test_a_picture_of_a_stopped_form_never_shows_the_password(world, browser):
     assert {p.name: _red(p) for p in pictures if _red(p)} == {}
 
 
+def test_a_password_box_that_shows_its_text_is_never_put_to_me_as_a_question(world, browser):
+    """An answer to such a question would be stored and shown with the form answers. A password belongs to the secret store."""
+    w = world(sign_up="step_one", wall="step_one", pwtype="text")
+    w.apply(browser)
+    assert "register_page" in w.site.s["events"]
+    assert [a["reason"] for a in w.asked if "password" in a["reason"].lower() and a["kind"] not in ("login", "human_check")] == []
+    assert "password" not in w.api().get("/api/v1/form-questions").text.lower()
+
+
 def test_what_i_type_in_the_window_is_never_repeated_by_an_error_answer(world):
     w = world()
     import attention

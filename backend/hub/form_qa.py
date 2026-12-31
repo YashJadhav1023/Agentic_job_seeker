@@ -304,14 +304,15 @@ _MEANS_THE_SAME = {w: words.split()[0] for words in (
     "people persons employees staff", "lead leading led leader", "certifications certification certificates certificate certified", "clusters cluster", "score scored percentage percent", "years year", "days day", "months month", "number", "licence license driver drive driving s",
     "reason why makes", "change leave leaving", "name", "kubernetes k8s", "phone mobile telephone cell", "resume cv", "salary pay compensation", "username user handle login") for w in words.split()}
 # They limit nothing: "your blood group", "which blood group do you belong to". Words of time, amount and degree are never here.
-_ADDS_NOTHING = frozenset("must serve give period current currently now present presently moment right belong get got go possession valid full someone any key main say like list state name kind type tool tools own new hands "
+_ADDS_NOTHING = frozenset("must serve give period current currently now present presently moment right belong get got go describe possession valid full someone any key main say like list state name kind type tool tools own new hands "
                           "would could might can may should shall been being having there it that this i am me my we there's s t so far time also just really please yes no or if and as by from into about them they using make "
                           "work working job time period profile link url page career professional professionally level how finish hold experience".split())
 
 
 def _left_over(one: str, other: str) -> bool:
     """Does one question have a content word that the other has not, and that is no other word for the same thing?"""
-    sides = [{_MEANS_THE_SAME.get(w := _WORDS.get(x, x), w) for x in side.split() if x not in _FILLER and x not in _ADDS_NOTHING and x.isalnum()} for side in (one, other)]
+    one, other = (re.sub(r"\b(?:like|prefer)(?: the)? (?:most|best)\b", "prefer", side) for side in (one, other))
+    sides = [{_MEANS_THE_SAME.get(w := _WORDS.get(x, x), w) for x in side.replace("most often", "most").split() if x not in _FILLER and x not in _ADDS_NOTHING and x.isalnum()} for side in (one, other)]
     stems = [{_bare_stem(w) for w in side} for side in sides]
     return any(w not in _ADDS_NOTHING and _bare_stem(w) not in stems[1 - i] for i, side in enumerate(sides) for w in side)
 

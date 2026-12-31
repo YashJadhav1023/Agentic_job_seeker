@@ -10,8 +10,15 @@ from test_unusual_layouts import F, _apply, _form, browser, serve  # noqa: F401 
 pytestmark = pytest.mark.filterwarnings("ignore")
 STAR = "<span aria-hidden=true>*</span>"
 # (page body, the page's own state, answer of the owner, value that must be sent; None = Submit is not pressed)
+MENU = ("<div class=row><label id=l1>Preferred shift</label><button type=button id=c1 aria-haspopup=listbox aria-expanded=false {req} aria-controls=u1 aria-labelledby='l1 c1' "
+        "onclick=\"u1.hidden=false\">Select One</button><ul id=u1 role=listbox hidden>"
+        "<li role=option onclick=\"c1.innerText='Day';G.sh=()=>'Day';u1.hidden=true\">Day</li><li role=option onclick=\"c1.innerText='Night';G.sh=()=>'Night';u1.hidden=true\">Night</li></ul></div>")
+CLOSES = "document.addEventListener('keydown', e => { if (e.key === 'Escape') u1.hidden = true; });"  # like every real menu
 REQUIRED = {
-    "aria_required_combobox": ("<div class=row><label id=l1>Preferred shift</label><div id=c1 role=combobox tabindex=0 aria-required=true aria-labelledby=l1></div></div>", "", None),
+    "button_menu_aria_required": (MENU.format(req="aria-required=true"), CLOSES, "Day"),
+    "button_menu_star": (MENU.format(req="").replace("shift</label>", "shift *</label>"), CLOSES, "Day"),
+    "text_div_combobox": ("<div class=row><label id=l1>Preferred shift *</label><div id=c1 role=combobox tabindex=0 aria-labelledby=l1 style='height:30px;border:1px solid'>Select...</div></div>", "", None),
+    "aria_required_combobox": ("<div class=row><label id=l1>Preferred shift</label><div id=c1 role=combobox tabindex=0 aria-required=true aria-labelledby=l1 style='height:30px;border:1px solid'></div></div>", "", None),
     "radio_group_star_in_legend": (f"<fieldset><legend>Preferred shift {STAR}</legend><label><input type=radio name=sh value=Day>Day</label><label><input type=radio name=sh value=Night>Night</label></fieldset>", "", "Day"),
     "checkbox_required": ("<div class=row><label><input type=checkbox name=sh value=Day required> I can start in the Day shift</label></div>", "", None),
     "select_with_dummy": ("<div class=row><label for=sh>Preferred shift *</label><select id=sh name=sh required><option value=''>Select</option><option>Day</option><option>Night</option></select></div>", "", "Day"),

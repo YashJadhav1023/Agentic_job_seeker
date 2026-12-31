@@ -971,8 +971,12 @@ def _whose(topic: str, d: dict, section: str, entry: int, job: dict, plain: str 
     if _NEUTRAL_ELSEWHERE.fullmatch(clean(section).strip(" :")):
         section = ""
     text = _plain(section)
-    for word in _plain(f"{job.get('title') or ''} {job.get('company') or ''} {job.get('location') or ''}").split():  # the page heading "DevOps Manager" names the job, not a person
-        text = re.sub(rf"(?<!\S){re.escape(word)}(?!\S)", " ", text)
+    for whole in (_plain(job.get("title") or ""), _plain(job.get("company") or "")):  # the page heading "DevOps Manager" names the job, not a person
+        if " " in whole:
+            text = re.sub(rf"(?<!\S){re.escape(whole)}(?!\S)", " ", text)
+    for word in _plain(f"{job.get('title') or ''} {job.get('company') or ''} {job.get('location') or ''}").split():
+        if not _OF_SOMEBODY.fullmatch(word):  # "Emergency contact" on the form for an "Emergency Nurse" is still somebody else
+            text = re.sub(rf"(?<!\S){re.escape(word)}(?!\S)", " ", text)
     text = " ".join(text.split())
     if re.search(rf"\b(?:{_PEOPLE})\b", text):
         return "other"
@@ -1241,13 +1245,21 @@ def _topic_wants(topic: str) -> str:
     return TOPICS[topic].wants[0] if topic in TOPICS else "prose"
 
 
+_AS_ON_A_DOCUMENT = re.compile(  # the document only says how it is written: "Date of birth as per Aadhaar"
+    r"(?:please |enter |provide |your |the |full |complete |permanent |current |residential )*"
+    r"(?:date of birth|birth ?date|d ?o ?b|address|gender) (?:exactly )?as (?:per|on|in|mentioned (?:in|on)|given (?:in|on)|shown (?:in|on)|printed on) "
+    r"(?:your |the )?(?:a+dh?a+r|pan|passport|voter id|driving licen[cs]e)(?: card)?")
+
+
 def always_asked(a: Asked) -> bool:
     """A number or card of the state (PAN, Aadhaar, passport number): only the owner answers it, every time. No stored fact, no
     saved answer and no model may fill it, whatever stands around it."""
-    if a.topic in ALWAYS_ASKED or any(p.topic in ALWAYS_ASKED for p in a.parts):
+    if a.topic in ALWAYS_ASKED or any(p.topic in ALWAYS_ASKED for p in a.parts) or qc.names_an_id(a.english):
         return True
     unread = bool(a.rest or not a.topic and not a.parts) and a.topic not in ("name", "first", "last", "phone")  # "Mobile number linked to Aadhaar"
     said = _plain(a.english)
+    if _AS_ON_A_DOCUMENT.fullmatch(said):
+        return False
     return unread and bool(_NAMES_A_DOCUMENT.search(said) or {t for t, _ in _readings(said)} & ALWAYS_ASKED)
 
 

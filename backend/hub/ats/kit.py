@@ -298,7 +298,8 @@ def start_date_parts(F: dict, required: bool):
     import form_qa
     from career_apply_decide import _notice_start
     recorded = F.get("earliest_start_date")
-    if recorded and not form_qa.is_past_date(str(recorded)):
+    leaving = _notice_start(F) if str(F.get("serving_notice") or "").strip().casefold() in ("yes", "true") else None
+    if recorded and not form_qa.is_past_date(str(recorded)) and not (leaving and str(recorded) < str(leaving)):  # he still works on that day
         return iso_date_parts(recorded)
     return iso_date_parts(_notice_start(F)) if required else None
 

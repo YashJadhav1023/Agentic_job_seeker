@@ -992,6 +992,29 @@ def _work_mode_answer(question: str, options: list[str], candidate: dict, job: d
     return _stored_answer(_plain_question(question), options, candidate, job, topics={"work_mode_ok"})
 
 
+def _pay_line(q: dict, candidate: dict, job: dict) -> dict | None:
+    from master_profile_facts import pay_answer
+    pay = None if q["options"] else pay_answer(q["question"], candidate, job, kind="number" if q["kind"] == "number" else "text")
+    if not pay or type(q["max_chars"]) is int and 0 < q["max_chars"] < len(pay):
+        return None
+    return {"id": q["id"], "status": "answered", "mode": "direct", "answer": pay, "confidence": 1.0, "source_quote": "Salary line of your Master Profile",
+            "missing_reason": "", "blocked": False, "source": "master_prompt"}
+
+
+def _standing_answer(q: dict, candidate: dict, job: dict) -> dict | None:
+    """What he decided once for every employer, read by the same rule as on the form."""
+    import career_apply_decide
+    import question_standing
+    d = {"kind": "radio" if q["options"] else q["kind"], "label": q["question"], "options": [{"text": o, "value": o} for o in q["options"]], "maxlength": q["max_chars"] or 0}
+    ruled = question_standing.read(d, job)
+    act = career_apply_decide._standing(d, ruled, candidate, job) if ruled else None
+    if act is None or act[0] not in ("choose", "select", "fill"):
+        return None
+    answer = q["options"][act[1]] if act[0] != "fill" else str(act[1])
+    return {"id": q["id"], "status": "answered", "mode": "mapped" if q["options"] else "direct", "answer": answer, "confidence": 1.0,
+            "source_quote": act[2], "missing_reason": "", "blocked": False, "source": "saved_answer" if act[2].startswith("saved") else "rule"}
+
+
 def _local_answer(q: dict, candidate: dict, job: dict) -> dict | None:
     """Use the same explicit facts and option matching as the application worker, without a model."""
     from career_apply_decide import decide_question
@@ -1005,6 +1028,10 @@ def _local_answer(q: dict, candidate: dict, job: dict) -> dict | None:
     if _gate_exempt(label, it):
         return None  # a request to describe work needs prose, never the short profile value for a word it contains
     own = form_qa.saved(candidate, {"label": label, "options": [{"text": o} for o in options]}, job)
+    if (settled := _standing_answer(q, candidate, job)) is not None:
+        return settled
+    if not own and candidate.get("pay_without_currency") and (at := _asked(q, job)).topic == "expected_ctc" and not at.scope.currency and (pay := _pay_line(q, candidate, job)):
+        return pay
     stored = None if own else _stored_answer(label, options, candidate, job, q["kind"], q["max_chars"])  # his own answer comes first
     if stored:
         import answer_sources
@@ -1013,12 +1040,8 @@ def _local_answer(q: dict, candidate: dict, job: dict) -> dict | None:
                 "source": answer_sources.of_fact(_asked(q, job), candidate, job)}
     if it in {"captcha", "consent", "marketing", "demographic", "prev_employee"}:
         return None
-    if not own and not options:
-        from master_profile_facts import pay_answer
-        pay = pay_answer(label, candidate, job, kind="number" if q["kind"] == "number" else "text")
-        if pay and not (type(q["max_chars"]) is int and 0 < q["max_chars"] < len(pay)):
-            return {"id": q["id"], "status": "answered", "mode": "direct", "answer": pay, "confidence": 1.0, "source_quote": "Salary line of your Master Profile",
-                    "missing_reason": "", "blocked": False, "source": "master_prompt"}
+    if not own and (pay := _pay_line(q, candidate, job)):
+        return pay
     if it == "hear" and not (candidate.get("how_did_you_hear") or job.get("source")):
         return None
     if form_qa.is_sensitive(label, it) and it not in SALARY_INTENTS | {
@@ -1034,6 +1057,8 @@ def _local_answer(q: dict, candidate: dict, job: dict) -> dict | None:
     # rules that look for a word would give his own name for "Father's name".
     answer = decide_question(label, options, {**facts({}), "qa": candidate.get("qa") or {}, "qa_context": candidate.get("qa_context") or {}}, job) if own else None
     if skill and answer is None:
+        if not (threshold or (0, 0))[1] and _DEED_RX.match(label) and not re.search(r"\d|\b(?:years?|months?|how (?:many|much|long))\b", label, re.I):
+            return None  # "Do you have experience with AWS?" needs no duration: his text may say yes or no to it
         if skill in candidate["skill_years"] and candidate["skill_years"][skill] is None:
             reason = f"Your Master Profile gives different durations for {skill.upper()}. Keep one duration and try again."
         elif verified_skill_years(candidate, skill) is None:

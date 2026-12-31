@@ -53,7 +53,7 @@ _SENSITIVE = re.compile(r"\b(?:visa\w*|sponsor\w*|work (?:permit|authori[sz]atio
                         r"gdpr|privacy|policy|terms|certif\w*|decl\w*|background|criminal|disclos\w*|"
                         r"conflict|non.?compete|salary|salaries|ctc|compensation|pay|wage\w*|remuneration|"
                         r"hispanic|latin[oax]|lgbt\w*|pregnan\w*|green card|h-?1b|permanent resident|signature|permission|i understand|"
-                        r"(?:can|may) we|subscribe|(?:keep|store) your|previous\w* employ\w*|former employ\w*|(?:previously|ever|formerly) (?:been )?(?:employed|worked)|"
+                        r"(?:can|may) we|subscribe|(?:keep|store) your|previous\w* employ\w*|former employ\w*|(?:previously|ever|formerly) (?:been )?(?:employed|worked)(?! (?:as|in|on|inside|within) (?!.*\b(?:our|us|here|this|company|group)\b))|"
                         r"current(?:ly)? (?:an? )?(?:employ\w*|working)|legal age|at least 18|over 18|"
                         r"\bf2f\b|face[\s-]to[\s-]face|in[\s-]person.{0,30}interview)\b", re.I)
 

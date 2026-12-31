@@ -195,6 +195,9 @@ def facts(profile: dict, resume_text: str = "") -> dict:
     # How the owner decided cases a fact alone does not settle, and what he wants done on employer sites. Missing = he is asked.
     f["answer_rules"] = answer_rules(profile)
     stored = profile.get("answer_rules") if isinstance(profile.get("answer_rules"), dict) else {}
+    f["past_employers"] = [*f["past_employers"], *(x for x in f.get("employers_named") or [] if x not in f["past_employers"])]
+    # His own text says that he worked for no employer before, and it names no job at all: then no list is missing.
+    f["worked_nowhere"] = f["answer_rules"].get("worked_at_company_before") is False and "worked_at_company_before" not in stored and not f["past_employers"] and not f.get("company")
     f["asked_each_time"] = {rule for rule in ("fixed_term_contract", "night_or_overseas_shift") if rule in stored and rule not in f["answer_rules"]}
     for choice in ("replace_old_resume", "follow_company"):
         wish = f["answer_rules"].get(choice)
@@ -365,7 +368,7 @@ RULES = [
     ("sponsorship", re.compile(r"sponsor|visa")),
     ("relocate", RELOCATE_RX),
     ("adult", ADULT_RX),
-    ("prev_employee", re.compile(r"(previously|ever|formerly) (been )?(employed|worked)|worked (for|at|with) us|former employee|"
+    ("prev_employee", re.compile(r"(previously|ever|formerly) (been )?(employed|worked)(?! (?:as|in|on|inside|within) (?!.*\b(?:our|us|here|this|company|group)\b))|worked (for|at|with) us|former employee|"
                                 r"\bhave you (been )?(worked|employed) (for|at|by) .{1,80}\b(in the past|before|previously)\b|\bex[- ][\w&. -]{2,40} employee\b")),
     ("hear", re.compile(r"how did you (first )?(hear|find|learn|discover|come (across|to know)|get to know)|(application|referral|job) source\b|where did you (hear|find)|source of|referr?ed by|referral")),
     ("degree_level", re.compile(r"highest (level of )?(education|qualification|degree)|education level|qualification")),
@@ -378,7 +381,7 @@ RULES = [
     ("state", re.compile(r"\bstate\b|province")),
     ("country", re.compile(r"country|\b(?:pays|land|pa[ií]s|paese|nation)\b|"
                            r"(?:^|\s)(?:国|國|国名|國名|国家|國家|国家/地区|國家/地區)(?=$|[\s*：:|])")),
-    ("city", re.compile(r"\bcity\b|current location|location|where are you (based|located)|residence|town")),
+    ("city", re.compile(r"\bcity\b|current location|location|where are you (based|located)|residence(?! (?:permit|card|title|status|certificate))|town")),
     ("name", re.compile(r"full[\s_-]*name|your name|candidate name|applicant name|^name\b|\bname\b(?!.*(company|employer|school|college|universit|reference|referr))")),
     ("skills", re.compile(r"skills|technolog|tools|tech stack")),
     ("cover", re.compile(r"cover ?letter|why .*(join|interested|want|apply|this role|us)|motivat|tell us about yourself|about yourself|additional information|anything else|message to|note to")),

@@ -838,6 +838,8 @@ def _from_profile(d: dict, a, F: dict, job: dict) -> tuple | None:
     own = _with_nationality(F)
     if not own.get("branch") and own.get("degree"):
         own = dict(own, branch=branch_of(str(own["degree"])))  # "B.Tech Computer Science" names it
+    if a.topic == "expected_ctc" and not a.scope.currency and F.get("pay_without_currency") and (pay := _pay_he_wrote(d, F, job)) is not None:
+        return pay  # he wrote down what a form gets that names no currency
     for view, asked, only, posting in views:
         fact = qm.fact_for(asked, own, paid if asked.wants == "money" else where if posting is job else posting)
         if fact is not None and asked.wants == "money":

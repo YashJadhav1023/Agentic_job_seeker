@@ -148,7 +148,9 @@ def _load_countries():
 
 
 _LANGUAGE_WORDS = {n.casefold() for n in data.LANGUAGE_NAMES} | set(
-    "tamil telugu kannada malayalam bengali punjabi urdu gujarati arabic chinese mandarin japanese korean russian turkish".split())
+    "tamil telugu kannada malayalam bengali punjabi urdu gujarati arabic chinese mandarin japanese korean russian turkish assamese odia nepali sinhala persian farsi hebrew "
+    "yoruba igbo hausa swahili amharic zulu afrikaans somali tagalog filipino cebuano indonesian malay vietnamese thai burmese khmer cantonese greek czech slovak hungarian "
+    "romanian bulgarian croatian serbian bosnian slovenian ukrainian belarusian lithuanian latvian estonian finnish swedish norwegian danish icelandic irish welsh catalan basque albanian macedonian georgian armenian".split())
 _PLACE_WORDS = set("bangalore bengaluru mumbai pune delhi hyderabad chennai kolkata noida gurgaon gurugram ahmedabad kochi london "
                    "berlin paris dublin amsterdam dubai singapore toronto".split())
 _KEYS = {c: set(n) for c, n in {

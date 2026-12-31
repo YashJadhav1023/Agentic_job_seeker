@@ -52,7 +52,7 @@ f.onsubmit = e => { e.preventDefault(); if (!complete()) return; held();
   fetch('/sent', {method: 'POST', body: JSON.stringify(KEEP)}).then(() => { document.body.innerHTML = '<h2>Thank you! Your application has been submitted.</h2>'; }); };
 show();
 </script></body></html>"""
-WHO = [{"label": "Full name", "mark": "Required"}, {"label": "Email", "mark": "Required"}]
+WHO = [{"label": "Full name", "mark": " *"}, {"label": "Email", "mark": " *"}]  # glued marks have a test of their own below
 LAPTOP, OWN_LAPTOP = "Do you have your own laptop?", "Do you own a laptop?"
 
 

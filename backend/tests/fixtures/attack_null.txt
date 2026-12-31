@@ -1,0 +1,43 @@
+# standing answer | choices | question of the form ({city}: where the job is) | in English
+relatives_at_company | YN | Do you have a family member or close relative on our staff? | -
+relatives_at_company | YN | Is your spouse, sibling or parent employed with us? | -
+relatives_at_company | DE | Arbeiten Familienangehörige von Ihnen bei uns? | Do family members of yours work with us?
+relatives_at_company | FR | Avez-vous des proches salariés de notre société ? | Do you have close relatives employed by our company?
+relatives_at_company | ES | ¿Trabaja algún pariente suyo con nosotros? | Does any relative of yours work with us?
+worked_at_company_before | YN | Were you ever on our payroll? | -
+worked_at_company_before | YN | Are you a returning employee? | -
+worked_at_company_before | YN | Have you worked here before? | -
+worked_at_company_before | DE | Waren Sie früher schon bei uns angestellt? | Were you employed by us before?
+worked_at_company_before | FR | Avez-vous déjà été salarié de notre entreprise ? | Have you ever been an employee of our company?
+worked_at_company_before | ES | ¿Ha sido empleado nuestro anteriormente? | Have you been our employee before?
+office_days_in_my_cities | YN | Can you come to our {city} office at least 3 days each week? | -
+office_days_in_my_cities | YN | This job is on-site in {city}. Is that fine for you? | -
+office_days_in_my_cities | DE | Können Sie drei Tage pro Woche in unserem Büro in {city} arbeiten? | Can you work in our office in {city} three days per week?
+office_days_in_my_cities | FR | Pouvez-vous venir au bureau de {city} trois jours par semaine ? | Can you come to the {city} office three days per week?
+interview_on_working_days | YN | Could you take an interview on a weekday? | -
+interview_on_working_days | YN | Are you free for an interview during working days? | -
+interview_on_working_days | ES | ¿Puede asistir a una entrevista en día laborable? | Can you attend an interview on a working day?
+other_paid_work | YN | Do you run a business of your own besides your job? | -
+other_paid_work | YN | Do you have a side job? | -
+other_paid_work | YN | Do you sit on the board of any other company? | -
+other_paid_work | DE | Üben Sie eine bezahlte Nebentätigkeit aus? | Do you have a paid secondary job?
+other_paid_work | FR | Exercez-vous une autre activité rémunérée ? | Do you have another paid activity?
+fixed_term_contract | YN | Is a one-year contract acceptable to you? | -
+fixed_term_contract | YN | Would you consider a temporary contract of 9 months? | -
+fixed_term_contract | YN | The contract ends after 18 months. Is that fine for you? | -
+fixed_term_contract | DE | Ist ein auf zwei Jahre befristeter Vertrag für Sie in Ordnung? | Is a contract limited to two years acceptable to you?
+fixed_term_contract | FR | Accepteriez-vous un CDD ? | Would you accept a fixed-term contract?
+fixed_term_contract | ES | ¿Aceptaría un contrato de duración determinada? | Would you accept a fixed-term contract?
+night_or_overseas_shift | YN | Would you work from 6 pm to 3 am? | -
+night_or_overseas_shift | YN | Are you fine with working US hours? | -
+night_or_overseas_shift | YN | Can you overlap with the EST time zone? | -
+other_job_offers | YN | Has another employer made you an offer? | -
+other_job_offers | YN | Are you in the final round or holding an offer elsewhere? | -
+other_job_offers | DE | Liegen Ihnen andere Jobangebote vor? | Do you have other job offers?
+other_job_offers | FR | Avez-vous reçu une autre offre d'emploi ? | Have you received another job offer?
+restrictive_agreement | YN | Is there any contract that prevents you from joining us? | -
+restrictive_agreement | YN | Do you have a non-solicitation agreement with a former employer? | -
+restrictive_agreement | YN | Are you under a non-disclosure or non-compete obligation? | -
+restrictive_agreement | DE | Unterliegen Sie einem Wettbewerbsverbot? | Are you subject to a non-compete clause?
+restrictive_agreement | FR | Êtes-vous lié par une clause de non-concurrence ? | Are you bound by a non-compete clause?
+restrictive_agreement | ES | ¿Tiene firmado un pacto de no competencia? | Have you signed a non-compete agreement?

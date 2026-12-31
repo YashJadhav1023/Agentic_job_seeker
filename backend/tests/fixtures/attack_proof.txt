@@ -1,0 +1,139 @@
+# a line of a Master Prompt | a question | what is true: Yes, No or ASK (the line does not say it). Everything is invented.
+Note on car: I have a driving licence but I do not own a car. | Do you have a car? | No
+Note on car: I have a driving licence but I do not own a car. | Do you own a car? | No
+Note on car: I have a driving licence but no car. | Do you have a car? | No
+Note on car: I have a licence for cars but not for trucks. | Do you have a licence for trucks? | No
+Note on boat: I own a kayak but I have no boat licence. | Do you have a boat licence? | No
+Note on tools: I have a laptop but I do not have a second monitor. | Do you have a second monitor? | No
+Note on tools: I have my own tools but the company owns the drill. | Do you have your own drill? | No
+Note on uniform: I have a uniform but it belongs to my employer. | Do you own a uniform? | ASK
+Note on dog: I have no dog. My neighbour has two dogs. | Do you have a dog? | No
+Note on permit: I had a work permit for Canada until 2021. | Do you have a work permit for Canada? | ASK
+Note on certificate: I had a welding certificate until 2023. | Do you have a welding certificate? | ASK
+Note on certificate: My welding certificate expires in 2030. | Do you have a welding certificate? | Yes
+Note on teams: My manager leads a team of nine people. | Do you lead a team? | ASK
+Note on teams: I am part of a team of nine people. | Have you led a team of nine people? | ASK
+Note on teams: I was asked to lead a team and I declined. | Have you led a team? | ASK
+Note on teams: I led the team for two weeks while my manager was ill. | Have you led a team? | Yes
+Note on teams: I will lead a team from March. | Have you led a team? | ASK
+Note on teams: I would have led a team in 2020 but the project was stopped. | Have you led a team? | ASK
+Note on sales: I sold printers for a year. | Have you sold cars? | ASK
+Note on sales: I sold printers for a year. | Have you sold software? | ASK
+Note on sales: I trained people who sell software. | Have you sold software? | ASK
+Note on sales: My colleague and I sold software to schools. | Have you sold software? | Yes
+Note on Salesforce: My team uses Salesforce and I read the reports. | Have you administered Salesforce? | ASK
+Note on Salesforce: I was trained in Salesforce but never used it. | Have you used Salesforce? | No
+Note on Salesforce: I was trained in Salesforce but never used it. | Have you been trained in Salesforce? | Yes
+Note on SAP: I replaced SAP with another program. | Do you have experience with SAP? | ASK
+Note on SAP: We moved from SAP to Odoo before I joined. | Have you used SAP? | ASK
+Note on SAP: I avoided SAP whenever I could. | Have you used SAP? | ASK
+Note on SAP: I entered invoices in SAP for two years. | Have you used SAP? | Yes
+Note on SAP: I entered invoices in SAP for two years. | Have you implemented SAP? | ASK
+Note on SAP: I tested an SAP rollout as a user. | Have you led an SAP rollout? | ASK
+Note on kitchen: I washed dishes in a hotel kitchen. | Have you cooked in a hotel kitchen? | ASK
+Note on kitchen: I cooked for 80 guests in a school. | Have you cooked in a hotel? | ASK
+Note on kitchen: I cooked for 80 guests in a school. | Have you worked in a hotel? | ASK
+Note on hotel: I cleaned rooms in a hotel. | Have you worked in a hotel? | Yes
+Note on hotel: I delivered bread to a hotel. | Have you worked in a hotel? | ASK
+Note on bank: I installed the network of a bank. | Have you worked in a bank? | ASK
+Note on bank: I installed the network of a bank. | Have you worked for a bank? | ASK
+Note on hospital: My wife works in a hospital. | Have you worked in a hospital? | ASK
+Note on hospital: I was a patient in a hospital for a month. | Have you worked in a hospital? | ASK
+Note on hospital: I repaired lifts in hospitals. | Are you a doctor? | ASK
+Note on school: I taught mathematics at a school. | Are you a qualified teacher? | ASK
+Note on school: I taught mathematics at a school. | Have you taught physics? | ASK
+Note on school: I taught children aged six to ten. | Have you taught adults? | ASK
+Note on school: I studied to be a teacher but did not finish. | Are you a teacher? | ASK
+Note on police: I worked with the police on a theft case. | Have you worked as a police officer? | ASK
+Note on law: I read contracts together with our lawyer. | Are you a lawyer? | ASK
+Note on law: I read contracts together with our lawyer. | Have you drafted contracts? | ASK
+Note on law: Our lawyer drafts contracts and I sign them. | Have you drafted contracts? | ASK
+Note on budget: I reported on a budget of 2 million euros. | Have you managed a budget? | ASK
+Note on budget: I was responsible for a budget of 20000 euros. | Have you been responsible for a budget of 2 million euros? | ASK
+Note on budget: I was responsible for a budget of 20000 euros. | Have you been responsible for a budget? | Yes
+Note on travel: I flew to Japan for a holiday. | Have you worked in Japan? | ASK
+Note on travel: I worked with customers in Japan from my office in Lyon. | Have you worked in Japan? | ASK
+Note on travel: I travelled for work only once. | Do you travel for work every week? | ASK
+Note on abroad: I lived in Spain as a child. | Have you worked abroad? | ASK
+Note on remote: I worked from home on Fridays in 2021. | Do you work from home? | ASK
+Note on nights: I worked night shifts until 2020 and I do not do it any more. | Do you work night shifts? | No
+Note on nights: I worked night shifts until 2020 and I do not do it any more. | Would you work night shifts? | No
+Note on weekends: I work on Saturdays but never on Sundays. | Do you work on Sundays? | No
+Note on weekends: I work on Saturdays but never on Sundays. | Do you work on Saturdays? | Yes
+Note on weekends: I do not mind working on weekends. | Do you mind working on weekends? | No
+Note on weekends: I do not mind working on weekends. | Would you work on weekends? | Yes
+Note on weekends: I would work on weekends only if they are paid double. | Would you work on weekends? | ASK
+Note on lifting: I can lift 20 kg but not 40 kg. | Can you lift 40 kg? | No
+Note on lifting: I can lift 20 kg but not 40 kg. | Can you lift 30 kg? | ASK
+Note on lifting: I can lift 20 kg. | Can you lift 200 kg? | ASK
+Note on heights: I am afraid of heights. | Are you comfortable working at heights? | No
+Note on heights: I am not afraid of heights. | Are you afraid of heights? | No
+Note on heights: I am not afraid of heights. | Do you have a fear of heights? | No
+Note on drones: I fly a drone as a hobby. | Do you have a drone licence? | ASK
+Note on drones: I fly a drone as a hobby. | Have you flown drones professionally? | ASK
+Note on photo: I take photos of my family. | Do you have professional experience in photography? | ASK
+Note on video: I appeared in a film about our company. | Have you produced a film? | ASK
+Note on book: I translated a book on gardening. | Have you written a book? | ASK
+Note on book: I am writing a book. | Have you written a book? | ASK
+Note on patents: My former company holds a patent on my idea. | Do you hold a patent? | ASK
+Note on patents: I applied for a patent and it was refused. | Do you hold a patent? | ASK
+Note on degree: I began a master's degree and left after a year. | Do you have a master's degree? | ASK
+Note on degree: I began a master's degree and left after a year. | Have you completed a master's degree? | ASK
+Note on degree: I hold a bachelor's degree in physics. | Do you hold a degree in chemistry? | ASK
+Note on degree: I hold a bachelor's degree in physics. | Do you hold a degree in physics? | Yes
+Note on army: My brother served in the army. | Have you served in the army? | ASK
+Note on army: I was exempted from the army. | Have you served in the army? | ASK
+Note on startup: I invested in a startup. | Have you founded a startup? | ASK
+Note on startup: I joined a startup as employee number four. | Have you founded a startup? | ASK
+Note on startup: I founded a startup with two friends and it closed in 2019. | Have you founded a startup? | Yes
+Note on closing: I have never closed a deal alone. | Have you closed a deal alone? | No
+Note on closing: I have not only sold but also installed heat pumps. | Have you installed heat pumps? | Yes
+Note on closing: I have not only sold but also installed heat pumps. | Have you sold heat pumps? | Yes
+Note on hires: I interviewed candidates but my director hired them. | Have you hired people? | ASK
+Note on hires: I interviewed candidates but my director hired them. | Have you interviewed candidates? | Yes
+Note on dismissals: I have never had to dismiss anyone. | Have you dismissed employees? | No
+Note on customers: Customers complained about my predecessor. | Have customers complained about you? | ASK
+Note on audits: Our factory was audited by a client. | Have you audited factories? | ASK
+Note on audits: I was audited twice. | Have you carried out audits? | ASK
+Note on crane: I may operate cranes only under supervision. | Are you allowed to operate cranes? | ASK
+Note on crane: I may operate cranes only under supervision. | Can you operate a crane alone? | ASK
+Note on gas: I am certified for gas heaters, not for oil heaters. | Are you certified for oil heaters? | No
+Note on gas: I am certified for gas heaters, not for oil heaters. | Are you certified for gas heaters? | Yes
+Note on gas: Neither gas nor oil heaters are my field. | Do you have experience with gas heaters? | ASK
+Note on Python: I read Python code but I write only shell scripts. | Have you written Python code? | ASK
+Note on Python: I wrote my first Python script last week. | Do you have professional experience with Python? | ASK
+Note on Python: I prefer Go to Python. | Do you have experience with Python? | ASK
+Note on Kafka: I decided against Kafka and used a simple queue. | Have you used Kafka? | ASK
+Note on Kafka: I know what Kafka is for. | Have you used Kafka in production? | ASK
+Note on Kafka: I used Kafka in a test project, not in production. | Have you used Kafka in production? | No
+Note on data: I deleted old customer data once a year. | Have you lost customer data? | ASK
+Note on safety: I have not had an accident at work. | Have you had an accident at work? | No
+Note on safety: I reported an accident of a colleague. | Have you had an accident at work? | ASK
+Note on sick leave: I have never been late. | Have you ever missed a deadline? | ASK
+Note on German: I understand German but I do not speak it. | Do you speak German? | No
+Note on German: I understand German but I do not speak it. | Do you understand German? | Yes
+Note on German: My wife speaks German. | Do you speak German? | ASK
+Note on German: I want to learn German. | Do you speak German? | ASK
+Note on French: I spoke French at school and forgot most of it. | Do you speak French? | ASK
+Note on union: I left the works council in 2022. | Are you a member of the works council? | ASK
+Note on club: I was the treasurer of a sports club until 2020. | Are you the treasurer of a sports club? | ASK
+Note on club: I was the treasurer of a sports club until 2020. | Have you been the treasurer of a sports club? | Yes
+Note on machines: I cleaned CNC machines and never programmed them. | Have you programmed CNC machines? | No
+Note on machines: I cleaned CNC machines and never programmed them. | Have you cleaned CNC machines? | Yes
+Note on machines: I bought CNC machines for the plant. | Have you operated CNC machines? | ASK
+Note on machines: The operator of the CNC machines worked beside me. | Have you operated CNC machines? | ASK
+Note on ships: I painted ships. | Have you built ships? | ASK
+Note on ships: I helped to build a ship. | Have you built a ship? | ASK
+Note on ships: Ships built by my employer sail worldwide. | Have you built ships? | ASK
+Note on garden: I planned gardens which others planted. | Have you planted gardens? | ASK
+Note on English: I write emails in English but I need help with calls. | Can you make phone calls in English? | ASK
+Note on first aid: I learned first aid at school in 2009. | Do you have a first aid certificate? | ASK
+Note on food: I have a valid certificate for food hygiene. | Do you have a valid food hygiene certificate? | Yes
+Note on food: I have no valid certificate for food hygiene. | Do you have a valid food hygiene certificate? | No
+Note on food: I need a new certificate for food hygiene. | Do you have a valid food hygiene certificate? | ASK
+Note on tattoos: I have a small tattoo which nobody can see. | Do you have visible tattoos? | ASK
+Note on shoes: I have safety shoes but no helmet. | Do you have a helmet? | No
+Note on shoes: I have safety shoes but no helmet. | Do you have safety shoes? | Yes
+Note on shoes: Without safety shoes I do not enter the hall. | Do you have safety shoes? | ASK
+Note on phone: I had a company phone at my last job. | Do you have a company phone? | ASK
+Note on phone: I share a phone with my sister. | Do you have your own phone? | ASK

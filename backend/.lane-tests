@@ -1,0 +1,3 @@
+tests/test_accept_accounts_flow.py
+tests/test_accept_accounts_interrupted.py
+tests/test_accept_alerts_undo.py tests/test_accept_honest_stops.py

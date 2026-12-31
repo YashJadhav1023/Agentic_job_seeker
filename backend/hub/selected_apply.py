@@ -930,6 +930,9 @@ def _answers_signature(job: dict, result: dict, profile: dict, saved_options: di
     facts["qa_context"] = form_qa.answer_contexts(**where)
     out = []
     for f in fields:
+        if mark := form_qa.given_once(f["label"], where["company"], where["location"], job.get("url") or ""):
+            out.append([f["label"], "once", mark])  # a government id he typed for this form: only a mark, never the number
+            continue
         options = [{"text": str(o), "value": str(o)} for o in f.get("options") or []]
         desc = {"kind": f.get("kind") or ("select" if options else "text"), "label": f["label"], "group": f.get("group") or "",
                 "name": "", "required": True, "options": options}

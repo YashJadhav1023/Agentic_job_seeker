@@ -1302,7 +1302,7 @@ def _apply_link(page, job, buttons):
     return url, "not_ats"
 
 
-def _external_route(page, job, buttons, ctx=None, platform="", res=None, dry=True):
+def _external_route(page, job, buttons, ctx=None, platform="", res=None, dry=True, on_stage=None):
     """The employer URL a matched job detail advertises for applying, or "".
 
     Sources, in order: (1) the single explicit Apply link (<a href>, or on Naukri also passive data-* URL
@@ -1317,6 +1317,8 @@ def _external_route(page, job, buttons, ctx=None, platform="", res=None, dry=Tru
     LinkedIn tracking parameters (source=LinkedIn, trk, urlhash, refId, ...) are removed, so one destination
     repeated with and without them counts once and is handed off without them; any second distinct destination makes
     the result "". The caller re-verifies the route before any form is filled."""
+    mark = on_stage or (lambda stage: _report_stage(job, stage))
+
     def record(key: str, val: str) -> None:
         if res is not None:
             res[key] = val
@@ -1361,6 +1363,7 @@ def _external_route(page, job, buttons, ctx=None, platform="", res=None, dry=Tru
         prior_attempt = bool(res.get("submission_attempted")) if res is not None else False
         if res is not None:
             res["submission_attempted"] = True
+            mark("apply_click")
         import career_apply_blanks as blanks
         traffic = blanks.traffic_of(page)
         if traffic is not None:
@@ -1388,6 +1391,7 @@ def _external_route(page, job, buttons, ctx=None, platform="", res=None, dry=Tru
         else:
             if res is not None:
                 res["submission_attempted"] = prior_attempt
+                mark("filling")  # proven: this press sent nothing
             if dest:
                 record("external_source", "popup")
                 return dest
@@ -1412,7 +1416,14 @@ def _external_route(page, job, buttons, ctx=None, platform="", res=None, dry=Tru
     if dry:
         record("external_detail", "preview_no_click")
         return ""
+    prior_attempt = bool(res.get("submission_attempted")) if res is not None else False
+    if res is not None:
+        res["submission_attempted"] = True
+        mark("apply_click")
     popup = _popup_apply_url(ctx, page, candidates) if ctx is not None else ""
+    if res is not None:
+        res["submission_attempted"] = prior_attempt
+        mark("filling")
     record("external_source" if popup else "external_detail", "popup" if popup else "popup_none_or_unsafe")
     return popup
 
@@ -4184,7 +4195,7 @@ def _open_form(ctx, page, job: dict, res: dict, check_title, drawer, mark, press
                     _dismiss_cookies(page)
                     scope, descs = _find_form(page)
                     continue
-            external = (_external_route(page, job, buttons, ctx, platform, res=res, dry=bool(res.get("dry_run")))
+            external = (_external_route(page, job, buttons, ctx, platform, res=res, dry=bool(res.get("dry_run")), on_stage=mark)
                         if platform in ("linkedin", "naukri") and not res["submission_attempted"] else "")
             if external:
                 res.update(status="no_form", reason_code="external_route", external_url=external,

@@ -259,6 +259,26 @@ def test_a_number_in_several_short_boxes_is_never_cut(F, lengths, want):  # noqa
     assert got == want
 
 
+@pytest.mark.parametrize("answer", ["1999-02-03", "3 February 1999", "03/02/1999", "03-02-1999", "03.02.1999", "03 02 1999"])
+def test_a_date_is_never_cut_into_boxes_without_a_name(F, answer):  # noqa: F811
+    """[  ][  ][    ] under "Date of birth": the page does not say whether the day or the month comes first."""
+    parts = [{"role": "digits 1-2 of 8", "i": "p0"}, {"role": "digits 3-4 of 8", "i": "p1"}, {"role": "digits 5-8 of 8", "i": "p2"}]
+    d = field("Date of birth *", i="p0", question="Date of birth *", parts=parts, maxlength=2)
+    assert decide_rules.decide(d, dict(F, dob=answer, date_of_birth=answer), JOB, None)[0] == "unresolved"
+    assert decide_rules._digits("digits 1-2 of 8", answer) is None
+
+
+@pytest.mark.parametrize("label", ["Day", "DD", "Day | DD", "Day *"])
+@pytest.mark.parametrize("title", ["Earliest start date *", ""])
+def test_a_whole_date_never_goes_into_the_box_for_the_day(F, title, label):  # noqa: F811
+    """Three text boxes under one title: the owner says the date once and the box for the day takes the day of it."""
+    parts = [{"role": "day", "i": "p0"}, {"role": "month", "i": "p1"}, {"role": "year", "i": "p2"}]
+    for i, want in (("p0", "05"), ("p1", "03"), ("p2", "2031")):
+        d = field(label, i=i, question=title or label, parts=parts)
+        assert decide_rules._said(d, question_meaning.understand(d, JOB), "2031-03-05", "owner", F) == ("fill", want, "owner")
+        assert not title or decide_rules._tidy(d)["whole"]
+
+
 def _pay(F, amount, part, options=(), job=JOB):  # noqa: F811
     both = ["Expected salary (Lakhs)", "Expected salary (Thousands beyond the full Lakhs)"]
     d = field(both[part], kind="select" if options else "text", options=_list(*options) if options else [], peers=[both[1 - part]])

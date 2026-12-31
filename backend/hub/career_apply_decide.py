@@ -451,7 +451,10 @@ _DIGITS_RX = re.compile(r"digits (\d+)-(\d+) of (\d+)")
 
 
 def _digits(role: str, text) -> str | None:
-    """The signs of an answer that one of several short boxes takes ("digits 4-6 of 10"). None when the answer has another length."""
+    """The signs of an answer that one of several short boxes takes ("digits 4-6 of 10"). None when the answer has another length,
+    and for a date: nobody said which box is the day."""
+    if qm._date(text) or re.search(r"\d[-./ ]\d{1,2}[-./ ]\d{4}\b|\b\d{4}[-./ ]\d{1,2}[-./ ]\d{1,2}\b", str(text or "")):
+        return None
     first, last, length = (int(x) for x in _DIGITS_RX.fullmatch(role).groups())
     whole = [re.sub(r"[\s().\-/]", "", x or "") for x in (str(text or ""), qm._national(str(text or "")))]
     return next((x[first - 1:last] for x in whole if len(x) == length and x.isalnum()), None)
@@ -514,7 +517,7 @@ def _tidy(d: dict) -> dict:
                                      label=str(d.get("label") or "").split("|")[0], peers=[p for p in d.get("peers") or [] if not _PART_LABEL_RX.fullmatch(norm(str(p)).strip(" *:"))])
     if _DIGITS_RX.fullmatch(role) and whole:  # three short boxes under "Mobile number": one question
         d = dict(d, label=whole, whole=True, section="" if norm(str(d.get("section") or "")).strip(" *:") == norm(whole).strip(" *:") else d.get("section") or "")
-    elif role and whole and norm(whole).strip(" *:") != norm(str(d.get("label") or "")).strip(" *:") and _PART_LABEL_RX.fullmatch(norm(str(d.get("label") or "")).strip(" *:")):
+    elif role and whole and norm(whole).strip(" *:") != (piece := norm(str(d.get("label") or "").split("|")[0]).strip(" *:")) and _PART_LABEL_RX.fullmatch(piece):
         same = norm(whole).strip(" *:")  # "DD", "MM" and "YYYY" under "Earliest start date": one question in several boxes
         d = dict(d, label=whole, whole=True, peers=[p for p in d.get("peers") or [] if norm(str(p)).strip(" *:") != same],
                  section="" if norm(str(d.get("section") or "")).strip(" *:") == same else d.get("section") or "")
@@ -861,7 +864,8 @@ def _said(d: dict, a, answer, note: str, F: dict | None = None) -> tuple | None:
     opts, kind = d.get("options") or [], d.get("kind")
     if not answer:
         return None
-    if d.get("whole"):  # his answer to the whole question, in the box for one part of it
+    # His answer to the whole question, in the box for one part of it. A whole date never goes into the box for the day.
+    if d.get("whole") or _role_of(d) in ("day", "month", "year") and qm._date(answer):
         day, role = qm._date(answer) or qm._date(f"{answer}-01"), _role_of(d)  # "2024-05" for a month and a year
         if _DIGITS_RX.fullmatch(role):
             return ("fill", part, note) if (part := _digits(role, answer)) else None
@@ -1138,7 +1142,7 @@ def _phone_wording(d: dict, label: str) -> str:
 def _shown_as(d: dict, a, fact, note: str) -> tuple | None:
     role = _role_of(d)
     if _DIGITS_RX.fullmatch(role):
-        part = _digits(role, qm.render(dict(d, parts=[], maxlength=0), a, fact))
+        part = _digits(role, qm.render(dict(d, parts=[], maxlength=0), a, fact)) if a.wants != "date" and fact.type != "date" else None
         return ("fill", part, note) if part else None
     if role and a.topic != "phone_code":  # (a box called "Country code" says itself which part it is) one question with several controls: each gets its own part, and only when every part is known
         whole = qm.render(dict(d, options=[]), a, fact)

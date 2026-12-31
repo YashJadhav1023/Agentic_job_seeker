@@ -951,7 +951,7 @@ const RD = (() => {
   // "Mobile number  [987] [654] [3210]": boxes without a name that say how many signs each takes. They are one question, and
   // every box takes its own signs of the answer.
   const pieces = (controls, m, root) => {
-    const bare = c => !c.src && !c.question && c.d.kind === 'text' && c.d.maxlength > 0 && c.d.maxlength <= 6;
+    const bare = c => !c.src && !c.question && c.d.kind === 'text' && c.d.maxlength > 0 && c.d.maxlength <= 6 && !part(c);
     for (const c of controls) {
       if (!bare(c) || c.d.parts.length) continue;
       let w = up(c.box || c.el);

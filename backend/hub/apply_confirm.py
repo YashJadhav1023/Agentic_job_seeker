@@ -144,11 +144,15 @@ def _workday_tenant_match(c: dict, sender: str, text: str) -> bool:
     return bool(named) and named.casefold().split() == c["title"].casefold().split()
 
 
+def _is_receipt(text: str) -> bool:
+    return bool(CONFIRM_RX.search(text)) and not REJECT_RX.search(POLITE_RX.sub(
+        lambda m: m.group() if REJECT_RX.search(re.sub(r"unfortunately|regret", " ", m.group(), flags=re.I)) else " ", text))
+
+
 def _pick(cands: list, mail: dict) -> dict | None:
     """The one attempt this mail confirms, or None when it fits none or more than one."""
     text = f"{mail['subject']}\n{_html_to_text(mail['body'])}"
-    if not CONFIRM_RX.search(text) or REJECT_RX.search(POLITE_RX.sub(
-            lambda m: m.group() if REJECT_RX.search(re.sub(r"unfortunately|regret", " ", m.group(), flags=re.I)) else " ", text)):
+    if not _is_receipt(text):
         return None
     if verify_mail._sender_site(mail["sender"]) == "kekamail.com":
         # Keka redirects away from the numbered posting after Submit. Its
@@ -196,6 +200,37 @@ def _pick(cands: list, mail: dict) -> dict | None:
         if len(dom) == 1:
             return dom[0]
     return None
+
+
+def _maybe(cands: list, mail: dict) -> list:
+    """Open attempts this receipt could belong to although it does not prove it: the owner is asked, nothing is recorded."""
+    text = f"{mail['subject']}\n{_html_to_text(mail['body'])}"
+    if not _is_receipt(text):
+        return []
+    out = []
+    for c in cands:
+        if c["open"] and mail["sent_at"] >= c["attempt_at"] - SKEW and _from_employer(c, mail["sender"], text):
+            named = _named_title(text, c["company"]) or _other_title(text, c["company"])
+            if not named or title_matches(c["title"], named, need=0.4):
+                out.append(c)
+    return out
+
+
+def _ask(c: dict, mail: dict, profile: dict) -> None:
+    """Keep the mail with the attempt: the review card then asks 'Is this for this job?', answered with one tap."""
+    import alerts
+    subject = " ".join(str(mail["subject"]).split())[:120]
+    key = hashlib.sha256((mail["message_id"] or f"{subject}|{mail['sent_at']}").encode()).hexdigest()[:16]
+    receipt = {"subject": subject, "from": parseaddr(mail["sender"])[1][:120],
+               "at": datetime.fromtimestamp(mail["sent_at"], timezone.utc).isoformat(timespec="seconds")}
+    with core.db() as db:
+        changed = db.execute("UPDATE application_tasks SET result=? WHERE id=? AND state=?",
+                             (json.dumps({**c["result"], "maybe_receipt": receipt}), c["task_id"], c["state"])).rowcount
+        if changed:
+            alerts.queue(f"maybe_receipt:{c['task_id']}:{key}", "Is this for this job?",
+                         f"{c['company']}: \"{subject}\" may confirm your application for {c['title']}. Open Review and tap Applied or Not sent.",
+                         db=db, kind="review", job_id=c["job_id"])
+    c["result"]["maybe_receipt"] = receipt
 
 
 OPEN_STATES = ("form_unconfirmed", "needs_review")
@@ -279,5 +314,9 @@ def reconcile(profile: dict, days: int = 14, imap_factory=None, now=time.time) -
         if c and c["open"] and _confirm(c, mail):
             c["open"] = False  # now an applied attempt: still competes for later mails
             out["confirmed"].append(c["job_id"])
+        elif not c:
+            for maybe in _maybe(everyone, mail):
+                if not maybe["result"].get("maybe_receipt"):
+                    _ask(maybe, mail, profile)
     out["skipped"] = len(cands) - len(out["confirmed"])
     return out

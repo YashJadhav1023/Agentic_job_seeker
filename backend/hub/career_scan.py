@@ -387,7 +387,10 @@ def _on_page(jobs: list, markdown: str) -> list:
     urls, page, out = {u for _, u in links} | set(re.findall(r"https?://[^\s)\]>\"']+", markdown)), " ".join(markdown.split()).casefold(), []
     for job in jobs:
         title = " ".join(str(job.get("title") or "").split()) if isinstance(job, dict) else ""
-        if not title or title.casefold() not in page:
+        if not title:
+            continue
+        if title.casefold() not in page:
+            out.append({**job, "title": title, "url": "", "on_page": False})
             continue
         url = str(job.get("url") or "").strip()
         if url not in urls:
@@ -582,7 +585,7 @@ def scan_company(profile: dict, company: str, per_company: int = 10, fallback_ev
         saved = 0
         for j in extract_jobs(page):
             title = (j.get("title") or "").strip()
-            if not title or not autopilot.title_ok(profile, title) \
+            if j.get("on_page") is False or not title or not autopilot.title_ok(profile, title) \
                     or autopilot.location_mismatch(profile, {"location": j.get("location") or ""}):
                 continue
             url = urljoin(page, (j.get("url") or "").strip())

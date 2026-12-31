@@ -207,12 +207,12 @@ def test_interview_alert_is_sent_again_when_push_was_down(monkeypatch):
     assert len(got) == 1, "push service was down for one minute: the interview invitation is never announced"
 
 
-def test_one_bounce_is_announced_once(monkeypatch, pushes):
+def test_one_bounce_is_no_push(monkeypatch, pushes):
     with core.db() as db:
         db.execute("INSERT INTO emails_sent(to_email,domain,subject,sent_at,result) VALUES('hr@acme.example','acme.example','x',?,'sent')", (core.now_iso(),))
     use_imap(monkeypatch, Imap([raw("Mail Delivery Subsystem <mailer-daemon@googlemail.com>", "Delivery Status Notification (Failure)", "Address not found: hr@acme.example")]))
     for _ in range(5): email_scanner.scan_inbox(ME)
-    assert len(pushes) == 1
+    assert not pushes  # it is a line in the day's summary (test_flow_decisions)
 
 
 # ---------------------------------------------------------------- the browser or the site

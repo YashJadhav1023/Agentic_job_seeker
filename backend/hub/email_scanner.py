@@ -371,9 +371,6 @@ def _handle_message(p: dict, user: str, msg, sent_emails: set, results: dict) ->
             contacts.suppress(bounced, "bounced")
             with core.db() as db:
                 db.execute("UPDATE hr_contacts SET status='bounced' WHERE LOWER(email)=LOWER(?)", (bounced,))
-                if fresh:
-                    alerts.queue(f"bounce:{bounced.lower()}", "Email Bounced",
-                                 f"Delivery failed for {bounced}. Contact auto-suppressed.", db=db)
             results["bounces"] = results.get("bounces", 0) + 1
         return
 

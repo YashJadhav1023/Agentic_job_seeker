@@ -79,6 +79,21 @@ def _isolated(name: str, fn, now: datetime, out: dict) -> None:
             pass
 
 
+def _selected(p: dict, out: dict) -> None:
+    """Jobs the owner selected whose run died go on, in the owner's order"""
+    import selected_apply
+    if done := selected_apply.continue_selected(p):
+        out["selected_jobs"] = done
+
+
+def _retention(now: datetime, out: dict) -> None:
+    if _due("retention", 24, now):
+        import retention
+        core.kv_set("scheduler:retention:last", now.isoformat())
+        if done := retention.daily():
+            out["retention"] = done
+
+
 def _disk(p: dict, now: datetime) -> None:
     if _due("disk", 1, now):
         import services
@@ -101,6 +116,8 @@ def tick(now: datetime | None = None) -> dict:
         _isolated(key, lambda key=key: _interval(key, p, now, out), now, out)
     _isolated("inbox_scan", lambda: _inbox(p, now, out), now, out)
     _isolated("apply_confirm", lambda: _confirm(p, now, out), now, out)
+    _isolated("selected_jobs", lambda: _selected(p, out), now, out)
+    _isolated("retention", lambda: _retention(now, out), now, out)
     _isolated("sign_in_check", lambda: _sign_ins(out), now, out)
     _isolated("alerts", lambda: _alerts(p), now, out)
     return out
@@ -108,8 +125,8 @@ def tick(now: datetime | None = None) -> dict:
 
 def _alerts(p: dict) -> None:
     import alerts
-    import email_scanner
-    email_scanner.settle_stuck_replies()
+    import unsure
+    unsure.settle()
     alerts.deliver(p)
 
 
@@ -146,13 +163,18 @@ def _interval(key: str, p: dict, now: datetime, out: dict) -> None:
 
 
 def _inbox(p: dict, now: datetime, out: dict) -> None:
-    """Recruiter inbound reply & bounce scanner (runs every N hours when configured, 0 = off)"""
-    hours = float((p.get("inbox_scan") or {}).get("schedule_every_hours") or 0)
+    """Opt-outs, bounces and recruiter replies: every 30 minutes whenever Gmail is linked, also during STOP, because this only
+    reads. inbox_scan.schedule_every_hours sets another pace; 0 there = off."""
+    import mail_reader
+    hours = (p.get("inbox_scan") or {}).get("schedule_every_hours")
+    hours = float(hours or 0) if hours is not None else INBOX_HOURS if mail_reader.linked(p)[0] else 0
     if hours <= 0 or not _due("inbox_scan", hours, now):
         return
     try:
         import email_scanner
-        res = email_scanner.scan_inbox(p)
+        import autopilot
+        opted = autopilot.read_opt_outs(p)
+        res = {**email_scanner.scan_inbox(p), **({"unsubscribes": opted["unsubscribes"]} if opted.get("unsubscribes") else {})}
         core.kv_set("scheduler:inbox_scan:last", now.isoformat(timespec="seconds"))
         core.kv_set("scheduler:inbox_scan:result", {"at": now.isoformat(timespec="seconds"), "result": res})
         out["inbox_scan"] = res
@@ -219,6 +241,7 @@ TASKS = {
     "whatsapp_send": "WhatsApp messages with resume",
     "autopilot": "Full autopilot",
 }
+INBOX_HOURS = 0.5
 CATCH_UP_MIN = 90   # a server that was down at the alarm time still runs it if it comes back within this window
 
 

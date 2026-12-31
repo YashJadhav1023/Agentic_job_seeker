@@ -1764,6 +1764,9 @@ def reconcile(run_id: str | None = None, *, statuses: dict | None = None) -> Non
         if task["state"] == "running" and not task["dry_run"]:
             with core.db() as db:
                 state, result = _interrupted(db, task)
+        if (task.get("by_owner") and not task["dry_run"] and state in ("cancelled", "retryable")
+                and statuses.get(rid, {}).get("state") != "cancelled"):  # the run died; nobody stopped it
+            result["continue"] = True
         uncertain, reason = state == "needs_review", result["reason"]
         with core.db() as db:
             changed = db.execute("UPDATE application_tasks SET state=?,result=?,updated_at=? WHERE id=? AND state=?",
@@ -1772,6 +1775,59 @@ def reconcile(run_id: str | None = None, *, statuses: dict | None = None) -> Non
                 db.execute("UPDATE jobs SET status=?,reason=?,updated_at=? WHERE id=? AND status='queued'",
                            ("form_unconfirmed" if uncertain else task["previous_status"], reason,
                             core.now_iso(), task["job_id"]))
+
+
+def chosen_by_app(started: dict) -> None:
+    """Autopilot picks again by itself in its next run, so only the owner's own selections are continued after a crash."""
+    runs = {r for r in [started.get("run_id"), *(started.get("run_ids") or [])] if r}
+    with core.db() as db:
+        db.executemany("UPDATE application_tasks SET by_owner=0 WHERE run_id=?", [(r,) for r in runs])
+
+
+CONTINUE_LIMIT = 3  # runs that may die on one selected job in a day before it waits for the owner
+CONTINUE_PAUSE_SEC = 1800
+
+
+def continue_selected(profile: dict, now=time.time) -> dict:
+    """Go on with the jobs the owner selected whose run died before they were opened, in his order. STOP, Skip, every limit
+    and every duplicate check apply as for a new selection; an attempt that may have been sent is never in this list."""
+    import autopilot
+    reconcile()
+    if autopilot.stopped():
+        return {}
+    with core.db() as db:
+        rows = [dict(r) for r in db.execute(
+            "SELECT t.id,t.job_id,t.result,j.status FROM application_tasks t JOIN jobs j ON j.id=t.job_id "
+            "WHERE t.by_owner=1 AND t.dry_run=0 AND t.state IN ('cancelled','retryable') AND t.result LIKE '%\"continue\": true%' "
+            "AND t.id IN (SELECT MAX(id) FROM application_tasks GROUP BY job_id) ORDER BY t.id LIMIT 100")]
+        if not rows or db.execute("SELECT 1 FROM application_tasks WHERE state IN ('queued','running')").fetchone():
+            return {}
+        ids = []
+        for t in rows:
+            died = db.execute("SELECT COUNT(*) FROM application_tasks WHERE job_id=? AND result LIKE '%\"continue\"%' "
+                              "AND julianday(updated_at)>julianday('now','-1 day')", (t["job_id"],)).fetchone()[0]
+            if t["status"] in STILL_WANTED and died < CONTINUE_LIMIT and not durable.decision(db, t["job_id"], t["id"]):
+                ids.append(t["job_id"])
+            else:
+                _continued(db, t)
+    if not ids or float(core.kv_get("continue_selected:after", 0) or 0) > now():
+        return {}
+    out = enqueue(profile, ids, False)
+    accepted = {r["job_id"] for r in out.get("routes") or []}
+    waits = {s["job_id"] for s in out.get("skipped") or [] if "limit" in str(s.get("reason")) or "daily cap" in str(s.get("reason"))}
+    refused = {s["job_id"] for s in out.get("skipped") or []} - waits
+    if waits or not accepted and not refused:  # a limit or a pause: later, not every minute
+        core.kv_set("continue_selected:after", now() + CONTINUE_PAUSE_SEC)
+    with core.db() as db:
+        for t in rows:
+            if t["job_id"] in accepted | refused:
+                _continued(db, t)
+    return {"continued": sorted(accepted, key=ids.index), "waiting": len(waits)}
+
+
+def _continued(db, task: dict) -> None:
+    db.execute("UPDATE application_tasks SET result=? WHERE id=?",
+               (json.dumps({**json.loads(task["result"]), "continue": False}), task["id"]))
 
 
 def run_timeout_sec(profile: dict, routes: list[dict]) -> str:
@@ -1857,7 +1913,7 @@ def enqueue(profile: dict, ids: list[int], dry: bool, fresh_preview: bool = Fals
                     _hold_key(chosen["application_method"], chosen["target_url"], dry),
                     _retry_key(chosen["application_method"], chosen["target_url"], dry),
                 ))
-            db.execute("INSERT INTO application_tasks(batch_id,job_id,method,target_url,dry_run,state,previous_status,created_at,updated_at) VALUES(?,?,?,?,?,'queued',?,?,?)",
+            db.execute("INSERT INTO application_tasks(batch_id,job_id,method,target_url,dry_run,state,previous_status,created_at,updated_at,by_owner) VALUES(?,?,?,?,?,'queued',?,?,?,1)",
                        (batch_id, jid, chosen["application_method"], chosen["target_url"], int(dry), job.get("status") or "new", now, now))
             if not dry:
                 db.execute("UPDATE jobs SET status='queued',updated_at=? WHERE id=?", (now, jid))

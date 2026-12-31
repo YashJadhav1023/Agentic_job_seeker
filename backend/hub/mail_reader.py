@@ -90,8 +90,8 @@ def session(profile: dict, factory=None):
 def messages(m, box: str, since: float, newest: int = NEWEST):
     """Parsed messages of one mailbox from the day before `since`, newest first. A message that cannot be fetched or
     parsed is counted and passed over."""
-    typ, _ = m.select(box, readonly=True)
-    if typ != "OK":
+    opened = m.select(box, readonly=True)
+    if opened and opened[0] != "OK":
         return
     day = (datetime.fromtimestamp(since) - timedelta(days=1)).strftime("%d-%b-%Y")
     typ, data = m.search(None, f'(SINCE "{day}")')

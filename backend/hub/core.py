@@ -367,7 +367,8 @@ def db() -> sqlite3.Connection:
 
 
 # columns added after the first release: (table, column, type)
-LATER_COLUMNS = [("jobs", "apply_url", "TEXT"), ("jobs", "resolve_note", "TEXT"), ("application_tasks", "stage", "TEXT")]
+LATER_COLUMNS = [("jobs", "apply_url", "TEXT"), ("jobs", "resolve_note", "TEXT"), ("application_tasks", "stage", "TEXT"),
+                 ("application_tasks", "by_owner", "INTEGER")]
 
 
 def _migrate(c: sqlite3.Connection) -> None:
@@ -482,6 +483,8 @@ def today_activity(limit: int = 100) -> dict:
         apps = c.execute("SELECT id, platform, title, company, location, url, status, at FROM applications "
                          "WHERE status='applied' AND julianday(at)>=julianday(?) ORDER BY julianday(at) DESC, id DESC LIMIT ?",
                          (start, cap)).fetchall()
+        bounced = [r[0] for r in c.execute("SELECT key FROM suppression WHERE reason='bounced' AND julianday(at)>=julianday(?) "
+                                           "ORDER BY key", (start,))]
         mails_n = c.execute("SELECT COUNT(*) FROM emails_sent WHERE result='sent' AND julianday(sent_at)>=julianday(?)",
                             (start,)).fetchone()[0]
         mails = c.execute("SELECT id, to_email, domain, subject, sent_at, result FROM emails_sent "
@@ -494,6 +497,9 @@ def today_activity(limit: int = 100) -> dict:
                           "location": r["location"], "url": redact_url(r["url"] or ""), "status": r["status"], "at": r["at"]}
                          for r in apps],
         "emails_count": mails_n,
+        "bounced": bounced,
+        "notes": [f"{len(bounced)} address{'es' if len(bounced) != 1 else ''} did not accept mail and will not be written to again: "
+                  + ", ".join(bounced[:5]) + ("." if len(bounced) <= 5 else ", ...")] if bounced else [],
         "emails_sent": [{"id": r["id"], "to_email": r["to_email"], "domain": r["domain"], "subject": redact(r["subject"] or ""),
                          "sent_at": r["sent_at"], "result": r["result"]} for r in mails],
     }

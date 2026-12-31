@@ -1036,9 +1036,9 @@ def _from_his_life(d: dict, a, job: dict) -> tuple | None:
         theirs = {w for w in _COMPANY_NOISE_RX.sub(" ", fold(row.get("company"))).split() if len(w) > 2} | names
         if theirs & {*fold(answer).split(), *fold(asked).split(), *fold(label).split()}:
             continue  # an answer that names an employer was written for that employer
-        if fold(asked) == fold(label) or qm.same_question(dict(d, value=""), asked, job, {"company": row.get("company") or "", "location": row.get("location") or ""}) == "same":
+        if form_qa.key(asked) == form_qa.key(label) or qm.same_question(dict(d, value=""), asked, job, {"company": row.get("company") or "", "location": row.get("location") or ""}) == "same":
             found.append((answer, asked))
-    return found[0] if len({fold(x) for x, _ in found}) == 1 else None
+    return found[0] if len({norm(x).strip(" .") for x, _ in found}) == 1 else None
 
 
 def _from_other_words(d: dict, a, it, F: dict, job: dict, ask=None) -> tuple | None:

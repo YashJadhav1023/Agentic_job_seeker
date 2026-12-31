@@ -241,9 +241,7 @@ def _kiro(prompt: str, c: dict) -> str:
     except subprocess.TimeoutExpired as e:
         raise LLMError("kiro-cli timed out", transient=True) from e
     if r.returncode != 0:
-        err = LLMError(keys.redact(f"kiro-cli exit {r.returncode}: {ANSI.sub('', r.stderr or r.stdout)[-300:]}"))
-        err.provider_text = True  # the tool reports a refused key or empty credits only in words
-        raise err
+        raise LLMError(keys.redact(f"kiro-cli exit {r.returncode}: {ANSI.sub('', r.stderr or r.stdout)[-300:]}"))
     _record_usage({}, requests=1)
     return r.stdout
 
@@ -399,15 +397,18 @@ def _invoke_core(prompt: str, c: dict, retries: int, text: bool, ctx: dict):
                 return cleaned
             if not str(raw or "").strip():
                 raise LLMError("empty model reply", transient=True)
-            return parse_json(raw)
+            try:
+                return parse_json(raw)
+            except LLMError as e:
+                e.from_reply = True  # its text quotes the model, which may contain any word
+                raise
         except LLMError as e:
             last = e
             status = getattr(e, "status", None)
             if status == 429:
                 _record_usage({}, rate_limits=1)
             timeouts += status is None and _failure_kind(e) == "timeout"
-            # Without a status the error text is the model's own reply, which may contain any word.
-            kind = keys.classify(status, str(e)) if status is not None or getattr(e, "provider_text", False) else ""
+            kind = "" if getattr(e, "from_reply", False) else keys.classify(status, str(e))
             if kind in ("invalid", "credits"):  # auth/credits need a human; rate limits never pause the provider
                 if key_name:
                     keys.mark_failed(key_name, kind)
@@ -513,6 +514,11 @@ def _fallback_cfg(c: dict) -> dict | None:
     return fb_c if fb_ok else None
 
 
+def _dead(kind: str) -> bool:
+    """Without a second provider only a dead one is left alone: a rate limit or an unusable reply answers at once."""
+    return kind in ("timeout", "transient") or kind.isdigit() and kind != "429"
+
+
 def _breaker(fn, *args) -> None:
     try:
         fn(*args)
@@ -533,6 +539,8 @@ def _chat(prompt: str, c: dict | None, retries: int, text: bool, *, system: str 
         gate, probe_token = resilience.acquire_gate(name, stale_sec=stale_sec)
     except Exception:  # noqa: BLE001
         gate, probe_token = "closed", 0.0
+    if gate == "open" and not fb_c and not _dead(str(resilience.breaker_state(name).get("last_kind") or "")):
+        gate = "closed"  # opened for a reason that only matters when a second provider can answer instead
     if gate == "open":
         primary_err = LLMError("primary LLM circuit open", transient=True)
     else:
@@ -544,8 +552,7 @@ def _chat(prompt: str, c: dict | None, retries: int, text: bool, *, system: str 
         except LLMError as e:
             primary_err = e
             cooldown = resilience._num(c.get("breaker_cooldown_sec"), 60.0)
-            # Without a second provider only a dead one pauses: a rate limit or an unusable reply answers at once.
-            dead = e.status != 429 and (e.status is not None or _failure_kind(e) in ("timeout", "transient"))
+            dead = _dead(_failure_kind(e))
             if getattr(e, "called", False) and is_transient(e) and (fb_c or dead or gate == "probe"):
                 for _ in range(max(1, getattr(e, "timeouts", 0))):  # each wait counts, not each question
                     _breaker(lambda: resilience.record_failure(

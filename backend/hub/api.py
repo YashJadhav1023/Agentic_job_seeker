@@ -1074,7 +1074,10 @@ def create_app() -> FastAPI:
         qid = body.get("id")
         ans = body.get("answer")
         if type(qid) is int and -2**63 < qid < 0 and isinstance(ans, str) and ans.strip():
-            return review_inbox.answer_live(-qid, ans)  # a question a form waits for right now
+            try:
+                return review_inbox.answer_live(-qid, ans)  # a question a form waits for right now
+            except ValueError as exc:
+                raise HTTPException(422, str(exc)) from None
         if type(qid) is not int or qid <= 0:
             raise HTTPException(422, "id must be a positive integer")
         if qid > 9223372036854775807:

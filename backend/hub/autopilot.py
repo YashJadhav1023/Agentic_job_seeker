@@ -1018,6 +1018,7 @@ def _apply_batch(profile: dict, c: dict, platform: str, dry: bool, ids: list, *,
     import selected_apply
     naukri_preview = platform == "naukri" and dry
     r = selected_apply.enqueue(profile, ids, dry)
+    selected_apply.chosen_by_app(r)
     if "error" in r:
         out = {"platform": platform, "error": r["error"]}
         if r.get("notice"):
@@ -1130,9 +1131,9 @@ def classify_inbound(from_addr: str, subject: str, body: str, sent_to: set) -> t
     return "", ""
 
 
-def process_inbox(profile: dict) -> dict:
-    """Read Gmail (needs IMAP enabled + the app password): suppress bounced / opted-out addresses we wrote to, then look
-    for recruiter replies and invitations, also when no outreach mail was ever sent."""
+def read_opt_outs(profile: dict) -> dict:
+    """Read Gmail (needs IMAP enabled + the app password): suppress every address we wrote to that bounced or asked us to
+    stop. Read-only in the mailbox."""
     if not mail_reader.linked(profile)[0]:
         return {"skipped": "no gmail app password"}
     with core.db() as c:
@@ -1162,6 +1163,17 @@ def process_inbox(profile: dict) -> dict:
                     complete &= mail_reader.guarded(handle, em, "opt-outs")
             if complete:
                 mail_reader.done("optouts", started)
+    except Exception as e:  # noqa: BLE001 - IMAP disabled etc.; never block the run
+        res["error"] = str(e)[:160] if isinstance(e, mail_reader.MailFault) else f"{type(e).__name__}: {str(e)[:100]}"
+    return res
+
+
+def process_inbox(profile: dict) -> dict:
+    """Opt-outs and bounces first, then recruiter replies and invitations, also when no outreach mail was ever sent."""
+    res = read_opt_outs(profile)
+    if res.get("skipped") or res.get("error"):
+        return res
+    try:
         import email_scanner
         scan_res = email_scanner.scan_inbox(profile)
         res["recruiter_replies"] = scan_res.get("replies_found", 0)

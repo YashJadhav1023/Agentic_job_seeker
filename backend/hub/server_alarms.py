@@ -34,6 +34,21 @@ def attention_list(_):
     return {"requests": items, "available": attention.available()}
 
 
+def waiting_decisions(_):
+    import unsure
+    return unsure.waiting()
+
+
+def decide_message(a):
+    import unsure
+    return unsure.decide(a.get("kind"), a.get("id"), a.get("sent"))
+
+
+def retry_outage_jobs(a):
+    import unsure
+    return unsure.retry_outage(a.get("job_ids"), every=a.get("all") is True)
+
+
 def attention_history(a):
     import attention
     return attention.history(int((a or {}).get("hours") or 24))

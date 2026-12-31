@@ -127,6 +127,10 @@ def _plain_reason(state: str, result: dict, questions: list[dict], detail: str) 
         if not n:
             return "The bot needs your answers to finish this form."
         return f"The bot needs {n} answer{'s' if n != 1 else ''} to finish this form."
+    receipt = result.get("maybe_receipt")
+    if _need_for(state, result) == "check_sent" and isinstance(receipt, dict):
+        return (f'Is this for this job? {receipt.get("from")} wrote on {str(receipt.get("at"))[:10]}: "{receipt.get("subject")}". '
+                "If yes, mark it applied.")
     if _need_for(state, result) == "check_sent" and selected_apply.likely_not_sent(result):
         return ("The form still asked for required answers after Submit, so this was most likely not sent. "
                 "Check your mail, then choose Not sent to try again.")
@@ -208,6 +212,8 @@ def live_questions() -> list[dict]:
 def answer_live(rid: int, value: str) -> dict:
     """The answer to a live question, in the reply shape of a saved one."""
     import attention
+    if (row := attention.get(rid)) is None or row["kind"] != "question":
+        raise ValueError("id must be a positive integer")
     res = attention.answer_or_remember(rid, value)
     if res.get("invalid"):
         raise ValueError("This answer does not fit the question.")
@@ -486,6 +492,7 @@ def items() -> list[dict]:
                 **({"retry_blocked_reason": cool["reason"], "retry_after": cool["until"]} if cool else {}),
                 "need": need,
                 **({"can_reopen_form": True} if reopen else {}),
+                **({"maybe_receipt": result["maybe_receipt"]} if need == "check_sent" and result.get("maybe_receipt") else {}),
                 **({"likely_not_sent": True} if need == "check_sent" and selected_apply.likely_not_sent(result) else {}),
                 # B46: the same state, label and next action as Jobs and Runs show for this task.
                 "display": core.application_display(row["state"], result, url=manual_link or row["target_url"] or ""),

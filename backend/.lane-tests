@@ -1,0 +1,4 @@
+tests/test_accept_forms_apply_words.py
+tests/test_accept_forms_ways_in.py
+tests/test_accept_forms_after_submit.py tests/test_accept_forms_apply_click.py
+tests/test_accept_forms_entry_boxes.py tests/test_accept_forms_required_labels.py tests/test_accept_forms_retry_promise.py

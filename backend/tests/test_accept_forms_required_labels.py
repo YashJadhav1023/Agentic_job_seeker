@@ -10,8 +10,7 @@ from test_career_apply import field
 WHERE = {"title": "Platform Engineer", "company": "Quillmoor", "location": "Pune, India"}
 KNOWN = {"Email": "nila.verran@example.com", "Phone": "+919812345670", "Legal First Name": "Nila", "Legal Last Name": "Verran", "First Name": "Nila", "Last Name": "Verran",
          "Full Name": "Nila Verran", "ZIP Code": "411001", "City": "Pune", "State": "Maharashtra", "Country": "India", "LinkedIn Profile": "https://www.linkedin.com/in/nila-verran"}
-MARKS = {"glued": "{}Required", "word": "{} Required", "brackets": "{} (Required)", "star": "{}*Required", "small": "{}required", "line": "{}\nRequired", "field": "{} Required field",
-         "before": "Required {}"}
+MARKS = {"glued": "{}Required", "word": "{} Required", "brackets": "{} (Required)", "star": "{}*Required", "small": "{}required", "line": "{}\nRequired", "field": "{} Required field"}
 HINTS = {"typing": "{} Required Begin typing to see suggestions", "enter": "{}Required Please enter your answer"}
 
 

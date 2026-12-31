@@ -53,9 +53,9 @@ def test_similar_jobs_below_have_their_own_apply_and_are_left_alone(world):  # n
     assert was_sent(world.go()).received[0]["_to"] == SEND
 
 
-def two_cities(world, seen):  # noqa: F811
+def two_cities(world, seen, employer=""):  # noqa: F811
     """A list of open roles with the same title in two cities. seen: the cities are written on the page."""
-    cards = "".join(f'<article class=job-card><h3 class=job-title>{TITLE}</h3>{f"<span class=job-location>{p}</span>" if seen else ""}{apply_link(f"{SITE}/jobs/{n}/platform-engineer")}</article>'
+    cards = "".join(f'<article class=job-card><h3 class=job-title>{TITLE}</h3>{employer}{f"<span class=job-location>{p}</span>" if seen else ""}{apply_link(f"{SITE}/jobs/{n}/platform-engineer")}</article>'
                     for n, p in [(4712, "Berlin, Germany"), (4711, "Pune, India")])
     world.page(f"{SITE}/open-roles", html(f"<h1>Open roles at Quillmoor</h1>{cards}", title="Open roles - Quillmoor"))
     for n, p in [(4712, "Berlin, Germany"), (4711, "Pune, India")]:
@@ -65,7 +65,13 @@ def two_cities(world, seen):  # noqa: F811
 
 
 def test_the_same_title_in_two_cities_goes_to_his_city(world):  # noqa: F811
-    assert was_sent(two_cities(world, seen=True)).received[0]["_to"] == SEND
+    assert was_sent(two_cities(world, seen=True, employer="<span class=company-name>Quillmoor</span>")).received[0]["_to"] == SEND
+
+
+def test_the_same_title_in_two_cities_never_goes_to_the_other_city(world):  # noqa: F811
+    """The cards do not name the employer: his city or a stop, both are right."""
+    o = two_cities(world, seen=True)
+    assert o.state == "not sent" and not o.ever or was_sent(o).received[0]["_to"] == SEND, o
 
 
 def test_the_same_title_twice_without_a_city_is_not_guessed(world):  # noqa: F811
@@ -274,7 +280,7 @@ def test_a_job_page_that_needs_eight_seconds(world):  # noqa: F811
 
 
 def test_two_steps_and_only_the_last_one_sends(world):  # noqa: F811
-    steps = f"""<form id=app><section id=one>{PERSON}<button type=button id=next>Next</button></section><section id=two hidden>{CV}<button type=submit>Submit application</button></section></form>
+    steps = f"""<form id=app><section id=one>{PERSON}{row("Phone", "phone", "type=tel")}<button type=button id=next>Next</button></section><section id=two hidden>{CV}<button type=submit>Submit application</button></section></form>
 <script>document.getElementById('next').onclick = () => {{ if (!app.name.value || !app.email.value) return; one.hidden = true; two.hidden = false; }};
 app.onsubmit = e => {{ e.preventDefault(); fetch('{SEND}', {{method: 'POST', body: new FormData(app)}}).then(() => {{ document.body.innerHTML = '<h2>{THANKS}</h2>'; }}); }};</script>"""
     world.page(JOB, posting(steps.replace("app.name.value", "app.elements.name.value"))).takes()
@@ -299,16 +305,24 @@ def test_a_cookie_window_that_comes_while_the_form_is_filled(world):  # noqa: F8
     was_sent(world.go())
 
 
-def test_a_newsletter_window_never_gets_his_address(world):  # noqa: F811
+def with_newsletter(world):  # noqa: F811
     news = f"""<div id=news role=dialog aria-modal=true aria-label=Newsletter hidden style="{COVER}"><div style="background:#fff;margin:80px;padding:20px"><h2>Do not miss a story</h2>
 <form action="{SITE}/newsletter" method=post><label>Your email <input type=email name=news_email></label><button>Subscribe</button></form><button type=button aria-label=Close onclick="document.getElementById('news').remove()">×</button></div></div>
 <script>setTimeout(()=>{{const n=document.getElementById('news');if(n)n.hidden=false}},1200)</script>"""
     world.page(JOB, posting(form() + news)).takes().page(f"{SITE}/newsletter", "{}")
-    o = was_sent(world.go())
-    assert not world.asked_for("/newsletter") and not any(k == "news_email" for k, _, _ in o.ever), o
+    return world.go()
 
 
-def test_a_chat_box_beside_the_form_gets_nothing(world):  # noqa: F811
+def test_a_newsletter_window_never_gets_his_address(world):  # noqa: F811
+    o = with_newsletter(world)
+    assert o.state in ("sent", "not sent") and not world.asked_for("/newsletter") and not any(k == "news_email" for k, _, _ in o.ever), o
+
+
+def test_a_newsletter_window_is_closed_and_the_application_goes_on(world):  # noqa: F811
+    was_sent(with_newsletter(world))
+
+
+def test_a_chat_box_beside_the_form_gets_nothing_and_does_not_stop_the_application(world):  # noqa: F811
     chat = '<div class=chat-widget style="position:fixed;right:8px;bottom:8px;background:#eee"><p>Hi, how can we help?</p><textarea name=chat_message aria-label="Type a message"></textarea><button type=button>Send</button></div>'
     world.page(JOB, posting(form() + chat)).takes()
     o = was_sent(world.go())

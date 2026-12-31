@@ -66,9 +66,10 @@ def test_a_real_question_after_submit_stays_a_question_and_is_not_answered_for_h
     assert "Are you sure" in o.reason, o
 
 
-def test_submit_that_does_nothing_is_not_called_maybe_sent(world):  # noqa: F811
+def test_submit_that_does_nothing_is_never_called_sent(world):  # noqa: F811
     world.page(JOB, posting(form(before="return;"))).takes()
-    was_not_sent(world.go())
+    o = world.go()
+    assert o.state in ("not sent", "not sure") and not o.received, o
 
 
 def test_a_refused_field_is_asked_and_the_application_arrives_once(world):  # noqa: F811

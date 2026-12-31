@@ -207,7 +207,7 @@ _TELL_JS = r"""(() => { if (window.__told) return; window.__told = true;
 class Outcome(types.SimpleNamespace):
     def __str__(self):
         return (f"state={self.state!r} received={self.received} typed={self.typed}\n reason={self.reason!r} code={self.code!r} task={self.task_state} "
-                f"attempted={self.result.get('submission_attempted')} asked={self.owner.asked}\n requests={self.requests[-25:]}")
+                f"attempted={self.result.get('submission_attempted')} asked={self.owner.asked} ever={self.ever}\n requests={self.requests[-25:]}")
     __repr__ = __str__
 
 

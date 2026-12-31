@@ -36,7 +36,8 @@ def down(name: str, reason: str, profile: dict | None = None, *, after: int = 1)
     try:
         cur = state(name)
         cur = {"since": cur.get("since") or core.now_iso(), "reason": str(reason)[:200],
-               "failures": int(cur.get("failures") or 0) + 1, "after": after}
+               "failures": int(cur.get("failures") or 0) + 1,
+               "after": min(after, int(cur.get("after") or after))}  # a milder failure later does not hide an outage already told
         core.kv_set(_key(name), cur)
         if cur["failures"] >= after:
             title, meaning = TEXTS.get(name, (f"{name} is not working", ""))

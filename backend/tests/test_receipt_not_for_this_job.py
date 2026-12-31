@@ -40,6 +40,9 @@ def test_a_service_is_shown_as_down_only_after_the_owner_was_told(world, pushes)
         assert bool(services.down_now()) == (n >= 3) == bool(pushes)
     services.up("naukri_search")
     assert not services.down_now()
+    services.down("mail_read", "Google refused the password.", ME, after=1)
+    services.down("mail_read", "The connection timed out.", ME, after=6)
+    assert services.down_now()["mail_read"]  # the refused password still stands
 
 
 @pytest.mark.parametrize("limit, shown", [({}, "missing"), ({"max_applies_per_day_total": None}, None), ({"max_applies_per_day_total": 7}, 7)])

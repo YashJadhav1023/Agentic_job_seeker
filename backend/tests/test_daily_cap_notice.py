@@ -124,12 +124,12 @@ def test_autopilot_cap_hit_sends_one_ntfy_alert_and_persists_run_summary_notice(
     body = reqs[0].data.decode("utf-8")
     assert "7 applications today" in body
     assert "Sending resumes tomorrow" in body
-    assert "Profile > Limits" in body
+    assert "Profile > Daily limit" in body
     assert "100" not in body
 
     out_sum = autopilot.outcome_summary(res)
     assert "7 applications today" in out_sum.get("notice", "")
-    assert "Profile > Limits" in out_sum["notice"]
+    assert "Profile > Daily limit" in out_sum["notice"]
     core.save_run_summary(out_sum)
     status = core.run_status("run-auto-cap-1", 0)
     assert status["outcome_summary"]["notice"] == out_sum["notice"]
@@ -193,7 +193,7 @@ def test_selected_apply_mid_run_cap_hit_sends_telegram_once_and_saves_run_summar
     assert "api.telegram.org" in reqs[0].full_url
     payload = json.loads(reqs[0].data.decode("utf-8"))
     assert "2 applications today" in payload["text"]
-    assert "Profile > Limits" in payload["text"]
+    assert "Profile > Daily limit" in payload["text"]
     assert "2 applications today" in summary.get("notice", "")
 
     # Second cap hit on the same day via selected_apply.enqueue must not send a second alert.

@@ -364,7 +364,7 @@ def _plain_question(question: str) -> str:
     question = re.sub(r"^(?:the |total )*number of (.+?) (?:(?:that|which|whom) )?you have (?=\w+)", r"How many \1 have you ", question, flags=re.I)
     question = re.sub(r"\bphysically (?=able\b|capable\b)", "", re.sub(r"\bbeen (?:directly )?responsible for managing\b", "managed", question, flags=re.I), flags=re.I)
     return re.sub(r"^(?:please )?(?:confirm (?:that |if )?|state (?:if |whether |the |your )?)?", "",
-                  fold(_signs_as_words(_asked_part(question))).replace("18+", "18 or older")).strip()
+                  fold(_signs_as_words(_asked_part(question))).replace("18+", "18 or older").replace("mother tongue", "native language")).strip()
 
 
 def _asking_text(question: str) -> str:
@@ -1850,13 +1850,18 @@ def _ignored(row) -> bool:
     return bool(str(row["answer"] or "").strip()) and owner_only(row["question"], row["answer"], row["context"])
 
 
-def _row_given_once(row) -> str:
-    """given_once() for a row of the owner's list."""
-    asked = str(row["qkey"] or "").partition("\x1f")[0]
+def _rows_given_once(rows) -> set:
+    """The ids of the rows of the owner's list whose answer was given once (given_once), read in one query for the whole list."""
+    if not rows:
+        return set()
     with _once_db() as c:
-        found = c.execute("SELECT id FROM form_once WHERE asked=? AND expires>=? AND (employer<>'' AND employer=? OR form<>'' AND form=?)",
-                          (asked, time.time(), key(row["company"]), _form_of(row["source_job_url"]) if row["source_job_url"] else "")).fetchone()
-    return f"given once {found[0]}" if found else ""
+        held = c.execute("SELECT asked,employer,form FROM form_once WHERE expires>=?", (time.time(),)).fetchall()
+    out = set()
+    for row in rows if held else ():
+        asked, form = str(row["qkey"] or "").partition("\x1f")[0], _form_of(row["source_job_url"]) if row["source_job_url"] else ""
+        if any(h["asked"] == asked and (h["employer"] and h["employer"] == key(row["company"]) or h["form"] and h["form"] == form) for h in held):
+            out.add(row["id"])
+    return out
 
 
 def _public_question(row, waiting: dict | None = None) -> dict:
@@ -1877,7 +1882,8 @@ def pending() -> list:
     with _db() as c:
         rows = c.execute("SELECT * FROM form_qa WHERE answer IS NULL OR answer='' OR asked_at>answered_at ORDER BY seen DESC, id").fetchall()
         waiting = _waiters(c)
-    rows = [r for r in rows if (not r["answer"] or _ignored(r)) and not _row_given_once(r)]
+    once = _rows_given_once(rows)
+    rows = [r for r in rows if (not r["answer"] or _ignored(r)) and r["id"] not in once]
     return [_public_question(r, waiting) for r in rows]
 
 
@@ -1929,8 +1935,9 @@ def all_questions_for_display() -> list:
     """Render English alongside saved/pending prompts for UI display only."""
     import question_guard
     rows = all_questions()
+    once = _rows_given_once(rows)
     for row in rows:
-        if not row.get("answer") and _row_given_once(row):
+        if not row.get("answer") and row["id"] in once:
             row["answer"] = GIVEN_ONCE
     return question_guard.for_display(_attach_english(rows))
 
@@ -2010,9 +2017,12 @@ def delete_question(qid: int) -> bool:
 
 def save_answer(qid: int, answer: str, *, country: str = "") -> bool:
     from career_apply_fields import is_captcha_text
-    answer = str(answer or "").strip()[:1000]
+    answer = str(answer or "").strip()
     if not answer:
         raise ValueError("answer is empty")
+    import attention
+    if long := attention.too_long(answer):
+        raise ValueError(long)
     if answer == GIVEN_ONCE:
         raise ValueError("Type the number itself. It is used for one application and not saved.")
     with _db() as c:
@@ -2135,8 +2145,8 @@ def remember(question: str, answer: str, company: str = "", location: str = "", 
     if not skill and (group or multi) and context.startswith(_ONCE):
         context = ""  # an option of a named group is told apart by its group
     k, scope = _storage_key(asked, company, location, context)
-    answer = str(answer or "").strip()[:1000]
-    if len(key(asked)) < 3 or not answer:
+    answer = str(answer or "").strip()
+    if len(key(asked)) < 3 or not answer or len(answer) > 1000:  # a text cut in the middle is no answer
         return
     choices = json.dumps([str(o)[:120] for o in (options or [])][:30] if not skill else [])
     import question_guard

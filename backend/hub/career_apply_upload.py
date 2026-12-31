@@ -64,6 +64,10 @@ def file_problem(path: str, accept: str = "", text: str = "") -> str:
     if limit and size > limit:
         shown = f"{limit / 1048576:g} MB" if limit >= 1048576 else f"{limit / 1024:g} KB"
         return f"the saved file is {size / 1024:.0f} KB and the form allows at most {shown}"
+    if p.suffix.lower() == ".pdf":
+        import resume
+        if why := resume.problem(p):
+            return f"the saved file {why}"
     return type_problem(accept, p.suffix)
 
 

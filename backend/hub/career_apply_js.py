@@ -26,7 +26,25 @@ def _hiding(script: str) -> str:
 # ---------------------------------------------------------------- page-side scripts
 # The fields of the page as the filler takes them: what page_reader_js.READER_JS returns, without the controls nobody
 # can answer yet (unknown, waiting, read-only, traps).
-COLLECT_JS = _hiding(page_reader_js.script(False, "offered.map(c => c.d)"))
+# A list drawn over the page's own <select> without any role (Chosen, nice-select and the like): nobody can read or operate
+# the drawing, but the select behind it is what the form sends. It is shown, so that it is read and answered like any other;
+# "chosen:updated" (CHOSEN_EVENT) makes the drawing show the choice. A select hidden without a drawing stays hidden.
+CHOSEN_EVENT = "chosen:updated"
+UNFOLD_JS = r"""(doc => {
+  const view = doc.defaultView, css = e => view.getComputedStyle(e), box = e => e.getBoundingClientRect();
+  const seen = e => e.getClientRects().length > 0 && css(e).visibility !== 'hidden' && box(e).width > 4 && box(e).height > 4;
+  const say = e => (e.innerText || '').replace(/\s+/g, ' ').trim();
+  for (const s of doc.querySelectorAll('select')) {
+    const n = s.nextElementSibling;
+    if (!n || s.disabled || s.options.length < 2 || seen(s) || !/^(?:DIV|SPAN)$/.test(n.tagName) || !seen(n) || s.parentElement.closest('[hidden],[aria-hidden=true],[inert]')) continue;
+    if (n.matches('[role],[aria-haspopup]') || n.querySelector('[role],[aria-haspopup],[aria-expanded],button,select,textarea') || [...n.querySelectorAll('input')].some(seen)) continue;
+    const cls = typeof n.className === 'string' ? n.className : '', now = s.selectedOptions[0];
+    if (!/chosen|select|dropdown|combo/i.test(cls) || !(/chosen/i.test(cls) || now && say(n).startsWith(now.text.replace(/\s+/g, ' ').trim()))) continue;
+    s.removeAttribute('hidden'); s.removeAttribute('aria-hidden'); if (s.tabIndex < 0) s.tabIndex = 0;
+    for (const [k, v] of Object.entries({display: 'inline-block', visibility: 'visible', position: 'static', width: 'auto', height: 'auto', clip: 'auto', 'clip-path': 'none', opacity: '1'})) s.style.setProperty(k, v, 'important');
+  }
+})"""
+COLLECT_JS = "() => { try { " + UNFOLD_JS + "(document); } catch (_) {}\n return (" + _hiding(page_reader_js.script(False, "offered.map(c => c.d)")) + ")(); }"
 
 # Visible prose for salary currency checks: walks live visible text nodes, skips <select>/<option>/listbox/
 # script/style/noscript/hidden subtrees, and appends only the SELECTED option of visible currency selects.
@@ -247,6 +265,9 @@ BUTTONS_JS = r"""() => {
       form_key: formOf(el) ? [...document.forms].indexOf(formOf(el)) : -1, form_action: el.getAttribute('formaction') || '',
       form_fields: formOf(el) ? [...formOf(el).querySelectorAll(typed)].filter(vis).length : 0,
       owns_fields: !!formOf(el)?.querySelector('[data-ajs]'), beside: oneOwner && !formOf(el),
+      // The one button of the form with the fields that says of itself that it submits.
+      only_submit: el.getAttribute('type') === 'submit' && !!formOf(el)?.querySelector('[data-ajs]')
+        && [...formOf(el).elements].filter(x => x.getAttribute('type') === 'submit' && vis(x)).length === 1,
       rival: !!formOf(el) && held(formOf(el)) < most && [...formOf(el).querySelectorAll(typed)].some(vis),
       data_urls: ['data-company-apply-url', 'data-offsite-apply-url', 'data-apply-url',
                   'data-external-url', 'data-redirect-url', 'data-url', 'data-href']

@@ -6,6 +6,7 @@ import hashlib
 import imaplib  # noqa: F401 - tests replace the connection here
 import json
 import re
+import sys
 import threading
 import time
 from datetime import datetime, timedelta
@@ -178,6 +179,11 @@ def _body(msg) -> str:
     return plain or html
 
 
+def _received_at(msg) -> float:
+    """The mailbox's own clock; the sender's only when the mailbox does not say it."""
+    return getattr(msg, "arrived", 0.0) or _sent_at(msg)
+
+
 def _sent_at(msg) -> float:
     try:
         return parsedate_to_datetime(_decode_str(msg.get("Date", ""))).timestamp()
@@ -262,11 +268,14 @@ def challenge(host: str, timeout: float = CHALLENGE_WAIT_SEC):
 
 
 def _scan(m, host: str, since: float, company: str = "", take_unbound: bool = True,
-          extra_companies: tuple[str, ...] = ()) -> dict:
+          extra_companies: tuple[str, ...] = (), first: dict | None = None) -> dict:
+    """first: {mailbox: number of its newest mail} at the first look of this wait, filled here. What stands behind it came since."""
     found: dict = {}
+    first = {} if first is None else first
 
     def look(msg) -> None:
-        if _sent_at(msg) < since - 60:  # older than this sign-up (one minute of clock skew allowed)
+        came_since = not getattr(msg, "arrived", 0.0) and getattr(msg, "number", 0) > known
+        if not came_since and _received_at(msg) < since - 60:  # older than this sign-up (one minute of clock skew allowed)
             return
         subject, body = _decode_str(msg.get("Subject", "")), _body(msg)
         got = extract(subject, body, host, _decode_str(msg.get("From", "")))
@@ -281,10 +290,13 @@ def _scan(m, host: str, since: float, company: str = "", take_unbound: bool = Tr
         if _claim(key):
             found.update(got)
     for box in BOXES:
+        known, newest = first.get(box, float("inf")), 0
         for msg in mail_reader.messages(m, box, since, 20):
+            newest = max(newest, getattr(msg, "number", 0))
             mail_reader.guarded(look, msg, "code search")
             if found:
                 return found
+        first.setdefault(box, newest)
     return {}
 
 
@@ -293,16 +305,25 @@ class Unread(list):
     error = ""
 
 
+READ_AGAIN_SEC = 86400  # an attempt can become uncertain hours after its receipt came in and was read
+
+
 def fetch_since(profile: dict, since: float, imap_factory=None, limit: int = 100) -> list | None:
-    """Read-only: mails sent at/after `since` (one minute of clock skew), inbox then spam, newest first.
+    """Read-only: mails received at/after `since` (one minute of clock skew), inbox then spam, newest first. The newest `limit` of
+    each mailbox are read every time, and behind them everything back to the last completed reading: days without Gmail, or
+    many other mails, leave no gap.
     -> [{"message_id", "sent_at", "sender", "subject", "body"}], an empty Unread with its error when Gmail cannot be
     read, None when Gmail is not linked. Mailboxes are selected read-only, so nothing is marked as read."""
     if not mail_reader.linked(profile)[0]:
         return None
-    out = []
+    out, started = [], time.time()
+    key, user = "verify_mail:receipts_read", hashlib.sha256(mail_reader.linked(profile)[0].encode()).hexdigest()[:12]
+    last = core.kv_get(key)
+    last = last if isinstance(last, dict) and last.get("user") == user and last["since"] <= since + 1 else None
+    back_to = max(since, min(last["at"], started) - READ_AGAIN_SEC) if last else since
 
     def keep(msg) -> None:
-        sent = _sent_at(msg)
+        sent = _received_at(msg)
         if sent >= since - 60:
             out.append({"message_id": _decode_str(msg.get("Message-ID", "")).strip(), "sent_at": sent,
                         "sender": _decode_str(msg.get("From", "")),
@@ -310,12 +331,15 @@ def fetch_since(profile: dict, since: float, imap_factory=None, limit: int = 100
     try:
         with mail_reader.session(profile, imap_factory) as m:
             for box in BOXES:
-                for msg in mail_reader.messages(m, box, since, limit):
+                for n, msg in enumerate(mail_reader.messages(m, box, since, sys.maxsize), 1):
+                    if n > limit and 0 < _received_at(msg) < back_to - 60:
+                        break
                     mail_reader.guarded(keep, msg, "receipts")
     except mail_reader.MailFault as fault:
         unread = Unread()
         unread.error = str(fault)
         return unread
+    core.kv_set(key, {"at": started, "since": last["since"] if last else since, "user": user})
     return out
 
 
@@ -333,7 +357,7 @@ def wait_for(profile: dict, host: str, since: float, timeout: float = 180, poll:
     if not mail_reader.linked(profile)[0]:
         return {}
     stopped = stop or (lambda: False)
-    start = now()
+    start, first = now(), {}
     with ExitStack() as held:
         locked = (_site(host) or "unknown") in getattr(_held, "sites", ())
         while True:
@@ -347,7 +371,7 @@ def wait_for(profile: dict, host: str, since: float, timeout: float = 180, poll:
                     pass  # another lane waits on this platform: take only mails naming this employer
             try:
                 with mail_reader.session(profile, imap_factory) as m:
-                    got = _scan(m, host, since, company, take_unbound=locked, extra_companies=extra_companies)
+                    got = _scan(m, host, since, company, take_unbound=locked, extra_companies=extra_companies, first=first)
             except mail_reader.MailFault as fault:
                 if fault.kind == "login":  # waiting cannot help, and repeated refused logins can lock the mailbox
                     return {}

@@ -375,7 +375,13 @@ class ApiClient {
     try {
       return r.body.isEmpty ? null : jsonDecode(utf8.decode(r.bodyBytes));
     } on FormatException {
-      return r.body;
+      // A sign-in page of a Wi-Fi or a proxy: it is no answer of the server.
+      throw ApiException(
+        change
+            ? 'Something between this phone and your server answered instead of it, so this may or may not have been done. Check it before you try again.'
+            : 'Something between this phone and your server answered instead of it, for example a Wi-Fi sign-in page. Check the connection and try again.',
+        maybeDone: change,
+      );
     }
   }
 

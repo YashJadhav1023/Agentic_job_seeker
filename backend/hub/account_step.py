@@ -143,7 +143,7 @@ def _keep_words(said: str, secret: str) -> None:
     """The line in which the site says why there is no account. Never one that repeats the password."""
     lines = [" ".join(x.split()) for x in (said or "").splitlines()]
     _site_words.set(next((x for rx in (_NO_ACCOUNT_RX, LATER_RX, FORM_ERROR_RX) for x in lines
-                          if 6 <= len(x) <= 200 and _says(rx, x) and not (secret and secret in x)), ""))
+                          if 6 <= len(x) <= 200 and _says(rx, x) and not (secret and secret in x)), "") or _first_sentence(said, secret))  # any language
 
 
 def site_words() -> str:
@@ -546,7 +546,7 @@ class FormAccount:
     open sign-up before the form is sent on, and confirmed only by what the site shows then."""
 
     def __init__(self):
-        self.key = self.password = self.issue = ""
+        self.key = self.password = self.issue = self.said = ""  # said: what the page wrote when it showed the same step again
         self.tries = 0
 
     def fill(self, page, F: dict) -> str:
@@ -580,9 +580,11 @@ class FormAccount:
 
     def after(self, page, before: str) -> str:
         """What the site answered: 'exists', 'rule' (a new password is ready to be typed), 'failed' or ''."""
+        self.said = ""
         if not self.password or not application_sign_up(page):
             return ""
         said = _new_text(before, _blockers(page)["body"])
+        self.said = _first_sentence(said, self.password)
         if _says(EXISTS_RX, said):
             claim = site_accounts.open_claim(self.key) or {}
             if claim.get("tested") or claim.get("sign_ups", 0) < 2:  # else an earlier, cut-off run may have made it: tested first
@@ -651,6 +653,12 @@ def _next_password(key: str, said: str, old: str) -> str:
 def _new_text(before: str, after: str) -> str:
     import career_apply as ca
     return ca._new_text(before, after)
+
+
+def _first_sentence(said: str, secret: str) -> str:
+    """The first new line of the page that is a sentence, for the owner. A line that repeats the password is never told."""
+    lines = (" ".join(line.split()) for line in str(said or "").splitlines())
+    return next((x for x in lines if 12 <= len(x) <= 200 and x.count(" ") >= 2 and not x.endswith("?") and not (secret and secret in x)), "")
 
 
 def _follow_link(page, rx) -> bool:

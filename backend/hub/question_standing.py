@@ -58,7 +58,7 @@ _MATTERS: dict[str, _Matter] = {
             rf"(?:{_TERM} )?(?:full time )?(?:fixed term|temporary|contractual)(?: full time)?(?: (?:contract|employment|position|role|job|basis|assignment|engagement))*(?: (?:of|for|lasting) {_TERM})?",
             rf"{_TERM} (?:full time )?contract(?: (?:position|role|job|basis|assignment))?", rf"contract(?: (?:position|role|job))? (?:of|for) {_TERM}",
             r"(?:job|position|role|contract|employment) (?:(?:that|which) )?(?:ends?|ending|expires?|expiring|(?:is )?limited to) (?:after |at |on )?(?:an? |the end of an? )?(?:agreed|fixed|set|certain|limited|specified|defined) (?:upon )?(?:time|period|date|term|duration)",
-            r"(?:job|position|role|contract|employment) (?:(?:that|which) )?(?:has|have|with|comes with) (?:an? )?(?:(?:fixed|set|agreed|defined|planned) )?(?:end|ending|expiry) date"),
+            r"(?:job|position|role|contract|employment) (?:(?:that|which) )?(?:has|have|with|comes with) (?:an? )?(?:(?:fixed|set|agreed|defined|specified|planned) )?(?:end|ending|expiry|expiration|termination) date"),
         _LITTLE + " do would will can could willing able open ready prepared happy comfortable ok okay fine available interested accept accepting take taking work working on consider considering exploring explore this opportunity role position job based located @city as it full time"),
     "night_or_overseas_shift": _Matter(
         rf"{_READY} ", (r"(?:(?:fixed|permanent|regular) )?night (?:based )?shifts?(?: (?:timings?|hours|work))?", rf"{_ZONE}(?: {_ZONE})?(?: (?:time|business|working|zone|shift))*(?: (?:hours|shifts?|timings?|zones?|time zone))"),

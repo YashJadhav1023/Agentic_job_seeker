@@ -200,7 +200,7 @@ def bot(monkeypatch, tmp_path):
     pytest.importorskip("selenium")
     config = SimpleNamespace(PERSONAL={"resume_path": str(tmp_path / "cv.pdf")}, WORK_AUTH={}, EDUCATION={},
                              EXPERIENCE={}, SAVED_ANSWERS={}, SEARCH={"location": "India", "keywords": []})
-    (tmp_path / "cv.pdf").write_bytes(b"fixture")
+    (tmp_path / "cv.pdf").write_bytes(b"%PDF-1.4 fixture")
     monkeypatch.setitem(sys.modules, "config", config)
     monkeypatch.setitem(sys.modules, "webdriver_manager", SimpleNamespace())
     monkeypatch.setitem(sys.modules, "webdriver_manager.chrome", SimpleNamespace(ChromeDriverManager=None))

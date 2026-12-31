@@ -14,7 +14,7 @@ import server_outreach as outreach
 def profile(tmp_path, monkeypatch):
     (tmp_path / "data").mkdir()
     resume = tmp_path / "resume.pdf"
-    resume.write_bytes(b"synthetic fixture")
+    resume.write_bytes(b"%PDF-1.4 synthetic fixture")
     p = {
         "applicant": {"name": "Fixture Candidate", "resume_path": str(resume)},
         "compensation": {"current_ctc_inr": 0, "expected_ctc_inr": None, "notice_period_days": 0},

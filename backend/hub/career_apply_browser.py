@@ -947,7 +947,7 @@ def _redirected_to_job_index(origin, page):
 def _route_changed(job, res, page, scope=None, after_click=False, shot_dir=None):
     """True (res says why) when the page or form left the verified origin. A move to the company's own verified ATS is
     accepted before any submission, but never right after a click a live run counts as a possible submission
-    (after_click: an Apply click on a non-ATS page, a Next click): the live run refuses that move, so a preview must
+    (after_click: an Apply click that is not proven to have sent nothing, a Next click): the live run refuses that move, so a preview must
     refuse it too and never report a form ready that the live run would stop on."""
     if (res.get("application_method", "career") == "career"
             and _posting_seq_switched(job, page.url, scope.url if scope is not None else "")):
@@ -4166,7 +4166,9 @@ def _open_form(ctx, page, job: dict, res: dict, check_title, drawer, mark, press
                 res.update(status="no_form", reason_code="external_route_unresolved" if platform == "linkedin" else "unsupported_control",
                            reason=("LinkedIn external destination not verified in preview; requires a live run"
                                    if platform == "linkedin" and res.get("external_detail") == "preview_no_click"
-                                   else f"no supported {platform.title()} Apply control; external destination not verified"))
+                                   else f"no supported {platform.title()} Apply control; external destination not verified"
+                                   + (". Nothing was sent. Apply on the company's own site yourself."
+                                      if res.get("external_detail") in ("no_tab", "destination_refused") else "")))
             elif res.get("apply_link_detail") == "not_ats":
                 apply_link = res.get("apply_link", "")
                 host = (urlparse(apply_link).hostname or "").lower()
@@ -6158,7 +6160,7 @@ def apply_one(ctx, job: dict, F: dict, dry: bool, ask=None, shot_dir: Path = SHO
                     if (nothing_left and platform == "career" and not said and traffic.silent() and press.untouched()
                             and any(_nav_kind(b, platform, kind) == "submit" and not b["disabled"] and norm(b.get("text")) == norm(submit.get("text"))
                                     for b in _buttons(nav_scope))):
-                        res.update(status="unresolved", reason_code="unsupported_control", submission_attempted=False,
+                        res.update(status="unresolved", reason_code="step_stuck", submission_attempted=False,
                                    reason="Submit did nothing on this page: no message and no request. Nothing was sent. Retry, or apply yourself.")
                         res["refused_submits"] = refusals.count + 1
                         return res

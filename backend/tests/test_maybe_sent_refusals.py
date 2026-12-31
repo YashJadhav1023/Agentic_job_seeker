@@ -47,7 +47,7 @@ def test_a_refusal_after_a_request_that_was_taken_stays_uncertain(world):  # noq
 
 def test_a_press_that_did_nothing_sent_nothing(world):  # noqa: F811
     r = once(world, "")
-    assert r["status"] == "unresolved" and not r["submission_attempted"] and "did nothing" in r["reason"] and "Nothing was sent" in r["reason"], r
+    assert r["status"] == "unresolved" and r["reason_code"] == "step_stuck" and not r["submission_attempted"] and "did nothing" in r["reason"] and "Nothing was sent" in r["reason"], r
 
 
 def test_a_scripted_get_that_says_submit_is_no_silence(world):  # noqa: F811

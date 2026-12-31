@@ -133,14 +133,24 @@ JOB_PAGE = """<!doctype html><html><head><title>DevOps Engineer - Acme Corp</tit
 
 
 @pytest.mark.parametrize("dry", [True, False])
-def test_a_move_to_an_ats_after_the_apply_click_stops_in_preview_and_live_alike(browser, F, tmp_path, dry):
+def test_a_move_to_the_own_ats_after_a_clean_apply_click_goes_on_in_preview_and_live_alike(browser, F, tmp_path, dry):
+    """Changed on purpose (item 1), both used to stop: the click of an unknown visitor only opened a page, and that page is
+    the company's own portal with the exact title. Tenant, title and the duplicate check are the same as for a redirect."""
     start = "https://careers.acme.example/jobs/devops"
     target = "https://job-boards.greenhouse.io/acme/jobs/123"
-    res, events = _run(browser, F, tmp_path, start, {start: JOB_PAGE.format(target=target), target: _form()}, dry=dry)
-    assert res.get("reason_code") == "unverified_redirect", res
-    # Changed on purpose (item 1): the live click only led an unknown visitor to another page, so it is not "maybe sent".
-    assert res["status"] == "no_form" and not res["submission_attempted"], res
-    assert res["filled"] == 0 and events == []
+    res, _ = _run(browser, F, tmp_path, start, {start: JOB_PAGE.format(target=target), target: _form()}, dry=dry)
+    assert res["verified_url"] == target and res["filled"] > 0 and res.get("reason_code") != "unverified_redirect", res
+
+
+@pytest.mark.parametrize("dry", [True, False])
+@pytest.mark.parametrize("extra,tenant", [("", "othercorp"), ("fetch('/api/apply?job=1');", "acme")], ids=["another_tenant", "it_asked_to_apply"])
+def test_a_move_after_an_apply_click_that_is_not_proven_stops_in_preview_and_live_alike(browser, F, tmp_path, dry, extra, tenant):
+    start = "https://careers.acme.example/jobs/devops"
+    target = f"https://job-boards.greenhouse.io/{tenant}/jobs/123"
+    page = JOB_PAGE.format(target=target).replace('onclick="', f'onclick="{extra}')
+    res, events = _run(browser, F, tmp_path, start, {start: page, target: _form()}, dry=dry)
+    assert res.get("reason_code") == "unverified_redirect" and res["filled"] == 0, res
+    assert res["status"] == ("unconfirmed" if extra and not dry else "no_form"), res
 
 
 STEP_ONE = """<!doctype html><html><head><title>DevOps Engineer - Acme Corp</title></head><body>

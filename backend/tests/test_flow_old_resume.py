@@ -88,7 +88,7 @@ def test_an_upload_that_fails_after_the_removal_is_never_submitted(site, F, afte
 
 def test_nothing_is_removed_before_the_current_file_is_known_to_fit(site, F, tmp_path):  # noqa: F811
     cv = tmp_path / "resume.odt"
-    cv.write_bytes(b"x")
+    cv.write_bytes(b"%PDF-1.4 x")
     html = slot(REMOVE, "asha_2019.pdf", extra="<p>PDF only, max 2 MB</p><input type=file id=rs accept='.pdf' disabled>", script="window.onGone = () => fetch('/draft', {method: 'POST'});")
     r = site(html, facts=dict(F, resume_path=str(cv), **YES))
     assert r["status"] == "unresolved" and r["sends"] == [] and not [s for s in r["seen"] if s[1] == "/draft"], r

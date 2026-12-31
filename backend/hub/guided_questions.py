@@ -217,6 +217,8 @@ def _changed(profile: dict, answers: dict) -> tuple[dict, list[dict]]:
 
 
 def _code(profile: dict, answers: dict) -> str:
+    import profile_settings
+    profile = profile_settings.effective(profile)  # the same for the file and for the profile that core.load_profile() made of it
     return hashlib.sha256(json.dumps([profile, answers], sort_keys=True, default=str).encode()).hexdigest()[:32]
 
 

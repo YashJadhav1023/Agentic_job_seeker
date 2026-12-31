@@ -105,10 +105,11 @@ def _validate_autopilot_limits(auto) -> None:
             raise HTTPException(422, f"autopilot.{name} must be a number above 0 and at most {top}")
 
 
-def _validate_profile(data: dict, stored_resume_path=_RESUME_UNCHECKED) -> None:
+def _validate_profile(data: dict, stored_resume_path=_RESUME_UNCHECKED, stored: dict | None = None) -> None:
     """Validate saved facts without replacing unknown optional values with guesses.
     A new or changed applicant.resume_path must be a PDF inside data/; an unchanged stored one is checked again
-    by the resume routes before any read or write, so an old value does not block unrelated profile edits."""
+    by the resume routes before any read or write, so an old value does not block unrelated profile edits. stored: the
+    saved profile; a wrong setting it holds already does not block them either (profile_settings.problem)."""
     if not isinstance(data, dict) or any(not isinstance(data.get(k), dict) for k in PROFILE_REQUIRED):
         raise HTTPException(422, f"profile sections must be objects: {', '.join(PROFILE_REQUIRED)}")
     for name in ("confirmed_by_user", "dry_run_default"):
@@ -153,8 +154,9 @@ def _validate_profile(data: dict, stored_resume_path=_RESUME_UNCHECKED) -> None:
             and parsed_job_years.get("max_job_years") is not None
             and parsed_job_years["min_job_years"] > parsed_job_years["max_job_years"]):
         raise HTTPException(422, "search.min_job_years cannot be greater than search.max_job_years")
+    import profile_settings
     import screening_answers
-    error = screening_answers.validate(data)
+    error = profile_settings.problem(data, stored) or screening_answers.validate(data)
     if error:
         raise HTTPException(422, error)
     mp = data["applicant"].get("master_prompt")
@@ -277,18 +279,20 @@ def _change_profile(change, version: str = "") -> dict:
     """The only way a request changes the profile: read, change and write under one lock, in a worker thread. change(profile
     or None) -> (new profile, raw bytes or None). version: the one the client edited; a newer one is not
     overwritten (409)."""
+    import profile_settings
     with PROFILE_EDIT_LOCK, core.profile_lock(_profile_file()):
         now_at = _profile_version()
         if version and now_at and version != now_at:
             raise HTTPException(409, "The profile was changed meanwhile. Open it again and repeat your change.")
         try:
-            p = core.load_profile()
+            p = core.stored_profile()
         except Exception:  # noqa: BLE001 - first profile save
             p = None
         old_exp = _experience_settings(p) if p is not None else None
         data, raw = change(p)
         target = _save_profile(data, raw)
-        out = {"saved": str(target), "version": _profile_version(), "missing_profile_fields": core.missing_profile_fields(data)}
+        out = {"saved": str(target), "version": _profile_version(), "missing_profile_fields": core.missing_profile_fields(data),
+               "title_filter": profile_settings.title_filter(data)}
     if old_exp != _experience_settings(data):
         import autopilot
         out["experience_recheck"] = autopilot.recheck_experience(data)
@@ -296,13 +300,16 @@ def _change_profile(change, version: str = "") -> dict:
 
 
 def _serve_profile() -> dict:
+    """title_filter: the filter on job titles that is really used, for the app to show (include, exclude, source, left_out)."""
+    import profile_settings
     with PROFILE_EDIT_LOCK:
-        raw_yaml, prof, version = core.PROFILE_PATH.read_text(encoding="utf-8"), core.load_profile(), _profile_version()
+        raw_yaml, prof, version = core.PROFILE_PATH.read_text(encoding="utf-8"), core.stored_profile(), _profile_version()
         _served.pop(version, None)
         _served[version] = copy.deepcopy(prof)
         for old in list(_served)[:-5]:
             _served.pop(old, None)
-    return {"path": str(core.PROFILE_PATH), "yaml": keys.redact(raw_yaml), "profile": _shown(prof), "version": version}
+    return {"path": str(core.PROFILE_PATH), "yaml": keys.redact(raw_yaml), "profile": _shown(prof), "version": version,
+            "title_filter": profile_settings.title_filter(prof)}
 
 
 def _save_profile(data: dict, raw: bytes | None = None) -> Path:
@@ -805,9 +812,9 @@ def create_app() -> FastAPI:
         rotate = bool((body or {}).get("rotate")) if isinstance(body, dict) else False
         lock_target = Path(os.environ.get("JOBHUB_PROFILE") or (core.ROOT / "profile.yaml"))
         with PROFILE_EDIT_LOCK, core.profile_lock(lock_target):
-            p = core.load_profile()
+            p = core.stored_profile()
             if phone_alerts.ensure_topic(p, rotate):
-                _validate_profile(p, (p.get("applicant") or {}).get("resume_path"))
+                _validate_profile(p, (p.get("applicant") or {}).get("resume_path"), p)
                 _save_profile(p)
         return phone_alerts.setup_info(p)
 
@@ -871,7 +878,7 @@ def create_app() -> FastAPI:
                 if _practice(p) and not _practice(new) and not all(map(_practice, _served.values())):
                     new.setdefault("safety", {})["dry_run_default"] = True  # maybe an old copy: practice mode is never ended by accident
             screening_answers.merge_identical_skill_aliases(new)
-            _validate_profile(new, (p.get("applicant") or {}).get("resume_path") if p else _RESUME_UNCHECKED)
+            _validate_profile(new, (p.get("applicant") or {}).get("resume_path") if p else _RESUME_UNCHECKED, p)
             if base is None and p and not version and (p.get("safety") or {}).get("dry_run_default") is True:
                 new["safety"]["dry_run_default"] = True  # nobody can tell how old this text is: practice mode stays on
             return new, None if is_json or new != data else raw
@@ -900,7 +907,7 @@ def create_app() -> FastAPI:
         def change(p):
             if p is None:
                 raise HTTPException(409, "There is no profile yet. Save a whole one first.")
-            p = copy.deepcopy(p)
+            saved_profile, p = p, copy.deepcopy(p)
             patch = _unmask(patch_data, p)
             stored_resume = (p.get("applicant") or {}).get("resume_path")
             # The skill editor sends the entire map, including deletions. Other
@@ -915,7 +922,7 @@ def create_app() -> FastAPI:
             _merge(p, patch)
             import screening_answers
             screening_answers.merge_identical_skill_aliases(p)
-            _validate_profile(p, stored_resume)
+            _validate_profile(p, stored_resume, saved_profile)
             return p, None
         return await run_in_threadpool(_change_profile, change, version)
 
@@ -1126,6 +1133,9 @@ def create_app() -> FastAPI:
             raise HTTPException(422, "id must not exceed 9223372036854775807")
         if not isinstance(ans, str) or not ans.strip():
             raise HTTPException(422, "answer must be a nonempty string")
+        import attention
+        if why := attention.too_long(ans):
+            raise HTTPException(422, why)
         try:
             saved = form_qa.save_answer(qid, ans, country=body.get("country") or "")
             if saved:
@@ -1313,7 +1323,7 @@ def create_app() -> FastAPI:
                 fh.write(pw)
             os.chmod(f, 0o600)
         def change(p):
-            p = p if p is not None else core.load_profile()
+            p = p if p is not None else core.stored_profile()
             p["hr_outreach"]["gmail_user"] = email
             if str(p["applicant"].get("email", "")).strip().lower() in resume.PLACEHOLDERS:
                 p["applicant"]["email"] = email

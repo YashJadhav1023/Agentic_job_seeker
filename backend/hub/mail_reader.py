@@ -9,6 +9,7 @@ import time
 from contextlib import contextmanager
 from datetime import datetime, timedelta
 from email.header import decode_header
+from email.utils import parsedate_to_datetime
 
 import core
 import services
@@ -87,9 +88,24 @@ def session(profile: dict, factory=None):
         raise fault from exc
 
 
+_ARRIVED_RX = re.compile(rb'INTERNALDATE "\s*(\d+)-(\w{3})-(\d{4} [\d:]+ [+-]\d{4})"', re.I)
+
+
+def _arrived(got) -> float:
+    """When the mailbox received the message, by its own clock; 0.0 when the server does not say it. The Date line of a mail is
+    written by the sender: it can be missing or wrong."""
+    for part in got:
+        if m := _ARRIVED_RX.search(part[0] if isinstance(part, tuple) else part or b""):
+            try:
+                return parsedate_to_datetime(b" ".join(m.groups()).decode()).timestamp()
+            except (TypeError, ValueError, OverflowError):
+                return 0.0
+    return 0.0
+
+
 def messages(m, box: str, since: float, newest: int = NEWEST):
-    """Parsed messages of one mailbox from the day before `since`, newest first. A message that cannot be fetched or
-    parsed is counted and passed over."""
+    """Parsed messages of one mailbox from the day before `since`, newest first, each with `arrived` (_arrived) and `number` (its
+    place in the mailbox). A message that cannot be fetched or parsed is counted and passed over."""
     opened = m.select(box, readonly=True)
     if opened and opened[0] == "NO":  # e.g. no such mailbox
         return
@@ -102,13 +118,15 @@ def messages(m, box: str, since: float, newest: int = NEWEST):
     for num in reversed(data[0].split()[-newest:]):
         scheduler.beat()
         try:
-            typ, got = m.fetch(num, "(RFC822)")
+            typ, got = m.fetch(num, "(INTERNALDATE RFC822)")
             if typ != "OK" or not got or not got[0]:
                 continue
-            msg = emaillib.message_from_bytes(got[0][1])
+            literal = next(part for part in got if isinstance(part, tuple))
+            msg = emaillib.message_from_bytes(literal[1])
+            msg.arrived, msg.number = _arrived(got), int(num)
         except imaplib.IMAP4.abort:
             raise
-        except (imaplib.IMAP4.error, TypeError, ValueError, IndexError, LookupError, AttributeError):
+        except (imaplib.IMAP4.error, TypeError, ValueError, IndexError, LookupError, AttributeError, StopIteration):
             unreadable += 1
             continue
         yield msg

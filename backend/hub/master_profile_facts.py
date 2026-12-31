@@ -483,7 +483,7 @@ def pay_answer(question: str, facts: dict, job: dict | None, *, kind: str = "tex
         found = next((x for x in (by_country, general, rule) if x and x["currency"] in money), None)
     else:
         at_home = general if general and place and _COUNTRY_MONEY.get(place) == general["currency"] else None
-        found = by_country or at_home or (rule if not place else None)
+        found = by_country or at_home or rule
     if not found or period and found["period"] not in period or any(b not in found["basis"] for b in basis):
         return None
     if kind == "number":  # the box itself has to say currency and period

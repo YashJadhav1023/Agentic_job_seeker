@@ -46,6 +46,7 @@ from functools import lru_cache
 from urllib.parse import parse_qs, urlsplit
 
 import career_apply
+import career_apply_decide
 import career_apply_fields
 import copilot_js
 import core
@@ -53,6 +54,7 @@ import documents
 import form_qa
 import page_reader_js
 import question_meaning
+import question_standing
 import resume
 import review_inbox
 from posting_identity import SHARED_ATS
@@ -291,7 +293,6 @@ def _facts_for(profile: dict, job: dict) -> dict:
 
 def _instant(F: dict, job: dict) -> dict:
     """Complete labels with their finished answers, decided exactly like every other field."""
-    import career_apply_decide
     out, known = {}, question_meaning.quick_table(F, job)
     for topic, labels in question_meaning.QUICK_LABELS.items():
         for label in labels:
@@ -508,19 +509,18 @@ def _job_beside(d: dict, job: dict) -> dict:
     return plain if qm._OF_SOMEBODY.search(section) and qm.understand(d, plain).subject != "me" else job
 
 
-def _settle(d: dict, F: dict, job: dict):
+def _settle(d: dict, F: dict, job: dict, ask=None):
     """(answer, note) from decide(), the one place where an answer is chosen; (None, why) when only the owner can answer."""
-    import career_apply_decide
     job = _job_beside(d, job)
     if d["multi"]:  # one question, several boxes: each box is decided under its question
         picked, why = [], ""
         for o in d["options"]:
-            act, _, why = career_apply_decide.decide({**d, "kind": "checkbox", "type": "checkbox", "label": o["text"], "group": d["label"], "options": [], "value": "", "multi": False}, F, job)
+            act, _, why = career_apply_decide.decide({**d, "kind": "checkbox", "type": "checkbox", "label": o["text"], "group": d["label"], "options": [], "value": "", "multi": False}, F, job, ask)
             if act not in ("check", "uncheck"):
                 return None, why
             picked += [o["text"]] if act == "check" else []
         return (picked, why) if picked else (None, "Choose the answers yourself.")
-    act, value, note = career_apply_decide.decide(d, F, job)
+    act, value, note = career_apply_decide.decide(d, F, job, ask)
     code = question_meaning.clean(d["unit"]).strip("()")
     if act == "fill" and re.fullmatch(r"\+\d{1,3}", code) and str(value).startswith("+"):  # the page prints "+91" before the box
         value = question_meaning._national(str(value)) if str(value).startswith(code) else ""
@@ -556,6 +556,8 @@ def _for_box(d: dict, answer: str) -> str:
 def _model_may_write(d: dict, F: dict, job: dict) -> bool:
     """A model sees only the words of the question, so it is asked only when they say everything."""
     a = question_meaning.understand(d, _job_beside(d, job))
+    if question_standing.read(d, _job_beside(d, job)):
+        return False  # what he has not decided for every employer is asked; a model may not decide it for him
     return a.subject == "me" and a.negated is not None and _says_all(d, F, job)
 
 
@@ -588,23 +590,30 @@ def draft_answers(job_id: int, questions: list[dict], profile: dict | None = Non
     prof = profile if profile is not None else core.load_profile()
     job, task = _job_and_task(job_id)
     page_job = {k: job[k] for k in ("id", "title", "company", "location", "description", "url", "apply_url")}
+    import answer_sources
     import master_profile_qa
     import question_guard
-    F, found, asked, fields = _facts_for(prof, dict(job)), {}, [], {}
+    F, found, asked, fields, translated = _facts_for(prof, dict(job)), {}, [], {}, False
     for n, item in enumerate(questions):
         qid = str(item.get("id") if item.get("id") not in ("", None) else n)
         d = fields[qid] = _field(item)
         label = d["label"]
-        gated = master_profile_qa.is_hard_gated(label, d["kind"]) or career_apply_fields.CONSENT_RX.search(label) or career_apply_fields.is_captcha_text(label)
+        his_alone = career_apply_fields.CONSENT_RX.search(label) or career_apply_fields.is_captcha_text(label)
+        gated = master_profile_qa.is_hard_gated(label, d["kind"]) or his_alone
         # One tick box that states a fact ("I am willing to relocate") is a yes/no question. Consent stays gated.
         single = item.get("kind") == "checkbox" and not d["options"]
         if single and not gated:
             d.update(kind="radio", type="", options=[{"text": "Yes", "value": "Yes"}, {"text": "No", "value": "No"}], multi=False)
         # Even a question no model may see can have the owner's own saved answer; decide() knows which.
         answer, note = _settle(d, F, page_job) if not single or not gated else (None, "Only you can tick this box.")
+        if answer is None and not his_alone and not (single and gated) and not d["value"]:  # the same saved question in words that only a model can compare
+            if not translated:  # all labels of the page in one request, like the form filler of the server
+                translated = True
+                form_qa.translate_saved_questions([(str(q.get("label") or q.get("question") or ""), job["company"] or "") for q in questions])
+            answer, note = _settle(d, F, page_job, career_apply_decide.comparing)
         if answer is not None and not (gated and note.startswith("consent")):
             found[qid] = {"id": qid, "status": "answered", "mode": "mapped" if d["options"] else "direct", "answer": answer, "confidence": 1.0,
-                          "source_quote": note[:200], "missing_reason": "", "blocked": False}
+                          "source_quote": note[:200], "missing_reason": "", "blocked": False, "source": answer_sources.classify(d, F, page_job, note)}
         elif _says_all(d, F, page_job) if gated else _model_may_write(d, F, page_job):
             where = question_meaning.join_label(d["section"], d["entry"], label, d["hint"])
             asked.append({"id": qid, "question": where, "kind": d["kind"], "options": [o["text"] for o in d["options"]], "multi": d["multi"],
@@ -625,6 +634,9 @@ def draft_answers(job_id: int, questions: list[dict], profile: dict | None = Non
     # The same page script again, with the answers added. It finds each field by the id the page gave it.
     ready = {a["id"]: a["answer"] for a in answers
              if a.get("status") == "answered" and a.get("answer") and re.fullmatch(r"q[0-9a-z]{4,20}", str(a["id"]))}
+    for a in answers:
+        if a["id"] in ready:  # the page script fills these
+            answer_sources.record(fields[a["id"]], "fill", str(a.get("source") or ""), page_job, "phone")
     sent = {str(q.get("id")): str(q.get("label") or q.get("question") or "") for q in questions}
     also = {qid: more for qid, answer in ready.items() if isinstance(answer, str) and (more := _spelled(fields[qid], answer, F, page_job))}
     page = _context(job, task)
@@ -690,6 +702,9 @@ def owner_answer(job_id: int, question: dict, answer, *, save: bool = False) -> 
     F = _facts_for(prof, dict(job))
     js = (_build_autofill_js(_safe_fields(prof), [], drafts={qid: picked if multi else picked[0]}, questions={qid: str(question.get("label") or "")}, own=uuid.uuid4().hex,
                              also={} if multi else {qid: _spelled(d, picked[0], F, dict(job))}, quick=_instant(F, dict(job)), **page) if page["posting"] else "")
+    if js:
+        import answer_sources
+        answer_sources.record(d, "fill", "owner", dict(job), "phone")
     return {"job_id": job["id"], "saved": saved, "note": note, "js": js}
 
 

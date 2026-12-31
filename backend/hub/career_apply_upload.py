@@ -629,6 +629,10 @@ class FormState:
             return same == 3 or same == 2 and old.get("i") == d.get("i")
         self.answers = [x for x in self.answers if not replaced(x[0])] + [(d, act, val, shown)]
 
+    def forget(self, d) -> None:
+        """Another answer has to be found for this box: the one it did not take is not tried again."""
+        self.answers = [x for x in self.answers if x[0] is not d and _same_control(x[0], d) != 3]
+
     def uploaded(self, d, path, ok: bool) -> None:
         slot = self.uploads.setdefault(_slot(d), {"ok": 0, "failed": 0, "at": 0.0})
         slot["ok" if ok else "failed"] += 1

@@ -248,6 +248,8 @@ STAGES = (
     "navigation",
     "form_scan",
     "apply_click",
+    "sign_in",  # the site asks for an account: nothing of the application is filled or sent meanwhile
+    "filling",  # every press so far is proven to have sent nothing
     "drawer",
     "confirmation",
 )
@@ -255,6 +257,9 @@ STAGES = (
 
 # Stages before the application form is scanned; a timeout here means nothing was submitted.
 _PRE_FORM_STAGES = ("browser_start", "session_check", "navigation")
+# With the form filler's own word that nothing was tried, these prove that nothing was sent. They are not in the list above,
+# because they are stored although the form was reached before.
+_NOTHING_SENT_STAGES = (*_PRE_FORM_STAGES, "sign_in", "filling")
 
 
 def report_stage(job: dict | None, stage: str) -> None:
@@ -333,6 +338,12 @@ def timeout_outcome(job: dict | None, limit: float, dry: bool, method: str = "")
                "submission_confirmed": False, "last_stage": last_stage,
                "reason": f"{who}Nothing was sent (stopped at {limit:g} s while opening the page)."}
         return out
+    if not dry and progress.get("submission_attempted") is False and last_stage not in (None, "drawer", "confirmation"):
+        # The form filler says so before every press that can send, so its "no" is known, not guessed.
+        return {"status": "error", "reason_code": "job_timeout", "submission_attempted": False, "submission_confirmed": False,
+                "last_stage": last_stage,
+                "reason": ("The site asked for a sign-in and the time ran out. " if last_stage == "sign_in" else
+                           f"The application did not finish within {limit:g} s and Submit was not pressed. ") + "Nothing was sent."}
     # The page may have been mid-submit. End this job, never retry it automatically.
     out = {"status": "unconfirmed" if not dry else "error", "reason_code": "job_timeout",
            "reason": f"The application did not finish within {limit:g} s"
@@ -343,6 +354,16 @@ def timeout_outcome(job: dict | None, limit: float, dry: bool, method: str = "")
     if not dry and progress.get("submission_attempted"):
         out["submission_attempted"] = True  # known, so the employer's "thank you" mail can still confirm it
     return out
+
+
+def broken_off(job: dict | None, exc: BaseException, dry: bool) -> dict:
+    """Result for a job an unexpected error ended after the page was opened. Unsent only by the form filler's own word."""
+    progress, stage = (job or {}).get("_apply_progress") or {}, (job or {}).get("_last_stage")
+    if not dry and progress.get("submission_attempted") is False and stage not in (None, "drawer", "confirmation"):
+        return {"status": "error", "reason_code": "browser_action_error", "submission_attempted": False, "submission_confirmed": False,
+                "last_stage": stage, "reason": f"Application interrupted ({type(exc).__name__}) before Submit was pressed. Nothing was sent."}
+    return {"status": "unconfirmed" if not dry else "error", "reason": f"Application interrupted ({type(exc).__name__}); review before retrying.",
+            **({"submission_attempted": True} if _tried(job or {}) and not dry else {})}
 
 
 _LEFT_BLANK_RX = re.compile(r"^no confirmation after Submit: [^\n]*?\b(?:required|please (?:select|enter|fill|provide|complete))\b", re.I)
@@ -477,7 +498,7 @@ def owner_wait():
     before = job.get("_stored_stage")
     untouched = (isinstance(progress, dict) and not progress.get("filled") and not progress.get("steps")
                  # On a job board's own form the account's data is already there, so the owner could send it himself.
-                 and before in (*_PRE_FORM_STAGES, "apply_click", *(["form_scan"] if progress.get("application_method", "career") == "career" else [])))
+                 and before in (*_PRE_FORM_STAGES, "apply_click", "sign_in", *(["form_scan", "filling"] if progress.get("application_method", "career") == "career" else [])))
     noted = (bool(asked.get("_awaiting_answer")) or untouched) and not _tried(job)
     after = "form_scan" if asked.get("_awaiting_answer") else before
     if noted:
@@ -1210,7 +1231,7 @@ def retry_outlook(db, job: dict, *, task_id: int = 0, profile: dict | None = Non
             return never("this posting asks for an email, so the app writes to the employer instead.")
         if attempts >= int(config.get("career_apply_max_attempts", 2)):
             return never(f"the app already tried {attempts} times.")
-        if not career_apply.is_company_page(chosen["target_url"]):
+        if not career_apply.is_company_page(chosen["target_url"], job.get("company") or ""):
             return never("this link is not a page of the employer.")
     if pause:
         return {"automatic": True, "possible": True, "waiting": True, "text": f"It is tried again later. {reason}"}
@@ -1283,6 +1304,11 @@ def review_reason(result, method, url):
         from ats import portals
         raw_ats = (result.get("ats") or "").strip().replace("_", " ")
         site_label = f"this {portals.DISPLAY_NAMES.get(raw_ats.lower(), raw_ats.title())} site" if raw_ats else "this company site"
+        elsewhere = result.get("sign_in_site") or "its page"
+        if result.get("account_issue") == "signup_in_progress":  # nothing for the owner to do
+            return {**result, "status": "error", "submission_attempted": False, "reason_code": "signup_in_progress",
+                    "reason": f"Another application is creating the account on {site_label} right now. This job can be tried again. "
+                              f"Nothing was sent. {url}"}
         detail = {
             "no_submit_button": "The Create Account control was unavailable. If you already created an account, choose Sign In.",
             "unconfirmed_registration": "A previous registration is unconfirmed. Sign in with your existing account to continue.",
@@ -1292,6 +1318,15 @@ def review_reason(result, method, url):
             "no_signup_link": "This page requires an existing account. Sign in to continue.",
             "password_recovery": "Finish resetting your password and sign in with the existing account.",
             "owner_account": "You use your own account there and its saved sign-in ended. Only you can sign in again.",
+            "other_site_unfinished": f"The sign-in on another site ({elsewhere}) did not come back to the employer. "
+                                     "Sign in with an email and password, or choose to create an account.",
+            "signup_question": "The sign-up form asks something the app has no answer for.",
+            "password_rule": "The site did not accept the passwords the app made.",
+            "still_signup_form": "The site showed the sign-up form again.",
+            "mail_timeout": "The confirmation mail did not arrive in time. Confirm it, then retry.",
+            "sign_in_unavailable": "The site could not sign in at this moment. Try again later.",
+            "no_password_field": "The sign-in form was not found on this page.",
+            "no_signin_link": "The sign-in form was not found on this page.",
         }.get(result.get("account_issue"), "Open the site on your phone to finish signing in.")
         result = {**result, "status": "no_form", "reason_code": "account_required",
                   "reason": f"Automatic sign-up/sign-in could not finish on {site_label}. {detail} {url}"}
@@ -1299,7 +1334,7 @@ def review_reason(result, method, url):
             and result.get("submission_attempted") is not True
             and result.get("reason_code") not in {
                 "rate_limited", "human_verification", "posting_closed", "access_denied",
-                "posting_mismatch", "posting_redirected", "account_required", "workday_apply_missing",
+                "posting_mismatch", "posting_redirected", "account_required", "workday_apply_missing", "job_site", "site_refused",
             }):
         # B46: Workday opens no form for the bot (sign-in or "Apply manually" step); preserve specific codes above.
         result = {**result, "reason_code": "company_site_manual",
@@ -1365,7 +1400,7 @@ def route(job: dict) -> dict:
                              "hosted ATS posting advertised by the board (no preflight API)",
                              "direct apply link from the job board", "already on the company site"):
         external = ""
-    target = external if external and (career_apply.is_company_page(external) or career_apply.is_form_host(external)) else original
+    target = external if external and (career_apply.is_company_page(external, job.get("company") or "") or career_apply.is_form_host(external)) else original
     if not target:
         raise ValueError("The posting has no usable public HTTP(S) application URL")
     host = (urlsplit(target).hostname or "").lower().rstrip(".")
@@ -1377,7 +1412,7 @@ def route(job: dict) -> dict:
         if not urlsplit(target).path.startswith("/job-listings"):
             raise ValueError("Select a Naukri job detail page, not a search or login page")
         method = "naukri"
-    elif career_apply.is_company_page(target) or career_apply.is_form_host(target):
+    elif career_apply.is_company_page(target, job.get("company") or "") or career_apply.is_form_host(target):
         method = "career"
     else:
         raise ValueError("This board needs its employer application link before automatic form filling")
@@ -2730,7 +2765,7 @@ def _before_acting(job: dict, task: dict, stage: str) -> None:
     # Nothing was sent up to here, and the next step may be the first to send. A stored apply_click that was no try is
     # the button that only opens the form: what follows must be stored too, or the record would go on saying so.
     clean = (stage not in _PRE_FORM_STAGES and not job.get("_attempted_at_scan")
-             and (job.get("_stored_stage") in (None, *_PRE_FORM_STAGES, "form_scan", "waiting")
+             and (job.get("_stored_stage") in (None, *_NOTHING_SENT_STAGES, "form_scan", "waiting")
                   or job.get("_stored_stage") == "apply_click" and not job.get("_stored_tried")))
     if clean or stage != job.get("_stored_stage") or _tried(job):
         _store_stage(job, stage, must=clean, unless=(lambda db: _owner_stop(db, task)) if clean else None)
@@ -2738,8 +2773,8 @@ def _before_acting(job: dict, task: dict, stage: str) -> None:
 
 def _interrupted(db, task: dict) -> tuple[str, dict]:
     """(state, result) of a live task whose run ended without saving one. What the task stored before each step decides:
-    before the form, or while the form waited for the owner, nothing was sent; "apply_click" that was no try only opened
-    the form. A task without a stage (older version) or
+    before the form, at a sign-in, or while the form waited for the owner, nothing was sent; "apply_click" that was no try
+    only opened the form, and "filling" says that no press sent anything. A task without a stage (older version) or
     past the first look at the form may have been sent and is never retried by itself."""
     kept = durable.attempt(task.get("stage"))
     stage = str((kept or {}).get("stage") or "")
@@ -2754,13 +2789,15 @@ def _interrupted(db, task: dict) -> tuple[str, dict]:
                                 f'"{result["missing_fields"][0]["label"][:160]}". Nothing was sent. Answer it in the app'
                                 + ("; the job is then tried again." if again.get("automatic") else f". {again.get('text')}"))
             return "requires_input", result
-    if kept and not tried and stage in ("claimed", "waiting", "apply_click", *_PRE_FORM_STAGES):
+    if kept and not tried and stage in ("claimed", "waiting", "apply_click", *_NOTHING_SENT_STAGES):
         before = db.execute("SELECT COUNT(*) FROM application_tasks WHERE job_id=? AND id<>? AND dry_run=0 AND result LIKE ?",
                             (task["job_id"], task["id"], f'%"reason_code": "{durable.INTERRUPTED}"%')).fetchone()[0]
         return "retryable", {"status": "error", "reason_code": durable.INTERRUPTED, "interrupted": before + 1,
                              "submission_attempted": False, "submission_confirmed": False, "last_stage": stage,
-                             "reason": ("The run ended while the site waited for you. Nothing was sent. " if stage == "waiting" else
-                                        "The run ended before this form was opened. Nothing was sent. ") + str(again.get("text") or "")}
+                             "reason": {"waiting": "The run ended while the site waited for you. Nothing was sent. ",
+                                        "sign_in": "The run ended while the site asked for a sign-in. Nothing was sent. ",
+                                        "filling": "The run ended before Submit was pressed. Nothing was sent. "}.get(
+                                            stage, "The run ended before this form was opened. Nothing was sent. ") + str(again.get("text") or "")}
     return "needs_review", {"status": "needs_review", "submission_confirmed": False,
                             **({"submission_attempted": True} if tried else {}), **({"last_stage": stage} if stage else {}),
                             "reason": "The run stopped during an application. Check the employer before retrying."}
@@ -3325,8 +3362,7 @@ def run(task_id: str, *, profile: dict | None = None, execute=None, emit=print, 
                     result = {"status": "error", "reason_code": "failed_before_form", "not_attempted": True, "submission_attempted": False,
                               "submission_confirmed": False, "last_stage": job.get("_last_stage"),
                               "reason": f"The form was not opened ({type(exc).__name__}). Nothing was sent."
-                              } if before_form and not dry and not _tried(job) else {"status": "unconfirmed" if not dry else "error", "reason": f"Application interrupted ({type(exc).__name__}); review before retrying.",
-                                 **({"submission_attempted": True} if _tried(job) and not dry else {})}
+                              } if before_form and not dry and not _tried(job) else broken_off(job, exc, dry)
                 finally:
                     last_attempt = time.monotonic()
                 reached = job.get("_last_stage") or result.get("last_stage")

@@ -114,10 +114,11 @@ def _with_marks(plain: str, job: dict) -> tuple[str, list[str]]:
     plain = re.sub(r"\b(?:the|our|this|your) (?:company|organi[sz]ation|firm|group)\b(?! 's)|@co (?:group|team)\b", "@co", plain)
     plain = re.sub(r"\b(for|with|at|by|to) us(?=$| (?!hours|shifts?|time|based|est|pst|business))", r"\1 @co", plain)
     cities, words, out, i = [], plain.split(), [], 0
+    here = _places(job) or set()  # a town that no list knows is a city all the same when the posting says that it is there
     while i < len(words):
         for size in (3, 2, 1):
             name = " ".join(words[i:i + size])
-            if len(words) >= i + size and not re.search(r"[^\w ]", name) and (qm._city(name) in qm.CITY_COUNTRY or name in CITY_FORMS) and not name.isdigit():
+            if len(words) >= i + size and not re.search(r"[^\w ]", name) and (qm._city(name) in qm.CITY_COUNTRY or name in CITY_FORMS or name in here) and not name.isdigit():
                 cities.append(qm._city(name))
                 out.append("@city")
                 i += size
@@ -229,11 +230,16 @@ _NO_MATTER = frozenset(("a an the any all your you my of in at to for from by wi
                         " company organization organisation employer currently presently now moment right present who that anyone anybody someone relative family member work working job other another additional second pending existing active offer hand hold holding").split())
 
 
+# A relative who works there, a member of the family employed there, somebody there he is related to.
+_SAME_TIE = frozenset("members member related employed employee employees".split())
+
+
 def alike(one: Ruled, other: Ruled, job: dict) -> bool:
     """Is a reply to one question a reply to the other? Two days in the office are not five, an employee is no contractor."""
     def words(r: Ruled) -> set:
         return {_NUMBERS.get(w) or (w if w in _NO_MATTER else re.sub(r"(?<=\w\w)s$", "", w)) for w in _with_marks(qm._plain(r.asked.english), job)[0].split()}
-    return (one.rule, one.cities, one.employers) == (other.rule, other.cities, other.employers) and words(one) ^ words(other) <= _NO_MATTER
+    small = _NO_MATTER | (_SAME_TIE if one.rule == "relatives_at_company" else set())
+    return (one.rule, one.cities, one.employers) == (other.rule, other.cities, other.employers) and words(one) ^ words(other) <= small
 
 
 def _decided(F: dict, name: str) -> bool | None:
@@ -242,11 +248,13 @@ def _decided(F: dict, name: str) -> bool | None:
 
 
 def _places(job: dict) -> set[str] | None:
-    """The cities a posting is in; None when one of its places is no known city ("Remote", "India")."""
+    """The cities a posting is in; None when one of its places is no city ("Remote", "India"). A town that no list knows is one
+    when its country stands behind it: "Leipzig, Germany"."""
     out = set()
     for place in qm._PLACE_BREAK.split(str(job.get("location") or "")):
-        first = next((p for p in re.split(r"[,()-]", place) if qm._fold(p)), "")
-        if qm._city(first) not in qm.CITY_COUNTRY:
+        first, *more = [p for p in re.split(r"[,()-]", place) if qm._fold(p)] or [""]
+        if qm._city(first) not in qm.CITY_COUNTRY and (
+                not more or not qm._iso(qm._fold(more[-1])) or qm._iso(qm._fold(first)) or set(qm._fold(first).split()) & qm.qc.data.WORDS):
             return None
         out.add(qm._city(first))
     return out or None
@@ -256,7 +264,8 @@ def _in_his_cities(ruled: Ruled, F: dict, job: dict) -> bool:
     his = {qm._city(x) for x in [F.get("city"), *(F.get("preferred_locations") or [])] if qm._fold(x)}
     there = set(ruled.cities) or _places(job)
     # "Hyderabad, Pakistan" is no "Hyderabad": the posting must be in the country of the city.
-    return bool(there) and there <= his and qm._job_countries(job) <= {qm.CITY_COUNTRY.get(c) for c in there}
+    home = next(iter(qm._countries_in(F.get("country"))), None)  # where his own towns are that no list knows
+    return bool(there) and there <= his and qm._job_countries(job) <= {qm.CITY_COUNTRY.get(c) or home for c in there}
 
 
 def fact(ruled: Ruled, F: dict, job: dict) -> qm.Fact | None:

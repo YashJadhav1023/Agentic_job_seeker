@@ -397,7 +397,8 @@ def answer_drawer(page, F: dict, job: dict | None = None, ask=None, ask_user=Non
         end = min(end, deadline)
     before = _body(page) if before is None else before
     out = {"status": "absent", "reason": "", "answered": 0, "questions": [], "planned": [], "answer_notes": [], "evidence": ""}
-    asked_user, last = 0, None
+    asked_user, last, by_owner = 0, None, False
+    import answer_sources
 
     def done(status, reason=""):
         out.update(status=status, reason=reason)
@@ -436,12 +437,12 @@ def answer_drawer(page, F: dict, job: dict | None = None, ask=None, ask_user=Non
             return done("requires_input", f"Naukri did not accept the answer \"{out['planned'][-1][1][:60]}\" to: " + last["label"][:120])
         if out["planned"] and out["planned"][-1][0] == d["label"]:
             return done("stalled", "Naukri asked the same question again (answer rejected?): " + d["label"][:120])
-        decision = _decide(d, F, job, ask)
+        decision, by_owner = _decide(d, F, job, ask), False
         if decision is None and ask_user is not None and not dry and asked_user < MAX_USER_QUESTIONS:
             asked_user += 1
             waited = time.monotonic()
             if _ask_user(d, F, job, ask_user):
-                decision = _decide(d, F, job, ask)
+                decision, by_owner = _decide(d, F, job, ask), True
             if deadline is None:  # an answer given after three minutes is as good as one after ten seconds
                 end += time.monotonic() - waited
         # Never apply an old index after waiting for a person or a model.
@@ -487,6 +488,10 @@ def answer_drawer(page, F: dict, job: dict | None = None, ask=None, ask_user=Non
             return done("stalled", f"Save stayed {sent} for: " + d["label"][:120])
         out["answered"] += 1
         last = d
+        if by_owner:
+            answer_sources.record(d, decision[0], "owner", job, "naukri")
+        else:
+            answer_sources.filled({**d, "said_by": (decision[2], getattr(ask, "source", ""))}, decision[0], F, job, "naukri")
         # Wait for the next question (a new bot message), the drawer to close, or a success message.
         wait_end = min(end, time.monotonic() + QUESTION_WAIT_SEC)
         while True:

@@ -148,7 +148,8 @@ _REWRITE = [(re.compile(p), r) for p, r in (
     (r",(?!\d)|(?<!\d),", " , "), (r"/", " / "), (r"(?<=\d)\s*\+", " + "), (r"[?!;]|\.(?=\s|$)", " . "), (r"[\"'\u201c\u201d\u2018()\[\]:_|]+(?!s\b)", " "),
     (r"([$\u20ac\u00a3\u00a5\u20b9%])", r" \1 "),
     (r"\b(one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|an?)(?= (?:day|week|month|year)s?\b)", lambda m: _NUMBER_WORDS.get(m[1], "1")),
-    (r"\beighteen\b", "18"),
+    (r"\beighteen\b", "18"), (r"\bphysically (?=able\b|capable\b)", ""),
+    (r"\bbeen (?:directly )?responsible for managing\b", "managed"),
     (r"\s+", " "),
 )]
 # A date pattern in any language: two or three runs of one repeated letter, "DD/MM/YYYY", "TT.MM.JJJJ", "JJ/MM/AAAA".
@@ -254,6 +255,7 @@ _RULES: dict[str, _Rule] = {
                ("noun", rf"(?:(?:full|legal|complete) )*name as (?:(?:your|an|a) )?{_SIGNATURE}")),
     "first": _r("name", "first", ("noun", rf"(?:(?:legal|official) )?(?:first|given|fore) ?names?{_ID_DOC}|fname")),
     "last": _r("name", "last", ("noun", rf"(?:(?:legal|official) )?(?:(?:last|family) names?(?: surname)?|sur ?names?(?: (?:last|family) name)?|lname){_ID_DOC}")),
+    "middle": _r("name", "middle", ("noun", rf"(?:(?:legal|official) )?middle names?{_ID_DOC}")),
     "email": _r("email", "email", ("noun", r"(?:(?:personal|primary|best|contact|valid) )*email(?: address| id)?")),
     "phone": _r("phone", "phone", ("noun", r"(?:(?:personal|primary|best|valid|active|current) )*(?:(?:(?:mobile|cell|cellular|telephone|phone|mobile phone|cell phone)(?: number)?)|phone(?: number)? mobile|"
                                            r"(?P<national>10 digits? )?(?:mobile|phone|contact|contact phone|contact mobile) number)(?: (?:with|including) (?:the )?country code| 10 digits?(?: only)?| without country code)?")),
@@ -370,7 +372,7 @@ _RULES: dict[str, _Rule] = {
     "university": _r("name", "university", ("noun", rf"{_SCHOOL}(?: (?:/|or) {_SCHOOL})?(?: (?:name|attended))?|name of (?:(?:the|your) )?{_SCHOOL}|{_SCHOOL} (?:that )?you (?:graduated from|attended|studied (?:at|in))"),
                      ("noun", rf"(?:name of (?:(?:the|your) )?)?{_SCHOOL}(?: name)? (?:(?:of|for|at) )?(?:your )?graduation"),
                      ("sentence", rf"(?:which|what) {_SCHOOL} did you (?:attend|graduate from|study (?:at|in))")),
-    "grad_year": _r("year", "grad_year", ("noun", r"(?:graduation|passing|passout|completion) year|year of (?:graduation|passing|completion|passout)(?: out)?(?: of (?:your )?(?:degree|graduation))?"), ("sentence", r"(?:in )?(?:which|what) year did you graduate|when did you graduate")),
+    "grad_year": _r("year", "grad_year", ("noun", r"(?:graduation|passing|passout|completion) year|year of (?:graduation|passing|completion|passout)(?: out)?(?: of (?:your )?(?:degree|graduation))?"), ("sentence", r"(?:in )?(?:which|what) year did you graduate(?: in)?|when did you graduate")),
     "graduated": _r("yesno", "grad_year", ("sentence", r"(?:have|are) you (?:already )?graduated|did you graduate|have you (?:already )?(?:completed|finished) your (?:graduation|degree)")),
     "gpa": _r("number", "gpa", ("noun", r"(?:cumulative )?c?gpa(?: score)?(?: (?:/|or) percentage)?(?: (?P<limit>out of 10))?|percentage (?:/|or) c?gpa|(?P<unit>percentage)(?: (?:/|or) marks)?")),
     # ---- languages
@@ -1301,7 +1303,7 @@ def always_asked(a: Asked) -> bool:
     saved answer and no model may fill it, whatever stands around it."""
     if a.topic in ALWAYS_ASKED or any(p.topic in ALWAYS_ASKED for p in a.parts) or qc.names_an_id(a.english):
         return True
-    unread = bool(a.rest or not a.topic and not a.parts) and a.topic not in ("name", "first", "last", "phone")  # "Mobile number linked to Aadhaar"
+    unread = bool(a.rest or not a.topic and not a.parts) and a.topic not in ("name", "first", "middle", "last", "phone")  # "Mobile number linked to Aadhaar"
     said = _plain(a.english)
     if _AS_ON_A_DOCUMENT.fullmatch(said):
         return False
@@ -2082,6 +2084,9 @@ def _permission(F: dict, countries: set) -> tuple[bool | None, bool | None]:
         elif _rule(F, RULE_SPONSOR):
             allowed = False if allowed is None and _outside(F, country) else allowed
             needs = None if allowed is None else not allowed
+        said = (F.get("sponsorship_in") or {}).get(country)
+        if stored is None and said is not None:
+            needs = said  # what he wrote for this very country counts before any rule
         both.append((allowed, needs))
     allowed, needs = ({x[i] for x in both} for i in (0, 1))
     return (allowed.pop() if len(allowed) == 1 else None), (needs.pop() if len(needs) == 1 else None)
@@ -2170,6 +2175,11 @@ def fact_for(a: Asked, F: dict, job: dict) -> Fact | None:
         return fact("yesno", stored if stored is not None else None if days is None else days == 0)
     if a.topic == "start":
         day, days = _date(F.get(key)), _notice(F)
+        later = number(F.get("start_after_days"), 730)
+        if later is not None and days is not None:
+            days = max(days, later)  # "two months after an offer": never earlier than his notice period allows
+        elif not day and (later is not None or F.get("start_unclear")):
+            return None  # he wrote something about his start that nobody here can work out
         if day and day < date.today():
             day = None  # a date that has passed says nothing about the next start
         if day and _yes(F.get("serving_notice")) is True and days is not None and (day - date.today()).days < days:

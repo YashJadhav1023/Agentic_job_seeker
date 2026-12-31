@@ -194,6 +194,8 @@ def facts(profile: dict, resume_text: str = "") -> dict:
     apply_master_facts(f)
     # How the owner decided cases a fact alone does not settle, and what he wants done on employer sites. Missing = he is asked.
     f["answer_rules"] = answer_rules(profile)
+    stored = profile.get("answer_rules") if isinstance(profile.get("answer_rules"), dict) else {}
+    f["asked_each_time"] = {rule for rule in ("fixed_term_contract", "night_or_overseas_shift") if rule in stored and rule not in f["answer_rules"]}
     for choice in ("replace_old_resume", "follow_company"):
         wish = f["answer_rules"].get(choice)
         f[choice] = wish if wish is not None else _wish(profile, choice)

@@ -380,9 +380,16 @@ class _Question(NamedTuple):
     kind: str             # "Which build server ...": build server
 
 
+# "How many people manage you?": somebody does something to him, so a line about his own deeds answers another question.
+_TO_HIM = re.compile(r"(?:how many|who|which|does|do(?! you)|did(?! you)|has|have(?! you)|is|are(?! you)|was|were(?! you))\b(?!.*\b(?:do|did|have|are|were|can|could|will|would) you\b).*"
+                     r"\b(?!(?:to|with|for|by|about|like|than|do|did|have|are|were|can|could|will|would|of|from|on|in|at|under)\b)[a-z]+ you\W*", re.I)
+
+
 @lru_cache(maxsize=1024)
 def _question(a, options) -> _Question | None:
     text = re.sub(r"\s+", " ", re.sub(r"\((?:required|optional|mandatory|yes ?/ ?no)\)", " ", qm.clean(a.english), flags=re.I)).strip(" *:")
+    if _TO_HIM.fullmatch(text):
+        return None
     turned = False
     texts = {qm._fold(o) for o in options or ()}
     text = _OPTIONAL.sub("", re.sub(r",\s*([^,()]+?)\s+or (?=(?:similar|equivalent|comparable)\b)", r" or \1 or ", text, flags=re.I)).strip()  # "A, B or similar": any of them
@@ -931,6 +938,17 @@ _OWNER_ONLY = re.compile("|".join((
 _ASK_KINDS = frozenset("text textarea number radio select checkbox".split())
 _ASKER = re.compile(r"\b(?:tell|give|share with|walk|help|show|let)\s+us\b", re.I)
 _THEIRS = re.compile(r"\b(?:us|our|we|here|this (?:company|organi[sz]ation|employer))\b", re.I)
+
+
+def meaning(text: str) -> frozenset:
+    """The meaning of the words of a text, small and general words left out: what a line and a question may share."""
+    return _meaning(str(text or ""))
+
+
+def used(skill: str, data: str) -> bool | None:
+    """Has he used this one thing, going by single lines of the profile? Lines that disagree, and lines that say nothing: None."""
+    said = {_is_used(_token(skill), x) for x in _profile(data)} - {None}
+    return said.pop() if len(said) == 1 else None
 
 
 def may_ask_model(a, kind: str) -> bool:

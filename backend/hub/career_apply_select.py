@@ -13,15 +13,18 @@ from pathlib import Path
 BOARD_RX = re.compile(r"(^|\.)(linkedin|naukri|indeed|glassdoor|monster|foundit|shine|timesjobs|instahyre|wellfound|ziprecruiter|google)\.", re.I)
 
 
-def is_company_page(url: str) -> bool:
-    """A job on the company's own site or ATS (not a job board, whose Apply buttons are handled by the platform bots)."""
+def is_company_page(url: str, company: str = "") -> bool:
+    """A job on the company's own site or ATS (not a job board, whose Apply buttons are handled by the platform bots, and not
+    any other site that shows other companies' jobs). company: a job site's own job on its own site is its company page."""
+    import career_resolve
     from urllib.parse import urlparse
     try:
         parsed = urlparse(url or "")
         host = parsed.hostname or ""
     except (TypeError, ValueError):
         return False
-    return parsed.scheme in ("http", "https") and bool(host) and not parsed.username and not parsed.password and not BOARD_RX.search(host)
+    return parsed.scheme in ("http", "https") and bool(host) and not parsed.username and not parsed.password and not BOARD_RX.search(host) \
+        and not career_resolve.is_job_site(url, company)
 
 
 def _cfg(profile: dict) -> dict:
@@ -92,10 +95,10 @@ def eligible(profile: dict, ids: list | None = None, limit: int | None = None, d
         if j.get("status") in ("applied", "already_applied", "emailed", "form_submitted", "form_unconfirmed", "closed"):
             continue  # even explicit selection must not submit the same application again
         comp = str(j.get("company") or "").lower()
-        target = j.get("apply_url") if is_company_page(j.get("apply_url") or "") else j.get("url", "")
+        target = j.get("apply_url") if is_company_page(j.get("apply_url") or "", comp) else j.get("url", "")
         if target in blocked_urls or j.get("url") in blocked_urls:
             continue
-        if not is_company_page(target) or any(b in comp for b in blocklist):
+        if not is_company_page(target, comp) or any(b in comp for b in blocklist):
             continue
         j = {**j, "board_url": j.get("url", ""), "url": target}  # the form filler opens the company page
         if not ids:

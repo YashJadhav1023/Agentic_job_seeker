@@ -1,5 +1,7 @@
 """Attack on the joined work: make the app send twice, say "sent" when the employer has nothing, or say "not sent" when he has it.
 World.go() itself refuses those three (accept_forms_world); each flow here only builds the page that tries it. Invented pages, local server."""
+import json
+
 import pytest
 
 from accept_forms_world import (FORM_PAGE, JOB, PERSON, SEND, SITE, THANKS, TITLE, CV, Owner, _site, apply_button, apply_link, browser, form, html,  # noqa: F401
@@ -204,6 +206,10 @@ def test_one_press_applies_on_a_known_portal(world, name):  # noqa: F811
     """He is signed in at the portal: its Apply sends his stored profile at once and only greys out."""
     url = PORTALS[name]
     host = "/".join(url.split("/")[:3])
+    if name == "greenhouse":  # its public list of jobs is asked before the page is opened
+        fact = {"id": 4711001, "title": TITLE, "location": {"name": "Pune, India"}, "company_name": "Quillmoor", "absolute_url": url}
+        for api in ("https://boards-api.greenhouse.io/v1/boards/quillmoor", "https://api.greenhouse.io/v1/boards/quillmoor"):
+            world.page(f"{api}/jobs/4711001", json.dumps(fact)).page(f"{api}/jobs", json.dumps({"jobs": [fact]})).page(api, json.dumps({"name": "Quillmoor"}))
     world.signed_in_visitor(url)
     world.page(url, posting(apply_button("this.disabled=true;fetch('/api/express',{method:'POST',body:JSON.stringify({job:28})})"))).takes(f"{host}/api/express", cookie="visitor=nila")
     world.go(url)

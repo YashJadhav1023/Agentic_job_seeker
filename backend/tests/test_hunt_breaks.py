@@ -33,11 +33,25 @@ def test_a_waiting_run_the_owner_cancelled_does_not_start_again(prof, spawned, m
     assert task(jid)["state"] == "cancelled" and len(spawned) == 1
 
 
-def test_a_busy_limit_check_costs_one_job_not_the_whole_run(prof, spawned, monkeypatch):
-    """Another process holds the lock of the daily limit a little too long."""
-    ids = [job(1), job(2)]
-    sa.enqueue(prof, ids, False)
-    batch, real, calls = json.loads(spawned[-1]["argv"][2])["task_id"], sa._cap_guard, []
+def test_the_stop_switch_ends_a_waiting_run_for_good(prof, spawned, monkeypatch):
+    """Control: STOP records the waiting run as cancelled, so nothing starts again when STOP is switched off."""
+    import server_apply
+    jid = job(1)
+    sa.enqueue(prof, [jid], False)
+    rid = spawned[-1]["rid"]
+    with core.db() as db:
+        db.execute("DELETE FROM runs WHERE id=?", (rid,))
+        db.execute("INSERT INTO run_queue(id,kind,argv,cwd,env,dry_run,args,parent,queued_at) VALUES(?,'applications-selected','[]','','{}',0,'{}','',?)",
+                   (rid, core.now_iso()))
+    server_apply.autopilot_stop({"on": True})
+    core.dispatch_queue()
+    server_apply.autopilot_stop({"on": False})
+    assert sa.continue_selected(prof) == {}
+    assert task(jid)["state"] == "cancelled" and len(spawned) == 1
+
+
+def _busy_once(monkeypatch):
+    real, calls = sa._cap_guard, []
 
     def busy(*a, **k):
         calls.append(1)
@@ -45,17 +59,41 @@ def test_a_busy_limit_check_costs_one_job_not_the_whole_run(prof, spawned, monke
             raise TimeoutError("Daily cap check is busy; retry shortly.")
         return real(*a, **k)
     monkeypatch.setattr(sa, "_cap_guard", busy)
+
+
+def test_jobs_he_chose_go_on_after_a_run_ended_by_a_busy_limit_check(prof, spawned, monkeypatch):
+    """Control: the run ends, but his own jobs are not lost. The scheduler starts them again a little later."""
+    ids = [job(1), job(2)]
+    sa.enqueue(prof, ids, False)
+    batch = json.loads(spawned[-1]["argv"][2])["task_id"]
+    _busy_once(monkeypatch)
+    try:
+        sa.run(batch, profile=prof, emit=lambda *a, **k: None, execute=lambda j, m, d: {"status": "applied", "submission_attempted": True, "submission_confirmed": True})
+    except TimeoutError:
+        pass
+    monkeypatch.setattr(core, "run_status", lambda *a, **k: {"running": False, "state": "failed"})
+    again = sa.continue_selected(prof).get("continued", [])
+    assert all(task(j)["state"] == "applied" or j in again for j in ids)
+
+
+def test_a_busy_limit_check_costs_one_job_not_the_whole_run(prof, spawned, monkeypatch):
+    """Another process holds the lock of the daily limit a little too long."""
+    ids = [job(1), job(2)]
+    sa.enqueue(prof, ids, False)
+    batch = json.loads(spawned[-1]["argv"][2])["task_id"]
+    _busy_once(monkeypatch)
     done = []
     sa.run(batch, profile=prof, emit=lambda *a, **k: None,
            execute=lambda j, m, d: done.append(j["id"]) or {"status": "applied", "submission_attempted": True, "submission_confirmed": True})
     assert ids[1] in done
 
 
-def test_time_runs_out_while_the_form_is_filled_and_nothing_was_pressed(prof, spawned):
-    """The form filler itself says that nothing was sent: the job must not be blocked as 'maybe sent'."""
+def test_time_runs_out_on_a_form_whose_presses_are_not_all_announced(prof, spawned):
+    """Guard. "form_scan" with "nothing attempted" is no proof: some presses are not announced before they happen (see
+    test_every_click_that_can_send_is_announced_first), so the job stays "check if sent" until every one of them is."""
     j = {"_last_stage": "form_scan", "_apply_progress": {"submission_attempted": False}}
     out = sa.normalize_outcome(sa.timeout_outcome(j, 360, False, "career"), False)
-    assert sa.result_state(out) != "form_unconfirmed"
+    assert sa.result_state(out) == "form_unconfirmed"
 
 
 # ---------------------------------------------------------------- resume
@@ -223,6 +261,8 @@ def test_a_damaged_profile_file_is_reported(tmp_path, pushes, monkeypatch, text)
 
 
 def test_alerts_still_go_out_when_one_message_cannot_be_settled(world, pushes, monkeypatch):
+    """At the first try, not minutes later: today they leave with the third failure, which reports the timer itself, and
+    an alert that comes after that waits until some other alert is sent. The fault itself is made up here."""
     import alerts
     import unsure
     alerts.queue("x:1", "Interview", "Acme invites you")

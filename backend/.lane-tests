@@ -1,3 +1,2 @@
 tests/test_hunt_breaks.py tests/test_hunt_breaks_settings.py tests/test_hunt_breaks_waiting.py
-tests/test_attention.py tests/test_attention_late_answer.py tests/test_attention_retry.py tests/test_b70_question_queue.py tests/test_question_flow_attacks.py
-tests/test_queue.py tests/test_queue_cleanup_retry.py tests/test_b46_flow_state.py tests/test_answered_requeue.py tests/test_r9_backup.py
+tests/test_flow_intent_first.py tests/test_queue.py tests/test_r7_stop.py

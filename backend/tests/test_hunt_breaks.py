@@ -204,9 +204,10 @@ def test_a_receipt_is_found_after_gmail_was_not_readable_for_days(world, monkeyp
 
 # ---------------------------------------------------------------- server
 def test_the_owner_is_told_when_the_nightly_backup_fails(world, pushes, monkeypatch):
-    monkeypatch.setattr(backup, "make_backup", lambda *a, **k: (_ for _ in ()).throw(OSError(28, "No space left on device")))
+    monkeypatch.setattr(backup, "_drop_typed_values", lambda *a, **k: (_ for _ in ()).throw(OSError(28, "No space left on device")))
     for day in range(3):
         scheduler._isolated("backup", lambda: scheduler._backup(now, {}), now := datetime(2027, 1, 4 + day, 3, 35), {})
+    assert core.kv_get("backup:last")["ok"] is False
     assert pushes
 
 

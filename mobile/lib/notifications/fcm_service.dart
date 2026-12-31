@@ -34,6 +34,10 @@ String reviewLocationFromAlertData(Map<String, dynamic> data) {
   if (kind == 'form_question') return '/questions';
   // LinkedIn, Naukri or Indeed ended a saved sign-in: open the screen that starts a new one.
   if (kind == 'site_login') return '/tools/login_platform';
+  // A question or code a form waits for now: the page with exactly that one.
+  if (attId != null && (kind == 'otp' || kind == 'question')) {
+    return '/questions?attention_id=$attId';
+  }
   if (kind == 'otp') return '/';
   if (const {'login', 'human_check', 'captcha'}.contains(kind) &&
       attId != null) {
@@ -44,6 +48,10 @@ String reviewLocationFromAlertData(Map<String, dynamic> data) {
   if (kind == 'job_match') return '/jobs?stage=ready';
   if (kind == 'whatsapp_reply') return '/whatsapp';
   if (kind == 'key_alert') return '/settings';
+  // A message that may or may not have gone out: only the owner can tell.
+  if (kind == 'message_unknown') return '/decisions';
+  // A shared service is down: Home says what is paused.
+  if (kind == 'service') return '/';
   if (jobId != null) {
     return '/jobs?stage=review&job_id=$jobId';
   }

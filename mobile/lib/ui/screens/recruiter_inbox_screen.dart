@@ -228,12 +228,11 @@ class _RecruiterInboxScreenState extends ConsumerState<RecruiterInboxScreen> {
             ),
             const SizedBox(height: nrBlockGap),
           ],
-          ...replies.when(
-            skipLoadingOnRefresh: true,
+          ...replies.page(
             loading: () => const [
               NrSkeletonList(rows: 5, padding: EdgeInsets.zero),
             ],
-            error: (error, _) => [ErrorPanel(error: error, onRetry: retry)],
+            onRetry: retry,
             data: (rows) => [
               if (rows.isEmpty)
                 const NrCard(

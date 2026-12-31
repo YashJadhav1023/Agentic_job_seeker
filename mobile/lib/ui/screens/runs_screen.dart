@@ -685,17 +685,11 @@ class _RunsScreenState extends ConsumerState<RunsScreen>
       },
       children: [
         ..._tabs(),
-        ...runs.when(
-          skipLoadingOnRefresh: true,
+        ...runs.page(
           loading: () => const [
             NrSkeletonList(rows: 7, padding: EdgeInsets.zero),
           ],
-          error: (error, _) => [
-            ErrorPanel(
-              error: error,
-              onRetry: () => ref.invalidate(runsProvider),
-            ),
-          ],
+          onRetry: () => ref.invalidate(runsProvider),
           data: (all) => _timelineRows(context, all),
         ),
       ],
@@ -1640,15 +1634,9 @@ class _RunDetailScreenState extends ConsumerState<RunDetailScreen>
             // The page shows the failure and a way to try again.
           }
         },
-        children: value.when(
-          skipLoadingOnRefresh: true,
+        children: value.page(
           loading: () => const [NrSkeletonList(padding: EdgeInsets.zero)],
-          error: (error, _) => [
-            ErrorPanel(
-              error: error,
-              onRetry: () => ref.invalidate(runDetailProvider(widget.runId)),
-            ),
-          ],
+          onRetry: () => ref.invalidate(runDetailProvider(widget.runId)),
           data: (run) => _content(context, run),
         ),
       ),
@@ -1759,7 +1747,7 @@ class _RunDetailScreenState extends ConsumerState<RunDetailScreen>
           ),
       ],
       if (active || runNeedsReview(run))
-        if (attention.hasError) ...[
+        if (attention.hasError && !attention.hasValue) ...[
           gap,
           NrPartError(
             'Could not check whether a job site is waiting for you.',

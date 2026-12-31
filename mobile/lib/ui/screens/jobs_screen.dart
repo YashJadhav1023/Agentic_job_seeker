@@ -4,11 +4,13 @@ import 'package:go_router/go_router.dart';
 
 import '../../api/client.dart';
 import '../../models/application_launch.dart';
+import '../../state/decisions.dart';
 import '../../state/providers.dart';
 import '../theme.dart';
 import '../widgets/attention_banner.dart';
 import '../widgets/common.dart';
 import '../widgets/conversion.dart';
+import '../widgets/decision_widgets.dart';
 import '../widgets/job_widgets.dart';
 import '../widgets/lucide_icon.dart';
 import '../widgets/nextrole.dart';
@@ -293,6 +295,10 @@ class _JobsViewState extends ConsumerState<_JobsView> {
     ),
   );
 
+  /// Keeps the list where it is while Cancel stands only in the header.
+  Widget? get _cancelRoom =>
+      nrVeryLargeText(context) ? const SizedBox(height: s48) : null;
+
   Widget _quiet(String text, {Key? key}) => Text(
     text,
     key: key,
@@ -480,6 +486,9 @@ class _JobsViewState extends ConsumerState<_JobsView> {
       );
     } catch (error) {
       if (mounted) {
+        // It may have been done: show what the server has now.
+        ref.invalidate(jobsProvider);
+        ref.invalidate(runsProvider);
         showLaunchError(context, error);
       }
     } finally {
@@ -562,7 +571,12 @@ class _JobsViewState extends ConsumerState<_JobsView> {
       ref.invalidate(jobsProvider);
       showReviewActionFeedback(context, result, action: action);
     } catch (error) {
-      if (mounted) showLaunchError(context, error);
+      if (mounted) {
+        ref.invalidate(reviewProvider);
+        ref.invalidate(jobsProvider);
+        ref.invalidate(runsProvider);
+        showLaunchError(context, error);
+      }
     } finally {
       if (mounted) setState(() => _busy = false);
     }
@@ -691,7 +705,11 @@ class _JobsViewState extends ConsumerState<_JobsView> {
   ];
 
   List<Widget> _reviewBlocks(Map<String, dynamic> data) {
-    final items = _items(data);
+    final refusedMails = ref.watch(refusedReceiptsProvider);
+    final items = [
+      for (final item in _items(data))
+        withoutRefusedReceipt(item, refusedMails),
+    ];
     final counts = (data['counts'] as Map? ?? const {});
     final query = _search.text.trim().toLowerCase();
     final visible = _visibleReviewJobs(items);
@@ -703,9 +721,27 @@ class _JobsViewState extends ConsumerState<_JobsView> {
       ...reviewNeedOrder.where(grouped.containsKey),
       ...grouped.keys.where((k) => !reviewNeedOrder.contains(k)),
     ];
+    final receipts = _selecting || query.isNotEmpty
+        ? const <Map<String, dynamic>>[]
+        : openReceipts(data, refusedMails);
+    final rows = _selecting || query.isNotEmpty
+        ? const <Widget>[]
+        : decisionRows(context, ref.watch(waitingDecisionsProvider).value);
     return [
       const AttentionBanner(),
       ..._latestTasks(),
+      if (receipts.isNotEmpty || rows.isNotEmpty) const SizedBox(height: s16),
+      if (receipts.isNotEmpty) ...[
+        ReceiptQuestion(
+          key: ValueKey('receipt-${jobId(receipts.first)}'),
+          job: receipts.first,
+        ),
+        const SizedBox(height: nrBlockGap),
+      ],
+      if (rows.isNotEmpty) ...[
+        NrGroup(children: rows),
+        const SizedBox(height: nrBlockGap),
+      ],
       if (visible.isNotEmpty)
         _line(
           _quiet(
@@ -714,8 +750,9 @@ class _JobsViewState extends ConsumerState<_JobsView> {
                 : '${visible.length} jobs need you',
             key: const ValueKey('review-items-count'),
           ),
+          // Cancel stands at the top of the page, once.
           _selecting
-              ? NrLink('Cancel', onPressed: _busy ? null : _leaveSelection)
+              ? _cancelRoom
               : NrLink(
                   'Select several',
                   onPressed: _busy
@@ -772,12 +809,17 @@ class _JobsViewState extends ConsumerState<_JobsView> {
     final limit = _reviewGroupLimits[need] ?? cap;
     final shown = limit < jobs.length ? limit : jobs.length;
     final remaining = jobs.length - shown;
-    final questions = need == 'answer'
+    // The page behind the button has every open question, also those that no
+    // job here waits for: the same number as on Home.
+    final waiting = need == 'answer'
         ? {
             for (final job in jobs)
-              ...editableQuestions(job).map((q) => '${q['id']}'),
+              for (final q in editableQuestions(job))
+                if ('${q['answer'] ?? ''}'.trim().isEmpty) '${q['id']}',
           }.length
         : 0;
+    final every = need == 'answer' ? openQuestionCount(ref) : null;
+    final questions = every ?? waiting;
     final heading = InkWell(
       key: ValueKey('review-group-toggle:$need'),
       borderRadius: BorderRadius.circular(AppTheme.radiusTile),
@@ -985,7 +1027,7 @@ class _JobsViewState extends ConsumerState<_JobsView> {
                             }
                           }),
                   ),
-            NrLink('Cancel', onPressed: _busy ? null : _leaveSelection),
+            _cancelRoom,
           )
         else
           _line(
@@ -1188,6 +1230,8 @@ class _JobsViewState extends ConsumerState<_JobsView> {
           onRefresh: () async {
             try {
               if (_reviewOnly) {
+                ref.invalidate(pendingQuestionsProvider);
+                ref.invalidate(waitingDecisionsProvider);
                 await ref.refresh(reviewProvider.future).then<void>((_) {});
               } else {
                 await ref
@@ -1282,8 +1326,7 @@ class _JobsViewState extends ConsumerState<_JobsView> {
                     result is! AsyncData ||
                     _listIsEmpty(result.value)))
               const SizedBox(height: s16),
-            ...result.when(
-              skipLoadingOnRefresh: true,
+            ...result.page(
               data: (data) =>
                   _reviewOnly ? _reviewBlocks(data) : _jobBlocks(data, filter),
               loading: () => [
@@ -1296,22 +1339,17 @@ class _JobsViewState extends ConsumerState<_JobsView> {
                 ),
                 const JobListSkeleton(),
               ],
-              error: (error, _) => [
-                ErrorPanel(
-                  error: error,
-                  onRetry: () {
-                    if (_reviewOnly) {
-                      ref.invalidate(reviewProvider);
-                      ref.invalidate(conversionProvider);
-                    } else {
-                      ref.invalidate(jobsProvider(filter));
-                    }
-                    if (ref.read(clientProvider) == null) {
-                      context.go('/settings');
-                    }
-                  },
-                ),
-              ],
+              onRetry: () {
+                if (_reviewOnly) {
+                  ref.invalidate(reviewProvider);
+                  ref.invalidate(conversionProvider);
+                } else {
+                  ref.invalidate(jobsProvider(filter));
+                }
+                if (ref.read(clientProvider) == null) {
+                  context.go('/settings');
+                }
+              },
             ),
           ],
         ),

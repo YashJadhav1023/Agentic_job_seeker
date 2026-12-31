@@ -207,6 +207,7 @@ void main() {
         ProviderScope(
           overrides: [
             clientProvider.overrideWithValue(client),
+            attentionProvider.overrideWith((ref) async => const []),
             pendingQuestionsProvider.overrideWith(
               (ref) async => [
                 {
@@ -227,7 +228,10 @@ void main() {
       await tester.pumpAndSettle();
 
       for (final option in [opt1, opt2, opt3]) {
-        expect(find.byKey(ValueKey('pending-option-9-$option')), findsOneWidget);
+        expect(
+          find.byKey(ValueKey('pending-option-9-$option')),
+          findsOneWidget,
+        );
       }
       await tester.tap(find.byKey(const ValueKey('pending-option-9-$opt1')));
       await tester.pump();

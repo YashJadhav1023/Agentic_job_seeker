@@ -72,36 +72,36 @@ void main() {
     final job = {'company': 'Veeam Software'};
     expect(
       answerScopeSummary([_q('veeam software@costa rica')], job),
-      'Saved only for Veeam Software · Costa Rica.',
+      'Will be saved only for Veeam Software · Costa Rica.',
     );
     expect(
       answerScopeSummary([_q('veeam software@__unknown_location__')], job),
-      'Saved for Veeam Software only — location unknown, so this answer will not be reused on other countries.',
+      'Will be saved for Veeam Software only — location unknown, so this answer will not be reused on other countries.',
     );
     expect(
       answerScopeSummary([
         _q(''),
         _q('veeam software@__unknown_location__'),
       ], job),
-      'Each answer is saved only for its matching company, country, or general field.',
+      'Each answer will be saved only for its matching company, country, or general field.',
     );
     expect(
       answerScopeSummary([_q('veeam software')], job),
-      'Saved only for Veeam Software (not shared with other companies).',
+      'Will be saved only for Veeam Software (not shared with other companies).',
     );
     expect(
       answerScopeSummary([_q(''), _q('')], job),
-      'Saved for every later form that asks the same thing.',
+      'Will be saved for every later form that asks the same thing.',
     );
     expect(
       answerScopeSummary([_q(''), _q('veeam software@india')], job),
-      'Each answer is saved only for its matching company, country, or general field.',
+      'Each answer will be saved only for its matching company, country, or general field.',
     );
     expect(
       answerScopeSummary([
         {'id': 1},
       ], job),
-      'Each answer is saved only for its matching company, country, or general field.',
+      'Each answer will be saved only for its matching company, country, or general field.',
     );
   });
 
@@ -127,10 +127,10 @@ void main() {
       expect(find.text('Veeam Software, San Jose, Costa Rica'), findsOneWidget);
       expect(find.text('Open posting'), findsNothing);
       expect(
-        find.textContaining('Saved only for Veeam Software · Costa Rica.'),
+        find.textContaining('Will be saved only for Veeam Software · Costa Rica.'),
         findsOneWidget,
       );
-      expect(find.textContaining('Saved for every later form'), findsNothing);
+      expect(find.textContaining('for every later form'), findsNothing);
       expect(tester.takeException(), isNull);
     },
   );

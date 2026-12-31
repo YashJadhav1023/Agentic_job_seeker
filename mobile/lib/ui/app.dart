@@ -8,10 +8,12 @@ import 'package:go_router/go_router.dart';
 
 import '../api/client.dart';
 import '../notifications/fcm_service.dart';
+import '../state/decisions.dart';
 import '../state/providers.dart';
 
 import 'screens/contacts_screen.dart';
 import 'screens/copilot_screen.dart';
+import 'screens/decisions_screen.dart';
 import 'screens/documents_screen.dart';
 import 'screens/feature_menu_screen.dart';
 import 'screens/global_search_screen.dart';
@@ -145,8 +147,12 @@ GoRouter _routerFor(
     // Purpose-built screens for tools that used to open as a raw form + JSON dump.
     GoRoute(
       path: '/questions',
-      builder: (_, _) => const PendingQuestionsScreen(),
+      builder: (_, s) => PendingQuestionsScreen(
+        key: ValueKey('questions:${s.uri.query}'),
+        attentionId: int.tryParse(s.uri.queryParameters['attention_id'] ?? ''),
+      ),
     ),
+    GoRoute(path: '/decisions', builder: (_, _) => const DecisionsScreen()),
     GoRoute(path: '/contacts', builder: (_, _) => const ContactsScreen()),
     GoRoute(
       path: '/copilot',
@@ -431,17 +437,37 @@ class JobSeekerApp extends ConsumerStatefulWidget {
 }
 
 class _JobSeekerAppState extends ConsumerState<JobSeekerApp> {
+  /// The pages with tabs an alert can open.
+  static final _inShell = RegExp(r'^/(jobs|review|runs)?(\?|$)');
   late final GoRouter _router = widget.router ?? buildRouter();
   late final FcmController _fcm = FcmController(
     fcm: ref.read(fcmClientProvider),
     onOpenRoute: (location) {
       if (mounted) {
+        if (location.startsWith('/questions')) {
+          ref.invalidate(attentionProvider);
+          ref.invalidate(pendingQuestionsProvider);
+        }
         if (location.startsWith('/review') ||
             location.contains('stage=review')) {
           ref.invalidate(reviewProvider);
         }
+        if (location == '/decisions') {
+          ref.invalidate(waitingDecisionsProvider);
+        }
+        if (location == '/') ref.invalidate(statusProvider);
         _dismissRootPopups();
-        _router.go(location);
+        if (_inShell.hasMatch(location)) {
+          _router.go(location);
+          return;
+        }
+        // Other pages have no tabs. They need Home below them, or there is no
+        // way back.
+        _router.go('/');
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted) unawaited(_router.push(location));
+        });
+        WidgetsBinding.instance.ensureVisualUpdate();
       }
     },
     onSyncMessage: (data) {
@@ -451,6 +477,7 @@ class _JobSeekerAppState extends ConsumerState<JobSeekerApp> {
       ref.invalidate(pendingQuestionsProvider);
       ref.invalidate(attentionProvider);
       ref.invalidate(reviewProvider);
+      ref.invalidate(waitingDecisionsProvider);
       ref.invalidate(runsProvider);
       if (kind == 'application') {
         ref.invalidate(todayActivityProvider);

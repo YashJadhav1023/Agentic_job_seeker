@@ -17,6 +17,7 @@ import 'tool_run_screen.dart' show requireClientFrom;
 typedef _FormDraft = ({
   bool liveConfirmed,
   bool autopilotSends,
+  bool noApplyLimits,
   String servingNotice,
   String willingToRelocate,
   String workAuth,
@@ -101,15 +102,23 @@ class _ProfileEditorScreenState extends ConsumerState<_ConnectedProfile> {
   static const _savedAnswersKey = ValueKey('saved-answers');
   static const _sendingKey = ValueKey('profile-sending');
 
+  /// The daily limit when the owner turns "No limit" off again.
+  static const _usualDailyLimit = 100;
+
   /// Where the screen opened; leaving it closes the screen.
   late final _Page _entry = widget.initialSection == 'answers'
       ? _Page.answers
       : _Page.overview;
   late _Page _page = _entry;
 
-  /// Opened at the switches for real sending; done once they have been shown.
-  late bool _showSending = widget.initialSection == 'sending';
+  /// Opened at one part of the overview; null once it has been shown.
+  late GlobalKey? _showFirst = switch (widget.initialSection) {
+    'sending' => _sendingAnchor,
+    'limits' => _limitsAnchor,
+    _ => null,
+  };
   final _sendingAnchor = GlobalKey();
+  final _limitsAnchor = GlobalKey();
   final _focusNodes = <TextEditingController, FocusNode>{};
   bool _loading = true;
   bool _loadFailed = false;
@@ -122,6 +131,14 @@ class _ProfileEditorScreenState extends ConsumerState<_ConnectedProfile> {
   bool _liveConfirmed = false;
   // ON means safety.dry_run_default is false: the scheduled autopilot sends.
   bool _autopilotSends = false;
+  // ON means that the saved limits are null: no limit. Missing is not null.
+  bool _noApplyLimits = false;
+  bool _loadedNoApplyLimits = false;
+
+  /// An older server sends no real application without a number, so there the
+  /// switch would stop everything. It also gives its profile no version.
+  bool _knowsNoLimit = false;
+  final _dailyLimitCtrl = TextEditingController();
   String? _msg;
   bool _isError = false;
 
@@ -262,6 +279,7 @@ class _ProfileEditorScreenState extends ConsumerState<_ConnectedProfile> {
     _currentCtcCtrl.dispose();
     _expectedCtcCtrl.dispose();
     _minCtcCtrl.dispose();
+    _dailyLimitCtrl.dispose();
     _noticeDaysCtrl.dispose();
     _lastWorkingDayCtrl.dispose();
     _currentTitleCtrl.dispose();
@@ -305,6 +323,7 @@ class _ProfileEditorScreenState extends ConsumerState<_ConnectedProfile> {
     _currentCtcCtrl,
     _expectedCtcCtrl,
     _minCtcCtrl,
+    _dailyLimitCtrl,
     _noticeDaysCtrl,
     _lastWorkingDayCtrl,
     _currentTitleCtrl,
@@ -338,6 +357,7 @@ class _ProfileEditorScreenState extends ConsumerState<_ConnectedProfile> {
   _FormDraft _captureFormDraft() => (
     liveConfirmed: _liveConfirmed,
     autopilotSends: _autopilotSends,
+    noApplyLimits: _noApplyLimits,
     servingNotice: _servingNotice,
     willingToRelocate: _willingToRelocate,
     workAuth: _workAuth,
@@ -376,6 +396,9 @@ class _ProfileEditorScreenState extends ConsumerState<_ConnectedProfile> {
       _autopilotSends = draft.autopilotSends;
     }
     if (!_liveConfirmed) _autopilotSends = false;
+    if (draft.noApplyLimits != baseline.noApplyLimits) {
+      _noApplyLimits = draft.noApplyLimits;
+    }
     if (draft.servingNotice != baseline.servingNotice) {
       _servingNotice = draft.servingNotice;
     }
@@ -461,6 +484,13 @@ class _ProfileEditorScreenState extends ConsumerState<_ConnectedProfile> {
     _profile = _safeMap(p['profile']);
     _liveConfirmed = _safeMap(_profile['safety'])['confirmed_by_user'] == true;
     _autopilotSends = _safeMap(_profile['safety'])['dry_run_default'] == false;
+    // Null means no limit. A missing daily limit blocks real applications.
+    _knowsNoLimit = p.containsKey('version');
+    final perRun = _safeMap(_safeMap(_profile['autopilot'])['apply_limits']);
+    _noApplyLimits = _loadedNoApplyLimits =
+        _savedNoDailyLimit && perRun['linkedin'] == null &&
+        perRun['naukri'] == null;
+    _dailyLimitCtrl.text = _savedDailyLimit?.toString() ?? '';
 
     // Populate form controllers from profile dictionary safely
     final applicant = _safeMap(_profile['applicant']);
@@ -630,10 +660,10 @@ class _ProfileEditorScreenState extends ConsumerState<_ConnectedProfile> {
     } finally {
       if (mounted) {
         setState(() => _loading = false);
-        if (_showSending && !_loadFailed) {
-          _showSending = false;
+        if (_showFirst case final anchor? when !_loadFailed) {
+          _showFirst = null;
           WidgetsBinding.instance.addPostFrameCallback((_) {
-            final target = _sendingAnchor.currentContext;
+            final target = anchor.currentContext;
             if (target == null || !target.mounted) return;
             Scrollable.ensureVisible(
               target,
@@ -752,6 +782,56 @@ class _ProfileEditorScreenState extends ConsumerState<_ConnectedProfile> {
     }
   }
 
+  /// The number the server has, or null when it has none.
+  int? get _savedDailyLimit {
+    final raw = _safeMap(_profile['limits'])['max_applies_per_day_total'];
+    final number = raw is num ? raw : num.tryParse('$raw');
+    return number != null && number.isFinite ? number.toInt() : null;
+  }
+
+  /// No limit a day, on purpose. There can still be one for each run.
+  bool get _savedNoDailyLimit {
+    final limits = _safeMap(_profile['limits']);
+    return _knowsNoLimit &&
+        limits.containsKey('max_applies_per_day_total') &&
+        limits['max_applies_per_day_total'] == null;
+  }
+
+  int? get _typedDailyLimit =>
+      int.tryParse(_dailyLimitCtrl.text.trim().replaceAll(',', ''));
+
+  /// The owner turned the limit back on, or typed another number.
+  bool get _dailyLimitChanged =>
+      !_noApplyLimits &&
+      (_loadedNoApplyLimits ||
+          _dailyLimitCtrl.text.trim() != (_savedDailyLimit?.toString() ?? ''));
+
+  /// Only what the owner changed, with explicit nulls: null is "no limit", and
+  /// comparing with a missing value would drop it.
+  void _addLimits(Map<String, dynamic> patch) {
+    void add(String section, Map<String, dynamic> values) =>
+        patch[section] = {..._safeMap(patch[section]), ...values};
+    if (_noApplyLimits && !_loadedNoApplyLimits) {
+      add('limits', {'max_applies_per_day_total': null});
+      add('autopilot', {
+        'apply_limits': {'linkedin': null, 'naukri': null},
+        // LinkedIn jobs that lead to a company form count here too.
+        'career_apply_max_per_day': null,
+      });
+    } else if (_dailyLimitChanged) {
+      add('limits', {'max_applies_per_day_total': _typedDailyLimit});
+      final autopilot = _safeMap(_profile['autopilot']);
+      // Without its own number for company sites nothing is sent for real.
+      const forms = 'career_apply_max_per_day';
+      if (autopilot[forms] == null &&
+          (_loadedNoApplyLimits ||
+              !_knowsNoLimit ||
+              !autopilot.containsKey(forms))) {
+        add('autopilot', {forms: 40});
+      }
+    }
+  }
+
   bool _validateInputs() {
     final errors = <TextEditingController, String>{};
     for (final entry in <TextEditingController, String>{
@@ -810,6 +890,10 @@ class _ProfileEditorScreenState extends ConsumerState<_ConnectedProfile> {
       }
     }
     bounded(_noticeDaysCtrl, 'Notice period', 180);
+    if (_dailyLimitChanged && (_typedDailyLimit ?? 0) < 1) {
+      errors[_dailyLimitCtrl] =
+          'Applications per day must be a whole number, 1 or more.';
+    }
     bounded(
       _screeningText['willing_to_travel_percent']!,
       'Travel percentage',
@@ -1053,12 +1137,14 @@ class _ProfileEditorScreenState extends ConsumerState<_ConnectedProfile> {
   Future<void> _changeAutopilotSends(bool enabled) async {
     if (enabled) {
       final hours = _safeMap(_profile['autopilot'])['schedule_every_hours'];
-      final cap = _safeMap(_profile['limits'])['max_applies_per_day_total'];
+      final cap = _typedDailyLimit;
       final every = hours is num && hours > 0
           ? 'every ${hours == hours.roundToDouble() ? hours.toInt() : hours} hours'
-          : 'on its schedule';
-      final limit = cap is num
-          ? 'up to your daily limit of ${cap.toInt()}'
+          : 'at their set times';
+      final limit = _noApplyLimits || (_savedNoDailyLimit && cap == null)
+          ? 'with no daily limit'
+          : cap != null
+          ? 'up to your daily limit of $cap'
           : 'up to your daily limit';
       final confirmed = await showDialog<bool>(
         context: context,
@@ -1066,7 +1152,7 @@ class _ProfileEditorScreenState extends ConsumerState<_ConnectedProfile> {
           scrollable: true,
           title: const Text('Send real applications?'),
           content: Text(
-            'Full Autopilot will send real applications $every, $limit. '
+            'Scheduled runs will send real applications $every, $limit. '
             'This changes your shared default, so scheduled emails and '
             'scheduled application alarms that use the default also become real. '
             'You can stop it any time with the Automatic mode switch on Home.',
@@ -1097,24 +1183,23 @@ class _ProfileEditorScreenState extends ConsumerState<_ConnectedProfile> {
     });
     var sentSafetyKeys = <String>{};
     try {
-      var reloaded = false;
-      if (_reloadBeforeSave || _unresolvedSafetyWrite) {
-        final draft = _captureFormDraft();
-        final baseline = _initialFormDraft;
-        final ambiguous = Set<String>.from(_ambiguousSafetyKeys);
-        final fresh = await requireClientFrom(ref).profile();
-        if (!mounted) return;
-        _applyLoadedProfile(fresh);
-        _reapplyDraftChanges(baseline, draft, ambiguousSafetyKeys: ambiguous);
-        _reloadBeforeSave = false;
-        _unresolvedSafetyWrite = false;
-        _ambiguousSafetyKeys.clear();
-        reloaded = true;
-      }
+      // Always on top of what the server has now: it learns skills and answers
+      // while this page is open, and only what was changed here may be written.
+      final fresh = await requireClientFrom(ref).profile();
+      if (!mounted) return;
+      final draft = _captureFormDraft();
+      final baseline = _initialFormDraft;
+      final ambiguous = Set<String>.from(_ambiguousSafetyKeys);
+      _applyLoadedProfile(fresh);
+      _reapplyDraftChanges(baseline, draft, ambiguousSafetyKeys: ambiguous);
+      _reloadBeforeSave = false;
+      _unresolvedSafetyWrite = false;
+      _ambiguousSafetyKeys.clear();
       final patch = changedProfileFields(
         _initialFormProfile,
         _buildProfileJson(),
       );
+      _addLimits(patch);
       if (_jobYearsMode == 'auto' && _initialJobYearsMode == 'legacy') {
         final sp = _safeMap(patch['search']);
         sp['min_job_years'] = null;
@@ -1122,10 +1207,8 @@ class _ProfileEditorScreenState extends ConsumerState<_ConnectedProfile> {
         patch['search'] = sp;
       }
       if (patch.isEmpty) {
-        if (reloaded) {
-          ref.invalidate(statusProvider);
-          ref.invalidate(profileProvider);
-        }
+        ref.invalidate(statusProvider);
+        ref.invalidate(profileProvider);
         if (!mounted) return;
         setState(() {
           // Only spacing or number style differed from what is saved.
@@ -1139,7 +1222,8 @@ class _ProfileEditorScreenState extends ConsumerState<_ConnectedProfile> {
       sentSafetyKeys = safetyPatch is Map
           ? safetyPatch.keys.map((k) => '$k').toSet()
           : <String>{};
-      final response = await requireClientFrom(ref).patchProfile(patch);
+      final response = await requireClientFrom(ref)
+          .patchProfile(patch, version: fresh['version']);
       if (!mounted) return;
       final missing = response['missing_profile_fields'] as List? ?? const [];
       final recheck = _safeMap(response['experience_recheck']);
@@ -1186,7 +1270,23 @@ class _ProfileEditorScreenState extends ConsumerState<_ConnectedProfile> {
     });
     try {
       final client = requireClientFrom(ref);
-      final res = await client.saveProfile(_yamlCtrl.text);
+      // The whole file is replaced, so an old copy would undo what changed
+      // since, also practice mode.
+      final fresh = await client.profile();
+      if (!mounted) return;
+      final now = '${fresh['yaml'] ?? ''}';
+      // The same text: this file was saved and only the reply was lost.
+      if (now != _rawYaml && now != _yamlCtrl.text) {
+        setState(() {
+          _isError = true;
+          _msg = 'The file was not saved. It changed on your server after you opened it. Copy your change, use "Save form changes and reload this file" below, then make it again.';
+        });
+        return;
+      }
+      final res = await client.saveProfile(
+        _yamlCtrl.text,
+        version: fresh['version'],
+      );
       if (!mounted) return;
       final miss = (res['missing_profile_fields'] as List?) ?? const [];
       setState(() {
@@ -1303,6 +1403,7 @@ class _ProfileEditorScreenState extends ConsumerState<_ConnectedProfile> {
     final now = _captureFormDraft();
     return before.liveConfirmed != now.liveConfirmed ||
         before.autopilotSends != now.autopilotSends ||
+        before.noApplyLimits != now.noApplyLimits ||
         before.servingNotice != now.servingNotice ||
         before.willingToRelocate != now.willingToRelocate ||
         before.workAuth != now.workAuth ||
@@ -1352,6 +1453,7 @@ class _ProfileEditorScreenState extends ConsumerState<_ConnectedProfile> {
 
   _Page _pageOfField(TextEditingController c) {
     if (c == _masterPromptCtrl) return _Page.master;
+    if (c == _dailyLimitCtrl) return _Page.overview;
     if (_screeningText.values.contains(c) ||
         _skillRows.any((r) => r.$1 == c || r.$2 == c)) {
       return _Page.screening;
@@ -1646,6 +1748,7 @@ class _ProfileEditorScreenState extends ConsumerState<_ConnectedProfile> {
         ],
       ),
       KeyedSubtree(key: _sendingAnchor, child: _sendingBlock()),
+      KeyedSubtree(key: _limitsAnchor, child: _limitsBlock()),
       NrSection(
         title: 'Your details',
         child: NrGroup(
@@ -1706,14 +1809,14 @@ class _ProfileEditorScreenState extends ConsumerState<_ConnectedProfile> {
           onChanged: _saving || _loading ? null : _changeLivePermission,
         ),
         NrSwitchRow(
-          title: 'Scheduled autopilot sends real applications',
+          title: 'Scheduled runs send real applications',
           subtitle: !_liveConfirmed
               ? 'Turn on live emails and applications first.'
               : _autopilotSends != _initialFormDraft?.autopilotSends
               ? 'Save your profile to turn this ${_autopilotSends ? 'on' : 'off'}.'
               : _autopilotSends
-              ? 'On. Full Autopilot applies for real on its schedule.'
-              : 'Practice mode. Full Autopilot sends nothing.',
+              ? 'On. Scheduled runs apply for real.'
+              : 'Practice mode. Scheduled runs send nothing.',
           value: _autopilotSends,
           onChanged: _saving || _loading || !_liveConfirmed
               ? null
@@ -1722,6 +1825,63 @@ class _ProfileEditorScreenState extends ConsumerState<_ConnectedProfile> {
       ],
     ),
   );
+
+  void _changeNoLimit(bool on) => setState(() {
+    _noApplyLimits = on;
+    _fieldErrors.remove(_dailyLimitCtrl);
+    if (on) {
+      _dailyLimitCtrl.text = _savedDailyLimit?.toString() ?? '';
+    } else if (_dailyLimitCtrl.text.trim().isEmpty && _loadedNoApplyLimits) {
+      _dailyLimitCtrl.text = '$_usualDailyLimit';
+    }
+  });
+
+  Widget _limitsBlock() {
+    final cap = _typedDailyLimit;
+    final forms = _safeMap(_profile['autopilot'])['career_apply_max_per_day'];
+    final changed = _noApplyLimits != _loadedNoApplyLimits;
+    return NrSection(
+      key: const ValueKey('profile-limits'),
+      title: 'Daily limit',
+      child: NrGroup(
+        children: [
+          if (_knowsNoLimit)
+            NrSwitchRow(
+              title: 'No limit on applications',
+              subtitle: changed
+                  ? 'Save your profile to turn this ${_noApplyLimits ? 'on' : 'off'}.'
+                  : _noApplyLimits
+                  ? 'On. Every ready LinkedIn and Naukri job is tried, with a short wait between jobs. The sites can still set their own limits.'
+                  : _savedNoDailyLimit
+                  ? 'Off. There is no limit a day, but one for each run. Turn this on to remove that too.'
+                  : _savedDailyLimit == null
+                  ? 'Off. No daily limit is set yet, so real applications do not start. Enter a number.'
+                  : 'Off. At most $_savedDailyLimit applications a day.',
+              value: _noApplyLimits,
+              onChanged: _saving || _loading ? null : _changeNoLimit,
+            ),
+          if (!_noApplyLimits)
+            Padding(
+              padding: const EdgeInsets.all(s16),
+              child: _buildTextField(
+                controller: _dailyLimitCtrl,
+                label: 'Applications per day',
+                hint: 'Such as $_usualDailyLimit',
+                helperText:
+                    !changed && forms is num && cap != null && forms < cap
+                    ? 'At most ${forms.toInt()} of these on company sites.'
+                    : !_knowsNoLimit && cap == null
+                    ? 'Real applications do not start without a number.'
+                    : null,
+                keyboardType: TextInputType.number,
+                onChanged: (_) => setState(() {}),
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+
   Widget _missingBlock(List<_Fact> missing, int total) {
     const shown = 6;
     final first = missing.first;

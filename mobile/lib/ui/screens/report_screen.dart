@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
+import '../../state/decisions.dart';
 import '../../state/providers.dart';
 import '../theme.dart';
 import '../widgets/common.dart';
@@ -269,19 +270,13 @@ class ReportScreen extends ConsumerWidget {
             // The page shows the failure and a way to try again.
           }
         },
-        children: rep.when(
-          skipLoadingOnRefresh: true,
+        children: rep.page(
           loading: () => const [
             NrSkeleton(height: 192, radius: AppTheme.radiusObject),
             SizedBox(height: nrBlockGap),
             NrSkeletonList(rows: 5, padding: EdgeInsets.zero),
           ],
-          error: (error, _) => [
-            ErrorPanel(
-              error: error,
-              onRetry: () => ref.invalidate(trackerProvider),
-            ),
-          ],
+          onRetry: () => ref.invalidate(trackerProvider),
           data: (r) => _content(
             context,
             r,
@@ -518,17 +513,11 @@ class StatusScreen extends ConsumerWidget {
             // The page shows the failure and a way to try again.
           }
         },
-        children: st.when(
-          skipLoadingOnRefresh: true,
+        children: st.page(
           loading: () => const [
             NrSkeletonList(rows: 6, padding: EdgeInsets.zero),
           ],
-          error: (error, _) => [
-            ErrorPanel(
-              error: error,
-              onRetry: () => ref.invalidate(statusProvider),
-            ),
-          ],
+          onRetry: () => ref.invalidate(statusProvider),
           data: (s) => _content(context, s),
         ),
       ),
@@ -651,7 +640,11 @@ class StatusScreen extends ConsumerWidget {
     final unproven = checks.where((c) => c.ok && !c.proven).toList();
     final fine = checks.where((c) => c.ok && c.proven).toList();
     final slots = _n(runs['max_parallel']);
-    String? of(Object? cap) => cap is num ? 'of ${_n(cap)}' : null;
+    String? of(String key) => caps[key] is num
+        ? 'of ${_n(caps[key])}'
+        : hasNoLimit(s, key)
+        ? 'no limit'
+        : null;
     return [
       Text(
         problems.length > 1
@@ -679,9 +672,9 @@ class StatusScreen extends ConsumerWidget {
           (
             _n(today['applications']),
             'applied today',
-            of(caps['applications']),
+            of('applications'),
           ),
-          (_n(today['emails_sent']), 'emails today', of(caps['emails'])),
+          (_n(today['emails_sent']), 'emails today', of('emails')),
           (
             ((runs['running'] as List?) ?? const []).length,
             'running now',

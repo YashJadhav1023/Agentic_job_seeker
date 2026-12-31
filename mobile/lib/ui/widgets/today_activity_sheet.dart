@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
 
 import '../../api/client.dart';
 import '../../state/providers.dart';
@@ -62,7 +63,21 @@ class _TodayActivitySheetState extends ConsumerState<TodayActivitySheet> {
                 ),
               ],
             ),
-            const SizedBox(height: s8),
+            if (_view == 0)
+              Align(
+                alignment: Alignment.centerLeft,
+                child: NrLink(
+                  'Change the daily limit',
+                  key: const ValueKey('today-limit'),
+                  onPressed: () {
+                    final router = GoRouter.of(context);
+                    Navigator.pop(context);
+                    router.push('/settings/profile?section=limits');
+                  },
+                ),
+              )
+            else
+              const SizedBox(height: s8),
             today.when(
               skipLoadingOnRefresh: true,
               loading: () => const NrSkeletonList(

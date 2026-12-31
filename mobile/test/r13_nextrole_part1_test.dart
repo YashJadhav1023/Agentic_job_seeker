@@ -364,7 +364,12 @@ void main() {
             'candidate': '',
             'resume': {'exists': true},
             'autopilot': {'stopped': true, 'cooldowns': {}},
-            'today': {'applications': 0, 'emails_sent': 0, 'caps': {}},
+            'today': {
+              'applications': 0,
+              'emails_sent': 0,
+              'caps': {'applications': null, 'emails': null},
+            },
+            'services_down': {},
             'login_sessions_saved': {'linkedin': true},
           },
         ),

@@ -15,12 +15,22 @@ void main() {
       {'closed': false, 'saved_for_next_time': true, 'continues': true},
       'Saved. The application will continue with it.',
     ),
+    for (final continues in [true, false])
+      (
+        {
+          'closed': false,
+          'saved_for_next_time': true,
+          'once': true,
+          'continues': continues,
+        },
+        'Kept only for this application, for one day at most. It is not used anywhere else.',
+      ),
     (
       {'closed': false, 'saved_for_next_time': false, 'already_answered': true},
       'This question was already answered. Nothing was changed.',
     ),
   ]) {
-    testWidgets('late answer says "$message"', (tester) async {
+    testWidgets('late answer $result says "$message"', (tester) async {
       final client = ApiClient(
         baseUrl: 'https://example.invalid',
         token: 'fixture',

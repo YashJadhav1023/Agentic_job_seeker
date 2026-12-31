@@ -47,7 +47,7 @@ class ToolSpec {
 
 const _titles = <String, String>{
   'apply_jobs': 'Apply to jobs',
-  'autopilot_run': 'Full Autopilot',
+  'autopilot_run': 'Start applying',
   'find_hr_emails': 'Find HR emails',
   'send_hr_emails': 'Send HR emails',
   'career_scan': 'Company career search',

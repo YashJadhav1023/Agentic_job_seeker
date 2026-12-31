@@ -90,6 +90,7 @@ class JsonView extends StatelessWidget {
 /// to the server answering with an error.
 bool isUnreachableError(Object error) {
   if (error is ApiException && error.status != null) return false;
+  if (error is ApiException && error.maybeDone) return true;
   final lower = '$error'.toLowerCase();
   return const [
     'cannot reach server',
@@ -103,6 +104,48 @@ bool isUnreachableError(Object error) {
     'connection reset',
     'handshake',
   ].any(lower.contains);
+}
+
+/// Stands above a list whose last refresh failed.
+const staleListNote = 'This list may be old. It could not be refreshed.';
+
+/// A page while its list loads, fails or is there. A failed refresh never takes
+/// away what is on screen, with an answer half typed in it: the last list stays
+/// and a line says that it may be old. Only a refused access code replaces it,
+/// because then nothing works until the code is right. Started answers stay in
+/// [answerDraftsProvider].
+extension NrAsyncPage<T> on AsyncValue<T> {
+  bool get keepsOldValue {
+    final error = this.error;
+    return hasError &&
+        hasValue &&
+        !(error is ApiException && (error.unauthorized || error.lockedOut));
+  }
+
+  List<Widget> page({
+    required List<Widget> Function() loading,
+    required VoidCallback onRetry,
+    required List<Widget> Function(T value) data,
+  }) => when(
+    skipLoadingOnRefresh: true,
+    // After a failed refresh the list is asked for again by itself, several
+    // times. That is no first load: what is on screen stays.
+    skipLoadingOnReload: keepsOldValue,
+    skipError: keepsOldValue,
+    loading: loading,
+    error: (error, _) => [ErrorPanel(error: error, onRetry: onRetry)],
+    data: (value) => [
+      if (keepsOldValue)
+        Padding(
+          key: const ValueKey('page-old'),
+          padding: const EdgeInsets.only(bottom: s8),
+          child: NrPartError(staleListNote, onRetry: onRetry),
+        )
+      else // Holds the place, so the parts below keep what is typed in them.
+        const SizedBox.shrink(),
+      ...data(value),
+    ],
+  );
 }
 
 /// The words of the system behind an error, for whoever fixes it.
@@ -128,6 +171,8 @@ class _ErrorPanelState extends ConsumerState<ErrorPanel> {
     setState(() {
       _trying = Timer(const Duration(seconds: 15), _tried);
     });
+    // The owner asks, so the server is asked, also after it refused the code.
+    ref.read(clientProvider)?.askAgain();
     widget.onRetry();
   }
 
@@ -161,8 +206,20 @@ class _ErrorPanelState extends ConsumerState<ErrorPanel> {
     final timedOut = lower.contains('timeout') || lower.contains('timed out');
     final serverError =
         error is ApiException && error.status != null && error.status! >= 500;
+    final locked = error is ApiException && error.lockedOut;
+    final opens = error is ApiException ? error.retryAfter : null;
+    // It answered, so it runs and this phone reaches it.
+    final refused =
+        !unauth &&
+        !serverError &&
+        error is ApiException &&
+        error.status != null;
     final unreachable =
-        !notConfigured && !unauth && !serverError && isUnreachableError(error);
+        !notConfigured &&
+        !unauth &&
+        !serverError &&
+        !refused &&
+        isUnreachableError(error);
     // Show the host that was tried so a stale saved address is obvious. The
     // app never switches hosts on its own: the token only goes where the
     // owner points it.
@@ -173,6 +230,10 @@ class _ErrorPanelState extends ConsumerState<ErrorPanel> {
         ? 'Open Settings to enter your web address and access code.'
         : unauth
         ? 'Your access code does not match the server. Check or update it in Settings, then try again.'
+        : locked
+        ? 'A wrong access code was sent too many times, so your server answers nobody on this network until ${opens == null ? '15 minutes later' : TimeOfDay.fromDateTime(opens).format(context)}. Wait, check the code in Settings, then try again.'
+        : refused
+        ? 'Your server answered, but it could not do this. It gave this reason:'
         : unreachable && host.isNotEmpty
         ? 'This phone could not reach the saved server. If your server moved to a new address, change it in Settings.'
         : serverError
@@ -183,17 +244,20 @@ class _ErrorPanelState extends ConsumerState<ErrorPanel> {
     // Trying again cannot help while the address or the code is missing or
     // wrong, so Settings is then the main button.
     final settingsFirst = (unauth || notConfigured) && router != null;
-    final settings = router == null || !(unreachable || settingsFirst)
+    final settings = router == null || !(unreachable || locked || settingsFirst)
         ? null
         : NrButton(
             key: const ValueKey('change-server-address'),
             kind: settingsFirst ? NrButtonKind.primary : NrButtonKind.plain,
-            onPressed: () =>
-                router.push('/settings?focus=${unauth ? 'token' : 'server'}'),
+            onPressed: () => router.push(
+              '/settings?focus=${unauth || locked ? 'token' : 'server'}',
+            ),
             label: notConfigured
                 ? 'Open server settings'
                 : unauth
                 ? 'Update access code'
+                : locked
+                ? 'Check access code'
                 : 'Change server address',
           );
     final retry = NrButton(
@@ -222,6 +286,8 @@ class _ErrorPanelState extends ConsumerState<ErrorPanel> {
                     ? 'Your access code was not accepted'
                     : unreachable
                     ? 'Could not reach your server'
+                    : locked
+                    ? 'Locked after wrong access codes'
                     : serverError
                     ? 'Server error'
                     : 'Connection error',
@@ -238,7 +304,7 @@ class _ErrorPanelState extends ConsumerState<ErrorPanel> {
                   color: AppTheme.textSecondaryOf(context),
                 ),
               ),
-              if (!unreachable) ...[
+              if (!unreachable && !locked) ...[
                 const SizedBox(height: s8),
                 Text(
                   raw,

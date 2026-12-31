@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io' show HttpClient;
+import 'dart:math';
 import 'dart:typed_data';
 
 import 'package:http/http.dart' as http;
@@ -37,14 +38,31 @@ class RemoteViewFrame {
 
 /// Error returned by the Agentic Job Seeker API (HTTP error or transport failure).
 class ApiException implements Exception {
-  ApiException(this.message, {this.status, this.detail});
+  ApiException(
+    this.message, {
+    this.status,
+    this.detail,
+    this.maybeDone = false,
+    this.retryAfter,
+  });
   final String message;
   final int? status;
+
+  /// The request was a change and its answer never came: the server may have
+  /// done it. Look before it is asked for again.
+  final bool maybeDone;
+
+  /// When the server said it can be asked again.
+  final DateTime? retryAfter;
 
   /// What the system reported, for "Technical details" only.
   final String? detail;
 
   bool get unauthorized => status == 401;
+
+  /// Too many wrong access codes: the server answers nobody here for a while.
+  bool get lockedOut =>
+      status == 429 && message.toLowerCase().contains('auth attempts');
 
   @override
   String toString() => status == null ? message : 'HTTP $status: $message';
@@ -178,6 +196,7 @@ class ApiClient {
     'search_results',
     'tracker_report',
     'whatsapp_status',
+    'waiting_decisions',
   };
 
   void close() {
@@ -185,9 +204,54 @@ class ApiClient {
     _reads.close();
   }
 
-  static const _timeout = Duration(
-    seconds: 300,
-  ); // search_jobs / find_company_emails can be slow
+  /// A change is done or refused in a moment. The owner is told soon when no
+  /// answer comes: a question on a form does not wait for long.
+  static const _timeout = Duration(seconds: 20);
+  static const _readTimeout = Duration(seconds: 30);
+
+  /// Work with many jobs, or with a mail server.
+  static const _longTimeout = Duration(seconds: 90);
+
+  /// Searches, uploads and texts written by the AI really take minutes.
+  static const _slowTimeout = Duration(seconds: 300);
+
+  /// The only tools that may keep the owner waiting. The other ones answer at
+  /// once or go on in the background.
+  static const _toolTimeouts = {
+    'hub_status': _statusTimeout,
+    'attention_list': _statusTimeout,
+    // STOP first waits up to 30 s for a run that is just starting.
+    'autopilot_stop': _longTimeout,
+    'cancel_run': _longTimeout,
+    'guard_job_posting': _longTimeout,
+    'apply_to_jobs': _longTimeout,
+    'apply_jobs': _longTimeout,
+    'career_apply': _longTimeout,
+    'autopilot_run': _longTimeout,
+    'alarm_run_now': _longTimeout,
+    'login_platform': _longTimeout,
+    'unlink_platform': _longTimeout,
+    'job_detail': _longTimeout,
+    'job_match': _longTimeout,
+    'send_email': _longTimeout,
+    'whatsapp_link': _longTimeout,
+    'whatsapp_unlink': _longTimeout,
+    'whatsapp_import_numbers': _longTimeout,
+    'search_jobs': _slowTimeout,
+    'multi_board_search': _slowTimeout,
+    'lead_finder_search': _slowTimeout,
+    'find_contact': _slowTimeout,
+    'find_company_emails': _slowTimeout,
+    'mailscout_find_emails': _slowTimeout,
+    'verdict_email_tool': _slowTimeout,
+    'verify_email': _slowTimeout,
+    'compose_email': _slowTimeout,
+    'tailor_application': _slowTimeout,
+    'generate_linkedin_pitch': _slowTimeout,
+    'send_hr_emails': _slowTimeout,
+    'resume_to_profile': _slowTimeout,
+    'verify_resume_pdf': _slowTimeout,
+  };
 
   Map<String, String> get _headers => {
     'Authorization': 'Bearer $token',
@@ -199,37 +263,181 @@ class ApiClient {
 
   static const _statusTimeout = Duration(seconds: 15);
 
+  /// Set after the server refused the access code. Every more try with it
+  /// counts towards the server's lockout, which then also shuts out the right
+  /// code. So the pages that refresh by themselves ask once a minute, until the
+  /// owner asks again. What the owner does with a tap is always sent.
+  ApiException? _refused;
+  DateTime _askAgainAt = DateTime(0);
+
+  /// The owner wants to know now whether the server takes the code.
+  void askAgain() => _refused = null;
+
+  void _checkRefused() {
+    final refused = _refused;
+    if (refused == null) return;
+    final now = DateTime.now();
+    if (now.isBefore(_askAgainAt)) throw refused;
+    _askAgainAt = now.add(const Duration(minutes: 1));
+  }
+
+  /// The error in [r], in words. Null for a good answer.
+  ApiException? _failure(http.Response r) {
+    if (r.statusCode < 400) return null;
+    dynamic body;
+    try {
+      body = jsonDecode(utf8.decode(r.bodyBytes));
+    } on FormatException {
+      body = null; // A page of the proxy, not of the app's server.
+    }
+    final wait = int.tryParse(r.headers['retry-after'] ?? '');
+    final error = ApiException(
+      _reason(body) ?? r.reasonPhrase ?? 'error',
+      status: r.statusCode,
+      retryAfter: wait == null || wait < 0
+          ? null
+          : DateTime.now().add(Duration(seconds: wait)),
+    );
+    if (error.unauthorized || error.lockedOut) {
+      final minute = DateTime.now().add(const Duration(minutes: 1));
+      final after = error.retryAfter;
+      _refused = error;
+      _askAgainAt = after != null && after.isAfter(minute) ? after : minute;
+    }
+    return error;
+  }
+
+  /// The sentence in an error body, whatever its form. A rejected value is
+  /// named by its field and never repeated: it can be a password.
+  static String? _reason(dynamic body) {
+    if (body is! Map) return null;
+    for (final key in const ['detail', 'message', 'reason', 'error']) {
+      final found = body[key];
+      if (found is String && found.trim().isNotEmpty) return found.trim();
+      if (found is Map) return _reason(found);
+      if (found is List) {
+        final lines = [
+          for (final item in found.whereType<Map>())
+            if ('${item['msg'] ?? ''}'.trim() case final msg
+                when msg.isNotEmpty)
+              [
+                if (item['loc'] case final List loc
+                    when loc.length > 1 && loc.last is String)
+                  '${loc.last}'.replaceAll('_', ' '),
+                msg,
+              ].join(': '),
+        ];
+        if (lines.isNotEmpty) return lines.join('. ');
+      }
+    }
+    return null;
+  }
+
+  static ApiException _noAnswer(Object e, {bool change = false}) {
+    final text = '$e';
+    // These fail before anything was sent.
+    final notSent = const [
+      'refused',
+      'host lookup',
+      'unreachable',
+      'no route to host',
+      'handshake',
+      'http connection timed out',
+    ].any(text.toLowerCase().contains);
+    return change && !notSent
+        ? ApiException(
+            'Your server did not answer, so this may or may not have been done. Check it before you try again.',
+            detail: text,
+            maybeDone: true,
+          )
+        : ApiException(
+            'Cannot reach server. Check that this phone is online and your server is running.',
+            detail: text,
+          );
+  }
+
+  /// [open]: this address takes no access code, so it says nothing about it.
   Future<dynamic> _send(
     Future<http.Response> Function() req, {
-    Duration timeout = _timeout,
+    Duration timeout = _readTimeout,
+    bool change = false,
+    bool open = false,
   }) async {
+    if (!open && !change) _checkRefused();
     final http.Response r;
     try {
       r = await req().timeout(timeout);
     } on Exception catch (e) {
-      throw ApiException(
-        'Cannot reach server. Check that this phone is online and your server is running.',
-        detail: '$e',
-      );
+      throw _noAnswer(e, change: change);
     }
-    dynamic body;
+    if (_failure(r) case final error?) throw error;
+    if (!open) _refused = null;
     try {
-      body = r.body.isEmpty ? null : jsonDecode(utf8.decode(r.bodyBytes));
+      return r.body.isEmpty ? null : jsonDecode(utf8.decode(r.bodyBytes));
     } on FormatException {
-      body = r.body;
+      return r.body;
     }
-    if (r.statusCode >= 400) {
-      final detail = body is Map && body['detail'] != null
-          ? body['detail'].toString()
-          : r.reasonPhrase ?? 'error';
-      throw ApiException(detail, status: r.statusCode);
-    }
-    return body;
   }
 
-  Future<Map<String, dynamic>> health() async =>
-      (await _send(() => _reads.get(_u('/health')), timeout: _statusTimeout))
-          as Map<String, dynamic>;
+  /// Changes whose result is not known yet, with the id each was sent with.
+  final _taps = <String, (String, DateTime)>{};
+  static final _random = Random.secure();
+
+  /// Sends a change with an id of its own. When no answer comes the same change
+  /// keeps its id, so a second tap is a repeat for the server and not a second
+  /// answer, alarm or application. Older servers do not read the id.
+  Future<dynamic> _change(
+    String method,
+    String path, {
+    Object? body,
+    Duration timeout = _timeout,
+    Map<String, String> headers = const {},
+  }) async {
+    final text = body == null ? '' : jsonEncode(body);
+    // The text itself can hold a code or a password.
+    final change = '$method $path ${text.length} ${text.hashCode}';
+    final now = DateTime.now();
+    _taps.removeWhere(
+      (_, tap) => now.difference(tap.$2) > const Duration(minutes: 10),
+    );
+    final id =
+        _taps[change]?.$1 ??
+        [
+          for (var i = 0; i < 16; i++)
+            _random.nextInt(256).toRadixString(16).padLeft(2, '0'),
+        ].join();
+    _taps[change] = (id, now);
+    var known = true;
+    try {
+      return await _send(
+        () async {
+          final request = http.Request(method, _u(path))
+            ..headers.addAll({
+              ..._headers,
+              ...headers,
+              if (body != null) 'Content-Type': 'application/json',
+              'Idempotency-Key': id,
+            });
+          if (body != null) request.body = text;
+          return http.Response.fromStream(await _http.send(request));
+        },
+        timeout: timeout,
+        change: true,
+      );
+    } on ApiException catch (e) {
+      // A gateway error says nothing about what the server did.
+      known = e.status != null ? e.status! < 500 : !e.maybeDone;
+      rethrow;
+    } finally {
+      if (known) _taps.remove(change);
+    }
+  }
+
+  Future<Map<String, dynamic>> health() async => (await _send(
+    () => _reads.get(_u('/health')),
+    timeout: _statusTimeout,
+    open: true,
+  )) as Map<String, dynamic>;
 
   Future<List<Map<String, dynamic>>> tools() async {
     final j = await _send(
@@ -243,14 +451,18 @@ class ApiClient {
     String tool, [
     Map<String, dynamic> args = const {},
   ]) async {
-    final j = await _send(
-      () => (_readTools.contains(tool) ? _reads : _http).post(
-        _u('/api/v1/tools/$tool'),
-        headers: {..._headers, 'Content-Type': 'application/json'},
-        body: jsonEncode(args),
-      ),
-      timeout: tool == 'hub_status' ? _statusTimeout : _timeout,
-    );
+    final path = '/api/v1/tools/$tool';
+    final limit = _toolTimeouts[tool];
+    final j = _readTools.contains(tool)
+        ? await _send(
+            () => _reads.post(
+              _u(path),
+              headers: {..._headers, 'Content-Type': 'application/json'},
+              body: jsonEncode(args),
+            ),
+            timeout: limit ?? _readTimeout,
+          )
+        : await _change('POST', path, body: args, timeout: limit ?? _timeout);
     return ToolResult.fromJson(j as Map<String, dynamic>);
   }
 
@@ -277,32 +489,44 @@ class ApiClient {
       (await _send(() => _reads.get(_u('/api/v1/profile'), headers: _headers)))
           as Map<String, dynamic>;
 
-  Future<Map<String, dynamic>> saveProfile(String yaml) async => (await _send(
+  /// [version] is the one the change was made on, from [profile]. A server that
+  /// counts versions refuses the save when it has a newer one (HTTP 409).
+  Future<Map<String, dynamic>> saveProfile(
+    String yaml, {
+    Object? version,
+  }) async => (await _send(
     () => _http.put(
       _u('/api/v1/profile'),
-      headers: {..._headers, 'Content-Type': 'application/x-yaml'},
+      headers: {
+        ..._headers,
+        'Content-Type': 'application/x-yaml',
+        if (version != null) 'If-Match': '$version',
+      },
       body: utf8.encode(yaml),
     ),
+    timeout: _longTimeout,
+    change: true,
   )) as Map<String, dynamic>;
 
   Future<Map<String, dynamic>> saveProfileJson(
     Map<String, dynamic> data,
-  ) async => (await _send(
-    () => _http.put(
-      _u('/api/v1/profile'),
-      headers: {..._headers, 'Content-Type': 'application/json'},
-      body: jsonEncode(data),
-    ),
+  ) async => (await _change(
+    'PUT',
+    '/api/v1/profile',
+    body: data,
+    timeout: _longTimeout,
   )) as Map<String, dynamic>;
 
-  Future<Map<String, dynamic>> patchProfile(Map<String, dynamic> patch) async =>
-      (await _send(
-        () => _http.patch(
-          _u('/api/v1/profile'),
-          headers: {..._headers, 'Content-Type': 'application/json'},
-          body: jsonEncode(patch),
-        ),
-      )) as Map<String, dynamic>;
+  Future<Map<String, dynamic>> patchProfile(
+    Map<String, dynamic> patch, {
+    Object? version,
+  }) async => (await _change(
+    'PATCH',
+    '/api/v1/profile',
+    body: patch,
+    timeout: _longTimeout,
+    headers: {if (version != null) 'If-Match': '$version'},
+  )) as Map<String, dynamic>;
 
   Future<List<dynamic>> formQuestions({bool all = false}) async {
     final res = (await _send(
@@ -319,12 +543,10 @@ class ApiClient {
     String answer, {
     String? country,
   }) async {
-    final res = (await _send(
-      () => _http.post(
-        _u('/api/v1/form-questions/answer'),
-        headers: {..._headers, 'Content-Type': 'application/json'},
-        body: jsonEncode({'id': id, 'answer': answer, 'country': ?country}),
-      ),
+    final res = (await _change(
+      'POST',
+      '/api/v1/form-questions/answer',
+      body: {'id': id, 'answer': answer, 'country': ?country},
     )) as Map<String, dynamic>;
     return res['saved'] == true;
   }
@@ -335,19 +557,18 @@ class ApiClient {
           as Map<String, dynamic>;
 
   Future<bool> addCustomFormQuestion(String question, String answer) async {
-    final res = (await _send(
-      () => _http.post(
-        _u('/api/v1/form-questions/custom'),
-        headers: {..._headers, 'Content-Type': 'application/json'},
-        body: jsonEncode({'question': question, 'answer': answer}),
-      ),
+    final res = (await _change(
+      'POST',
+      '/api/v1/form-questions/custom',
+      body: {'question': question, 'answer': answer},
     )) as Map<String, dynamic>;
     return res['ok'] == true;
   }
 
   Future<bool> deleteFormQuestion(int id) async {
-    final res = (await _send(
-      () => _http.delete(_u('/api/v1/form-questions/$id'), headers: _headers),
+    final res = (await _change(
+      'DELETE',
+      '/api/v1/form-questions/$id',
     )) as Map<String, dynamic>;
     return res['deleted'] == true;
   }
@@ -396,6 +617,8 @@ class ApiClient {
           );
     return (await _send(
       () async => http.Response.fromStream(await _http.send(req)),
+      timeout: _slowTimeout,
+      change: true,
     )) as Map<String, dynamic>;
   }
 
@@ -421,14 +644,15 @@ class ApiClient {
       );
     return (await _send(
       () async => http.Response.fromStream(await _http.send(req)),
+      timeout: _slowTimeout,
+      change: true,
     )) as Map<String, dynamic>;
   }
 
   /// Remove a stored document from the vault.
   Future<Map<String, dynamic>> deleteDocument(String docType) async =>
-      (await _send(
-        () => _http.delete(_u('/api/v1/documents/$docType'), headers: _headers),
-      )) as Map<String, dynamic>;
+      (await _change('DELETE', '/api/v1/documents/$docType'))
+          as Map<String, dynamic>;
 
   /// Analyze a temporary PDF or the existing server resume without replacing it.
   Future<Map<String, dynamic>> checkResumeAts(
@@ -450,6 +674,8 @@ class ApiClient {
     }
     return (await _send(
       () async => http.Response.fromStream(await _http.send(req)),
+      timeout: _slowTimeout,
+      change: true,
     )) as Map<String, dynamic>;
   }
 
@@ -463,12 +689,11 @@ class ApiClient {
   Future<Map<String, dynamic>> browserSession(
     String platform, {
     String? mode,
-  }) async => (await _send(
-    () => _http.post(
-      _u('/api/v1/browser/session'),
-      headers: {..._headers, 'Content-Type': 'application/json'},
-      body: jsonEncode({'platform': platform, 'mode': ?mode}),
-    ),
+  }) async => (await _change(
+    'POST',
+    '/api/v1/browser/session',
+    body: {'platform': platform, 'mode': ?mode},
+    timeout: _longTimeout,
   )) as Map<String, dynamic>;
 
   /// Poll the in-app login `attention_id` bound to a running `login_platform` run (no VNC ticket minted).
@@ -487,17 +712,16 @@ class ApiClient {
   )) as Map<String, dynamic>;
 
   Future<Map<String, dynamic>> setNaukriAlerts(bool enabled) async =>
-      (await _send(
-        () => _http.put(
-          _u('/api/v1/naukri-alerts'),
-          headers: {..._headers, 'Content-Type': 'application/json'},
-          body: jsonEncode({'enabled': enabled}),
-        ),
+      (await _change(
+        'PUT',
+        '/api/v1/naukri-alerts',
+        body: {'enabled': enabled},
         timeout: _statusTimeout,
       )) as Map<String, dynamic>;
 
-  Future<Map<String, dynamic>> syncNaukriAlerts() async => (await _send(
-    () => _http.post(_u('/api/v1/naukri-alerts/sync'), headers: _headers),
+  Future<Map<String, dynamic>> syncNaukriAlerts() async => (await _change(
+    'POST',
+    '/api/v1/naukri-alerts/sync',
     timeout: const Duration(seconds: 60),
   )) as Map<String, dynamic>;
 
@@ -508,17 +732,17 @@ class ApiClient {
 
   /// Creates (or with [rotate] replaces) the ntfy topic; returns topic, subscribe_url and install links.
   Future<Map<String, dynamic>> setupNtfy({bool rotate = false}) async =>
-      (await _send(
-        () => _http.post(
-          _u('/api/v1/notifications/ntfy/setup'),
-          headers: {..._headers, 'Content-Type': 'application/json'},
-          body: jsonEncode({'rotate': rotate}),
-        ),
+      (await _change(
+        'POST',
+        '/api/v1/notifications/ntfy/setup',
+        body: {'rotate': rotate},
       )) as Map<String, dynamic>;
 
   /// Sends one test alert; returns {sent, channels: {ntfy, telegram}, message?}.
-  Future<Map<String, dynamic>> testNotification() async => (await _send(
-    () => _http.post(_u('/api/v1/notifications/test'), headers: _headers),
+  Future<Map<String, dynamic>> testNotification() async => (await _change(
+    'POST',
+    '/api/v1/notifications/test',
+    timeout: _longTimeout,
   )) as Map<String, dynamic>;
 
   /// Registers this device's FCM token so the server can send phone alerts.
@@ -526,12 +750,10 @@ class ApiClient {
     String token, {
     String platform = 'android',
   }) async {
-    final res = (await _send(
-      () => _http.post(
-        _u('/api/v1/notifications/fcm-token'),
-        headers: {..._headers, 'Content-Type': 'application/json'},
-        body: jsonEncode({'token': token, 'platform': platform}),
-      ),
+    final res = (await _change(
+      'POST',
+      '/api/v1/notifications/fcm-token',
+      body: {'token': token, 'platform': platform},
       timeout: _statusTimeout,
     )) as Map<String, dynamic>;
     return res['saved'] == true;
@@ -556,6 +778,8 @@ class ApiClient {
           );
     return (await _send(
       () async => http.Response.fromStream(await _http.send(req)),
+      timeout: _slowTimeout,
+      change: true,
     )) as Map<String, dynamic>;
   }
 
@@ -569,16 +793,11 @@ class ApiClient {
     String email,
     String appPassword, {
     bool test = true,
-  }) async => (await _send(
-    () => _http.put(
-      _u('/api/v1/accounts/gmail'),
-      headers: {..._headers, 'Content-Type': 'application/json'},
-      body: jsonEncode({
-        'email': email,
-        'app_password': appPassword,
-        'test': test,
-      }),
-    ),
+  }) async => (await _change(
+    'PUT',
+    '/api/v1/accounts/gmail',
+    body: {'email': email, 'app_password': appPassword, 'test': test},
+    timeout: _longTimeout,
   )) as Map<String, dynamic>;
 
   Future<Map<String, dynamic>> secrets() async =>
@@ -598,46 +817,38 @@ class ApiClient {
         .toList();
   }
 
-  Future<Map<String, dynamic>> scanRecruiterInbox() async => (await _send(
-    () => _http.post(_u('/api/v1/emails/scan'), headers: _headers),
-  )) as Map<String, dynamic>;
+  Future<Map<String, dynamic>> scanRecruiterInbox() async =>
+      (await _change('POST', '/api/v1/emails/scan', timeout: _slowTimeout))
+          as Map<String, dynamic>;
 
-  Future<void> saveReplyDraft(int id, String draft) async => _send(
-    () => _http.put(
-      _u('/api/v1/emails/replies/$id/draft'),
-      headers: {..._headers, 'Content-Type': 'application/json'},
-      body: jsonEncode({'draft': draft}),
-    ),
+  Future<void> saveReplyDraft(int id, String draft) async => _change(
+    'PUT',
+    '/api/v1/emails/replies/$id/draft',
+    body: {'draft': draft},
   );
 
-  Future<Map<String, dynamic>> ignoreReply(int id) async => (await _send(
-    () => _http.post(_u('/api/v1/email_replies/$id/ignore'), headers: _headers),
-  )) as Map<String, dynamic>;
+  Future<Map<String, dynamic>> ignoreReply(int id) async =>
+      (await _change('POST', '/api/v1/email_replies/$id/ignore'))
+          as Map<String, dynamic>;
 
   Future<Map<String, dynamic>> sendRecruiterReply(
     int id, {
     required String draft,
     required bool attachResume,
     required String expectedRecipient,
-  }) async => (await _send(
-    () => _http.post(
-      _u('/api/v1/emails/replies/$id/send'),
-      headers: {..._headers, 'Content-Type': 'application/json'},
-      body: jsonEncode({
-        'draft': draft,
-        'attach_resume': attachResume,
-        'expected_recipient': expectedRecipient,
-      }),
-    ),
+  }) async => (await _change(
+    'POST',
+    '/api/v1/emails/replies/$id/send',
+    body: {
+      'draft': draft,
+      'attach_resume': attachResume,
+      'expected_recipient': expectedRecipient,
+    },
+    timeout: _longTimeout,
   )) as Map<String, dynamic>;
 
-  Future<void> setSecret(String name, String value) async => _send(
-    () => _http.put(
-      _u('/api/v1/secrets/$name'),
-      headers: {..._headers, 'Content-Type': 'application/json'},
-      body: jsonEncode({'value': value}),
-    ),
-  );
+  Future<void> setSecret(String name, String value) async =>
+      _change('PUT', '/api/v1/secrets/$name', body: {'value': value});
 
   Future<Map<String, dynamic>> conversion() async {
     final res = await _send(
@@ -652,12 +863,10 @@ class ApiClient {
   }
 
   Future<void> phoneHandoffOpened(int taskId) async {
-    await _send(
-      () => _http.post(
-        _u('/api/v1/conversion/opened'),
-        headers: {..._headers, 'Content-Type': 'application/json'},
-        body: jsonEncode({'task_id': taskId}),
-      ),
+    await _change(
+      'POST',
+      '/api/v1/conversion/opened',
+      body: {'task_id': taskId},
     );
   }
 
@@ -672,22 +881,23 @@ class ApiClient {
     List<int> jobIds, {
     bool? dryRun,
     Map<String, int>? taskIds,
-  }) async => (await _send(
-    () => _http.post(
-      _u('/api/v1/review/actions'),
-      headers: {..._headers, 'Content-Type': 'application/json'},
-      body: jsonEncode({
-        'action': action,
-        'job_ids': jobIds,
-        'task_ids': ?taskIds,
-        'dry_run': ?dryRun,
-      }),
-    ),
+  }) async => (await _change(
+    'POST',
+    '/api/v1/review/actions',
+    body: {
+      'action': action,
+      'job_ids': jobIds,
+      'task_ids': ?taskIds,
+      'dry_run': ?dryRun,
+    },
+    timeout: _longTimeout,
   )) as Map<String, dynamic>;
 
   /// Read-only Gmail check for employer/ATS confirmation emails on unconfirmed submissions.
-  Future<Map<String, dynamic>> confirmReviewEmails() async => (await _send(
-    () => _http.post(_u('/api/v1/review/confirm-email'), headers: _headers),
+  Future<Map<String, dynamic>> confirmReviewEmails() async => (await _change(
+    'POST',
+    '/api/v1/review/confirm-email',
+    timeout: _slowTimeout,
   )) as Map<String, dynamic>;
 
   /// Read-only zero-PII conversion funnel analytics over existing hub.db tables.
@@ -705,6 +915,7 @@ class ApiClient {
 
   /// The saved resume as a PDF, for attaching to a form in the Copilot.
   Future<({Uint8List bytes, String filename})> resumeFile() async {
+    _checkRefused();
     final http.Response r;
     try {
       r = await _http
@@ -717,20 +928,12 @@ class ApiClient {
           )
           .timeout(const Duration(seconds: 60));
     } on Exception catch (e) {
-      throw ApiException(
-        'Cannot reach server. Check that this phone is online and your server is running.',
-        detail: '$e',
-      );
+      throw _noAnswer(e);
     }
     if (r.statusCode == 404) {
       throw ApiException('No resume is saved yet', status: 404);
     }
-    if (r.statusCode >= 400) {
-      throw ApiException(
-        r.reasonPhrase ?? 'Resume unavailable',
-        status: r.statusCode,
-      );
-    }
+    if (_failure(r) case final error?) throw error;
     final bytes = r.bodyBytes;
     if (bytes.length < 5 || String.fromCharCodes(bytes.take(5)) != '%PDF-') {
       throw ApiException('The saved resume is not a readable PDF');
@@ -779,24 +982,21 @@ class ApiClient {
     required int jobId,
     int? taskId,
     String? url,
-  }) async => (await _send(
-    () => _http.post(
-      _u('/api/v1/copilot/mark-submitted'),
-      headers: {..._headers, 'Content-Type': 'application/json'},
-      body: jsonEncode({'job_id': jobId, 'task_id': ?taskId, 'url': ?url}),
-    ),
+  }) async => (await _change(
+    'POST',
+    '/api/v1/copilot/mark-submitted',
+    body: {'job_id': jobId, 'task_id': ?taskId, 'url': ?url},
   )) as Map<String, dynamic>;
 
   /// Generate a draft Master Profile Prompt from resume, profile, global Q&A, and optional brief.
   Future<Map<String, dynamic>> generateMasterPrompt({
     String brief = '',
     String existingPrompt = '',
-  }) async => (await _send(
-    () => _http.post(
-      _u('/api/v1/master-prompt/generate'),
-      headers: {..._headers, 'Content-Type': 'application/json'},
-      body: jsonEncode({'brief': brief, 'existing_prompt': existingPrompt}),
-    ),
+  }) async => (await _change(
+    'POST',
+    '/api/v1/master-prompt/generate',
+    body: {'brief': brief, 'existing_prompt': existingPrompt},
+    timeout: _slowTimeout,
   )) as Map<String, dynamic>;
 
   /// Read-only list of global learned answers synced from form_qa.
@@ -821,29 +1021,27 @@ class ApiClient {
     String kind = 'text',
     List<String>? options,
     String? masterPrompt,
-  }) async => (await _send(
-    () => _http.post(
-      _u('/api/v1/qa/preview'),
-      headers: {..._headers, 'Content-Type': 'application/json'},
-      body: jsonEncode({
-        'question': question,
-        'kind': kind,
-        if (options != null && options.isNotEmpty) 'options': options,
-        'master_prompt': ?masterPrompt,
-      }),
-    ),
+  }) async => (await _change(
+    'POST',
+    '/api/v1/qa/preview',
+    body: {
+      'question': question,
+      'kind': kind,
+      if (options != null && options.isNotEmpty) 'options': options,
+      'master_prompt': ?masterPrompt,
+    },
+    timeout: _slowTimeout,
   )) as Map<String, dynamic>;
 
   /// Draft grounded answers for visible non-sensitive Copilot form fields (never auto-submits).
   Future<Map<String, dynamic>> copilotDraftAnswers({
     required int jobId,
     required List<Map<String, dynamic>> questions,
-  }) async => (await _send(
-    () => _http.post(
-      _u('/api/v1/copilot/draft-answers'),
-      headers: {..._headers, 'Content-Type': 'application/json'},
-      body: jsonEncode({'job_id': jobId, 'questions': questions}),
-    ),
+  }) async => (await _change(
+    'POST',
+    '/api/v1/copilot/draft-answers',
+    body: {'job_id': jobId, 'questions': questions},
+    timeout: _slowTimeout,
   )) as Map<String, dynamic>;
 
   /// The owner's own answer to one field from the Copilot checklist. The reply carries the page script that fills it.
@@ -852,17 +1050,15 @@ class ApiClient {
     required Map<String, dynamic> question,
     required Object answer,
     required bool save,
-  }) async => (await _send(
-    () => _http.post(
-      _u('/api/v1/copilot/answer'),
-      headers: {..._headers, 'Content-Type': 'application/json'},
-      body: jsonEncode({
-        'job_id': jobId,
-        'question': question,
-        'answer': answer,
-        'save': save,
-      }),
-    ),
+  }) async => (await _change(
+    'POST',
+    '/api/v1/copilot/answer',
+    body: {
+      'job_id': jobId,
+      'question': question,
+      'answer': answer,
+      'save': save,
+    },
     timeout: const Duration(seconds: 30),
   )) as Map<String, dynamic>;
 
@@ -879,6 +1075,7 @@ class ApiClient {
 
   /// Fetch the bearer-token-protected captcha PNG for an open attention request.
   Future<Uint8List> attentionImage(int id) async {
+    _checkRefused();
     final http.Response r;
     try {
       r = await _http
@@ -888,17 +1085,9 @@ class ApiClient {
           )
           .timeout(_remoteViewTimeout);
     } on Exception catch (e) {
-      throw ApiException(
-        'Cannot reach server. Check that this phone is online and your server is running.',
-        detail: '$e',
-      );
+      throw _noAnswer(e);
     }
-    if (r.statusCode >= 400) {
-      throw ApiException(
-        r.reasonPhrase ?? 'image unavailable',
-        status: r.statusCode,
-      );
-    }
+    if (_failure(r) case final error?) throw error;
     return r.bodyBytes;
   }
 
@@ -965,10 +1154,7 @@ class ApiClient {
           .timeout(_remoteViewTimeout + Duration(milliseconds: waitMs));
     } on Exception catch (e) {
       if (!timedOut.isCompleted) timedOut.complete();
-      throw ApiException(
-        'Cannot reach server. Check that this phone is online and your server is running.',
-        detail: '$e',
-      );
+      throw _noAnswer(e);
     }
     final features = _remoteFeatures(r.headers);
     if (r.statusCode == 204) {
@@ -982,18 +1168,7 @@ class ApiClient {
         features: features,
       );
     }
-    if (r.statusCode >= 400) {
-      dynamic body;
-      try {
-        body = r.body.isEmpty ? null : jsonDecode(utf8.decode(r.bodyBytes));
-      } on FormatException {
-        body = r.body;
-      }
-      final detail = body is Map && body['detail'] != null
-          ? body['detail'].toString()
-          : r.reasonPhrase ?? 'error';
-      throw ApiException(detail, status: r.statusCode);
-    }
+    if (_failure(r) case final error?) throw error;
     final width = int.tryParse(r.headers['x-page-width'] ?? '') ?? 1280;
     final height = int.tryParse(r.headers['x-page-height'] ?? '') ?? 780;
     final url = _decodeHeaderValue(r.headers['x-page-url']);
@@ -1046,22 +1221,14 @@ class ApiClient {
           )
           .timeout(_remoteViewTimeout);
     } on Exception catch (e) {
-      throw ApiException(
-        'Cannot reach server. Check that this phone is online and your server is running.',
-        detail: '$e',
-      );
+      throw _noAnswer(e);
     }
+    if (_failure(r) case final error?) throw error;
     dynamic body;
     try {
       body = r.body.isEmpty ? null : jsonDecode(utf8.decode(r.bodyBytes));
     } on FormatException {
       body = r.body;
-    }
-    if (r.statusCode >= 400) {
-      final detail = body is Map && body['detail'] != null
-          ? body['detail'].toString()
-          : r.reasonPhrase ?? 'error';
-      throw ApiException(detail, status: r.statusCode);
     }
     return (body as Map?)?.cast<String, dynamic>() ?? const {};
   }

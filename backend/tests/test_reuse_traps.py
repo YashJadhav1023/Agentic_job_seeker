@@ -123,7 +123,7 @@ def test_a_details_box_is_not_answered_with_a_bare_yes():
 
 
 SAVED = [("Do any of your relatives work for our company?", "Yes", "Do you have any relatives working at Bluepeak Systems?"),
-         ("Do you have a second job?", "Yes", "Do you have any other paid work?"), ("Do you have any pending job offers?", "No", "Do you have any other job offers?")]
+         ("Do you currently have other paid work?", "Yes", "Do you have any other paid work?"), ("Do you have any pending job offers?", "No", "Do you have any other job offers?")]
 
 
 @pytest.mark.parametrize("asked, reply, label", SAVED)
@@ -153,6 +153,7 @@ def test_the_other_person_and_his_rules():
 
 
 @pytest.mark.parametrize("asked, reply, label", [("Are you available for a 3 month contract?", "No", "Are you available for a 3 year contract?"), ("Are you willing to work in our office 3 days a week?", "No", "Are you willing to work in our office at least 3 days a week?"),
+                                                 ("Can you work in our office two days a week?", "No", "Can you work in our office four days a week?"),
                                                  ("Do you do any freelance work outside your main job?", "Yes", "Are you a director of another company?")])
 def test_a_nearly_same_question_he_answered_against_the_rule_is_asked(asked, reply, label):
     person = {**DECIDED, "answer_rules": {**DECIDED["answer_rules"], "fixed_term_contract": True}}

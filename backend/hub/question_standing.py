@@ -223,16 +223,17 @@ def _worked(plain: str, english: str) -> tuple[tuple, str] | None:
     return tuple(named), kind
 
 
-# The words that make two questions about one matter different: 3 days or at least 3, 3 months or 3 years, employee or contractor.
-_DETAIL = re.compile(rf"\b(?:\d+|once|twice|(?:half|part|full) |days?|weeks?|months?|years?|least|minimum|maximum|most|more|less|up to|every|night|first degree|blood|spouse|partner|parents?|siblings?|child(?:ren)?|brothers?|sisters?|"
-                     rf"confidentiality|disclosure|nda|compete|solicit\w*|hybrid|on ?site|remote|freelance\w*|directors?\w*|board|trustee|employees?|employed|contract\w*|intern\w*|consult\w*|temp\w*|apprentice|trainee|currently|former|virtual|video|phone|{_ZONE})\b")
+_NUMBERS = {w: str(n) for n, w in enumerate("one two three four five six seven eight nine ten eleven twelve".split(), 1)}
+# Words by which two questions about one matter may differ and still ask the same. Any other word (a number, "at least", "contractor") makes them two.
+_NO_MATTER = frozenset(("a an the any all your you my of in at to for from by with and , . ? : is are be been do does did have has can could will would willing able open ready prepared happy comfortable ok okay fine available please kindly @co us our we here this"
+                        " company organization organisation employer currently presently now moment right present who that anyone anybody someone relative family member work working job other another additional second pending existing active offer hand hold holding").split())
 
 
-def alike(one: Ruled, other: Ruled) -> bool:
-    """Is a reply to one question a reply to the other? Two days in the office are not five, a confidentiality clause is no non-compete."""
-    def detail(r: Ruled) -> tuple:
-        return r.rule, r.cities, r.employers, tuple(sorted({w.strip().rstrip("s") for w in _DETAIL.findall(qm._fold(qm.clean(r.asked.english)))}))
-    return detail(one) == detail(other)
+def alike(one: Ruled, other: Ruled, job: dict) -> bool:
+    """Is a reply to one question a reply to the other? Two days in the office are not five, an employee is no contractor."""
+    def words(r: Ruled) -> set:
+        return {_NUMBERS.get(w) or (w if w in _NO_MATTER else re.sub(r"(?<=\w\w)s$", "", w)) for w in _with_marks(qm._plain(r.asked.english), job)[0].split()}
+    return (one.rule, one.cities, one.employers) == (other.rule, other.cities, other.employers) and words(one) ^ words(other) <= _NO_MATTER
 
 
 def _decided(F: dict, name: str) -> bool | None:

@@ -710,7 +710,7 @@ def _told_this_employer(ruled, job: dict) -> tuple[tuple[str, str] | None, set]:
         if "@" in there and there != form_qa.scope_for(row["question"], company, place):
             continue  # office days in another country
         same = question_standing.read({"label": row["question"], "kind": "radio", "options": [{"text": "Yes"}, {"text": "No"}]}, job)
-        if same and question_standing.alike(same, ruled):
+        if same and question_standing.alike(same, ruled, job):
             return (str(row["answer"]), row["question"]), near
         if same and same.rule == ruled.rule:
             near.add(explicit_bool(row["answer"]))

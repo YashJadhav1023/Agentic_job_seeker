@@ -567,7 +567,9 @@ class FormAccount:
             return ""
         said = _new_text(before, _blockers(page)["body"])
         if _says(EXISTS_RX, said):
-            site_accounts.mark_exists(self.key, self.password)
+            claim = site_accounts.open_claim(self.key) or {}
+            if claim.get("tested") or claim.get("sign_ups", 0) < 2:  # else an earlier, cut-off run may have made it: tested first
+                site_accounts.mark_exists(self.key, self.password)
             self.password = ""
             return "exists"
         if _says(PW_RULE_RX, said):
@@ -1207,8 +1209,6 @@ def _run(page, F: dict, host: str, dry: bool, ask_value=None, wait_mail=None, lo
     st = _verify(page, host, since, ask, mail, log=log)
     if st != "ok":
         return st
-    if not (acct and acct.get("password")) and signed_in_page(page):  # the sign-up of this run ended signed in
-        site_accounts.prove_password(key, (site_accounts.get(key) or {}).get("password") or "")
     if _blockers(page)["password"]:
         # Many portals land back on a Sign In form after creating/verifying an account: sign in once with the saved credentials.
         saved = site_accounts.get(_account(host))
@@ -1226,4 +1226,6 @@ def _run(page, F: dict, host: str, dry: bool, ask_value=None, wait_mail=None, lo
                 return "ok"
         log(f"  account step: login stopped on {host} (password_still_present)")
         return "failed"
+    if not (acct and acct.get("password")) and signed_in_page(page):  # the sign-up of this run ended signed in
+        site_accounts.prove_password(key, (site_accounts.get(key) or {}).get("password") or "")
     return "ok"

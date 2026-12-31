@@ -285,13 +285,19 @@ STEP2 = """<h1>Platform Engineer</h1><form method=post action=/careers/apply/3><
 
 
 class ApplySite(Site):
-    refuse = ""
+    signed_in = wall = False
 
     def page(self, u, method, data):
         if u.path == "/careers/job/77":
             return JOB_HTML
         if u.path == "/careers/apply/1":
-            return self.home2 if getattr(self, "signed_in", False) else STEP1
+            if self.wall:
+                return OUT + STEP2 if self.signed_in else "<p>Sign in to apply</p>" + LOGIN
+            return OUT + STEP2 if self.signed_in else STEP1
+        if u.path == "/careers/signin":
+            page = super().page(u, method, data)
+            self.signed_in = page == self.home
+            return page
         if u.path == "/careers/apply/2":
             self.sign_ups.append(data)
             if data.get("email") in self.accounts:
@@ -337,6 +343,55 @@ def test_first_step_with_an_existing_account_asks_for_the_sign_in_and_sends_noth
     assert res["status"] == "login" and res["account_issue"] == "account_exists" and asked == ["login"], res
     assert not res["submission_attempted"] and len(site.sign_ups) == 1
     assert res["screenshot"] and (tmp_path / "s").exists()
+
+
+def test_first_step_after_a_cut_off_run_signs_in_with_the_same_password(tab, F, tmp_path):
+    site = ApplySite(tab, "jobs.nordwind.example", STEP1, LOGIN)
+    pw = site_accounts.reserve(site.host, F["email"])
+    site_accounts.mark_sent(site.host, pw)
+    site.accounts[F["email"]] = pw
+    res, _ = apply(tab, site, F, tmp_path, human=lambda *a: pytest.fail("the owner is not needed"))
+    assert res["status"] == "applied" and len(site.accounts) == 1 and len(site.sign_ins) == 1, res
+
+
+@pytest.mark.parametrize("mail", ["", "code", "link"])
+def test_a_wall_before_the_form_ends_in_the_application(tab, F, tmp_path, monkeypatch, mail):
+    """Sign up, confirm by mail, land on the portal's own page, go back to the posting, sign in if asked, apply."""
+    import verify_mail
+    site = ApplySite(tab, "jobs.nordwind.example", GERMAN, LOGIN, mail=mail)
+    site.wall = True
+    monkeypatch.setattr(verify_mail, "wait_for", lambda *a, **k: site.inbox.pop(0) if site.inbox else {})
+    stages = []
+    job = {"id": 77, "url": site.url("/careers/job/77"), "title": "Platform Engineer", "company": "Nordwind", "_emit_stage": stages.append}
+    res = ca.apply_one(tab.context, job, F, False, None, shot_dir=tmp_path / "s", step_pause_ms=50, account=cb.make_account({}, F, job),
+                       human=lambda *a: pytest.fail("the owner is not needed"))
+    assert res["status"] == "applied" and len(site.sign_ups) == 1, res
+    assert "sign_in" in stages and "password_unproven" not in site_accounts.get(site.host)
+
+
+def test_an_unknown_stage_name_does_not_stop_the_sign_in(tab, F, tmp_path):
+    def emit(stage):
+        if stage == "sign_in":
+            raise ValueError("Unknown application stage")
+        seen.append(stage)
+    seen = []
+    site = ApplySite(tab, "jobs.nordwind.example", GERMAN, "<h1>Sign in to apply</h1><form><input type=email><input type=password></form>")
+    site.pages["/careers/apply/1"] = site.login
+    site.wall = True
+    job = {"id": 77, "url": site.url("/careers/job/77"), "title": "Platform Engineer", "company": "Nordwind", "_emit_stage": emit}
+    res = ca.apply_one(tab.context, job, F, False, None, shot_dir=tmp_path / "s", step_pause_ms=50, account=lambda page: "failed")
+    assert res["status"] == "login" and not res["submission_attempted"] and seen[-1] == "form_scan"
+    assert res["screenshot"], "every stop at a sign-in keeps a picture"
+
+
+def test_code_only_sign_in(tab):
+    """Oracle style: an email box, then a code by mail; there is no password at all."""
+    host = "nordwind.fa.oraclecloud.com"
+    site = Site(tab, host, "", """<h1>Sign in to apply</h1><p>We email you a one-time code.</p>
+        <form method=post action=/careers/register><label>Email Address<input name=email type=email></label><button>Next</button></form>""", mail="code")
+    tab.goto(site.url())
+    assert run(tab, site) == "ok" and len(site.sign_ups) == 1
+    assert site_accounts.signed_in(site.url()) and not site_accounts.get(host)
 
 
 def test_preview_makes_no_account(tab, F, tmp_path):

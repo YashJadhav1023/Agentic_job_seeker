@@ -1832,7 +1832,7 @@ def _login_required(page, blockers):
     if (blockers["password"] and not _login_beside_the_form(page)
             or account_step.in_account_recovery(page.url, blockers["body"])
             or bool(_HARD_LOGIN_WALL_RX.search(blockers["body"]))
-            or bool(_LOGIN_PATH_RX.search(url.path))
+            or bool(_LOGIN_PATH_RX.search(url.path)) and not account_step.signed_in_page(page)  # a sign-in form can post to its own address
             or (url.hostname or "").lower() == "login.naukri.com"):
         return True
     if not LOGIN_WALL_RX.search(blockers["body"]):
@@ -4728,7 +4728,7 @@ def apply_one(ctx, job: dict, F: dict, dry: bool, ask=None, shot_dir: Path = SHO
             caller_job["_sign_in_ask"] = {"issue": issue, "offer": offer and account is not None and issue != "account_exists"}
             done = hand_over("login", reason)
             caller_job.pop("_sign_in_ask", None)
-            if _stop_requested():
+            if "login" in asked and _stop_requested():
                 res.update(status="stopped", reason="kill switch requested while the site waited for a sign-in")
                 return None
             if elsewhere := caller_job.pop("_sign_in_elsewhere", None):
@@ -5033,6 +5033,14 @@ def apply_one(ctx, job: dict, F: dict, dry: bool, ask=None, shot_dir: Path = SHO
                     res.update(status="error", reason="")
                     page, scope, descs = _reach_form(ctx, page, job, res, check_title=False, drawer=drawer, on_stage=mark)
                     if page not in opened_pages:
+                        opened_pages.add(page)
+                    if (scope is None and platform == "career" and res.get("status") not in ("login", "captcha", "already_applied", "applied")
+                            and not res["submission_attempted"] and not _stop_requested() and page.url.split("#", 1)[0] != entry.split("#", 1)[0]):
+                        page.goto(entry, wait_until="domcontentloaded", timeout=NAVIGATION_TIMEOUT_MS)  # the sign-in ended on the portal's own home page
+                        settle(page, 6000, 700)
+                        _dismiss_cookies(page)
+                        res.update(status="error", reason="")
+                        page, scope, descs = _reach_form(ctx, page, job, res, check_title=False, drawer=drawer, on_stage=mark)
                         opened_pages.add(page)
                     if scope is None:
                         b_after = _blockers(page)
@@ -6249,6 +6257,8 @@ def make_human(profile: dict, job: dict):
                 return not b["challenge"]
             if b.get("challenge") or b.get("denied") or account_step.in_account_recovery(page.url, b["body"]):
                 return False
+            if account_step.signed_in_page(page) and not account_step.VERIFY_TEXT_RX.search(b["body"]):
+                return True
             if re.search(r"/(?:authwall|checkpoint|login|signin|nlogin|applicationmethods)(?:[/.?]|$)", urlparse(page.url).path, re.I):
                 return False
             if _fillable_candidate_form(page, b):

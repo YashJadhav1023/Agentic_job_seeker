@@ -4,6 +4,7 @@ Every script starts with the page check (SURFACE) and stops unless the page is t
 placeholders below are ever inserted, always as JSON. The scripts change form fields only: they never press Submit, Apply,
 Next or Save, and never tick a consent box. A click is used solely to choose an answer (radio, checkbox, list option).
 """
+from career_apply_js import CHOSEN_EVENT, UNFOLD_JS
 
 # Identity papers and numbers (lower case, accents and punctuation removed). Never filled and never saved.
 ID_WORDS = (r"pan|aadha?ar|passport|uan|ssn|social (?:security|insurance)|national (?:id|identity|identification|insurance)|nino|ni number|"
@@ -640,7 +641,7 @@ FILL = r"""(() => {
       const W = it.el.ownerDocument.defaultView;
       if (it.multi) it.options.forEach(o => { o.el.selected = picks.includes(o); });
       else Object.getOwnPropertyDescriptor(W.HTMLSelectElement.prototype, 'selectedIndex').set.call(it.el, picks[0].el.index);
-      fire(it.el, 'input'); fire(it.el, 'change'); fire(it.el, 'blur', {kind: 'FocusEvent'});
+      fire(it.el, 'input'); fire(it.el, 'change'); fire(it.el, '""" + CHOSEN_EVENT + r"""'); fire(it.el, 'blur', {kind: 'FocusEvent'});
       return picks.every(p => p.el.selected);
     }
     if (it.kind === 'radio') { const p = choose(it.options, a); return !!p && (it.on(p.el) || press(p.el) && (it.on(p.el) || p.el.tagName !== 'INPUT')); }
@@ -671,15 +672,19 @@ FILL = r"""(() => {
     }
     return nodes.filter(o => vis(o) && !o.querySelector('a[href]')).map(o => ({text: clean(o.innerText), value: o.getAttribute('data-value') || '', off: o.getAttribute('aria-disabled') === 'true', el: o}));
   };
+  // An entry that only says that the real ones are still being fetched. While it stands there, the list is waited for longer.
+  const LOADING = /^(?:loading|searching|fetching|please wait|one moment)\b/i, NONE = /^(?:no (?:results?|match\w*|locations?|options?|entr(?:y|ies)|items?|places?|address\w*)\b|nothing found)/i;
+  const arriving = o => o.length > 0 && o.every(x => LOADING.test(x.text));
   const settle = async (read, ms, old) => {
-    let last = '';
-    for (let t = 0; t < ms && live; t += 80) {
+    let last = '', until = ms;
+    for (let t = 0; t < until && live; t += 80) {
       await wait(80);
       const o = read(), sig = o.map(x => x.text).join('|');
+      if (arriving(o)) { until = Math.max(ms, 4000); last = ''; continue; }
       if (o.length && sig === last && sig !== old) return o;
       last = sig;
     }
-    return read();
+    return read().filter(x => !LOADING.test(x.text));
   };
   // He typed or tapped there a moment ago: opening a list would take the cursor away from him.
   const writing = () => Date.now() - (owner.at || 0) < 4000 && cursor() === owner.box && !!owner.box && owner.box.matches('input,textarea,[contenteditable]');
@@ -689,6 +694,8 @@ FILL = r"""(() => {
     if (!safeClick(el)) return false;
     const before = new Set(find('[role=option],[role=listbox] li').filter(vis)), drawn = new Set(find(LEAF).filter(vis));
     const read = () => optionsNow(el, before, drawn);
+    // A list in a dialog of its own: while it is open the page reader sees that dialog only, and a search box in it.
+    const popup = () => byIds(el, 'aria-controls').filter(b => vis(b) && !b.contains(el)), asks = () => [...(el.labels || []), ...byIds(el, 'aria-labelledby').filter(x => x !== el)].map(x => clean(x.innerText)).join('|'), asked0 = asks();
     enter(el);
     press(el);
     if (typable && !isOpen(el)) { const box = el.closest('[class*=control i]'); if (box) fire(box, 'mousedown', {kind: 'MouseEvent', button: 0}); }
@@ -721,16 +728,19 @@ FILL = r"""(() => {
     it.found = listed(opts);
     const consent = opts.some(o => I_AGREE.test(fold(o.text)));
     if (consent) hit = null;
-    if (a && !hit && typable && !consent && !kept(it) && String(a.value).length <= 80) {
+    const search = typable ? el : popup().flatMap(b => [...b.querySelectorAll('input')]).find(x => vis(x) && /^(?:text|search)$/.test(x.type) && !x.readOnly);
+    if (a && !hit && search && !consent && !kept(it) && String(a.value).length <= 80) {
       const old = opts.map(x => x.text).join('|');
-      write(el, String(a.value));
+      write(search, String(a.value));
       const now = await settle(read, 1800, old);
       if (kept(it)) return false;
       hit = choose(now, a);
       if (!hit && now.length) it.found = listed(now);
     }
     // While the list opened the page may have made another question of it.
-    if (hit && !kept(it) && live && probe().state === 'form' && collect().some(x => x.el === el && x.id === it.id && (a.from !== 'draft' || answered(x))) && press(hit.el)) {
+    const same = all => all.some(x => x.el === el && x.id === it.id && (a.from !== 'draft' || answered(x))) ||
+      !all.some(x => x.el === el) && el.isConnected && !!asked0 && asks() === asked0 && popup().some(b => b.contains(hit.el) && b.matches('[role=dialog],dialog'));
+    if (hit && !kept(it) && live && probe().state === 'form' && same(collect()) && press(hit.el)) {
       await wait(150);
       const now = fold(comboText(el)), want = fold(hit.text);
       if (kept(it)) return false;
@@ -738,12 +748,61 @@ FILL = r"""(() => {
     }
     if (kept(it)) return false;
     if (typable && el.value !== was) write(el, was);
+    else if (!typable && search && search.value) write(search, '');
     if (isOpen(el) && !typable) press(el);  // the same control closes its own list; Escape could close the whole dialog
     else if (!typable && read().length && !el.hasAttribute('aria-expanded')) press(el);
     leave(el);
     if (el.blur) el.blur();
     return false;
   };
+
+  // ---- a list of places that comes up a moment after the box was filled: typed text alone is no answer there
+  const PLACE = /\b(?:address|street|city|town|location|locality|suburb|district|area|postcode|zip)\b/;
+  const mayList = it => it.kind === 'text' && !it.list && it.el.tagName === 'INPUT' && /^(?:text|search)$/.test(it.el.type) && PLACE.test(fold(it.label));
+  const looks = [], late = new WeakSet();
+  const lateLists = async () => {
+    let cleared = false;
+    for (const {it, a, drawn, at} of looks.splice(0)) {
+      const el = it.el, first = fold(a.value).split(' ')[0];
+      const near = o => { const p = o.el.getBoundingClientRect(), b = el.getBoundingClientRect(); return p.left < b.right + 200 && p.right > b.left - 200 && p.top < b.bottom + 400 && p.bottom > b.top - 400; };
+      const read = () => { const o = optionsNow(el, drawn, drawn).filter(x => !x.off && !x.el.closest('label,nav,header,footer') && !LOADING.test(x.text) && !NONE.test(x.text) && near(x)); return o.some(x => fold(x.text).split(' ').includes(first)) ? o : []; };
+      const o = await settle(read, Math.max(200, 1300 - (Date.now() - at)));
+      if (!live) return false;
+      if (!o.length || !el.isConnected || kept(it)) continue;
+      const hit = choose(o, a);
+      if (hit && probe().state === 'form' && press(hit.el)) {
+        await wait(150);
+        const now = it.value();
+        if (now && [hit.text, a.value].some(v => fold(v) === fold(now))) { wroteAt.set(el, now); agreed.set(it.id, now); continue; }
+      }
+      if (kept(it)) continue;
+      write(el, ''); fire(el, 'change'); leave(el);
+      filled--; if (a.from === 'draft') drafted--;
+      const k = filledLabels.lastIndexOf(it.label.slice(0, 80)); if (k >= 0) filledLabels.splice(k, 1);
+      done.delete(el); wroteAt.delete(el); agreed.delete(it.id);
+      late.add(el); tried.add(it.id); seenOptions.set(it.id, o.length <= 150 ? o : []); cleared = true;
+    }
+    return cleared;
+  };
+  // What only the filler knows about a control: a phone box beside a drawn country picker is typed into, a typed part of a
+  // date holds nothing while it shows "MM", and a box whose list came late is a list.
+  const asFilled = it => {
+    const el = it.el, b = it.codeBox;
+    if (late.has(el)) return Object.assign(it, {kind: 'combo', found: [], value: () => comboText(el)});
+    if (it.kind === 'combo' && el.tagName === 'INPUT' && el.type === 'tel' && el.getAttribute('role') !== 'combobox'
+        && !(b && /^(?:select|combo)$/.test(b.kind) && (/\bcode\b/.test(fold(b.d.question)) || b.options.some(o => /\+\d/.test(o.text))))) return Object.assign(it, {kind: 'text', value: () => clean(el.value)});
+    if (el.getAttribute('role') === 'spinbutton' && it.kind === 'rich') return Object.assign(it, {part: true, value: () => /\d/.test(el.innerText) ? clean(el.innerText) : ''});
+    return it;
+  };
+  // Required questions in a tab nobody opened yet. They are named; the owner opens the tab and they are filled then.
+  const inTabs = () => docsNow().flatMap(doc => [...doc.querySelectorAll('[role=tab][aria-controls]')].flatMap(t => {
+    const box = doc.getElementById(t.getAttribute('aria-controls')), form = box && box.closest('form');
+    if (!box || vis(box) || !vis(t) || box.querySelector('input[type=password]') || !items.some(i => i.el.form && i.el.form === form)) return [];
+    const say = e => clean(e.labels && e.labels[0] && e.labels[0].textContent) || e.getAttribute('aria-label') || '';
+    const empty = e => /^(?:radio|checkbox)$/.test(e.type) ? !e.checked && ![...form.elements].some(x => x.checked && x.name && x.name === e.name) : !clean(e.value);
+    return [...box.querySelectorAll('input:not([type=hidden]),select,textarea')].filter(e => !e.disabled && say(e) && (e.required || e.getAttribute('aria-required') === 'true' || /[*\u2731]\s*$/.test(say(e))) && empty(e))
+      .map(e => ({id: hash('tab|' + t.getAttribute('aria-controls') + '|' + (e.name || e.id) + '|' + say(e)), label: (bare(say(e)) + ' (in the tab "' + clean(t.innerText).slice(0, 40) + '")').slice(0, 120), reason: 'control', now: ''}));
+  }));
 
   // ---- passes
   const started = Date.now(), path = location.pathname, touched = owner.touched, done = new WeakSet(), tried = new Set();
@@ -771,7 +830,8 @@ FILL = r"""(() => {
   };
   const pass = () => {
     passes++;
-    items = collect();
+    docsNow().forEach(doc => { try { (""" + UNFOLD_JS + r""")(doc); } catch (_) {} });
+    items = collect().map(asFilled);
     items.forEach(it => seenIds.add(it.id));
     let missing = 0, firstMissing = null;
     const missingLabels = [], manual = [], questions = [], combos = [], open = new Map();
@@ -786,7 +846,7 @@ FILL = r"""(() => {
         if (!now && (it.req || asksConsent)) byHand(it, asksConsent ? 'consent' : 'private');
         continue;
       }
-      if (it.kind === 'unknown' || it.state !== 'ok') {  // seen, but nothing here can answer it
+      if (it.kind === 'unknown' || it.state !== 'ok' || it.part) {  // seen, but nothing here can answer it
         if (it.req && (it.kind === 'unknown' || !now)) byHand(it, 'control');
         continue;
       }
@@ -805,11 +865,11 @@ FILL = r"""(() => {
       } else if (!held) {
         const answer = a || (now ? null : instant(it));
         if (answer) {
-          const at = cursor();
+          const at = cursor(), drawn = mayList(it) ? new Set(find('[role=option],' + LEAF).filter(vis)) : null;
           owner.acting = true;
           let ok;
           try { ok = apply(it, answer); } finally { owner.acting = false; giveBack(at); }
-          if (ok) { wrote(it, answer); continue; }
+          if (ok) { wrote(it, answer); if (drawn) looks.push({it, a: answer, drawn, at: Date.now()}); continue; }
           if (ok === null) continue;
         }
       }
@@ -835,6 +895,7 @@ FILL = r"""(() => {
       firstMissing = firstMissing || it.el;
       if (missingLabels.length < 8) missingLabels.push(it.label.slice(0, 60));
     }
+    manual.push(...inTabs().filter((x, k, all) => all.findIndex(y => y.id === x.id) === k));
     // Empty fields come before the ones the page filled, required ones before the others.
     questions.sort((a, b) => !!a.now - !!b.now || b.required - a.required);
     manual.sort((a, b) => (a.reason === 'control') - (b.reason === 'control'));
@@ -858,9 +919,9 @@ FILL = r"""(() => {
   // left: listed fields the owner has not answered in the meantime; resume: the resume field now holds a file.
   const peek = () => {
     if (probe().state !== 'form') return {};
-    const now = collect(), at = new Map(now.map(i => [i.id, i])), r = findResume();
-    const waits = q => { const i = at.get(q.id); return !!i && !(i.els || [i.el]).some(e => touched.has(e) && i.value()) && i.value() === q.now; };
-    return {fresh: live ? 0 : now.filter(i => !i.value() && !seenIds.has(i.id) && i.label && i.kind !== 'unknown' && i.state === 'ok' &&
+    const now = collect().map(asFilled), at = new Map(now.map(i => [i.id, i])), r = findResume(), folded = new Set(inTabs().map(x => x.id));
+    const waits = q => { const i = at.get(q.id); if (folded.has(q.id)) return true; return !!i && !(i.els || [i.el]).some(e => touched.has(e) && i.value()) && i.value() === q.now; };
+    return {fresh: live ? 0 : now.filter(i => !i.value() && !seenIds.has(i.id) && i.label && i.kind !== 'unknown' && !i.part && i.state === 'ok' &&
         !PRIVATE.test(fold(i.label)) && !(i.kind === 'check' && !i.req)).length,
       left: [...(last.questions || []), ...(last.manual || [])].filter(waits).map(q => q.id),
       resume: r.how === 'found' && hasFile(r)};
@@ -877,6 +938,7 @@ FILL = r"""(() => {
         if (surface.state !== 'form') return finish();
       }
       let combos = first || pass();
+      if (looks.length && await lateLists()) combos = pass();
       for (let round = 0; combos.length && live && round < 4; round++) {
         for (const it of combos) {
           if (!live || !it.el.isConnected || kept(it)) continue;
@@ -890,6 +952,7 @@ FILL = r"""(() => {
         }
         if (!live || location.pathname !== path) return finish();
         combos = pass();
+        if (looks.length && await lateLists()) combos = pass();
       }
       watch();
     } catch (_) {
@@ -909,7 +972,7 @@ FILL = r"""(() => {
   Object.defineProperty(window, '__nrCopilot', {value: Object.freeze({status: report, stop: finish, show, peek, touched, spent: used, wroteAt, agreed, asked: listed, ids, given}), configurable: true, enumerable: false});
   watch();
   const combos = pass();
-  if (combos.length) step(combos);
+  if (combos.length || looks.length) step(combos);
   // Fields shown by a class change or a slow script are not always seen as a mutation.
   for (const ms of [700, 2000, 4500, 9000, 15000]) setTimeout(() => { if (live && !busy) step(); }, ms);
   setTimeout(finish, 20500);

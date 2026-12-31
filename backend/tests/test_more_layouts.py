@@ -4,8 +4,8 @@ the employer would have received. On top of that:
   - what is reported must be true: "applied" only when the page was sent once, never "maybe sent" when the site refused
   - text nobody can see never reaches the owner's question (nor the AI, which gets the same question)
 KNOWN_* list the pages that fail today, with the number of the finding in reports/hunt-layouts. Strict: a page that works
-again fails the run until its line is removed. `--runxfail` shows the failures. With the five fix branches joined three lines of
-KNOWN_SERVER must go: site_says_already_applied, site_says_job_is_closed (work/forms), required_word_glued_to_the_label (work/answers). LAYOUT_RESULTS=<file> keeps a line per page."""
+again fails the run until its line is removed. `--runxfail` shows the failures.
+LAYOUT_RESULTS=<file> keeps a line per page."""
 import functools
 import http.server
 import json
@@ -31,20 +31,12 @@ KNOWN_SERVER: dict[str, str] = {
     "helper_texts_below_known_boxes": "L5", "example_answer_beside_the_box": "L5", "steps_with_side_menu": "L5",
     "numbered_questions": "L6",
     "instruction_in_invisible_letters": "L7",
-    "required_error_only_at_the_top": "L8", "refusal_in_another_language": "L8", "site_says_already_applied": "L8", "site_says_job_is_closed": "L8",
     "birth_date_day_month_name_year": "L9",
     "birth_date_month_first_lists": "L10", "phone_in_three_boxes": "L10",
     "salary_in_lakh_and_thousand_lists": "L11", "slider_with_two_handles": "L11",
     "phone_group_with_country_list": "L12",
-    "location_needs_the_hidden_coordinates": "L13",
-    "tag_box_only_from_the_list": "L14",
-    "submit_is_a_link": "L15", "arabic_yes_no_and_country": "L15", "right_to_left_labels_beside": "L15",
-    "consent_gate_asks_place_and_language": "L16",
-    "one_question_per_page_choice_moves_on": "L17",
-    "tabs_second_tab_has_required": "L18", "terms_must_be_scrolled_first": "L18", "one_question_in_its_own_frame": "L18",
     "picture_choices_alt_text": "L19",
-    "chosen_js_over_hidden_select": "L20", "menu_opens_on_hover_only": "L20",
-    "label_with_tooltip_text_inside": "item 22", "required_word_glued_to_the_label": "item 22",
+    "label_with_tooltip_text_inside": "item 22",
 }
 KNOWN_PHONE: dict[str, str] = {
     "label_named_by_two_ids": "L2",
@@ -55,11 +47,7 @@ KNOWN_PHONE: dict[str, str] = {
     "instruction_in_invisible_letters": "L7", "instruction_in_background_colour": "L7",
     "slider_with_two_handles": "L11",
     "phone_group_with_country_list": "L12",
-    "location_needs_the_hidden_coordinates": "L13",
-    "tabs_second_tab_has_required": "L18",
     "picture_choices_alt_text": "L19",
-    "chosen_js_over_hidden_select": "L20",
-    "date_of_three_typed_parts": "L21", "options_arrive_after_a_wait": "L21", "search_box_inside_the_menu": "L21", "phone_flag_picker_starts_abroad": "L21",
     "label_with_tooltip_text_inside": "item 22", "required_word_glued_to_the_label": "item 22",
 }
 

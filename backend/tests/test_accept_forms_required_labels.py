@@ -47,7 +47,7 @@ def test_a_typing_hint_behind_the_label_does_not_hide_what_his_profile_knows(fac
     assert act == "fill" and same(label, value, KNOWN[label]), (HINTS[hint].format(label), act, value, why)
 
 
-@pytest.mark.parametrize("label", ["EmailRequired", "Phone Required", "Legal First NameRequired", "ZIP Code Required"])
+@pytest.mark.parametrize("label", ["Last NameRequired", "Full Name Required", "EmailRequired field", "Phone (Required)", "City*Required"])
 def test_the_phone_answers_the_marked_label_too(profile, label):  # noqa: F811
     """The app on his phone asks the server through answer_questions()."""
     got = master_profile_qa.answer_questions([{"id": "q", "question": label, "kind": "text"}], profile=profile, job=WHERE, cfg={"provider": "none"})[0]

@@ -926,11 +926,14 @@ IDENTITY_LABELS = {
         "ko": "이름|성명|성함|전체이름|이름전체|성과이름|성및이름|본인성명|지원자성명|지원자이름",
         "ar": "الاسم|الاسم الكامل|الاسم بالكامل|اسمك|اسمك الكامل|الاسم الاول واسم العايلة|الاسم الاول واسم العائلة",
         "he": "שם|השם|שם מלא|השם המלא|שמך|שמך המלא|שם פרטי ושם משפחה|שם פרטי ומשפחה",
+        "zh": "姓名|全名|真实姓名|真實姓名|中文姓名|申请人姓名|申請人姓名|应聘者姓名|候选人姓名", "ja": "氏名|お名前|名前|ご氏名|ご芳名|フルネーム|応募者氏名|姓名",
+        "ru": "фио|ф и о|полное имя|фамилия имя отчество|имя и фамилия|фамилия и имя|фамилия имя|ваше имя и фамилия|ваше фио", "tr": "ad soyad|adı soyadı|adınız soyadınız|ad ve soyad|adınız ve soyadınız|tam ad|tam adınız|isim soyisim",
         "en": "name|full name|your name|complete name"},
     "First name": {
-        "hi": "पहला नाम|प्रथम नाम|फर्स्ट नेम", "ko": "이름만", "ar": "الاسم الاول|اسمك الاول", "he": "שם פרטי|השם הפרטי|שמך הפרטי", "en": "first name|given name"},
+        "hi": "पहला नाम|प्रथम नाम|फर्स्ट नेम", "ko": "이름만", "ar": "الاسم الاول|اسمك الاول", "he": "שם פרטי|השם הפרטי|שמך הפרטי", "zh": "名", "ja": "名(漢字)", "ru": "имя|ваше имя", "tr": "adınız|isminiz|ilk ad",
+        "es": "nombre de pila", "en": "first name|given name"},
     "Last name": {
-        "hi": "उपनाम|अंतिम नाम|कुलनाम|कुल नाम|सरनेम|लास्ट नेम", "ko": "성|성씨", "ar": "اسم العائلة|الاسم الاخير|اسم عائلتك", "he": "שם משפחה|שם המשפחה|שם משפחתך", "en": "last name|surname|family name"},
+        "hi": "उपनाम|अंतिम नाम|कुलनाम|कुल नाम|सरनेम|लास्ट नेम", "ko": "성|성씨", "ar": "اسم العائلة|الاسم الاخير|اسم عائلتك", "he": "שם משפחה|שם המשפחה|שם משפחתך", "zh": "姓|姓氏", "ja": "姓(漢字)|苗字|名字(姓)", "ru": "фамилия|ваша фамилия", "tr": "soyad|soyadı|soyadınız|soyisim", "en": "last name|surname|family name"},
     "Email address": {
         "hi": "ईमेल|ईमेल पता|ई मेल|ई मेल पता|ईमेल आईडी|ई मेल आईडी|ईमेल आइडी|ईमेल एड्रेस|मेल आईडी",
         "ko": "이메일|이메일주소|전자우편|전자우편주소|전자메일|전자메일주소|메일주소|email주소|이메일확인",
@@ -938,6 +941,7 @@ IDENTITY_LABELS = {
         "he": "אימייל|האימייל|דואל|דואר אלקטרוני|כתובת אימייל|כתובת האימייל|כתובת דואל|כתובת דואר אלקטרוני|מייל|כתובת מייל|אימייל שלך|כתובת האימייל שלך|כתובת המייל שלך",
         "zh": "邮箱|邮箱地址|电子邮箱|电子邮箱地址|电子邮件|电子邮件地址|邮件地址|电邮|电邮地址|email地址|電子郵件|電子郵件地址|電子郵箱|電子信箱|電郵|電郵地址|郵箱|email信箱|个人邮箱|個人郵箱",
         "ja": "メールアドレス|メール|eメール|eメールアドレス|emailアドレス|電子メール|電子メールアドレス|メルアド|メールアドレス確認用|メールアドレス確認",
+        "ru": "электронная почта|адрес электронной почты|ваша электронная почта|эл почта|e mail адрес|email адрес|имейл|почта", "tr": "e posta|eposta|e posta adresi|eposta adresi|e posta adresiniz|eposta adresiniz|e postanız",
         "en": "email|e mail|email address|e mail address|email id"},
     "Phone number": {
         "hi": "फोन|फोन नंबर|मोबाइल|मोबाइल नंबर|दूरभाष|संपर्क नंबर|मोबाइल नं|फोन नं|मोबाइल संख्या|फोन संख्या|दूरभाष संख्या|दूरभाष नंबर|मोबाइल फोन नंबर|मोबाइल फोन|टेलीफोन नंबर",
@@ -946,8 +950,56 @@ IDENTITY_LABELS = {
         "he": "טלפון|הטלפון|מספר טלפון|מספר הטלפון|טלפון נייד|מספר טלפון נייד|נייד|מספר נייד|מספר הנייד|פלאפון|מספר פלאפון|טלפון סלולרי|מספר הטלפון שלך|הטלפון שלך|מספר הטלפון הנייד שלך",
         "zh": "电话|电话号码|手机|手机号|手机号码|联系电话|移动电话|移动电话号码|電話|電話號碼|手機|手機號|手機號碼|手機號碼|聯絡電話|聯絡電話號碼|行動電話|行動電話號碼|流動電話|個人電話|个人手机",
         "ja": "電話番号|携帯電話|携帯電話番号|携帯番号|携帯|連絡先電話番号|日中連絡のつく電話番号|tel",
+        "ru": "телефон|номер телефона|ваш телефон|ваш номер телефона|мобильный телефон|номер мобильного телефона|мобильный|контактный телефон", "tr": "telefon numarası|telefon numaranız|cep telefonu|cep telefonu numarası|cep telefonunuz|telefonunuz|cep numarası",
         "en": "phone|phone number|mobile|mobile number|telephone|telephone number|cell phone|contact number"},
+    # ---- who somebody else in the block is: the boxes beside such a label are not the applicant's
+    "Relationship": {
+        "hi": "रिश्ता|संबंध|सम्बन्ध|आपसे संबंध|आपसे रिश्ता|आवेदक से संबंध", "ko": "관계|본인과의관계|지원자와의관계|지원자와관계|본인과관계", "ar": "صلة القرابة|القرابة|العلاقة|درجة القرابة|صلة القرابة بك", "he": "קרבה|קשר|קירבה|קרבת משפחה|סוג הקשר|הקשר אליך",
+        "zh": "关系|與您的關係|与您的关系|与本人关系|與本人關係|与申请人关系|關係|亲属关系", "ja": "続柄|関係|ご関係|本人との関係|応募者との関係|本人との続柄|あなたとの関係",
+        "ru": "степень родства|кем приходится|отношение к вам|родство", "tr": "yakınlık|yakınlık derecesi|yakınlığı|akrabalık derecesi|ilişki",
+        "de": "verwandtschaftsgrad|verwandtschaftsverhältnis|beziehung|beziehung zu ihnen|verhältnis zu ihnen|beziehung zum bewerber", "fr": "lien de parenté|lien|lien avec vous|relation|lien avec le candidat|lien de parenté avec vous",
+        "es": "parentesco|relación|relación con usted|relación con el candidato|vínculo", "pt": "parentesco|grau de parentesco|relação|relação com você|relação com o candidato|vínculo", "it": "parentela|grado di parentela|relazione|rapporto con lei|relazione con il candidato",
+        "nl": "relatie|verwantschap|relatie tot u|relatie met u|relatie tot sollicitant", "pl": "pokrewieństwo|stopień pokrewieństwa|relacja|relacja z kandydatem"},
+    # ---- numbers and cards of a state: named, so that only the owner answers them
+    "Passport number": {
+        "hi": "पासपोर्ट नंबर|पासपोर्ट संख्या", "ko": "여권번호", "ar": "رقم جواز السفر|رقم الجواز", "he": "מספר דרכון|מספר הדרכון", "zh": "护照号码|护照号|護照號碼", "ja": "パスポート番号|旅券番号", "ru": "номер паспорта|серия и номер паспорта|паспортные данные", "tr": "pasaport numarası|pasaport no",
+        "de": "reisepassnummer|passnummer|nummer des reisepasses", "fr": "numéro de passeport|n de passeport", "es": "número de pasaporte|pasaporte número", "pt": "número do passaporte|número de passaporte", "it": "numero di passaporto|numero passaporto|numero del passaporto", "nl": "paspoortnummer", "pl": "numer paszportu|nr paszportu"},
+    "National ID number": {
+        "hi": "पहचान पत्र संख्या|पहचान पत्र नंबर", "ko": "주민등록번호|주민번호|외국인등록번호", "ar": "رقم الهوية|رقم الهوية الوطنية|رقم بطاقة الهوية|رقم الاقامة|الرقم القومي|رقم الهوية الاماراتية", "he": "תעודת זהות|מספר תעודת זהות|מספר זהות|תז|מספר תז", "zh": "身份证号码|身份证号|身份证|身份證號碼|身份證字號|居民身份证号码|证件号码",
+        "ja": "マイナンバー|個人番号|マイナンバーカード番号|在留カード番号", "ru": "номер удостоверения личности|номер id карты", "tr": "tc kimlik no|tc kimlik numarası|t c kimlik no|t c kimlik numarası|kimlik numarası|kimlik no", "de": "personalausweisnummer|ausweisnummer|nummer des personalausweises",
+        "fr": "numéro de carte d'identité|numéro de carte nationale d'identité|numéro cni", "es": "dni|dni nie|dni o nie|número de dni|número de dni o nie|número de nie|número de dni nie|curp|cédula de identidad|número de cédula", "pt": "rg|número do rg|número de rg|cartão de cidadão|número do cartão de cidadão", "it": "numero carta d'identità|numero di carta d'identità|numero della carta d'identità",
+        "nl": "bsn|bsn nummer|burgerservicenummer", "pl": "pesel|numer pesel|nr pesel|numer dowodu osobistego|nr dowodu osobistego"},
+    "Tax ID number": {
+        "ru": "инн", "tr": "vergi numarası|vergi kimlik numarası|vergi no", "de": "steuer id|steuer identifikationsnummer|steueridentifikationsnummer|steuernummer|steuerliche identifikationsnummer|idnr", "fr": "numéro fiscal|numéro d'identification fiscale", "es": "nif|número de identificación fiscal|rfc", "pt": "cpf|número do cpf|número de cpf|nif|número de contribuinte", "it": "codice fiscale", "pl": "nip|numer nip"},
+    "Social security number": {
+        "ko": "사회보장번호", "ar": "رقم الضمان الاجتماعي|رقم التامين الاجتماعي", "zh": "社保号|社会保障号码", "ja": "基礎年金番号|年金番号|雇用保険番号|雇用保険被保険者番号", "ru": "снилс|номер снилс", "tr": "sgk numarası|sosyal güvenlik numarası", "de": "sozialversicherungsnummer|sv nummer|rentenversicherungsnummer",
+        "fr": "numéro de sécurité sociale|n de sécurité sociale", "es": "número de la seguridad social|número de seguridad social|número de afiliación a la seguridad social", "pt": "número da segurança social|pis|pis pasep|número do pis|nis", "it": "numero di previdenza sociale"},
+    "Driving licence number": {
+        "hi": "ड्राइविंग लाइसेंस नंबर|ड्राइविंग लाइसेंस संख्या", "ko": "운전면허번호|운전면허증번호", "ar": "رقم رخصة القيادة", "he": "מספר רישיון נהיגה", "zh": "驾驶证号|驾照号码|驾驶证号码", "ja": "運転免許証番号|免許証番号", "ru": "номер водительского удостоверения", "tr": "ehliyet numarası|sürücü belgesi numarası",
+        "de": "führerscheinnummer", "fr": "numéro de permis de conduire", "es": "número de licencia de conducir|número de carné de conducir|número de permiso de conducir", "pt": "número da carteira de motorista|número da cnh|cnh", "it": "numero di patente|numero patente", "nl": "rijbewijsnummer", "pl": "numer prawa jazdy"},
+    "PAN number": {"hi": "पैन नंबर|पैन|पैन कार्ड|पैन कार्ड नंबर|पैन संख्या"},
+    "Aadhaar number": {"hi": "आधार नंबर|आधार|आधार संख्या|आधार कार्ड|आधार कार्ड नंबर|आधार कार्ड संख्या"},
 }
+# Headings of a block that is about somebody else or an earlier time, as parts of words (regular expressions, lower case). A page
+# keeps such a heading even when it stands over all of its boxes. Short words stand between ( ) and count only as whole words.
+HEADINGS_OF_OTHERS = {
+    "de": "notfall|vorgesetzt|angehörig|ehegatt|ehefrau|ehemann|früher|vorherig|(vater|mutter|eltern|kind|bürge)", "fr": "urgence|référen|conjoint|époux|épouse|précédent|antérieur|(père|mère|enfant|enfants|tuteur)",
+    "es": "emergencia|cónyuge|familiar|anterior|(padre|madre|padres|hijo|hija|tutor)", "pt": "emergência|cônjuge|anterior|(pai|mãe|filho|filha)", "it": "emergenza|coniug|genitor|precedent|(padre|madre|figlio|figlia)",
+    "nl": "echtgeno|vorige|noodcontact|noodgeval|(vader|moeder|ouders|kind)", "pl": "nagły|nagłym|awaryj|małżon|rodzic|poprzedni|(ojciec|ojca|matka|matki|dziecko)",
+    "ru": "экстрен|чрезвычайн|контактное лицо|контактного лица|рекоменд|поручител|супруг|родител|родствен|предыдущ|прежн|руководител|(отец|отца|мать|матери|семья|семьи|ребенок|ребенка|ребёнок|ребёнка)", "tr": "acil|referans|ebeveyn|yakınınız|önceki|(anne|baba|eş|eşiniz|veli|çocuk)",
+    "hi": "आपात|संदर्भ|रेफरेंस|पिता|माता|पति|पत्नी|अभिभावक|परिवार|पिछल", "ko": "비상|긴급|추천인|보호자|부모|아버지|어머니|배우자|가족|이전|전 직장|상사|평판",
+    "ar": "طوارئ|الطوارئ|مرجع|المراجع|المعرف|والد|الزوج|ولي الأمر|العائلة|أقارب|السابق|(الأب|الأم)", "he": "חירום|ממליץ|ממליצים|הורים|בן זוג|בת זוג|קודם|קודמת|(אב|אם)",
+    "zh": "紧急|緊急|推荐人|推薦人|证明人|證明人|父|母|家长|家長|配偶|家属|家屬|家庭|监护|監護|担保|上一", "ja": "推薦者|保護者|家族|身元保証|前職|以前",
+}
+# Headings that only say "your own details", in the same languages.
+OWN_HEADINGS = {
+    "ko": "기본 ?정보|개인 ?정보|인적 ?사항|지원자 ?정보|연락처 ?정보", "zh": "基本信息|个人信息|个人资料|联系方式|联系信息|申请人信息|個人資料|基本資料|聯絡資料|聯絡方式", "ja": "基本情報|個人情報|応募者情報|ご?連絡先|連絡先情報",
+    "ar": "المعلومات الشخصية|البيانات الشخصية|معلومات شخصية|معلومات الاتصال|بيانات الاتصال|معلومات التواصل", "he": "פרטים אישיים|פרטי קשר|פרטי התקשרות|מידע אישי",
+    "ru": "личные данные|персональные данные|контактные данные|контактная информация|личная информация|основная информация|контакты", "tr": "kişisel bilgiler|kişisel bilgileriniz|iletişim bilgileri|iletişim bilgileriniz|temel bilgiler",
+}
+# "(예: ...)", "(例: ...)" and the names that stand in such an example.
+EXAMPLE_WORDS = "예시|예|例如|例えば|例|مثال|مثلا|לדוגמה|דוגמה|उदाहरण|जैसे|например|пример|örneğin|örnek|örn|z b|zb|beispiel|ex|exemple|ejemplo|p ej|exemplo|esempio|es|bijv|np|e\\.?g|example"
+SPECIMEN_NAMES = "홍길동|길동|홍|山田 ?太郎|山田|太郎|张三|張三|李四|王小明|राम कुमार|राहुल शर्मा|محمد احمد|محمد أحمد|ישראל ישראלי|иван иванов|иванов иван(?: иванович)?|ahmet yılmaz|max mustermann|erika mustermann|jean dupont|juan pérez|john doe|jane doe|john smith"
 # How such a label is asked for politely: what stands before and after it, in the same writing.
 IDENTITY_AROUND = {
     "hi": (r"कृपया (?:अपना |अपनी )?|अपना |अपनी |आपका |आपकी ", r" क्या है| दर्ज करें| लिखें| भरें| बताएं"),
@@ -956,9 +1008,11 @@ IDENTITY_AROUND = {
     "he": (r"(?:נא |אנא )?(?:להזין |הזן |הזינו |הכנס |הכניסו |למלא |מלאו )(?:את )?|מה ה?", r""),
     "zh": (r"(?:请|請)?(?:输入|輸入|填写|填寫|提供)?(?:您的|你的)?", r""),
     "ja": (r"[ごお]", r"を?(?:ご?入力|ご?記入)(?:してください|ください|下さい)?"),
+    "ru": (r"(?:пожалуйста )?(?:введите |укажите |напишите )(?:ваше |ваш |вашу |ваши |свое |свой |свою )?", r""),
+    "tr": (r"lutfen ", r" giriniz| girin| yaziniz| yazin"),
 }
 # "Name" and nothing more. Beside a box for the family name it is the first name.
-BARE_NAMES = frozenset("name|नाम|आपका नाम|이름|الاسم|اسمك|שם|השם|שמך".split("|"))
+BARE_NAMES = frozenset("name|नाम|आपका नाम|이름|الاسم|اسمك|שם|השם|שמך|名前|お名前".split("|"))
 
 OPTIONS = {
     "de": {"ja": "Yes", "nein": "No", "nie": "Never", "sofort": "Immediately", "ab sofort": "Immediately", "männlich": "Male", "weiblich": "Female",

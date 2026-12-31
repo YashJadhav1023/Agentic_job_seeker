@@ -241,7 +241,9 @@ def _kiro(prompt: str, c: dict) -> str:
     except subprocess.TimeoutExpired as e:
         raise LLMError("kiro-cli timed out", transient=True) from e
     if r.returncode != 0:
-        raise LLMError(keys.redact(f"kiro-cli exit {r.returncode}: {ANSI.sub('', r.stderr or r.stdout)[-300:]}"))
+        err = LLMError(keys.redact(f"kiro-cli exit {r.returncode}: {ANSI.sub('', r.stderr or r.stdout)[-300:]}"))
+        err.provider_text = True  # the tool reports a refused key or empty credits only in words
+        raise err
     _record_usage({}, requests=1)
     return r.stdout
 
@@ -385,6 +387,7 @@ def _invoke_core(prompt: str, c: dict, retries: int, text: bool, ctx: dict):
     retries_left = max(0, int(retries))
     switched = False
     last = None
+    timeouts = 0
     while True:
         try:
             ctx["model"] = c.get("model") or c.get("fallback_model") or ""
@@ -402,9 +405,22 @@ def _invoke_core(prompt: str, c: dict, retries: int, text: bool, ctx: dict):
             status = getattr(e, "status", None)
             if status == 429:
                 _record_usage({}, rate_limits=1)
-            kind = keys.classify(status, str(e)) if key_name else ""
+            timeouts += status is None and _failure_kind(e) == "timeout"
+            # Without a status the error text is the model's own reply, which may contain any word.
+            kind = keys.classify(status, str(e)) if status is not None or getattr(e, "provider_text", False) else ""
             if kind in ("invalid", "credits"):  # auth/credits need a human; rate limits never pause the provider
-                keys.mark_failed(key_name, kind)
+                if key_name:
+                    keys.mark_failed(key_name, kind)
+                break
+            if kind == "model_gone":
+                fb_model = str(c.get("fallback_model") or "")
+                _model_gone(str(c.get("model") or ""), fb_model)
+                if provider == "openai" and fb_model and fb_model != c.get("model") and not switched:
+                    c["model"] = fb_model
+                    switched = True
+                    continue
+                break
+            if kind in ("too_large", "blocked"):  # the same request would get the same answer
                 break
             transient = status == 429 or (status is not None and status >= 500) or kind == "rate_limited"
             if transient:
@@ -433,8 +449,20 @@ def _invoke_core(prompt: str, c: dict, retries: int, text: bool, ctx: dict):
             break
     err = LLMError(keys.redact(str(last)), status=getattr(last, "status", None),
                    retry_after=getattr(last, "retry_after", None), transient=is_transient(last))
+    err.timeouts = timeouts
     err.called = True  # a request was attempted (as opposed to the provider being unavailable up front)
     raise err from None  # never let a key value leave through an error message
+
+
+def _model_gone(model: str, fallback: str) -> None:
+    """The provider retired the configured model: tell the owner (once a week), the fallback model goes on meanwhile."""
+    try:
+        import alerts
+        alerts.send(core.load_profile(), f"model_gone:{model}:{datetime.now():%G-%V}", "AI model no longer available",
+                    f"The AI provider no longer offers {model}. " + (f"{fallback} is used instead. " if fallback and fallback != model else "")
+                    + "Choose another model in the AI settings.", kind="key_alert")
+    except Exception:  # noqa: BLE001 - an alert must never break a model call
+        pass
 
 
 def _breaker_name(c: dict) -> str:
@@ -501,11 +529,10 @@ def _chat(prompt: str, c: dict | None, retries: int, text: bool, *, system: str 
     name = _breaker_name(c)
     gate, probe_token = "closed", 0.0
     stale_sec = max(resilience.PROBE_STALE_SEC, resilience._num(c.get("timeout_sec"), 60.0) * 2 + 60.0)
-    if fb_c:  # with nowhere to fail over to, the primary is always tried
-        try:
-            gate, probe_token = resilience.acquire_gate(name, stale_sec=stale_sec)
-        except Exception:  # noqa: BLE001
-            gate, probe_token = "closed", 0.0
+    try:  # also with nowhere to fail over to: waiting for a dead provider again and again uses up the caller's own time
+        gate, probe_token = resilience.acquire_gate(name, stale_sec=stale_sec)
+    except Exception:  # noqa: BLE001
+        gate, probe_token = "closed", 0.0
     if gate == "open":
         primary_err = LLMError("primary LLM circuit open", transient=True)
     else:
@@ -517,11 +544,14 @@ def _chat(prompt: str, c: dict | None, retries: int, text: bool, *, system: str 
         except LLMError as e:
             primary_err = e
             cooldown = resilience._num(c.get("breaker_cooldown_sec"), 60.0)
-            if getattr(e, "called", False) and is_transient(e):
-                _breaker(lambda: resilience.record_failure(
-                    name, _int(c.get("breaker_threshold")) or 3, cooldown,
-                    _failure_kind(e), e.retry_after,
-                    probe_token=probe_token if gate == "probe" else None, gate=gate))
+            # Without a second provider only a dead one pauses: a rate limit or an unusable reply answers at once.
+            dead = e.status != 429 and (e.status is not None or _failure_kind(e) in ("timeout", "transient"))
+            if getattr(e, "called", False) and is_transient(e) and (fb_c or dead or gate == "probe"):
+                for _ in range(max(1, getattr(e, "timeouts", 0))):  # each wait counts, not each question
+                    _breaker(lambda: resilience.record_failure(
+                        name, _int(c.get("breaker_threshold")) or 3, cooldown,
+                        _failure_kind(e), e.retry_after,
+                        probe_token=probe_token if gate == "probe" else None, gate=gate))
             elif gate == "probe":  # the probe died on something else: re-open so the next caller probes later
                 _breaker(lambda: resilience.record_failure(
                     name, 1, cooldown, "error", probe_token=probe_token, gate=gate))

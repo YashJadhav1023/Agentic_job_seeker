@@ -51,68 +51,132 @@ def _invoke(origin, handler, args):
 
 def _due(key: str, hours: float, now: datetime) -> bool:
     last = core.kv_get(f"scheduler:{key}:last")
-    return not last or now - datetime.fromisoformat(last) >= timedelta(hours=hours)
+    if not last or now - datetime.fromisoformat(last) >= timedelta(hours=hours):
+        return True
+    return datetime.fromisoformat(last) - now > timedelta(hours=1)  # the clock was corrected backwards
+
+
+def _isolated(name: str, fn, now: datetime, out: dict) -> None:
+    """Run one timer. Its failure is kept, tried again after a growing pause (at most an hour) and told to the owner once
+    when it keeps failing; it never stops the timers behind it."""
+    import services
+    try:
+        retry = core.kv_get(f"scheduler:{name}:retry") or {}
+        if retry and now < datetime.fromisoformat(retry["at"]) and now >= datetime.fromisoformat(retry["failed"]):
+            return
+        fn()
+        if retry:
+            core.kv_set(f"scheduler:{name}:retry", {})
+            services.up(f"timer {name}")
+    except Exception as e:  # noqa: BLE001
+        print(f"scheduler timer {name} failed: {type(e).__name__}: {e}", flush=True)
+        out[name] = {"error": f"{type(e).__name__}: {str(e)[:160]}"}
+        try:
+            n = int((core.kv_get(f"scheduler:{name}:retry") or {}).get("n") or 0) + 1
+            core.kv_set(f"scheduler:{name}:retry", {"n": n, "failed": now.isoformat(), "at": (now + timedelta(minutes=min(60, 2 ** n))).isoformat()})
+            services.down(f"timer {name}", f"The {name.replace('_', ' ')} timer keeps failing ({type(e).__name__}).", after=3)
+        except Exception:  # noqa: BLE001 - the database itself is the problem; the next tick tries again
+            pass
+
+
+def _disk(p: dict, now: datetime) -> None:
+    if _due("disk", 1, now):
+        import services
+        services.check_disk(p)
+        core.kv_set("scheduler:disk:last", now.isoformat())
 
 
 def tick(now: datetime | None = None) -> dict:
     """One scheduler pass. Returns {job: result} for jobs that were due. Safe to call from tests."""
-    import autopilot
-    import server
     now = now or datetime.now()
+    out = {}
+    _isolated("backup", lambda: _backup(now, out), now, out)  # first, and without the profile: it protects all the rest
     try:
         p = core.load_profile()
     except Exception:  # noqa: BLE001 - a broken profile must not kill the thread
-        return {}
-    out = {}
+        return out
+    _isolated("alarms", lambda: _alarms(now, out), now, out)
+    _isolated("disk", lambda: _disk(p, now), now, out)
+    for key in JOBS:
+        _isolated(key, lambda key=key: _interval(key, p, now, out), now, out)
+    _isolated("inbox_scan", lambda: _inbox(p, now, out), now, out)
+    _isolated("apply_confirm", lambda: _confirm(p, now, out), now, out)
+    _isolated("sign_in_check", lambda: _sign_ins(out), now, out)
+    _isolated("alerts", lambda: _alerts(p), now, out)
+    return out
+
+
+def _alerts(p: dict) -> None:
+    import alerts
+    import email_scanner
+    email_scanner.settle_stuck_replies()
+    alerts.deliver(p)
+
+
+def _alarms(now: datetime, out: dict) -> None:
+    import autopilot
     for al in due_alarms(now):
-        core.kv_set(f"alarm:{al['id']}:last", now.date().isoformat())  # once per day, even if a task fails
+        core.kv_set(f"alarm:{al['id']}:last", _planned(al, now))  # once per planned time, even if a task fails
         if autopilot.stopped():
             out["alarm:" + al["id"]] = {"skipped": "kill-switch on"}
             continue
         res = run_alarm(al)
         core.kv_set(f"alarm:{al['id']}:result", {"at": now.isoformat(timespec="seconds"), "runs": res})
         out["alarm:" + al["id"]] = res
-    for key, (section, tool) in JOBS.items():
-        hours = float((p.get(section) or {}).get("schedule_every_hours") or 0)
-        if hours <= 0 or not _due(key, hours, now):
-            continue
-        if autopilot.stopped():
-            out[key] = {"skipped": "kill-switch on"}
-            continue
-        res = _invoke("interval", server.HANDLERS[tool], {})
-        if res.get("error") and "still running" in res["error"]:
-            out[key] = {"skipped": res["error"]}
-            continue  # try again on the next tick
-        core.kv_set(f"scheduler:{key}:last", now.isoformat(timespec="seconds"))
-        core.kv_set(f"scheduler:{key}:result", {"at": now.isoformat(timespec="seconds"),
-                                                "run_id": res.get("run_id"), "error": res.get("error")})
-        out[key] = res
 
-    # Recruiter inbound reply & bounce scanner (runs every N hours when configured, 0 = off)
-    inbox_hours = float((p.get("inbox_scan") or {}).get("schedule_every_hours") or 0)
-    if inbox_hours > 0 and _due("inbox_scan", inbox_hours, now):
-        try:
-            import email_scanner
-            scan_res = email_scanner.scan_inbox(p)
-            core.kv_set("scheduler:inbox_scan:last", now.isoformat(timespec="seconds"))
-            core.kv_set("scheduler:inbox_scan:result", {"at": now.isoformat(timespec="seconds"), "result": scan_res})
-            out["inbox_scan"] = scan_res
-        except Exception as e:
-            out["inbox_scan"] = {"error": str(e)}
 
-    # Confirm uncertain live applications from the employer's "thank you for applying" mail (read-only, every 30 min)
-    if _due("apply_confirm", APPLY_CONFIRM_HOURS, now):
-        core.kv_set("scheduler:apply_confirm:last", now.isoformat(timespec="seconds"))  # once per window, even on error
-        try:
-            import apply_confirm
-            res = apply_confirm.reconcile(p)
-        except Exception as e:  # noqa: BLE001 - mail trouble must not stop the scheduler
-            res = {"error": type(e).__name__}
-        core.kv_set("scheduler:apply_confirm:result", {"at": now.isoformat(timespec="seconds"), "result": res})
-        if res.get("checked") or res.get("error"):
-            out["apply_confirm"] = res
+def _interval(key: str, p: dict, now: datetime, out: dict) -> None:
+    import autopilot
+    import server
+    section, tool = JOBS[key]
+    hours = float((p.get(section) or {}).get("schedule_every_hours") or 0)
+    if hours <= 0 or not _due(key, hours, now):
+        return
+    if autopilot.stopped():
+        out[key] = {"skipped": "kill-switch on"}
+        return
+    res = _invoke("interval", server.HANDLERS[tool], {})
+    if res.get("error") and "still running" in res["error"]:
+        out[key] = {"skipped": res["error"]}
+        return  # try again on the next tick
+    core.kv_set(f"scheduler:{key}:last", now.isoformat(timespec="seconds"))
+    core.kv_set(f"scheduler:{key}:result", {"at": now.isoformat(timespec="seconds"),
+                                            "run_id": res.get("run_id"), "error": res.get("error")})
+    out[key] = res
 
-    # Look at a saved LinkedIn / Naukri / Indeed sign-in that no run used for most of a day (one browser at a time)
+
+def _inbox(p: dict, now: datetime, out: dict) -> None:
+    """Recruiter inbound reply & bounce scanner (runs every N hours when configured, 0 = off)"""
+    hours = float((p.get("inbox_scan") or {}).get("schedule_every_hours") or 0)
+    if hours <= 0 or not _due("inbox_scan", hours, now):
+        return
+    try:
+        import email_scanner
+        res = email_scanner.scan_inbox(p)
+        core.kv_set("scheduler:inbox_scan:last", now.isoformat(timespec="seconds"))
+        core.kv_set("scheduler:inbox_scan:result", {"at": now.isoformat(timespec="seconds"), "result": res})
+        out["inbox_scan"] = res
+    except Exception as e:
+        out["inbox_scan"] = {"error": str(e)}
+
+
+def _confirm(p: dict, now: datetime, out: dict) -> None:
+    """Confirm uncertain live applications from the employer's "thank you for applying" mail (read-only, every 30 min)"""
+    if not _due("apply_confirm", APPLY_CONFIRM_HOURS, now):
+        return
+    core.kv_set("scheduler:apply_confirm:last", now.isoformat(timespec="seconds"))  # once per window, even on error
+    try:
+        import apply_confirm
+        res = apply_confirm.reconcile(p)
+    except Exception as e:  # noqa: BLE001 - mail trouble must not stop the scheduler
+        res = {"error": type(e).__name__}
+    core.kv_set("scheduler:apply_confirm:result", {"at": now.isoformat(timespec="seconds"), "result": res})
+    if res.get("checked") or res.get("error"):
+        out["apply_confirm"] = res
+
+
+def _sign_ins(out: dict) -> None:
+    """Look at a saved LinkedIn / Naukri / Indeed sign-in that no run used for most of a day (one browser at a time)"""
     try:
         import session_check
         checked = session_check.refresh_due()
@@ -121,24 +185,25 @@ def tick(now: datetime | None = None) -> dict:
     except Exception as e:  # noqa: BLE001 - a sign-in check must not stop the scheduler
         out["sign_in_check"] = {"error": type(e).__name__}
 
-    backup_at = now.replace(hour=BACKUP_TIME[0], minute=BACKUP_TIME[1], second=0, microsecond=0)
-    if (backup_at <= now <= backup_at + timedelta(minutes=CATCH_UP_MIN)
-            and core.kv_get("scheduler:backup:last") != now.date().isoformat()):
-        core.kv_set("scheduler:backup:last", now.date().isoformat())  # once per day, even if backup fails
-        try:
-            import backup
-            res = backup.make_backup()
-        except Exception as e:  # noqa: BLE001 - backup trouble must not stop the scheduler
-            print(f"daily backup failed: {type(e).__name__}: {e}", flush=True)
-            res = {"time": now.isoformat(timespec="seconds"), "ok": False, "size_bytes": 0,
-                   "integrity": "", "error": f"{type(e).__name__}: {e}"}
-            try:
-                core.kv_set("backup:last", res)
-            except Exception:  # noqa: BLE001
-                pass
-        out["backup"] = res
 
-    return out
+def _backup(now: datetime, out: dict) -> None:
+    backup_at = now.replace(hour=BACKUP_TIME[0], minute=BACKUP_TIME[1], second=0, microsecond=0)
+    if not (backup_at <= now <= backup_at + timedelta(minutes=CATCH_UP_MIN)
+            and core.kv_get("scheduler:backup:last") != now.date().isoformat()):
+        return
+    core.kv_set("scheduler:backup:last", now.date().isoformat())  # once per day, even if backup fails
+    try:
+        import backup
+        res = backup.make_backup()
+    except Exception as e:  # noqa: BLE001 - backup trouble must not stop the scheduler
+        print(f"daily backup failed: {type(e).__name__}: {e}", flush=True)
+        res = {"time": now.isoformat(timespec="seconds"), "ok": False, "size_bytes": 0,
+               "integrity": "", "error": f"{type(e).__name__}: {e}"}
+        try:
+            core.kv_set("backup:last", res)
+        except Exception:  # noqa: BLE001
+            pass
+    out["backup"] = res
 
 
 # ---------------------------------------------------------------- alarms
@@ -213,6 +278,9 @@ def alarm_set(a: dict) -> dict:
         items.append(al)
     else:
         items[items.index(cur)] = al
+    now = datetime.now()
+    if (day := _planned(al, now)) and day != now.date().isoformat() and (not cur or cur["time"] != al["time"]):
+        core.kv_set(f"alarm:{al['id']}:last", day)  # set after midnight for the evening: not due for yesterday
     _save(items)
     return {"alarm": al, "next": next_fire(al)}
 
@@ -323,18 +391,20 @@ def autopilot_stopped() -> bool:
     return autopilot.stopped()
 
 
+def _planned(al: dict, now: datetime) -> str:
+    """The day (ISO date) of the alarm time that is due now: today's, or yesterday's while its catch-up time still runs
+    past midnight. "" when none is."""
+    hh, mm = (int(x) for x in al["time"].split(":"))
+    for back in (0, 1):
+        at = (now - timedelta(days=back)).replace(hour=hh, minute=mm, second=0, microsecond=0)
+        if at <= now <= at + timedelta(minutes=CATCH_UP_MIN) and (not al["days"] or DAYS[at.weekday()] in al["days"]):
+            return at.date().isoformat()
+    return ""
+
+
 def due_alarms(now: datetime) -> list:
-    out = []
-    for al in alarms():
-        if not al.get("enabled"):
-            continue
-        if al["days"] and DAYS[now.weekday()] not in al["days"]:
-            continue
-        hh, mm = (int(x) for x in al["time"].split(":"))
-        at = now.replace(hour=hh, minute=mm, second=0, microsecond=0)
-        if at <= now <= at + timedelta(minutes=CATCH_UP_MIN) and core.kv_get(f"alarm:{al['id']}:last") != now.date().isoformat():
-            out.append(al)
-    return out
+    return [al for al in alarms() if al.get("enabled") and (day := _planned(al, now))
+            and core.kv_get(f"alarm:{al['id']}:last") != day]
 
 
 def next_with_offset(when: str | None) -> str | None:

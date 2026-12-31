@@ -28,13 +28,15 @@ from career_apply_select import BOARD_RX
 CONFIRM_RX = re.compile(
     r"thank(?:s| you) for (?:applying|your application|submitting your application)"
     r"|application (?:has been |was )?(?:received|submitted)"
-    r"|(?:we )?(?:have |'ve )?received your application"
+    r"|(?:we )?(?:have |'ve )?(?:received|got) your application"
     r"|your application (?:was|has been) (?:sent|submitted|received)"
     r"|(?:successfully|you) (?:applied|submitted your application)"
     r"|application confirmation", re.I)
 REJECT_RX = re.compile(
     r"unfortunately|regret|not (?:been )?(?:selected|shortlisted)|not (?:be )?(?:moving|move) forward"
     r"|(?:move|moving|proceed|proceeding) (?:forward )?with other|other candidates|no longer (?:being )?considered", re.I)
+# "Unfortunately we cannot reply to everyone" is politeness, not a rejection.
+POLITE_RX = re.compile(r"[^.!?\n]*\b(?:unfortunately|regret)\b[^.!?\n]*\b(?:reply|respond|answer|contact|get back|feedback|individual)[^.!?\n]*", re.I)
 # Senders that confirm on behalf of many employers; their mail must name the employer.
 ATS_SENDERS = {"myworkday.com", "workday.com", "myworkdayjobs.com", "greenhouse.io", "greenhouse-mail.io", "lever.co",
                "ashbyhq.com", "smartrecruiters.com", "smartrecruitersmail.com", "icims.com", "taleo.net",
@@ -53,6 +55,13 @@ TITLE_RX = re.compile(
     r"(?P<t>[^\n.,;!|()]{3,80})"
     r"|(?:position|role|job title)\s*[:\-]\s*(?P<u>[^\n.,;!|()]{3,80})", re.I)
 TITLE_CUT_RX = re.compile(r"\s+(?:position|role|job|opening|at|with|in|has|was|is|on)\b.*$", re.I)
+# Other places where a receipt names its job: "Position applied: X", "Application received - X", "our X vacancy".
+OTHER_TITLE_RX = re.compile(
+    r"(?:position|role|job|vacancy)\s+(?:applied(?:\s+for)?|title|name)\s*[:\-]\s*(?P<a>[^\n.,;!|()]{3,80})"
+    r"|application\s+(?:received|submitted|confirmation)\s*[:\-\u2013]\s*(?P<b>[^\n.,;!|()]{3,80})"
+    r"|\b(?:our|the)\s+(?P<c>[a-z][^\n.,;!|():]{2,60}?)\s+(?:vacancy|opening|position|role)\b", re.I)
+VAGUE_TITLE_RX = re.compile(r"^(?:(?:open|current|advertised|above|relevant|right|best|following|same|next|new|vacant|respective|applied|"
+                            r"mentioned|desired|specific|job|status|of|your|a|an|suitable|any)\b\s*)+$", re.I)
 GENERIC_TITLES = {"us", "our team", "the company", "this job", "this position", "this role", "this opening"}
 SKEW = 60
 
@@ -92,8 +101,16 @@ def _employer_sites(db, job: dict, target: str) -> set:
 def _named_title(text: str, company: str) -> str:
     for m in TITLE_RX.finditer(text):
         t = TITLE_CUT_RX.sub("", (m.group("t") or m.group("u") or "").strip()).strip(" :-'\"")
-        # "applying to Acme" names the employer, not a job
-        if len(t) >= 3 and not _names_company(company, t) and t.lower() not in GENERIC_TITLES:
+        # "applying to Acme" names the employer, not a job; "the open position" names nothing
+        if len(t) >= 3 and not VAGUE_TITLE_RX.match(t) and not _names_company(company, t) and t.lower() not in GENERIC_TITLES:
+            return t
+    return ""
+
+
+def _other_title(text: str, company: str) -> str:
+    for m in OTHER_TITLE_RX.finditer(text):
+        t = " ".join((m.group("a") or m.group("b") or m.group("c") or "").split()).strip(" :-'\"")
+        if len(t) >= 3 and not VAGUE_TITLE_RX.match(t) and not _names_company(company, t) and t.lower() not in GENERIC_TITLES:
             return t
     return ""
 
@@ -130,7 +147,8 @@ def _workday_tenant_match(c: dict, sender: str, text: str) -> bool:
 def _pick(cands: list, mail: dict) -> dict | None:
     """The one attempt this mail confirms, or None when it fits none or more than one."""
     text = f"{mail['subject']}\n{_html_to_text(mail['body'])}"
-    if not CONFIRM_RX.search(text) or REJECT_RX.search(text):
+    if not CONFIRM_RX.search(text) or REJECT_RX.search(POLITE_RX.sub(
+            lambda m: m.group() if REJECT_RX.search(re.sub(r"unfortunately|regret", " ", m.group(), flags=re.I)) else " ", text)):
         return None
     if verify_mail._sender_site(mail["sender"]) == "kekamail.com":
         # Keka redirects away from the numbered posting after Submit. Its
@@ -159,7 +177,10 @@ def _pick(cands: list, mail: dict) -> dict | None:
     if len(fits) == 1:
         c = fits[0]
         named = _named_title(text, c["company"])
-        return c if not named or title_matches(c["title"], named, need=0.75) else None
+        if named:
+            return c if title_matches(c["title"], named, need=0.75) else None
+        other = _other_title(text, c["company"])  # a receipt for another job there proves nothing about this one
+        return c if not other or title_matches(c["title"], text, need=0.75) else None
     titled = [c for c in fits if c["title"] and title_matches(c["title"], text, need=0.75)]
     if len(titled) == 1:
         return titled[0]
@@ -250,6 +271,8 @@ def reconcile(profile: dict, days: int = 14, imap_factory=None, now=time.time) -
     mails = verify_mail.fetch_since(profile, min(c["attempt_at"] for c in cands), imap_factory=imap_factory)
     if mails is None:
         return {**out, "skipped": len(cands), "reason": "gmail not linked"}
+    if error := getattr(mails, "error", ""):  # nothing was checked, so do not say so
+        return {**out, "skipped": len(cands), "error": error}
     out["checked"] = len(cands)
     for mail in sorted(mails, key=lambda m: m["sent_at"]):
         c = _pick(everyone, mail)

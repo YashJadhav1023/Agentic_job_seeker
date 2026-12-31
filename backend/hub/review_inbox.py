@@ -3,10 +3,12 @@ from __future__ import annotations
 
 import json
 import re
+import time
 
 import career_apply
 import conversion
 import core
+import durable
 import form_qa
 import indeed_routes
 import naukri_routes
@@ -182,7 +184,40 @@ def _location_scope_matches(scope: str, company_key: str, location: str) -> bool
     return scope_loc in ("", "__unknown_location__") or form_qa.location_country_key(location) == scope_loc
 
 
+def live_questions() -> list[dict]:
+    """The questions a form waits for right now, first and with a negative id, in the shape of the saved ones: an alert
+    about one opens this list. One that is also in the saved list is shown once, where it still reaches the form."""
+    import attention
+    out = []
+    for r in attention.pending():
+        if r["kind"] != "question" or r.get("has_image") or (r.get("qtype") or "") == "captcha":
+            continue
+        try:
+            expect = json.loads(r.get("expect") or "{}")
+        except ValueError:
+            expect = {}
+        job = str(r.get("job") or "")
+        choices = [str(c) for c in (expect.get("choices") or [])] if isinstance(expect, dict) else []
+        out.append({"id": -r["id"], "live": True, "attention_id": r["id"], "question": r["reason"], "options": choices,
+                    "company": job.rpartition(" @ ")[2] or r.get("site") or "", "answer": None, "scope": "", "location": "",
+                    "context": "", "multi": bool(r.get("multi")), "qtype": r.get("qtype") or "",
+                    "seconds_left": max(0, int(float(r["expires"]) - time.time()))})
+    return out
+
+
+def answer_live(rid: int, value: str) -> dict:
+    """The answer to a live question, in the reply shape of a saved one."""
+    import attention
+    res = attention.answer_or_remember(rid, value)
+    if res.get("invalid"):
+        raise ValueError("This answer does not fit the question.")
+    return {**res, "saved": bool(res.get("closed") or res.get("saved_for_next_time") or res.get("already_answered"))}
+
+
 def _question_dict(q: dict) -> dict:
+    if q.get("suggestion") and not q.get("answer"):  # shown as the confirmation the server will read the reply as
+        import question_guard
+        q = question_guard.for_display([dict(q)])[0]
     opts = q.get("options") or []
     is_multi = bool(q.get("multi"))
     qtype = str(q.get("qtype") or "")
@@ -198,6 +233,7 @@ def _question_dict(q: dict) -> dict:
         "location": q.get("location") or "",
         "multi": is_multi,
         "qtype": qtype,
+        **({"suggestion": q["suggestion"], "original_question": q["original_question"]} if q.get("suggestion") else {}),
     }
 
 
@@ -491,6 +527,22 @@ def _close_review_tasks(db, job_id: int, new_state: str, now: str) -> None:
     )
 
 
+BEING_SENT = "This application is already being sent. Its result appears in a moment."
+
+
+def _decide(db, job_id: int, decision: str, now: str) -> bool:
+    """Keep the owner's decision and take the job's waiting application out of the queue; a running one reads the
+    decision before it sends anything. False when Submit was already pressed (durable stage): too late to decide."""
+    task = db.execute("SELECT * FROM application_tasks WHERE job_id=? AND state='running' AND dry_run=0", (job_id,)).fetchone()
+    if task and durable.may_be_sent(durable.attempt(task["stage"])):
+        return False
+    durable.decide_job(db, job_id, decision)
+    db.execute("UPDATE application_tasks SET state='cancelled',result=?,updated_at=? WHERE job_id=? AND state='queued'",
+               (json.dumps({"status": "cancelled", "reason_code": "owner_decided", "submission_attempted": False, "submission_confirmed": False,
+                            "reason": "You decided about this job before it was opened. Nothing was sent."}), now, job_id))
+    return True
+
+
 def _platform_for(job: dict, task: dict | None) -> str:
     if task and task.get("method") in ("career", "linkedin", "naukri", "indeed"):
         return task["method"]
@@ -531,6 +583,9 @@ def act(action: str, job_ids, dry_run: bool | None = None, *, task_ids: dict | N
         with core.db() as db:
             db.execute("BEGIN IMMEDIATE")
             for jid in known_ids:
+                if not _decide(db, jid, "skip", now):
+                    skipped.append({"job_id": jid, "reason": BEING_SENT})
+                    continue
                 db.execute("UPDATE jobs SET status='skip', reason=?, updated_at=? WHERE id=?",
                            ("Skipped by owner in review inbox", now, jid))
                 _close_review_tasks(db, jid, "cancelled", now)
@@ -553,6 +608,9 @@ def act(action: str, job_ids, dry_run: bool | None = None, *, task_ids: dict | N
                 live_job = db.execute("SELECT * FROM jobs WHERE id=?", (jid,)).fetchone()
                 if live_job and live_job["status"] == "applied":
                     skipped.append({"job_id": jid, "reason": "already applied"})
+                    continue
+                if not _decide(db, jid, "applied", now):
+                    skipped.append({"job_id": jid, "reason": BEING_SENT})
                     continue
                 latest = db.execute(
                     "SELECT * FROM application_tasks WHERE job_id=? ORDER BY id DESC LIMIT 1",

@@ -114,10 +114,28 @@ def redact(text) -> str:
     return _KEY_SHAPES.sub("***", out)
 
 
+_BLOCKED_RX = re.compile(r"cloudflare|error code:? *10\d\d|<html|<!doctype|\bwaf\b|firewall|captcha|vpn", re.I)
+_TOO_LARGE_RX = re.compile(r"context[ _-]*(length|window)|reduce (the length|your message)|request too large|too many tokens|"
+                           r"(input|prompt|context)[ _-]*(tokens?|length)?[ _-]*(limit exceeded|is too long|too long)|maximum context", re.I)
+_MODEL_GONE_RX = re.compile(r"model[ _-]*(not[ _-]*found|decommissioned|deprecated)|"
+                            r"\bmodel\b.{0,80}(decommissioned|does not exist|no longer (supported|available)|is not supported)", re.I | re.S)
+
+
 def classify(status: int | None = None, text: str = "") -> str:
-    """"invalid" | "rate_limited" | "credits" | "" for an HTTP status and/or provider message."""
+    """"invalid" | "rate_limited" | "credits" | "blocked" | "too_large" | "model_gone" | "" for an HTTP status and/or the
+    provider's own message (never a model's reply). Only "invalid" and "credits" are about the key. The status decides;
+    the text is read only where the status leaves it open, because an error text can quote or link anything."""
+    text = text or ""
+    if status == 403 and _BLOCKED_RX.search(text):  # a page of the network in between, not an answer about the key
+        return "blocked"
     if status in (401, 403):
         return "invalid"
+    if status is not None and status >= 500:
+        return ""
+    if status == 413 or status in (400, 422) and _TOO_LARGE_RX.search(text):
+        return "too_large"
+    if status in (400, 404, 410) and _MODEL_GONE_RX.search(text):
+        return "model_gone"
     if status == 429:
         return "rate_limited"
     if status == 402:

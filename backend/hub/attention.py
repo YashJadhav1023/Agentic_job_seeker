@@ -532,13 +532,14 @@ def answer_or_remember(rid: int, value: str) -> dict:
 def _still_unsent(r: dict) -> bool:
     """True when the application that asked this question has sent nothing yet, so the late answer still reaches it:
     a form being filled reads saved answers again, and a stopped one is opened again now that its answer exists."""
+    import selected_apply
     run_id, label = str(r.get("run_id") or ""), str(r.get("job") or "").strip()
     if not run_id or not label:
         return False
     try:
         with core.db() as db:
             rows = db.execute(
-                "SELECT t.state, t.result, j.title, j.company FROM application_tasks t JOIN jobs j ON j.id=t.job_id "
+                "SELECT t.state, t.result, j.title, j.company, j.status FROM application_tasks t JOIN jobs j ON j.id=t.job_id "
                 "WHERE t.run_id=? AND t.dry_run=0 AND t.state IN ('running','requires_input','retryable')", (run_id,)).fetchall()
     except Exception:  # noqa: BLE001 - this only words the message; the answer is saved
         return False
@@ -548,6 +549,8 @@ def _still_unsent(r: dict) -> bool:
             continue
         if row["state"] == "running":
             return True
+        if row["status"] not in selected_apply.STILL_WANTED:  # e.g. already emailed: this form is not opened again
+            continue
         try:
             result = json.loads(row["result"] or "{}")
         except ValueError:

@@ -195,11 +195,14 @@ def _r(wants, fact, *phrases, unit="", slots=()):
 
 # Numbers and cards of the state. They are recognised, so that no other fact and no model answers them; the owner types them.
 _DOCUMENTS = {"pan": r"pan(?: card)?|permanent account(?: number)?(?: pan)?", "aadhaar": r"a+dh?a+r|a+dh?a+r card|uidai?", "passport": r"passport", "ssn": r"ssn|social security(?: card)?", "driving licence": r"(?:driving|driver|driver 's|drivers) licen[cs]e",
-              "voter id": r"voter(?: 's|s)? (?:id|identity)(?: card)?|epic", "national id": r"(?:national|government|govt)(?: issued)? (?:id|identity|identification)(?: card)?", "uan": r"uan|universal account", "tax id": r"tax (?:id|identification)|tin|national insurance"}
+              "voter id": r"voter(?: 's|s)? (?:(?:id|identity)(?: card)?|card)|epic(?= (?:number|no))", "national id": r"(?:(?:national|government|govt|state)(?: issued)? )?(?:id|identity|identification) card|(?:national|government|govt)(?: issued)? (?:id|identity|identification)|emirates id|nric(?: / fin)?|fin(?= (?:number|no))|hkid|cnic|iqama",
+              "residence permit": r"(?:visa|green card|(?:permanent )?residen(?:t|ce|cy)(?: permit| card)?|work permit|alien registration)(?= (?:number|no))",
+              "uan": r"uan|universal account|(?:pf|epf|provident fund|esic?)(?: account)?(?= (?:number|no))", "tax id": r"tax (?:id|identification)|tin|tax file(?= (?:number|no))|gstin",
+              "social insurance": r"(?:national|social) insurance|nino|ni(?= (?:number|no))|sin(?= (?:number|no))|medicare(?= (?:number|no))", "ration card": r"ration card", "health id": r"abha(?: id| card)?"}
 ALWAYS_ASKED = frozenset({"government_id", "has_government_id"})
 _DOCUMENT = "|".join(f"(?:{rx})" for rx in _DOCUMENTS.values())
-_OWN_CARD = "|".join(f"(?:{_DOCUMENTS[k]})" for k in ("pan", "aadhaar", "voter id", "national id", "ssn", "uan", "tax id"))
-_NAMES_A_DOCUMENT = re.compile(rf"^pan\b(?! india)|\b(?:pan(?: card| number| no)|permanent account|a+dh?a+r|ssn|social security|voter(?: 's|s)? id|(?:{_DOCUMENT}) (?:number|no))\b")
+_OWN_CARD = "|".join(f"(?:{_DOCUMENTS[k]})" for k in ("pan", "aadhaar", "voter id", "national id", "ssn", "uan", "tax id", "social insurance", "ration card", "health id"))
+_NAMES_A_DOCUMENT = re.compile(rf"^pan\b(?! (?:india|asia|europe|america|africa|arab|global|regional|gulf|emea|apac|nordic))|\b(?:pan(?: card| number| no)|permanent account|a+dh?a+r|ssn|social security|voter(?: 's|s)? id|(?:{_DOCUMENT}) (?:number|no))\b")
 _RULES: dict[str, _Rule] = {
     # ---- identity and contact
     "name": _r("name", "name", ("noun", rf"(?:(?:full|complete|legal|official|candidate|applicant) )*name(?: first (?:, )?(?:and )?(?:middle (?:, )?(?:and )?)?last)?{_ID_DOC}")),
@@ -239,8 +242,10 @@ _RULES: dict[str, _Rule] = {
     "night_shift_ok": _r("yesno", "night_shift_ok", ("willing", r"(?:(?:work(?:ing)?|do|doing|undertake|cover) )?(?:(?:in|on|during) )?(?:(?:a|the) )?night shifts?")),
     "travel_percent": _r("number", "willing_to_travel_percent",
                          ("sentence", r"(?:(?:are you |i am )?willing to|willingness to|(?:are you )?(?:able|open|ready) to) travel (?:(?:in|as) )?(?:a )?(?:%|percentage|percent)(?: of (?:the )?time)?"),
+                         ("noun", r"(?:percentage|percent|%) of (?:(?:the|your) )?time (?:(?:that )?you are (?:willing|able|open|ready) to|(?:that )?you (?:can|could|would)) travel"),
+                         ("sentence", r"(?:what|which) (?:percentage|percent|%) of (?:(?:the|your) )?time (?:are you (?:willing|able|open|ready) to|(?:can|could|would) you) travel"),
                          ("noun", r"(?:percentage|percent|%) of travel(?: you are (?:comfortable with|willing to do))?|willingness to travel(?: in)? (?:percentage|percent|%)"),
-                         ("sentence", r"(?:what percentage|what percent|how much)(?: of)? travel(?:ing)? (?:are|would) you (?:be )?(?:comfortable with|willing to do|able to do|ok with)|how much (?:are|would) you (?:be )?(?:willing|able) to travel"), unit="%"),
+                         ("sentence", r"(?:what percentage|what percent|how much)(?: of)? travel(?:ing)? (?:are|would) you (?:be )?(?:comfortable with|willing to do|able to do|ok with)|how much (?:are|would) you (?:be )?(?:willing|able) to travel(?: (?:in )?(?:%|percentage|percent))?"), unit="%"),
     "travel_ok": _r("yesno", "willing_to_travel_percent", ("willing", rf"(?:undertake )?(?:(?:work|business) related )?travel(?:ing)?(?: (?:up to )?(?P<limit>\d+) ?(?:%|percent)(?: of the time)?)?(?: for (?:work|business))?{_IF_HIRED}"), slots=("limit",)),
     "full_time": _r("yesno", "job_types", ("be", r"interested in (?:a )?full time (?:employment|position|role|job|work|contract)"), ("willing", r"(?:work(?:ing)? )?full time")),
     # ---- the present job
@@ -572,7 +577,7 @@ def _slots(topic: str, groups: dict, plain: str, english: str, job: dict) -> _Re
     if days := groups.get("days"):  # five days a week are onsite; fewer are what the profile does not say
         scope = replace(scope, limit="onsite", period=f"{days} days a week")
     if topic == "government_id":
-        scope = replace(scope, limit=next(k for k, rx in _DOCUMENTS.items() if re.fullmatch(rx, groups["document"])))
+        scope = replace(scope, limit=next(k for k, rx in _DOCUMENTS.items() if re.match(rf"(?:{rx})(?= number$)", groups["document"] + " number")))
     if place := groups.get("place"):
         if not _JOB_PLACE.fullmatch(place):
             place = re.sub(r"^(?:our|the) (.+?)(?: (?:office|location|branch))$", r"\1", place)
@@ -745,7 +750,7 @@ _NEUTRAL = set("""a an the and or of for to in on at us we our me my i you your 
 _JOB_WORDS = {"job", "role", "position", "vacancy", "opening", "work", "team", "notice", "account"}
 _NEUTRAL_ELSEWHERE = re.compile(r"(?:(?:ihre|meine|votre|vos|mes|tus|sus|mis|i tuoi|i suoi|seus|je|uw|twoje) )?(?:pers[oö]nliche (?:daten|angaben|informationen)|kontakt(?:daten|informationen)?|allgemeine angaben|angaben zur person|"
                                 r"(?:informations|donn[eé]es|coordonn[eé]es) personnelles|coordonn[eé]es|(?:datos|informaci[oó]n) personal(?:es)?|datos de contacto|dados pessoais|informa[cç][oõ]es pessoais|"
-                                r"(?:dati|informazioni) personali|dati anagrafici|persoonlijke gegevens|persoonsgegevens|contactgegevens|dane osobowe|dane kontaktowe|dane personalne|व्यक्तिगत (?:जानकारी|विवरण)|संपर्क (?:जानकारी|विवरण))", re.I)
+                                r"(?:dati|informazioni) personali|dati anagrafici|persoonlijke gegevens|persoonsgegevens|contactgegevens|dane osobowe|dane kontaktowe|dane personalne|व्यक्तिगत (?:जानकारी|विवरण)|संपर्क (?:जानकारी|विवरण)|" + "|".join(qc.data.OWN_HEADINGS.values()) + ")", re.I)
 _APPLICANT_TOPICS = {"linkedin", "github", "notice", "join_in", "current_ctc", "expected_ctc", "gender", "nationality", "relocate", "skills", "years", "preferred_locations", "cover", "hear", "work_auth", "sponsorship"}
 _RESUME = re.compile(r"\b(?:resume|cv|curriculum vitae|cover letter)\b")
 _ENDS = re.compile(r"(?:end|ending|exit|leaving|relieving|completion)(?: (?:date|month|year))?|to|until|till|(?:to|until|till) (?:date|month|year)|date (?:to|until|ended|left|of leaving)")
@@ -755,13 +760,43 @@ _EXPERIENCE_WORDS = {"work", "professional", "employment", "experience", "career
 
 
 # Boxes that stand in the block of a patient, an animal, a product or an order, and those of a table about other people.
-_OF_A_THING = re.compile(r"\b(?:dos(?:age|e)|medicines?|medications?|drug|prescription|prescribed|diagnosis|symptoms?|patients?|pets?|breed|animal|vaccin\w+|serial (?:number|no)|product|sku|warranty|quantity|purchase|invoice|order (?:number|no|id)|"
+_OF_A_THING = re.compile(r"\b(?:dos(?:age|e)|medicines?|medications?|drug|prescription|prescribed|diagnosis|symptoms?|patients?|pets?(?! projects?\b)|breed|animal|vaccin\w+|serial (?:number|no)|product|sku|warranty|quantity|purchase|invoice|order (?:number|no|id)|"
                          r"model (?:number|no)|asset|vehicle|registration plate|property|tenant|policy ?holder|booking|room type|ticket)\b")
 _OF_SOMEBODY = re.compile(rf"\b(?:{_PEOPLE}|referr\w+|relation\w*|family|household|member|occupation|age|guests?|students?|class|grade|principal|visitors?|passengers?|beneficiar\w+|heir|witness|employee|customer|vendor|supplier|owner|tools?|"
                           r"skills?|technolog\w+|software|frameworks?|languages?|platform|proficiency|rating)\b")
 # A question to the reader about himself. Only an application asks it, so the boxes beside it are the applicant's.
 _ASKED_OF_HIM = re.compile(r"(?:why (?:do|did|are|would|should) (?:you|we)|(?:are|do|have|can|could|would|will) you|(?:please )?(?:tell us|describe|explain|share) .*\byou|what (?:interests|motivates|excites|attracts) you|(?:what|how) (?:are|do|would) you|(?:what (?:is|are) )?your)\b(?!.*\b(?:know|relat\w*|there|this person|him|her|them)\b)")
 _OF_A_PERSON = {"first", "last"}
+# A thing word in what an applicant did or knows ("Product knowledge", "Ticket size managed") names no thing on the form.
+_WORK_WITH_A_THING = re.compile(r"\b(?:experience|expertise|knowledge|skills?|managed|handled|management|design|development|engineering|support|sales|marketing|portfolio)\b")
+_KNOWN_FOR = re.compile(rf"\b(?:years?|months?|time|long|how) (?:\w+ ){{0,5}}?(?:known|acquainted)\b|^(?!.*\b(?:languages?|tools?|skills?|technolog\w+|software|frameworks?)\b).*\bknown$|\bpermission to (?:contact|call|reach)\b|^professional or personal\b|\b(?:this|that) your (?:{_PEOPLE})\b|\bknown (?:since|for|from|to you)\b|\bacquainted\b|\b(?:this|that|the|contact|reference) (?:person|individual)\b|\b(?:percentage|%|percent) (?:of )?share\b|\bshare (?:%|percent)")
+_POINTS_AT = re.compile(r"\b(?:this|these) ((?:[^\W\d_]+ ?){1,4})")
+_WHAT_AN_APPLICATION_IS_ABOUT = frozenset("""role roles position job jobs opportunity vacancy opening company organisation organization firm employer business enterprise startup institution team department application form page step section
+    field question questionnaire questions site website portal posting advert advertisement ad listing location city country state region area place office shift shifts schedule timing time date day week month year stage moment point process interview industry sector
+    domain profession career work working kind type information data statement declaration consent policy notice requirement requirements condition conditions terms salary range offer contract project program programme internship
+    hours technologies technology tools skills languages platforms frameworks options statements benefits areas documents qualifications responsibilities duties tasks days times topics values policies locations roles""".split())
+_NOT_A_NOUN = frozenset("""is are was were be been has have had will would can could may might do does did you your my our a an the in on at to for of from by with as if so before after correct true way""".split())
+_PRONOUN = re.compile(r"\b(?:them|they|their|theirs|him|his|he|she|her|hers)\b")
+_WHO_IS_MEANT = re.compile(rf"\b(?:(?:any|some|every)(?:one|body)|who|whom|whose|pronouns?|people|staff|team|family|children|customer|client|user|candidate|stakeholder|member|employee|{_PEOPLE}|(?!(?:this|was|does|has|always|business|address|status|years|days|months|weeks|hours|times|yes)\b)[^\W\d_]{{3,}}s)\b")
+_IT = re.compile(r"(?:(?:when|where|why|how(?: \w+)?|what \w+) )?(?:is|was|does|did|has|can) it\b(?! (?:ok|okay|fine|alright|possible|true|correct|right|important|necessary|legal|acceptable)\b)")  # "Is it house-trained?"
+_LEFT_OR_BOUGHT = re.compile(r"\b(?:leave|left|leaving|quit) (?:this|that) (?:company|organi[sz]ation|employer|firm|job|role|position|team)\b|\b(?:buy|bought|purchase\w*|acquire\w*|adopt\w*) (?:it|them)\b")
+
+
+def _about_another(label: str) -> bool:
+    """A neighbour that speaks of somebody or something the block is about and does not name it: "How do you know this person?",
+    "Did you work together?", "Years known", "Do you take this medicine daily?". The boxes beside it are that person's or thing's."""
+    if _KNOWN_FOR.search(label) or _LEFT_OR_BOUGHT.search(label) or re.search(r"\btogether\b(?! with\b)", label) and re.search(r"\byou\b", label):
+        return True
+    if any((said := m[1].split())[0] not in _NOT_A_NOUN and not set(said[:3]) & _WHAT_AN_APPLICATION_IS_ABOUT for m in _POINTS_AT.finditer(label)):
+        return True
+    if (_IT.match(label) or re.search(r"\bit$", label)) and not re.search(r"\byour?\b", label):
+        return True
+    said = _PRONOUN.search(label)
+    if said and not _WHO_IS_MEANT.search(label[:said.start()]):
+        return True
+    if _WORK_WITH_A_THING.search(label):
+        return False
+    return bool(_OF_A_THING.search(label) and (not re.search(r"\byour?\b", label) or re.search(rf"{_OF_A_THING.pattern} 's\b", label)))
 
 
 def _names_him(topic: str, plain: str, peers: list) -> bool:
@@ -817,10 +852,10 @@ def _whose(topic: str, d: dict, section: str, entry: int, job: dict, plain: str 
         words = [w for w in words if w not in ("graduation", "graduate", "highest", "latest")]
     if (parent := _plain(d.get("parent") or "")) and not _EMPLOYED.fullmatch(parent) and not _one(_clause(parent, clean(d.get("parent")), job)):
         return "unknown"  # nobody knows what this field belongs to
-    short = [p for p in peers if len(p.split()) <= 3 and p != plain]
-    if not applicant and loose and any(_OF_A_THING.search(p) and not re.search(r"\byour?\b", p) for p in short):
-        return "unknown"  # a patient, a pet or a product has a name too
-    if short and not named and not applicant and not text and (loose or topic in ("years", "relevant_years")) and not (
+    beside = [p for p in peers if p != plain]
+    if not applicant and (loose or topic in ("years", "relevant_years")) and any(_about_another(p) for p in peers if p != plain):
+        return "unknown"  # a referee, a patient, a pet or a product has a name too
+    if beside and not named and not applicant and not text and (loose or topic in ("years", "relevant_years")) and not (
             _names_him(topic, plain, peers) and (loose and re.search(r"\byour?\b", plain) or not any(_OF_SOMEBODY.search(p) for p in peers)) or any(_ASKED_OF_HIM.match(p) and not re.search(rf"\b(?:{_PEOPLE})\b", p) for p in peers)):
         return "unknown"  # "Name" beside "Dosage" and "Frequency", "Years of experience" beside "Tool"
     if topic in ("years", "relevant_years"):  # the heading "Docker" or "Leadership experience" narrows the total
@@ -895,6 +930,8 @@ def _hint_disagrees(topic: str, label: str, hint: str, yes_no: bool, job: dict) 
             return True
         if yes_no and re.search(r"\b(?:if|only|not|no|yes|with|when|after)\b", plain):
             return True  # "Answer No if you can"
+        if re.fullmatch(r"as (?:in|on|per|printed|shown|written|given|it appears|it is)(?: (?:in|on))?(?: (?:your|the|a))?(?: \w+)? (?:id|passport|card|document|aadhaar|pan)", plain):
+            continue  # "Full name | as on your passport": how it is written
         if re.match(r"(?:of|at|from|during|before|after|since|until|by|in|with|as|on)\b", plain) and not _HOW_TO_TYPE.search(plain) and topic not in {r.topic for r in _clause(f"{label} {plain}", f"{label} {sentence}", job) if not r.rest}:
             return True  # "Start date | of your current role": it goes on with the label
         if not reach and (_WHICH_ONE.match(plain) or _NARROWS.search(plain) and not _HOW_TO_TYPE.search(plain)):
@@ -1064,7 +1101,8 @@ def always_asked(a: Asked) -> bool:
     if a.topic in ALWAYS_ASKED or any(p.topic in ALWAYS_ASKED for p in a.parts):
         return True
     unread = bool(a.rest or not a.topic and not a.parts) and a.topic not in ("name", "first", "last", "phone")  # "Mobile number linked to Aadhaar"
-    return unread and bool(_NAMES_A_DOCUMENT.search(_plain(a.english)))
+    said = _plain(a.english)
+    return unread and bool(_NAMES_A_DOCUMENT.search(said) or {t for t, _ in _readings(said)} & ALWAYS_ASKED)
 
 
 def stands_alone(a: Asked) -> bool:
@@ -1709,6 +1747,10 @@ _LEVEL_OF_DEGREE = {**dict.fromkeys(("btech", "be", "bsc", "bca", "bcom", "ba"),
 
 def _level(text) -> str:
     folded = re.sub(r" (?:or equivalent|completed)$", "", _fold(text))
+    halves = [p for p in re.split(r"\s*/\s*", clean(text)) if p]
+    if len(halves) == 2:  # "Graduate / Bachelor's": the same level by two names
+        named = {_level(p) or ("bachelor" if _fold(p) in ("graduate", "graduation", "undergraduate", "under graduate", "ug") else "") for p in halves}
+        return named.pop() if len(named) == 1 else ""
     return next((name for name, rx in _LEVELS if re.fullmatch(rf"(?:{rx})(?: (?:degree|level{'|diploma' if name == 'high school' else ''}))?", folded)), "")
 
 

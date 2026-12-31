@@ -8,6 +8,8 @@ import core
 import autopilot
 import composer
 import contacts
+import durable
+import services
 from server_apply import CITY_MAP
 
 
@@ -178,16 +180,21 @@ def send_hr_emails(a):
             skipped += 1
             out.append({"to": ct["email"], "company": ct["company"], "result": "skipped", "reason": str(exc)})
             continue
+        except durable.SendUncertain as exc:
+            res = "uncertain: " + str(exc)  # counts as sent, so this person is never written to twice
         except Exception as e:  # noqa: BLE001
             res = "error: " + type(e).__name__ + ": " + str(e)[:120]
+            if durable.send_fault(e) == "service":  # mail itself does not work: the contacts keep their place
+                services.down("mail", autopilot.mail_service_text(e), p)
+                out.append({"to": ct["email"], "company": ct["company"], "result": res})
+                return outcome(error=res, stopped=res)
+        if res == "sent":
+            services.up("mail")
         with core.db() as c:
-            if res != "sent":
-                c.execute("INSERT INTO emails_sent(to_email,domain,subject,sent_at,result) VALUES(?,?,?,?,?)",
-                          (ct["email"], ct["domain"], subject, core.now_iso(), res))
-            c.execute("UPDATE hr_contacts SET status=? WHERE email=?", ("emailed" if res == "sent" else "error", ct["email"]))
+            c.execute("UPDATE hr_contacts SET status=? WHERE email=?", ("error" if res.startswith("error") else "emailed", ct["email"]))
         out.append({"to": ct["email"], "company": ct["company"], "result": res})
-        if res != "sent" and "password" in res.lower():
-            break
+        if res.startswith("uncertain"):
+            return outcome(error=res, stopped=res)
         if i < len(recipients) - 1:
             lo, hi = h["send_delay_sec"]
             time.sleep(random.uniform(lo, hi))
@@ -232,7 +239,7 @@ def send_email(a):
         return {"error": "Recipient mailbox could not be verified."}
     try:
         core.dispatch_outreach(p, to, a["subject"], a["body"], a.get("attach_resume", True))
-    except (core.EmailPaused, core.EmailRejected) as exc:
+    except (core.EmailPaused, core.EmailRejected, durable.SendUncertain) as exc:
         return {"error": str(exc)}
     return {"sent": True, "to": to}
 

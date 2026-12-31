@@ -293,10 +293,13 @@ class _ClosingConnection(sqlite3.Connection):
             self.close()
 
 
+BUSY_TIMEOUT_MS = 10000  # durable.patient() raises it for application workers
+
+
 def db() -> sqlite3.Connection:
     c = sqlite3.connect(DB_PATH, timeout=15.0, factory=_ClosingConnection)
     c.row_factory = sqlite3.Row
-    c.execute("PRAGMA busy_timeout = 10000;")
+    c.execute(f"PRAGMA busy_timeout = {int(BUSY_TIMEOUT_MS)};")
     db_key = str(DB_PATH)
     if db_key not in _INITIALIZED_DBS:
         try:
@@ -364,7 +367,7 @@ def db() -> sqlite3.Connection:
 
 
 # columns added after the first release: (table, column, type)
-LATER_COLUMNS = [("jobs", "apply_url", "TEXT"), ("jobs", "resolve_note", "TEXT")]
+LATER_COLUMNS = [("jobs", "apply_url", "TEXT"), ("jobs", "resolve_note", "TEXT"), ("application_tasks", "stage", "TEXT")]
 
 
 def _migrate(c: sqlite3.Connection) -> None:
@@ -408,8 +411,10 @@ def start_of_today_iso() -> str:
 
 
 def sent_today() -> int:
+    """Mails that used one of today's slots: the sent ones and those that may have been sent (durable.MAYBE_SENT)."""
+    import durable
     with db() as c:
-        return c.execute("SELECT COUNT(*) FROM emails_sent WHERE result='sent' AND julianday(sent_at)>=julianday(?)",
+        return c.execute(f"SELECT COUNT(*) FROM emails_sent WHERE result IN {durable.MAYBE_SENT} AND julianday(sent_at)>=julianday(?)",
                          (start_of_today_iso(),)).fetchone()[0]
 
 
@@ -1818,6 +1823,7 @@ CONF_RANK = {"low": 0, "medium": 1, "high": 2}
 def eligible_contacts(p: dict, limit: int, diagnostics: dict | None = None, *, only_emails=None) -> list:
     import autopilot
     import contacts
+    import durable
     if diagnostics is not None:
         diagnostics.update(examined=0, eligible=0, excluded={})
 
@@ -1854,7 +1860,7 @@ def eligible_contacts(p: dict, limit: int, diagnostics: dict | None = None, *, o
                 exclude("non_recruiting")
                 continue
             # 60-day company/domain deduplication
-            if c.execute("SELECT 1 FROM emails_sent WHERE domain=? AND result='sent' AND sent_at>=?",
+            if c.execute(f"SELECT 1 FROM emails_sent WHERE domain=? AND result IN {durable.MAYBE_SENT} AND sent_at>=?",
                          (r["domain"], cutoff)).fetchone():
                 exclude("recently_emailed")
                 continue
@@ -1903,9 +1909,11 @@ def email_dispatch_guard():
 
 
 def dispatch_outreach(p: dict, to: str, subject: str, body: str, attach_resume: bool = True) -> None:
-    """Serialize preflight, SMTP and recording across all outreach entry points."""
+    """Serialize preflight, SMTP and recording across all outreach entry points. The message is recorded here, also
+    when it fails: SendUncertain = it may have left, any other SMTP error = it did not (durable.send_fault says why)."""
     import autopilot
     import contacts
+    import durable
     if not isinstance(to, str) or not contacts.EMAIL_RE.fullmatch(to):
         raise EmailRejected("Exactly one valid recipient email address is required.")
     to = to.lower()
@@ -1930,10 +1938,8 @@ def dispatch_outreach(p: dict, to: str, subject: str, body: str, attach_resume: 
         if not mailbox_allowed:
             raise EmailRejected("Mailbox verification is no longer valid or recipient is suppressed.")
         check_email_not_paused()
-        send_via_gmail(p, to, subject, body, attach_resume=attach_resume)
-        with db() as c:
-            c.execute("INSERT INTO emails_sent(to_email,domain,subject,sent_at,result) VALUES(?,?,?,?,?)",
-                      (to, domain, subject, now_iso(), "sent"))
+        durable.recorded_send("emails_sent", {"to_email": to, "domain": domain, "subject": subject, "sent_at": now_iso()},
+                              lambda: send_via_gmail(p, to, subject, body, attach_resume=attach_resume))
 
 
 def check_email_not_paused() -> None:
@@ -1945,7 +1951,9 @@ def send_via_gmail(p: dict, to: str, subject: str, body: str, attach_resume: boo
     check_email_not_paused()
     pw = read_secret("gmail_app_password")
     if not pw:
-        raise RuntimeError(f"Gmail app password missing: put it in {SECRETS/'gmail_app_password'} (chmod 600)")
+        missing = RuntimeError(f"Gmail app password missing: put it in {SECRETS/'gmail_app_password'} (chmod 600)")
+        missing.delivery = "service"
+        raise missing
     user = p["hr_outreach"]["gmail_user"]
     msg = EmailMessage()
     msg["From"] = f"{p['applicant']['name']} <{user}>"
@@ -1956,9 +1964,26 @@ def send_via_gmail(p: dict, to: str, subject: str, body: str, attach_resume: boo
     if attach_resume:
         rp = Path(p["applicant"]["resume_path"])
         import resume  # lazy: resume imports core
-        msg.add_attachment(rp.read_bytes(), maintype="application", subtype="pdf", filename=resume.attachment_name(p))
+        try:
+            pdf = rp.read_bytes()
+        except OSError as exc:  # nothing was sent, and no other mail can go out either
+            exc.delivery = "service"
+            raise
+        msg.add_attachment(pdf, maintype="application", subtype="pdf", filename=resume.attachment_name(p))
     ctx = ssl.create_default_context()
-    with smtplib.SMTP_SSL("smtp.gmail.com", 465, context=ctx, timeout=30) as s:
-        s.login(user, pw.replace(" ", ""))
-        check_email_not_paused()
-        s.send_message(msg)
+    step = "service"  # what an error means: Gmail not reachable or no login; then "unknown"; then accepted
+    try:
+        with smtplib.SMTP_SSL("smtp.gmail.com", 465, context=ctx, timeout=30) as s:
+            s.login(user, pw.replace(" ", ""))
+            check_email_not_paused()
+            step = ""
+            s.send_message(msg)
+            step = "accepted"
+    except EmailPaused:
+        raise
+    except Exception as exc:
+        if step == "accepted":  # Gmail took the message; only the goodbye failed
+            return
+        if step and isinstance(exc, OSError):
+            exc.delivery = step
+        raise

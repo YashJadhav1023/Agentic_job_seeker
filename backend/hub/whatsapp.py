@@ -32,6 +32,7 @@ from pathlib import Path
 import requests
 
 import core
+import durable
 
 TIMEOUT = 30
 CONNECT_EVERY = 60  # seconds between /instance/connect calls while waiting for a QR scan
@@ -132,7 +133,11 @@ class Evo:
         try:
             r = self.http(method, self.base + path, headers=headers, timeout=TIMEOUT, **kw)
         except requests.RequestException as e:
-            raise EvoError(f"cannot reach the WhatsApp gateway: {type(e).__name__}") from e
+            err = EvoError(f"cannot reach the WhatsApp gateway: {type(e).__name__}")
+            # Only a refused connection proves that the gateway did not get the request.
+            err.delivery = "service" if isinstance(e, requests.exceptions.ConnectTimeout) or (
+                isinstance(e, requests.ConnectionError) and "refused" in str(e).lower()) else "unknown"
+            raise err from e
         try:
             body = r.json()
         except ValueError:
@@ -452,7 +457,7 @@ def list_contacts(status_filter: str = "", limit: int = 100) -> list:
 # ---------------------------------------------------------------- sending
 def sent_today() -> int:
     with core.db() as c:
-        return c.execute("SELECT COUNT(*) FROM wa_log WHERE result='sent' AND at>=?", (core.start_of_today_iso(),)).fetchone()[0]
+        return c.execute(f"SELECT COUNT(*) FROM wa_log WHERE result IN {durable.MAYBE_SENT} AND at>=?", (core.start_of_today_iso(),)).fetchone()[0]
 
 
 def render(template: str, contact: dict, profile: dict) -> str:
@@ -525,13 +530,16 @@ def send_batch(limit: int = 10, only: list | None = None, evo: Evo | None = None
             out["skipped_not_on_whatsapp"] += 1
             continue
         msg = render(s["template"], r, p) + FOOTER
+        # Out of the list before it leaves: a process that ends here must not send it again.
+        _mark(r["number"], "failed", note="Not confirmed: this message may have been sent.")
         try:
-            evo.send_document(r["number"], str(rp), name, msg)
+            durable.recorded_send("wa_log", {"number": r["number"], "at": core.now_iso()},
+                                  lambda: evo.send_document(r["number"], str(rp), name, msg))
             res = "sent"
+        except durable.SendUncertain:
+            res = "uncertain: this message may have been sent"
         except EvoError as e:
             res = f"error: {str(e)[:100]}"
-        with core.db() as c:
-            c.execute("INSERT INTO wa_log(number,at,result) VALUES(?,?,?)", (r["number"], core.now_iso(), res))
         if res == "sent":
             _mark(r["number"], "sent", sent_at=core.now_iso())
             out["sent"] += 1

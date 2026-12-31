@@ -482,8 +482,10 @@ def test_negated_skills_question_is_unresolved(label):
 
 
 def test_skills_field_fills_only_verified_skills():
-    act, val, note = cad.decide(field("Which tools do you use most often?"), facts(), JOB, None)
+    act, val, note = cad.decide(field("Which tools do you use?"), facts(), JOB, None)
     assert act == "fill" and note == "skills"
+    # changed on purpose (contract 4.6): the profile does not say how often he uses each of them
+    assert cad.decide(field("Which tools do you use most often?"), facts(), JOB, None)[0] == "unresolved"
     assert val == "Kubernetes, Docker, Terraform"  # AWS has no evidence, Python has 0 years
 
 

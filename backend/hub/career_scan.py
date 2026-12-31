@@ -380,6 +380,23 @@ def _record_fallback(events: list[dict] | None, provider: str, reason: object) -
     print(f"[career] {provider} unavailable ({msg}); falling back", flush=True)
 
 
+def _on_page(jobs: list, markdown: str) -> list:
+    """Only what the page itself shows: a job whose title stands there, with a link taken from the page. The model reads
+    the page; it does not know addresses."""
+    links = [(" ".join(t.split()).casefold(), u) for t, u in re.findall(r"\[([^\]\n]{1,200})\]\(([^\s)]+)\)", markdown)]
+    urls, page, out = {u for _, u in links} | set(re.findall(r"https?://[^\s)\]>\"']+", markdown)), " ".join(markdown.split()).casefold(), []
+    for job in jobs:
+        title = " ".join(str(job.get("title") or "").split()) if isinstance(job, dict) else ""
+        if not title or title.casefold() not in page:
+            continue
+        url = str(job.get("url") or "").strip()
+        if url not in urls:
+            named = list(dict.fromkeys(u for t, u in links if title.casefold() in t))
+            url = named[0] if len(named) == 1 else ""
+        out.append({**job, "title": title, "url": url})
+    return out
+
+
 def _extract_from_markdown(markdown: str) -> list:
     if not markdown or len(markdown) < 50:
         jobs: list = []
@@ -401,7 +418,7 @@ def _extract_from_markdown(markdown: str) -> list:
     try:
         res = llm.chat_json(prompt)
         if isinstance(res, dict) and "jobs" in res and isinstance(res["jobs"], list):
-            return res["jobs"]
+            return _on_page(res["jobs"], markdown)
     except Exception:
         pass
     jobs = []

@@ -351,7 +351,10 @@ def _stopped_jobs(platform: str, waiting: bool) -> list[int]:
     return list(dict.fromkeys(ids))[:RESUME_MAX]
 
 
-def resume_pending() -> dict:
+RESUME_TRIES = 6
+
+
+def resume_pending(now=time.time) -> dict:
     """Continue the applications that waited for a sign-in the owner just finished. Runs in the API process, a few
     seconds after the sign-in. Goes through the normal queue, so STOP, the daily cap, the live switch and every
     duplicate check apply, and nothing goes live that the profile keeps as a preview. -> {platform: result}."""
@@ -360,22 +363,34 @@ def resume_pending() -> dict:
     out = {}
     for platform in ("linkedin", "naukri"):
         key = f"board_session:resume:{platform}"
-        if not core.kv_get(key) or autopilot.platform_blocked(platform):  # paused for another reason: continue after it
+        flag = core.kv_get(key)
+        if not flag or autopilot.stopped() or autopilot.platform_blocked(platform):  # STOP or a pause: continue after it
             continue
-        with core.db() as c:  # claimed first: a failing start must not be repeated every few seconds
-            if not c.execute("DELETE FROM kv WHERE key=?", (key,)).rowcount:
-                continue
-        ev = _evidence(platform)
-        waiting = time.time() - float(ev.get("waiting") or 0) < RESUME_DAYS * 86400
-        _note(platform, waiting=0)
+        plan = flag if isinstance(flag, dict) else {"tries": 0, "after": 0}  # a sign-in stores its time
+        if float(plan["after"]) > now():
+            continue
+        # The next try is planned before this one: a start that fails, or a process that ends, is repeated, not at once.
+        mine = json.dumps({"tries": int(plan["tries"]) + 1, "after": now() + 60 * (int(plan["tries"]) + 1)})
+        with core.db() as c:
+            if not c.execute("UPDATE kv SET value=? WHERE key=? AND value=?", (mine, key, json.dumps(flag))).rowcount:
+                continue  # another process took it
+        waiting = time.time() - float(_evidence(platform).get("waiting") or 0) < RESUME_DAYS * 86400
         profile = core.load_profile()
-        if autopilot.stopped() or selected_apply.dry_mode(None, profile):
-            continue
-        # The owner's autopilot limit for this board holds here too: 0 = none, null = no limit.
-        ids = _stopped_jobs(platform, waiting)[:core.run_limit(autopilot.cfg(profile)["apply_limits"].get(platform))]
-        if ids:
-            out[platform] = selected_apply.enqueue(profile, ids, False)
-            print(f"{platform}: continuing {len(ids)} application(s) after the sign-in", flush=True)
+        if not selected_apply.dry_mode(None, profile):
+            # The owner's autopilot limit for this board holds here too: 0 = none, null = no limit.
+            ids = _stopped_jobs(platform, waiting)[:core.run_limit(autopilot.cfg(profile)["apply_limits"].get(platform))]
+            if ids:
+                try:
+                    out[platform] = selected_apply.enqueue(profile, ids, False)
+                except Exception as exc:  # noqa: BLE001 - planned again above
+                    print(f"{platform}: continuing after the sign-in failed ({type(exc).__name__})", flush=True)
+                    if int(plan["tries"]) + 1 < RESUME_TRIES:
+                        continue
+                else:
+                    print(f"{platform}: continuing {len(ids)} application(s) after the sign-in", flush=True)
+        _note(platform, waiting=0)
+        with core.db() as c:
+            c.execute("DELETE FROM kv WHERE key=? AND value=?", (key, mine))  # a newer sign-in keeps its own
     return out
 
 

@@ -72,7 +72,8 @@ def _repair_encoding(text: str) -> str:
 
 
 _REQUIRED_RX = re.compile(r"\((?:required|mandatory|optional|erforderlich|pflichtfeld|optional|obligatoire|facultatif|obligatorio|opcional|"
-                          r"obrigat[oó]rio|obbligatorio|facoltativo|verplicht|optioneel|wymagane|pole wymagane|opcjonalne|opcjonalnie|अनिवार्य|वैकल्पिक)\)", re.I)
+                          r"obrigat[oó]rio|obbligatorio|facoltativo|verplicht|optioneel|wymagane|pole wymagane|opcjonalne|opcjonalnie|अनिवार्य|आवश्यक|वैकल्पिक|필수|필수 ?입력|필수 ?항목|선택|선택 ?입력|선택 ?사항|必填|必填项|必填項|选填|選填|可选|必須|必須項目|任意|"
+                          r"مطلوب|إلزامي|الزامي|اختياري|חובה|שדה חובה|רשות|אופציונלי|обязательно|обязательное поле|необязательно|zorunlu|zorunlu alan|isteğe bağlı)\)", re.I)
 # "(TT.MM.JJJJ)" says how to write a date, not what is asked: the words are read without it and it is put back in English.
 _DATE_FORMAT_RX = re.compile(r"\s*\(?\b(dd|tt|gg|jj|mm)([./-])(mm|dd)\2(yyyy|jjjj|aaaa|rrrr|yy|jj|aa|rr)\b\)?", re.I)
 _PLACEHOLDER_RX = re.compile(r"(?:type here|no selection|select(?: an option| one|\.\.\.)?|please select|choose(?: an option)?|enter (?:your )?(?:answer|text)|"
@@ -881,6 +882,7 @@ def _lookup_misspelled(text: str, language: str, vocabulary: _Vocabulary) -> tup
 def _label_key(text: str) -> str:
     """A label in the writing of data.IDENTITY_LABELS: letters and digits, one spelling of alef, no vowel signs of Arabic and
     Hebrew, no spaces where a script does without them."""
+    text = re.sub("[\u060c\u061b\u061f\u3001]", " ", str(text or ""))
     out = re.sub("[\u0591-\u05c7\u064b-\u065f\u0670\u0640\"'\u05f3\u05f4]", "", re.sub("[\u0622\u0623\u0625\u0671]", "\u0627", unicodedata.normalize("NFC", _fold(_clean(text)))))
     out = " ".join(_words(out.replace("-", " ")))
     return re.sub(r" ?([\u1100-\u11ff\u3040-\u30ff\u3130-\u318f\u3400-\u9fff\uac00-\ud7af]) ?", r"\1", out)
@@ -897,10 +899,16 @@ def _identity_around() -> list:
     return [(language, re.compile(rf"(?:{before})?(.+?)(?:{after})?")) for language, (before, after) in data.IDENTITY_AROUND.items()]
 
 
+# "(예: 홍길동)", "(例: name@example.com)": an example of what to type. Only a specimen name, a number or an address is dropped; any
+# other text there may say whose it is.
+_EXAMPLE_RX = re.compile(rf"\(\s*(?:{data.EXAMPLE_WORDS})\s*[:：.]?\s*(?:{data.SPECIMEN_NAMES}|[^()]*@[^()\s]*|[\d\s+().-]+)\s*\)", re.I)
+
+
 def _identity_label(label: str) -> str:
     """English of a complete label for the applicant's own name, email or phone in another script; '' for anything else.
     A label in two languages ('\uc774\ub984 (First name)') counts when both name the same thing; the English one is the narrower."""
     table = _identity_table()
+    label = _EXAMPLE_RX.sub(" ", label).strip()
 
     def read(text) -> tuple:
         key = _label_key(text)
@@ -1343,6 +1351,8 @@ def _segment(text: str, hint: str, company: str, vocabulary: _Vocabulary) -> Can
     if not script and share == 1 and not foreign_hint and not 1 < len(_words(label)) <= 3:
         return _as_english(base, label, company, vocabulary)
     english = None if script else _as_english(base, label, company, vocabulary)
+    if len(label) < 60 and (known := _identity_label(label)):
+        return replace(base, text=known, language=script or _identity_table().get(_label_key(label), ("und",))[0], source="table", confidence=0.95)  # a complete label, so nothing in it can deny or limit
     # An all-English label is not Hinglish: 'Full name' only happens to fit a Hinglish pattern too.
     found = _lookup(label, vocabulary, data.LANGUAGES if script or share < 1 or hint == "hi-Latn" else data.LANGUAGES[:-1])
     if found:
@@ -1359,8 +1369,6 @@ def _segment(text: str, hint: str, company: str, vocabulary: _Vocabulary) -> Can
         repaired = {w for a, _ in english.corrections for w in _words(_fold(a))}
         if _english_share(english.text, vocabulary) == 1 and not (set(_words(_fold(label))) - repaired) & _foreign_words():
             return english
-    if script and len(label) < 60 and (known := _identity_label(label)):
-        return replace(base, text=known, language=script, source="table", confidence=0.95)  # a complete label, so nothing in it can deny or limit
     if script and len(label) < 30:
         import question_english
         if known := question_english.english(label):

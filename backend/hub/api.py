@@ -24,6 +24,8 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import copy
+import hashlib
 import hmac
 import json
 import math
@@ -41,6 +43,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import yaml  # noqa: E402
 from fastapi import Body, Depends, FastAPI, File, Form, HTTPException, Request, UploadFile  # noqa: E402
 from fastapi.concurrency import run_in_threadpool  # noqa: E402
+from fastapi.exceptions import RequestValidationError  # noqa: E402
 from fastapi.responses import FileResponse, JSONResponse, RedirectResponse, Response  # noqa: E402
 
 import browser_access  # noqa: E402
@@ -50,6 +53,7 @@ import llm  # noqa: E402
 import resume  # noqa: E402
 import selected_apply  # noqa: E402
 import conversion  # noqa: E402
+import repeats  # noqa: E402
 import review_inbox  # noqa: E402
 import scheduler  # noqa: E402
 import server  # noqa: E402
@@ -187,6 +191,107 @@ def _experience_settings(profile: dict | None) -> tuple:
     )
 
 
+# ---------------------------------------------------------------- one way to change the profile
+MASK = "***"
+_SECRET_WORDS = {"key", "apikey", "secret", "password", "passwd", "token"}
+_served: dict[str, dict] = {}  # version -> the profile a client was given; what a later save was based on
+
+
+def _profile_file() -> Path:
+    return Path(os.environ.get("JOBHUB_PROFILE") or (core.ROOT / "profile.yaml"))
+
+
+def _profile_version() -> str:
+    try:
+        return hashlib.sha256(core.PROFILE_PATH.read_bytes()).hexdigest()[:16]
+    except OSError:
+        return ""
+
+
+def _shown(value, name: str = ""):
+    """The profile as a client may see it. A setting NAMED key/secret/password/token loses its text; the owner's own words
+    as names (a skill such as Keycloak or Azure Key Vault) do not, and text shaped like a key is masked anywhere."""
+    if isinstance(value, dict):
+        return {k: _shown(v, str(k)) for k, v in value.items()}
+    if isinstance(value, list):
+        return [_shown(v, name) for v in value]
+    if isinstance(value, str) and value:
+        setting = name == name.lower() and " " not in name and name.replace("-", "_").split("_")[-1] in _SECRET_WORDS
+        return MASK if setting else keys.redact(value)
+    return value
+
+
+def _unmask(value, stored, where: str = "profile"):
+    """A client sends back what it was shown: a mask stands for the stored value and is never saved as text."""
+    if isinstance(value, dict):
+        old = stored if isinstance(stored, dict) else {}
+        return {k: _unmask(v, old.get(k), f"{where}.{k}") for k, v in value.items()}
+    if isinstance(value, list):
+        old = stored if isinstance(stored, list) else []
+        return [_unmask(v, old[i] if i < len(old) else None, where) for i, v in enumerate(value)]
+    if isinstance(value, str) and MASK in value:
+        if isinstance(stored, (str, int, float)) and _shown(stored, where.rpartition(".")[2]) == value or value == MASK and stored is not None:
+            return stored
+        if value == MASK:
+            raise HTTPException(422, f"{where} is hidden here. Enter its value again.")
+    return value
+
+
+_GONE = object()
+
+
+def _merge_edit(base, mine, current):
+    """What the editor changed since it was opened (base -> mine), on top of what is saved now. A value the editor did not
+    touch keeps a newer change; one changed on both sides is the editor's."""
+    if mine == base:
+        return current
+    if current == base or not (isinstance(mine, dict) and isinstance(current, dict)):
+        return mine
+    base = base if isinstance(base, dict) else {}
+    out = {}
+    for k in [*mine, *(k for k in current if k not in mine)]:
+        value = _merge_edit(base.get(k, _GONE), mine.get(k, _GONE), current.get(k, _GONE))
+        if value is not _GONE:
+            out[k] = value
+    return out
+
+
+def _change_profile(change, version: str = "") -> dict:
+    """The only way a request changes the profile: read, change and write under one lock, in a worker thread. change(profile
+    or None, base or None) -> (new profile, raw bytes or None). version: the one the client edited; a newer one is not
+    overwritten (409)."""
+    with PROFILE_EDIT_LOCK, core.profile_lock(_profile_file()):
+        now_at = _profile_version()
+        if version and now_at and version != now_at:
+            raise HTTPException(409, "The profile was changed meanwhile. Open it again and repeat your change.")
+        try:
+            p = core.load_profile()
+        except Exception:  # noqa: BLE001 - first profile save
+            p = None
+        old_exp = _experience_settings(p) if p is not None else None
+        base = None if version else (_served.get(_last_served[0]) if _last_served else None)
+        data, raw = change(p, base)
+        target = _save_profile(data, raw)
+        out = {"saved": str(target), "version": _profile_version(), "missing_profile_fields": core.missing_profile_fields(data)}
+    if old_exp != _experience_settings(data):
+        import autopilot
+        out["experience_recheck"] = autopilot.recheck_experience(data)
+    return out
+
+
+_last_served: list[str] = []
+
+
+def _serve_profile() -> dict:
+    with PROFILE_EDIT_LOCK:
+        raw_yaml, prof, version = core.PROFILE_PATH.read_text(encoding="utf-8"), core.load_profile(), _profile_version()
+        _served[version] = copy.deepcopy(prof)
+        for old in list(_served)[:-5]:
+            _served.pop(old, None)
+        _last_served[:] = [version]
+    return {"path": str(core.PROFILE_PATH), "yaml": keys.redact(raw_yaml), "profile": _shown(prof), "version": version}
+
+
 def _save_profile(data: dict, raw: bytes | None = None) -> Path:
     target = Path(os.environ.get("JOBHUB_PROFILE") or (core.ROOT / "profile.yaml"))
     payload = raw if raw is not None else yaml.safe_dump(data, sort_keys=False, allow_unicode=True).encode("utf-8")
@@ -212,13 +317,30 @@ class _Lockout:
         self.fails: dict[str, deque] = defaultdict(deque)
         self.banned: dict[str, float] = {}
         self.lock = threading.Lock()
+        self.salt = os.urandom(16)
+        self.wrong: dict[str, deque] = defaultdict(lambda: deque(maxlen=50))  # (hash, time) of wrong keys
 
     def check(self, ip: str) -> None:
         with self.lock:
             until = self.banned.get(ip, 0)
             if until > time.time():
-                raise HTTPException(429, "too many failed auth attempts; try later")
+                raise HTTPException(429, "too many failed auth attempts; try later",
+                                    headers={"Retry-After": str(max(1, int(until - time.time())))})
             self.banned.pop(ip, None)
+
+    def wrong_key(self, ip: str, supplied: str) -> None:
+        """One wrong key is one guess, however often it comes: a phone that still has the key of last week asks every few
+        seconds and must not lock out the right one. Only a hash is remembered; a text too short to be a key always counts."""
+        if len(supplied) >= MIN_TOKEN_LEN:
+            digest, now = hashlib.sha256(self.salt + supplied.encode()).digest(), time.time()
+            with self.lock:
+                seen = self.wrong[ip]
+                while seen and seen[0][1] < now - self.ban:
+                    seen.popleft()
+                if any(hmac.compare_digest(digest, d) for d, _ in seen):
+                    return
+                seen.append((digest, now))
+        self.fail(ip)
 
     def fail(self, ip: str) -> None:
         now = time.time()
@@ -259,7 +381,7 @@ def require_auth(req: Request) -> None:
     hdr = req.headers.get("authorization", "")
     scheme, _, supplied = hdr.partition(" ")
     if scheme.lower() != "bearer" or not hmac.compare_digest(supplied.strip().encode(), _token().encode()):
-        lockout.fail(ip)
+        lockout.wrong_key(ip, supplied.strip())
         raise HTTPException(401, "invalid or missing bearer token", headers={"WWW-Authenticate": "Bearer"})
 
 
@@ -290,9 +412,46 @@ def create_app() -> FastAPI:
         scheduler.start()  # 24/7 autopilot / post-scan timer (off unless the profile sets schedule_every_hours)
         yield
 
+    docs = os.environ.get("JOBHUB_ENABLE_DOCS") == "1"  # off unless wanted: the page needs no key
     app = FastAPI(title="Agentic Job Seeker API", version=API_VERSION, lifespan=lifespan,
-                  docs_url=None if os.environ.get("JOBHUB_DISABLE_DOCS") == "1" else "/docs", redoc_url=None)
+                  docs_url="/docs" if docs else None, openapi_url="/openapi.json" if docs else None, redoc_url=None)
     auth = [Depends(require_auth)]
+
+    @app.exception_handler(RequestValidationError)
+    async def _invalid(_req, exc):
+        """Which field is wrong and why, never what was typed there: it can be a password."""
+        return JSONResponse({"detail": [{k: e[k] for k in ("type", "loc", "msg") if k in e} for e in exc.errors()]}, status_code=422)
+
+    @app.exception_handler(OverflowError)
+    async def _too_big(_req, _exc):
+        return JSONResponse({"detail": "a number is too large"}, status_code=422)
+
+    @app.middleware("http")
+    async def _once(req: Request, call_next):
+        """A change that arrives twice is done once (repeats.py)."""
+        path, kind = req.url.path, req.headers.get("content-type", "")
+        if path in repeats.LOOKS:
+            await run_in_threadpool(repeats.looked)
+        if req.method in ("GET", "HEAD", "OPTIONS") or kind.startswith("multipart/") or not (
+                req.headers.get(repeats.HEADER) or path in repeats.BY_BODY):
+            return await call_next(req)
+        rid, by_body = repeats.request_id(req.method, path, req.headers.get("authorization", ""),
+                                          req.headers.get(repeats.HEADER, ""), await req.body())
+        state, known = await run_in_threadpool(repeats.begin, rid, by_body)
+        if state == "done":
+            return Response(known[1], status_code=known[0], media_type="application/json", headers={"Idempotent-Replay": "true"})
+        if state == "busy":
+            return JSONResponse({"detail": "This is still being done. Its result appears in a moment."}, status_code=503,
+                                headers={"Retry-After": "5"})
+        try:
+            res = await call_next(req)
+            body = b"".join([part async for part in res.body_iterator])
+        except BaseException:
+            await run_in_threadpool(repeats.finish, rid, by_body, 500, b"")
+            raise
+        await run_in_threadpool(repeats.finish, rid, by_body, res.status_code, body)
+        headers = {k: v for k, v in res.headers.items() if k.lower() != "content-length"}
+        return Response(body, status_code=res.status_code, headers=headers)
 
     @app.get("/health")
     def health():
@@ -436,7 +595,8 @@ def create_app() -> FastAPI:
         ip = _client_ip(req)
         lockout.check(ip)
         if not attention.link_ok(id, k, "browser"):  # only login / human_check links open the browser
-            lockout.fail(ip)
+            if not attention.sig_ok(attention.get(id), k, "browser"):  # our own link of a finished request is no attack
+                lockout.fail(ip)
             raise HTTPException(403, "this request is finished or expired")
         r = RedirectResponse(browser_access.vnc_url(os.environ.get("JOBHUB_VNC_PASSWORD", "")), status_code=303)
         r.set_cookie(browser_access.COOKIE, browser_access.cookie_value(), max_age=browser_access.COOKIE_TTL, path="/browser",
@@ -451,11 +611,12 @@ def create_app() -> FastAPI:
         ip = _client_ip(req)
         lockout.check(ip)
         r = attention.get(rid) if rid else None
-        good = attention.sig_ok(r, k, "answer")  # otp / question rows only; a malformed k is a normal failure
+        signed = good = attention.sig_ok(r, k, "answer")  # otp / question rows only; a malformed k is a normal failure
         if good and need_open:
             good = attention.link_ok(rid, k, "answer")
         if not good:
-            lockout.fail(ip)
+            if not signed:  # our own link of a finished request is no attack
+                lockout.fail(ip)
             raise HTTPException(403, "this request is finished or expired")
         return r
 
@@ -656,21 +817,7 @@ def create_app() -> FastAPI:
 
     @app.get("/api/v1/profile", dependencies=auth)
     def get_profile():
-        raw_yaml = core.PROFILE_PATH.read_text(encoding="utf-8")
-        prof = core.load_profile()
-        redacted_yaml = keys.redact(raw_yaml)
-
-        def _sanitize(d):
-            if isinstance(d, dict):
-                return {
-                    k: ("***" if any(s in k.lower() for s in ("key", "secret", "password", "token")) and not isinstance(v, (dict, list, bool)) else _sanitize(v))
-                    for k, v in d.items()
-                }
-            elif isinstance(d, list):
-                return [_sanitize(x) for x in d]
-            return d
-
-        return {"path": str(core.PROFILE_PATH), "yaml": redacted_yaml, "profile": _sanitize(prof)}
+        return _serve_profile()
 
     @app.put("/api/v1/profile", dependencies=auth)
     async def put_profile(req: Request):
@@ -682,24 +829,24 @@ def create_app() -> FastAPI:
         except (yaml.YAMLError, UnicodeDecodeError) as e:
             raise HTTPException(422, f"invalid YAML/JSON: {e}") from e
         import screening_answers
-        merged_skills = screening_answers.merge_identical_skill_aliases(data)
-        _validate_profile(data, _stored_resume_path())
         is_json = req.headers.get("content-type", "").startswith("application/json") or raw.strip().startswith(b"{")
-        lock_target = Path(os.environ.get("JOBHUB_PROFILE") or (core.ROOT / "profile.yaml"))
-        with PROFILE_EDIT_LOCK, core.profile_lock(lock_target):
-            try:
-                old_exp = _experience_settings(core.load_profile())
-            except Exception:  # noqa: BLE001 - first profile save
-                old_exp = None
-            target = _save_profile(data, None if is_json or merged_skills else raw)
-        out = {"saved": str(target), "missing_profile_fields": core.missing_profile_fields(data)}
-        if old_exp != _experience_settings(data):
-            import autopilot
-            out["experience_recheck"] = await run_in_threadpool(autopilot.recheck_experience, data)
-        return out
+
+        def change(p, base):
+            if not isinstance(data, dict):
+                _validate_profile(data, _stored_resume_path())
+            new = _unmask(data, p or {})
+            if base is not None and p is not None:
+                new = _merge_edit(base, new, p)
+            screening_answers.merge_identical_skill_aliases(new)
+            _validate_profile(new, (p.get("applicant") or {}).get("resume_path") if p else _RESUME_UNCHECKED)
+            if base is None and p and not version and (p.get("safety") or {}).get("dry_run_default") is True:
+                new["safety"]["dry_run_default"] = True  # nobody can tell how old this text is: practice mode stays on
+            return new, None if is_json or new != data else raw
+        version = req.headers.get("if-match", "").strip(' "')
+        return await run_in_threadpool(_change_profile, change, version)
 
     @app.patch("/api/v1/profile", dependencies=auth)
-    async def patch_profile(patch_data: dict = Body(...)):
+    async def patch_profile(req: Request, patch_data: dict = Body(...)):
         """Recursively update specific sections of profile.yaml from structured JSON."""
         try:
             patch_size = len(json.dumps(patch_data, allow_nan=False).encode("utf-8"))
@@ -707,37 +854,40 @@ def create_app() -> FastAPI:
             raise HTTPException(422, "profile patch must contain finite JSON values") from exc
         if patch_size > MAX_PROFILE_BYTES:
             raise HTTPException(413, "profile too large")
+
         def _merge(orig, patch):
             for k, v in patch.items():
                 if isinstance(v, dict) and isinstance(orig.get(k), dict):
                     _merge(orig[k], v)
                 else:
                     orig[k] = v
-        lock_target = Path(os.environ.get("JOBHUB_PROFILE") or (core.ROOT / "profile.yaml"))
-        with PROFILE_EDIT_LOCK, core.profile_lock(lock_target):
-            p = core.load_profile()
-            old_exp = _experience_settings(p)
+
+        def change(p, base):
+            if p is None:
+                raise HTTPException(409, "There is no profile yet. Save a whole one first.")
+            p = copy.deepcopy(p)
+            patch = _unmask(patch_data, p)
             stored_resume = (p.get("applicant") or {}).get("resume_path")
             # The skill editor sends the entire map, including deletions. Other
             # profile objects retain the usual recursive PATCH semantics.
-            if isinstance(patch_data.get("screening"), dict) and "skill_years" in patch_data["screening"]:
-                if isinstance(p.get("screening"), dict):
-                    p["screening"].pop("skill_years", None)
-            _merge(p, patch_data)
+            if isinstance(patch.get("screening"), dict) and "skill_years" in patch["screening"] and isinstance(p.get("screening"), dict):
+                mine, saved = patch["screening"]["skill_years"], p["screening"].pop("skill_years", None)
+                opened = ((base or {}).get("screening") or {}).get("skill_years")
+                if isinstance(mine, dict) and isinstance(saved, dict) and isinstance(opened, dict):
+                    patch["screening"]["skill_years"] = _merge_edit(opened, mine, saved)  # one learned meanwhile stays
+            _merge(p, patch)
             import screening_answers
             screening_answers.merge_identical_skill_aliases(p)
             _validate_profile(p, stored_resume)
-            target = _save_profile(p)
-        out = {"saved": str(target), "missing_profile_fields": core.missing_profile_fields(p)}
-        if old_exp != _experience_settings(p):
-            import autopilot
-            out["experience_recheck"] = await run_in_threadpool(autopilot.recheck_experience, p)
-        return out
+            return p, None
+        return await run_in_threadpool(_change_profile, change, req.headers.get("if-match", "").strip(' "'))
 
     @app.get("/api/v1/form-questions", dependencies=auth)
     def get_form_questions(all: bool = False):
         import form_qa
-        return {"questions": form_qa.all_questions_for_display() if all else form_qa.pending_for_display()}
+        if all:
+            return {"questions": form_qa.all_questions_for_display()}
+        return {"questions": review_inbox.live_questions() + form_qa.pending_for_display()}
 
     @app.get("/api/v1/master-prompt/additions", dependencies=auth)
     def get_master_prompt_additions(company: str = "", location: str = "", global_only: bool = True):
@@ -923,6 +1073,8 @@ def create_app() -> FastAPI:
         import form_qa
         qid = body.get("id")
         ans = body.get("answer")
+        if type(qid) is int and -2**63 < qid < 0 and isinstance(ans, str) and ans.strip():
+            return review_inbox.answer_live(-qid, ans)  # a question a form waits for right now
         if type(qid) is not int or qid <= 0:
             raise HTTPException(422, "id must be a positive integer")
         if qid > 9223372036854775807:
@@ -939,6 +1091,8 @@ def create_app() -> FastAPI:
                     import question_guard
                     selected_apply.release_qa_holds(company=comp, scope=scope)
                     question_guard.release_waiting(qid)
+                else:
+                    return {"saved": saved, "declined": True}  # the offered answer was refused; the question itself is open
             return {"saved": saved}
         except ValueError as exc:
             raise HTTPException(422, str(exc)) from exc
@@ -1113,11 +1267,13 @@ def create_app() -> FastAPI:
             with os.fdopen(fd, "w") as fh:
                 fh.write(pw)
             os.chmod(f, 0o600)
-        p = core.load_profile()
-        p["hr_outreach"]["gmail_user"] = email
-        if str(p["applicant"].get("email", "")).strip().lower() in resume.PLACEHOLDERS:
-            p["applicant"]["email"] = email
-        resume.write_profile(p)
+        def change(p, _base):
+            p = p if p is not None else core.load_profile()
+            p["hr_outreach"]["gmail_user"] = email
+            if str(p["applicant"].get("email", "")).strip().lower() in resume.PLACEHOLDERS:
+                p["applicant"]["email"] = email
+            return p, None
+        await run_in_threadpool(_change_profile, change)
         return {"gmail_user": email, "app_password_saved": bool(core.read_secret("gmail_app_password")), "tested": bool(pw and test)}
 
     @app.put("/api/v1/secrets/{name}", dependencies=auth)

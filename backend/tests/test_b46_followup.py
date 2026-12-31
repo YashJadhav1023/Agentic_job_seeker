@@ -230,7 +230,8 @@ def test_saved_per_option_other_company_never_reused_for_salary(F):
 def test_saved_per_option_multiple_yes_ticks_all_yes_for_non_salary_group(F):
     form_qa.remember("Azure", "Yes", "Coditude", group="Which clouds have you used? *")
     form_qa.remember("GCP", "Yes", "Coditude", group="Which clouds have you used? *")
-    Fx = dict(F, qa=form_qa.answers("Coditude"))
+    # with the question each option was saved under, as every caller loads it (contract 4.5: the context belongs to the key)
+    Fx = dict(F, qa=form_qa.answers("Coditude"), qa_context=form_qa.answer_contexts("Coditude"))
     job = {"company": "Coditude"}
     descs = _make_group_descs("Which clouds have you used? *", ["Azure", "AWS", "GCP"], name="clouds[]")
 

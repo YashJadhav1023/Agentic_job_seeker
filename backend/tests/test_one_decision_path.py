@@ -4,6 +4,7 @@ import io
 import re
 import sys
 import tokenize
+from datetime import date, timedelta
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -103,6 +104,7 @@ def test_pay_needs_a_known_country_and_is_never_rounded_up():
     ("Can you work in UK shift timings?", YN, "Yes"),
     ("Can you work in US shift timings?", YN, None),  # that is a night shift in India, which the profile does not name
     ("Based out of Bangalore", (), "No"),
+    ("City City", (), "Pune"),  # the copy for screen readers is no second question
     ("Have you worked for Gamma Corp in the past?", YN, "No"),
     ("Have you worked for the Big Four?", YN, None),
     ("Have you worked at Acme in the past in a Full-time, Part-time, contractor or Intern capacity?", YN, "No"),
@@ -126,6 +128,8 @@ def test_a_choice_needs_exactly_one_option_that_says_it():
     options = [{"text": "Bachelor's degree in Arts"}, {"text": "Bachelor's degree in Science"}]
     assert cad.match_option(options, "Bachelor's degree") is None
     assert cad.match_option([{"text": "Yes, I do"}, {"text": "No, I do not"}], "Yes") == 0
+    assert cad.match_option([{"text": "Tak / Yes"}, {"text": "Nie / No"}], "No") == 1  # a form in two languages
+    assert cad.match_option([{"text": "Nie / No"}, {"text": "No / Nein"}], "No") is None
 
 
 # ---------------------------------------------------------------- facts() carries the owner's decisions
@@ -175,6 +179,133 @@ def test_the_bots_own_config_goes_through_the_same_rules(bots):
     assert say("Expected salary") == "900000" and say("Preferred shift") == "Night"
     assert say("How many years of experience do you have with COBOL?") == "" and say("Is the preferred shift negotiable for you?") == ""
     assert say("Expected salary (USD)") == ""
+
+
+@pytest.mark.parametrize("peers,filled", [(["Work city *"], True), (["Preferred work shift"], True), (["Dosage", "Work city"], False),
+                                           (["Relationship", "Work city"], False), (["Favourite colour"], False)])
+def test_a_box_beside_a_question_only_an_applicant_is_asked_is_his(peers, filled):
+    out = cad.decide({"label": "Email *", "kind": "text", "required": True, "peers": peers}, dict(ME, email="asha@example.com"), {"company": "Acme"})
+    assert out[:2] == (("fill", "asha@example.com") if filled else ("unresolved", None))
+
+
+def test_his_full_name_in_a_name_box_is_kept_when_a_first_name_box_appears_beside_it():
+    box = {"label": "Name *", "kind": "text", "required": True, "value": "Asha Rao", "peers": ["Email", "First name"]}
+    who = dict(ME, name="Asha Rao", first="Asha", last="Rao")
+    assert cad.decide(box, who, {})[0] == "skip"
+    assert cad.decide(dict(box, value="Ravi Kumar"), who, {})[0] == "unresolved" and cad.decide(dict(box, section="Reference 1"), who, {})[0] == "unresolved"
+
+
+@pytest.mark.parametrize("saved,answer,asked,reused", [
+    ("Why are you leaving your current job?", "I want to work on larger systems", "What is your reason for leaving your current job?", True),
+    ("Have you ever led a team?", "Yes", "Do you have experience leading a team?", True),
+    ("What is your date of birth?", "1 May 1996", "When were you born?", True),
+    ("What is the size of your current team?", "8", "How big is your current team?", True),
+    ("What is the size of your current team?", "8", "What is the size of your previous team?", False),
+    ("Have you ever worked with GraphQL?", "Yes", "Do you have GraphQL experience?", True),
+    ("Have you ever worked with GraphQL?", "Yes", "Do you have relevant experience?", False),
+    ("Which shift do you prefer?", "Morning", "What is your preferred shift?", True),
+    ("Which shift do you prefer?", "Morning", "Which shift do you work now?", False),
+    ("Are you currently employed?", "Yes", "Do you currently have a job?", True),
+    ("Are you currently employed?", "Yes", "Are you currently employed by us?", False),
+    ("Do you hold a valid passport?", "Yes", "Is your passport valid?", True),
+    ("Do you hold a valid passport?", "Yes", "Do you hold a valid visa?", False),
+    ("Why are you leaving your current job?", "Beta offers more", "What is your reason for leaving your current job?", False),  # it names that employer
+    ("Have you applied to us before?", "No", "Have you previously applied to us?", False),
+    ("Who referred you for this job?", "Ravi", "Who recommended you for this job?", False),
+    ("Why do you want to join this team?", "Your cloud work", "Why do you want to be part of this team?", False)])
+def test_what_he_told_one_employer_about_himself_answers_the_next(saved, answer, asked, reused):
+    form_qa.remember(saved, answer, "Beta", "Pune, India")
+    out = cad.decide(field(asked), {"country": "India", "qa": form_qa.answers(company="Acme", location="Pune, India")}, PUNE)
+    assert out[:2] == (("fill", answer) if reused else ("unresolved", None)), out
+
+
+def test_two_employers_were_told_different_things_so_he_is_asked():
+    form_qa.remember("Have you ever led a team?", "Yes", "Beta", "Pune, India")
+    form_qa.remember("Have you ever led a team?", "No", "Gamma", "Pune, India")
+    assert cad.decide(field("Do you have experience leading a team?"), {"country": "India", "qa": form_qa.answers(company="Acme", location="Pune, India")}, PUNE)[0] == "unresolved"
+
+
+def _parts(*boxes, **common):
+    parts = [{"role": r, "i": f"e{n}"} for n, (r, _) in enumerate(boxes)]
+    return [{"kind": "text", "required": True, "value": "", "i": f"e{n}", "parts": parts, **common, **box} for n, (_, box) in enumerate(boxes)]
+
+
+def test_one_date_in_three_boxes_is_one_question_with_one_answer():
+    start = {"question": "Earliest start date *", "section": "Earliest start date", "peers": ["Earliest start date"]}
+    boxes = _parts(("day", {"label": "DD"}), ("month", {"label": "MM"}), ("year", {"label": "YYYY"}), **start)
+    when = date.today() + timedelta(days=30)
+    assert [cad.decide(b, ME, PUNE)[:2] for b in boxes] == [("fill", f"{when.day:02d}"), ("fill", f"{when.month:02d}"), ("fill", str(when.year))]
+    own = date.today() + timedelta(days=100)
+    his = dict(ME, qa={form_qa.answer_key("Earliest start date *"): own.isoformat()})
+    assert [cad.decide(b, his, PUNE)[1] for b in boxes] == [f"{own.day:02d}", f"{own.month:02d}", str(own.year)]
+    unknown = {k: v for k, v in ME.items() if k != "notice_days"}
+    asked = []
+    cad._ask_missing(boxes, unknown, PUNE, lambda q, o: asked.append(q), {"left": 5})
+    assert len(asked) == 1 and "Earliest start date" in asked[0]
+
+
+def test_the_boxes_of_a_phone_number_and_of_an_amount():
+    code, number = _parts(("code", {"label": "Code | +__", "question": "Code", "peers": ["Number"]}), ("number", {"label": "Number", "peers": ["Code"]}), section="Mobile number")
+    assert [cad.decide(b, ME, PUNE)[:2] for b in (code, number)] == [("fill", "+91"), ("fill", "9800000000")]
+    code, number = (dict(b, section="Emergency contact / Mobile number") for b in (code, number))
+    assert [cad.decide(b, ME, PUNE)[0] for b in (code, number)] == ["unresolved", "unresolved"]
+    opts = lambda *t: [{"text": x, "value": x} for x in t]  # noqa: E731
+    amount, currency, period = _parts(("amount", {"label": "Expected annual salary *", "peers": ["Currency", "Period"]}),
+                                      ("currency", {"label": "Currency", "kind": "select", "options": opts("USD", "INR"), "value": "USD", "peers": ["Expected annual salary", "Period"]}),
+                                      ("period", {"label": "Period", "kind": "select", "options": opts("per month", "per year"), "value": "per month", "peers": ["Expected annual salary", "Currency"]}))
+    assert [cad.decide(b, ME, PUNE)[:2] for b in (amount, currency, period)] == [("fill", "1800000"), ("select", 1), ("select", 1)]
+
+
+@pytest.mark.parametrize("years,boxes", [(2.5, ("2", "6")), (2, ("2", "0")), (11 / 12, ("0", "11")), (None, (None, None))])
+def test_full_years_and_the_months_left_over(years, boxes):
+    y, m = "Total experience (years)", "Total experience (months beyond the full years)"
+    ask = lambda label, peer, **k: cad.decide(field(label, peers=[peer], section="Total experience", **k), dict(ME, years=years), PUNE)[1]  # noqa: E731
+    assert (ask(y + " | Years", m), ask(m + " | Months", y)) == boxes
+    lists = ["Months", *map(str, range(12))]
+    got = ask(m, y, kind="select", options=lists)
+    assert got == (None if years is None else 1 + int(boxes[1]))
+    assert cad.decide(field(m, peers=[y]), dict(ME, years=2.5, qa={form_qa.answer_key(y): "3"}), PUNE)[0] == "unresolved"  # his "3" leaves the months open
+
+
+@pytest.mark.parametrize("label", ["PAN number", "PAN card number *", "Aadhaar no", "Passport number", "Do you have a PAN card?"])
+def test_a_government_id_is_never_taken_from_an_older_form(label):
+    form_qa.remember(label, "ABCDE1234F", "Acme", "Pune, India")
+    F = dict(ME, qa={form_qa.answer_key(label): "ABCDE1234F", **form_qa.answers(company="Acme", location="Pune, India")})
+    assert cad.decide(field(label), F, PUNE)[0] == "unresolved"
+    rows = len(form_qa.all_questions())
+    typed = cad._ask_missing([field(label, i="e1")], F, PUNE, lambda q, o: "XYZAB9876K", {"left": 3})
+    assert typed and cad.decide(field(label, i="e1"), F, PUNE)[:2] == ("fill", "XYZAB9876K")
+    assert len(form_qa.all_questions()) == rows and "XYZAB9876K" not in str(form_qa.all_questions())
+
+
+def test_a_saved_notice_between_two_choices_follows_his_rule():
+    choices = ("30 days", "60 days", "90 days")
+    F = {k: v for k, v in ME.items() if k != "notice_days"} | {"qa": {form_qa.answer_key("Notice period"): "45 days"}}
+    box = field("Notice period", kind="select", options=choices)
+    assert cad.decide(box, dict(F, answer_rules={"notice_takes_next_longer_option": True}), PUNE)[:2] == ("select", 1)
+    assert cad.decide(box, F, PUNE)[0] == "unresolved"
+
+
+@pytest.mark.parametrize("unit,phone,filled", [("+91", "+919800000000", "9800000000"), ("(+91)", "+919800000000", "9800000000"), ("+1", "+919800000000", None), ("+91", "9800000000", None)])
+def test_a_dial_code_printed_before_the_box_is_not_typed_again(unit, phone, filled):
+    out = cad.decide({"label": "Mobile number *", "kind": "text", "required": True, "unit": unit, "peers": ["Full name", "Email"]}, dict(ME, phone=phone), PUNE)
+    assert out[:2] == (("fill", filled) if filled else ("unresolved", None))
+
+
+@pytest.mark.parametrize("said,refused", [("Please enter a valid answer", True), ("Invalid input", True), ("Please enter a valid notice period", True), ("That is not a valid number", True),
+                                          ("Please enter a valid PAN", False), ("Do you have a valid passport?", False), ("Please enter your current CTC", False)])
+def test_a_refusal_in_the_chat_belongs_to_the_question_before_it(said, refused):
+    assert nq._refusal({"bubbles": [said]}, "What is your notice period (in days)?") is refused
+
+
+@pytest.mark.parametrize("shown,expected", [("", ("select", 1)), ("+91", ("skip", None)), ("+1", ("select", 1))])
+def test_a_named_dial_code_list_beside_its_number_box(shown, expected):
+    parts = [{"role": "code", "i": "e1"}, {"role": "number", "i": "e2"}]
+    box = {"label": "Country code", "kind": "select", "required": True, "i": "e1", "parts": parts, "peers": ["Mobile number"], "value": shown,
+           "options": [{"text": "United States (+1)", "value": "+1"}, {"text": "India (+91)", "value": "+91"}]}
+    assert cad.decide(box, ME, PUNE)[:2] == expected
+    number = {"label": "Mobile number *", "kind": "text", "required": True, "i": "e2", "parts": parts, "peers": ["Country code"], "value": ""}
+    assert cad.decide(number, ME, PUNE)[:2] == ("fill", "9800000000")
 
 
 def test_a_question_the_bot_could_not_settle_waits_in_the_app_with_the_shown_value_and_its_answer_is_found_again(bots):

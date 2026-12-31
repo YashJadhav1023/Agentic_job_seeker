@@ -171,6 +171,7 @@ def hub_status(_):
     p = core.load_profile()
     ok, why = core.real_actions_allowed(p)
     import browser_runtime
+    import services
     try:
         browser_runtime.installed_executable()
         chrome, chrome_error = True, ""
@@ -209,6 +210,8 @@ def hub_status(_):
         "login_sessions_saved": {pl: _has_session(pl) for pl in ("naukri", "indeed", "linkedin")},
         "chromium_installed": chrome,
         "chromium_error": chrome_error,
+        "disk_free_mb": services.disk_free_mb(),
+        "services_down": services.down_now(),
         "autopilot": {"stopped": autopilot.stopped(), "cooldowns": {k: _cooldown_display(k, b) for k in
                       ("linkedin", "naukri", "linkedin_search", "naukri_search", "indeed_search")
                       if (b := autopilot.platform_blocked(k))},

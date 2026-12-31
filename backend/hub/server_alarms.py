@@ -121,7 +121,7 @@ def tracker_report(_):
         apps_by_day = {r["d"]: r["n"] for r in c.execute(
             "SELECT substr(at,1,10) d, COUNT(*) n FROM applications WHERE status='applied' GROUP BY d")}
         total_sent = c.execute("SELECT COUNT(*) FROM emails_sent WHERE result='sent'").fetchone()[0]
-        failed = c.execute("SELECT COUNT(*) FROM emails_sent WHERE result!='sent'").fetchone()[0]
+        failed = c.execute("SELECT COUNT(*) FROM emails_sent WHERE result LIKE 'error%'").fetchone()[0]
         top = [dict(r) for r in c.execute(
             "SELECT id,title,company,score,status FROM jobs WHERE status IN ('scored','queued') ORDER BY score DESC LIMIT 5")]
     return {"applications_today": core.applied_today(), "emails_sent_today": core.sent_today(),

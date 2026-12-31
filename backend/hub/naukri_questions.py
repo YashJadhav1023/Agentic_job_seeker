@@ -153,6 +153,19 @@ _NOTE_RX = re.compile(r"^\W*(?:please )?(?:enter|type|write|fill|select|choose|p
 _UNIT_NOTE_RX = re.compile(r"^\W*(?:please )?(?:enter|type|write|fill|mention|give|provide|specify)(?: (?:your|the))?(?: (?:answer|amount|value|number|figure))? in ", re.I)
 
 
+_REFUSED_RX = re.compile(r"^\W*(?:sorry|oops)?\W*(?:(?:please |kindly )?(?:enter|provide|give|type|select|choose|share) (?:an? |the |your )?(?:valid|correct|proper|appropriate)\b(?P<what>[^?]*)|"
+                         r"(?:(?:that|this|your|the|it) )?(?:(?:answer|response|input|value|entry|reply) )?(?:is |was |seems |looks |does )?(?:not (?:a )?valid|not (?:look|seem) \w+|invalid)\b(?P<that>[^?]*))$", re.I)
+
+
+def _refusal(st: dict, previous: str) -> bool:
+    """Is the new bubble Naukri's "Please enter a valid answer" to the last reply, and not a question of its own?"""
+    said = st.get("bubbles") or [st.get("question") or ""]
+    m = _REFUSED_RX.match(said[-1]) if previous and len(said) == 1 else None
+    words = lambda t: set(re.findall(r"[a-z]{3,}", t.lower())) - {"the", "your", "for", "and", "only", "this", "question", "valid", "enter", "please", "format"}  # noqa: E731
+    what = words((m["what"] or m["that"] or "")) if m else set()
+    return bool(m) and (what <= {"answer", "response", "input", "value", "entry", "reply", "number", "numeric", "date", "option", "text", "digits", "data", "details"} or bool(what & words(previous)))
+
+
 def _question_of(bubbles: list[str]) -> tuple[str, str]:
     """(question, notes). The question is the last bubble that asks something; "Please enter the amount in lakhs" below it
     is a note to it, not a question of its own, and a greeting above it is neither."""
@@ -295,6 +308,10 @@ def _ask_user(d: dict, F: dict, job: dict, ask_user):
         return None
     if numeric and number(reply, 50) is None:
         return None  # a years-with-a-skill question needs a number from 0 to 50
+    if qm.always_asked(qm.understand(d, job)):  # a government id is typed for this application only and never kept
+        from career_apply_decide import _once_key
+        F.setdefault("_only_here", {})[_once_key(d)] = reply
+        return reply
     try:
         form_qa.remember(store, reply, job.get("company", ""), location=job.get("location", ""), context=context,
                          job_url=job.get("url", ""), job_id=job.get("id"), job_title=job.get("title", ""))
@@ -380,7 +397,7 @@ def answer_drawer(page, F: dict, job: dict | None = None, ask=None, ask_user=Non
         end = min(end, deadline)
     before = _body(page) if before is None else before
     out = {"status": "absent", "reason": "", "answered": 0, "questions": [], "planned": [], "answer_notes": [], "evidence": ""}
-    asked_user = 0
+    asked_user, last = 0, None
 
     def done(status, reason=""):
         out.update(status=status, reason=reason)
@@ -413,6 +430,10 @@ def answer_drawer(page, F: dict, job: dict | None = None, ask=None, ask_user=Non
         if not st["question"] or st["kind"] == "none":
             return done("stalled", "the question drawer shows nothing to answer")
         d = _descriptor(st)
+        if last is not None and _refusal(st, last["label"]):  # asked with the question it belongs to, never as one of its own
+            _record_unanswered(last, job)
+            out["questions"].append(last["label"])
+            return done("requires_input", f"Naukri did not accept the answer \"{out['planned'][-1][1][:60]}\" to: " + last["label"][:120])
         if out["planned"] and out["planned"][-1][0] == d["label"]:
             return done("stalled", "Naukri asked the same question again (answer rejected?): " + d["label"][:120])
         decision = _decide(d, F, job, ask)
@@ -465,6 +486,7 @@ def answer_drawer(page, F: dict, job: dict | None = None, ask=None, ask_user=Non
         if sent not in ("sent", "advanced") and _signature(_state(page)) == sig:
             return done("stalled", f"Save stayed {sent} for: " + d["label"][:120])
         out["answered"] += 1
+        last = d
         # Wait for the next question (a new bot message), the drawer to close, or a success message.
         wait_end = min(end, time.monotonic() + QUESTION_WAIT_SEC)
         while True:

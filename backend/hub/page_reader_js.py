@@ -11,6 +11,19 @@ A descriptor keeps the keys of the old scanner and adds: question, need, need_wh
 unit, format, origin, state, seen, trap, form_id, chosen, parts, suggest. `required` is need == "yes"."""
 from __future__ import annotations
 
+import json
+import re
+
+from question_canonical_data import HEADINGS_OF_OTHERS
+
+
+def _whole_words(parts: str) -> str:
+    """'acil|(anne|baba)' as a JavaScript pattern in which the words between brackets count only as whole words."""
+    return re.sub(r"\(([^()]*)\)", r"(?:^|[^\\p{L}])(?:\1)(?![\\p{L}])", parts)
+
+
+_ELSEWHERE = json.dumps("|".join(_whole_words(x) for x in HEADINGS_OF_OTHERS.values()))
+
 # ---------------------------------------------------------------- text and visibility
 SEEN = r"""
   const INVISIBLE = /[\u00ad\u061c\u180e\u200b-\u200f\u202a-\u202e\u2060-\u2064\ufeff]/g;
@@ -206,7 +219,7 @@ const RD = (() => {
   const UNIT_WORD = '(?:rs\\.?|inr|usd|eur|gbp|aed|sgd|aud|cad|chf|jpy|sek|nok|dkk|pln|zar|sar|qar|myr|php|idr|thb|hkd|nzd|brl|mxn|[\u20b9$\u20ac\u00a3\u00a5]|rupees?|dollars?|euros?|lakhs?|lacs?|lpa|crores?|cr|thousands?|k|%|percent|years?|yrs?|months?|mths?|weeks?|wks?|days?|hours?|hrs?|annum|annually|yearly|monthly|jahre?|monate?|tage?|wochen?|ans?|mois|jours?)';
   const UNIT = new RegExp('^\\(?(?:in )?(?:(?:per|a|/|p\\.?) ?)?' + UNIT_WORD + '(?:(?: ?/ ?| per | an? | p\\.? ?| |\\.)(?:' + UNIT_WORD + '|a\\.?|m\\.?|pa|pm))*\\)?\\.?$|^\\+\\d{1,4}$', 'i');
   const MASK = /(?<![\p{L}\d])(?:(?:DD?|TT|JJ|GG)[\s./-]+(?:MMM?)[\s./-]+(?:YYYY|YY|JJJJ|AAAA)|(?:YYYY|JJJJ|AAAA)[\s./-]+MMM?(?:[\s./-]+(?:DD?|TT|JJ))?|MMM?[\s./-]+(?:(?:DD?|TT|JJ)[\s./-]+)?(?:YYYY|YY|JJJJ|AAAA))(?![\p{L}\d])/iu;
-  const ERROR_BOX = '[role=alert],[role=status],[role=log],[aria-live]:not([aria-live=off]),[class*=error i],[class*=invalid i],[class*=validation-message i]';
+  const ERROR_BOX = '[role=alert],[role=status],[aria-live]:not([aria-live=off]),[class*=error i],[class*=invalid i],[class*=validation-message i]';
   const ASIDE = 'small,sub,sup,[class*=help i],[class*=hint i],[class*=desc i],[class*=counter i],[class*=tooltip i],[class*=note i],[class*=caption i],[class*=sublabel i],[class*=sub-label i]';
   const HEAD = 'h1,h2,h3,h4,h5,h6,[role=heading]';
   const FIELD = 'input:not([type=hidden]):not([type=submit]):not([type=button]):not([type=image]):not([type=reset]),textarea,select';
@@ -377,6 +390,13 @@ const RD = (() => {
       if (table && w.matches('tr,[role=row]')) return table;
       const list = m.seq(w), me = list.findIndex(x => x.c === c), ok = list.map((x, i) => ({x, i})).filter(o => usable(o.x, c, m) && !aside(o.x));
       if (!ok.length) continue;
+      const chat = ok.map(o => chatOf(o.x)).find(Boolean);
+      if (chat && ok.every(o => chat.contains(o.x.el))) {
+        const open = openMessages(list, chat), now = ok.filter(o => open.includes(o.x) && !onButton(o.x, m)), asks = now.filter(o => /\?\s*[*\u2731]?\s*$/.test(o.x.t) || starred(o.x.t));
+        const last = (asks.length ? asks : now).pop();
+        if (last) return {...found(last.x), from: 'block'};
+        continue;
+      }
       const best = ok.reduce((a, b) => { const s = weight(b.x) - weight(a.x); return s > 0 || s === 0 && a.i > me && b.i < me ? b : a; });
       if (weight(best.x) >= 3) return {...found(best.x), from: 'block'};
       back = back || {...found(best.x), from: 'block'};
@@ -427,6 +447,43 @@ const RD = (() => {
     return null;
   };
   const found = x => ({t: x.t, node: x.el, run: x, css: x.css, marks: []});
+  // <my-field label="First name"><#shadow-root><input>: the component carries the question of the only control in it.
+  const hostName = (c, m) => {
+    for (let e = c.box || c.el, i = 0; e && i < 4; i++) {
+      const h = e.getRootNode && e.getRootNode().host;
+      if (!h || !m.alone(h, c)) return null;
+      // Two names that differ are read together: label "Name", aria-label "Name of your manager".
+      const names = [clean(attr(h, 'label')), clean(attr(h, 'aria-label'))].filter(Boolean), [a, b] = names.map(norm);
+      const t = names.length < 2 || a.includes(b) ? names[0] || '' : b.includes(a) ? names[1] : names.join(' - ');
+      if (/\p{L}/u.test(t) && !GENERIC.test(t) && !EXAMPLE.test(t)) return {t, from: 'host', node: null, marks: [], host: h};
+      e = h;
+    }
+    return null;
+  };
+  // A chat asks one thing after the other: what stands before the owner's last reply is over, and of the messages after it
+  // the last one that asks is the question. Only what follows the question can explain it.
+  // A chat is a list of messages around one answer. The word in a class name is not enough: "wechat-id" is a field, and a page
+  // that offers a chat ("has-chat") is an ordinary form.
+  const CHAT_CLASS = /(?:^|[\s_-])(?:live|web)?chat(?:bot|box|room|window|drawer)?(?=$|[\s_-]|[A-Z])/i;
+  const CHAT_SAID = '[class*=msg i],[class*=bubble i],[class*=message i]:not([class*=error i]),li[class*=bot i],[class*=botItem i]';
+  const chatOf = x => {
+    let said = false;
+    for (let e = x && x.el; e && e !== document.body; e = e.parentElement) {
+      if (e.matches('[role=log]')) return e;
+      if (said && CHAT_CLASS.test(cls(e)) && !e.matches('form,main')) return e;
+      said = said || e.matches(CHAT_SAID);
+    }
+    return null;
+  };
+  const saidByOwner = (x, chat) => { const u = x.el.closest('[class*=user i]'); return !!u && u !== chat && chat.contains(u); };
+  const openMessages = (list, chat) => { const at = list.map(x => !x.c && !!x.nodes && chat.contains(x.el) && saidByOwner(x, chat)).lastIndexOf(true); return list.slice(at + 1); };
+  // The words on a button say what it does, not what the box beside it wants. A text that can only be focused or clicked, or
+  // that is styled like a button, may be a remark ("Previous employer only"): it counts as a button when it says what it does.
+  const DOES = /^(?:save|send|submit|next|continue|back|previous|skip|clear|reset|cancel|close|edit|change|add|remove|delete|upload|browse|apply|ok|okay|done|confirm|search|undo|retry|speichern|senden|weiter|enregistrer|envoyer|suivant|guardar|enviar|siguiente|salvar|salva|invia|opslaan|zapisz|dalej)(?: (?:this|the|and|my|a|an|another|answer|question|draft|field|file|now|all|more|next|continue|changes))*$/i;
+  const onButton = (x, m) => {
+    const p = x.nodes && x.nodes.length && x.nodes[0].parentElement, real = p && p.closest('button,[role=button],[class*=sendMsg i]'), b = real || p && DOES.test(x.t) && p.closest('a,[onclick],[tabindex="0"],[class*=btn i],[class*=button i]');
+    return !!b && !m.within(b).size && x.t.length <= 60 && x.nodes.every(t => b.contains(t));
+  };
 
   // ---------------------------------------------------------------- the texts tied to a control
   // -> [{t, from, node}] in the order the scanner always joined them.
@@ -480,6 +537,8 @@ const RD = (() => {
   };
 
   // ---------------------------------------------------------------- headings, entries, parents
+  // The same in the other languages whose labels are read: whose data a block holds must not get lost with its heading.
+  const PLACE_ELSEWHERE = new RegExp(""" + _ELSEWHERE + r""", 'iu');
   const PLACE = /contact(?! (?:info|details|data|me|us))|emergency|refer|spouse|partner|father|mother|parent|dependen|nominee|guardian|famil|manager|supervisor|previous|past|education|employ|experience|history/i;
   const TITLE_WORD = /\bappl(?:y|ying|ication|icant form)\b|\bbewerb|\bpostul|\bcandidatur|\bsolicitud\b|\bcandidatar|\bsollicit|\u5fdc\u52df|\u7533\u8bf7/i;
   const level = h => +attr(h, 'aria-level') || (/^H[1-6]$/.test(h.tagName) ? +h.tagName[1] : 6);
@@ -494,7 +553,7 @@ const RD = (() => {
     };
     const take = (t, node, l) => {
       const n = norm(t);
-      if (!n || n.length > 120 || !PLACE.test(t) && (TITLE_WORD.test(t) || title.includes(n) && l <= 2) || n === norm(c.question) || out.some(x => norm(x.t) === n)) return;
+      if (!n || n.length > 120 || !PLACE.test(t) && !PLACE_ELSEWHERE.test(clean(t)) && (TITLE_WORD.test(t) || title.includes(n) && l <= 2) || n === norm(c.question) || out.some(x => norm(x.t) === n)) return;
       out.push({t: clean(t), node, l});
     };
     const heading = s => {
@@ -518,6 +577,11 @@ const RD = (() => {
       if (w.matches('fieldset,[role=group],[role=region],details,section[aria-label],section[aria-labelledby]') && m.within(w).size > 1) {
         const g = w.tagName === 'DETAILS' ? {t: txt(w.querySelector('summary')), node: w.querySelector('summary')} : groupName(w);
         if (g && g.t && !claimedByOther(g)) { take(g.t, g.node, 0); }
+      }
+      // <my-group label="Emergency contact"> around the components of its boxes is a heading that only the component knows.
+      if (w.tagName.includes('-') && w !== (c.src || {}).host && (m.within(w).size > 1 || (c.src || {}).host)) {
+        const t = clean(attr(w, 'label') || attr(w, 'aria-label'));
+        if (/\p{L}/u.test(t) && !GENERIC.test(t)) take(t, null, 0);
       }
       if (w === root || w === document.body) break;
     }
@@ -585,7 +649,7 @@ const RD = (() => {
     for (const c of controls) {
       // A heading over the whole form is its title, unless it says that the page is about somebody or something else.
       const mine = controls.filter(x => x.form === c.form);
-      const heads = c.heads = c.heads.filter(h => PLACE.test(h.t) || mine.length < 2 || !mine.every(x => over.get(x).some(y => y.node === h.node && y.t === h.t))), near = heads.slice(0, 2);
+      const heads = c.heads = c.heads.filter(h => PLACE.test(h.t) || PLACE_ELSEWHERE.test(clean(h.t)) || mine.length < 2 || !mine.every(x => over.get(x).some(y => y.node === h.node && y.t === h.t))), near = heads.slice(0, 2);
       c.d.section = near.map(x => x.t.replace(/[\s*\u2731:]+$/, '')).reverse().join(' / ').slice(0, 200);
       c.d.entry = near.map(x => numberOf(x.t)).find(Boolean) || 0;
     }
@@ -617,7 +681,8 @@ const RD = (() => {
       const first = c.el.tagName === 'SELECT' && c.el.options[0], named = first && (!first.value || first.disabled) ? clean(txt(first)).replace(/^[-\u2013\u2014<\[\s]+|[-\u2013\u2014>\]\s]+$/g, '') : '';
       const own = /\p{L}{2}/u.test(named) && !GENERIC.test(named) && !EXAMPLE.test(named) ? {t: named, from: 'placeholder', node: null, marks: []} : null;
       const told = refs(c.el, 'aria-describedby').find(x => !x.closest(ERROR_BOX) && (starred(txt(x)) || /\?\s*[*\u2731]?$/.test(txt(x))));
-      c.src = (from && weight(from.run || {t: from.t, el: from.node || root}) >= 3 ? from : null) || (told ? {t: txt(told), node: told, from: 'described', marks: []} : null) || c.tied.find(x => x.from === 'upload') || from || g || ph || own || ti || opener(c, m) || null;
+      const host = hostName(c, m), strong = from && weight(from.run || {t: from.t, el: from.node || root}) >= 3;
+      c.src = (strong && !(host && from.node && from.node.getRootNode() !== c.el.getRootNode()) ? from : null) || host || (told ? {t: txt(told), node: told, from: 'described', marks: []} : null) || c.tied.find(x => x.from === 'upload') || from || g || ph || own || ti || opener(c, m) || null;
       if (!c.src) continue;
       c.question = c.src.t;
       if (c.src.run) m.claimRun(c.src.run, c); else if (c.src.node) m.claim(c.src.node, c);
@@ -744,7 +809,8 @@ const RD = (() => {
     let block = null;
     for (let w = up(c.box || el), i = 0; w && w !== root && w !== document.body && w.tagName !== 'FORM' && i < 8 && m.alone(w, c); w = up(w), i++) block = w;
     c.block = block;
-    const rest = (block ? m.seq(block) : []).filter(x => !x.c && !(src.run === x) && !(x.nodes.length && x.nodes.every(t => m.claims.get(t) === c) && !src.run));
+    const chat = src.run && chatOf(src.run), order = block ? m.seq(block) : [], asked = chat ? order.findIndex(x => x === src.run || !x.c && x.nodes.some(t => src.run.nodes.includes(t))) : -1;
+    const rest = order.filter((x, i) => !(chat && (i < asked || !x.c && saidByOwner(x, chat))) && !(!x.c && onButton(x, m))).filter(x => !x.c && !(src.run === x) && !(x.nodes.length && x.nodes.every(t => m.claims.get(t) === c) && !src.run));
     const joined = c.tied.map(x => norm(x.t)).concat(norm(c.question)), said = [];
     const tell = t => { const n = norm(t); if (n && n.length <= 400 && !GENERIC.test(n) && !joined.includes(n) && !said.some(s => norm(s) === n)) said.push(clean(t)); };
     // ---- unit: short text printed right before or after the box

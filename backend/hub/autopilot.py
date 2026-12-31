@@ -15,13 +15,15 @@ bounce + unsubscribe handling, send window, recipient only from JD/site/verified
 dry-run unless profile safety allows live actions.
 """
 import imaplib, json, math, os, random, re, subprocess, sys, time
-import email as emaillib
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 import composer
 import contacts
 import core
+import durable
+import mail_reader
+import services
 from posting_identity import PostingIndex
 
 STOP_FILE = core.ROOT / "data" / "STOP"
@@ -309,6 +311,9 @@ def discover_linkedin(profile: dict, c: dict, budget: int) -> int:
                 time.sleep(random.uniform(3, 6))
                 d = json.loads(_bun(["detail", r["id"], "--format", "json"]))
             except Exception as e:  # noqa: BLE001
+                if restriction_in(str(e)):  # the site asks for a pause: every further page would only make it longer
+                    block_platform("linkedin_search", 1 if pause_kind(str(e)) in ("login", "other") else c["platform_cooldown_hours"], str(e))
+                    return new
                 log(f"linkedin detail failed {r['id']}: {str(e)[:80]}")
                 continue
             if save_job({"source": "linkedin", "ext_id": r["id"], "url": url, "title": r["title"], "company": r["company"],
@@ -356,6 +361,20 @@ def naukri_search_hold() -> str:
     return ""
 
 
+def _naukri_search_issue(r) -> str:
+    """Why this search says nothing about the jobs of today, or "" when it did read the pages."""
+    if getattr(r, "returncode", 0):
+        return "The Naukri search stopped with an error."
+    out = str(r.stdout or "")
+    m = re.search(r"^PAGES (\{.*\})\s*$", out, re.M)
+    if m:
+        pages = json.loads(m.group(1))
+        if pages["cards"] or not pages["read"]:
+            return ""
+        return "Naukri listed jobs, but the page could not be read." if pages["unreadable"] else ""
+    return "" if re.search(r"^(JOB|REVIEW) ", out, re.M) else "The Naukri search ended without a result."
+
+
 def discover_naukri(profile: dict, c: dict, budget: int) -> int:
     if hold := naukri_search_hold():
         log(hold)
@@ -400,7 +419,13 @@ def discover_naukri(profile: dict, c: dict, budget: int) -> int:
             block_platform("naukri_search", 6, reason)
         log(reason)
         return new
-    new, _ = _record_naukri_output(r.stdout, profile, budget)
+    new, blocked = _record_naukri_output(r.stdout, profile, budget)
+    issue = "" if blocked else _naukri_search_issue(r)
+    if issue:
+        _NETWORK_ISSUES["naukri_search"] = issue
+        services.down("naukri_search", issue, profile, after=2)
+    elif not blocked:
+        services.up("naukri_search")
     log(f"naukri: {new} new jobs" + (f" ({r.stderr.strip().splitlines()[-1][:100]})" if r.stderr.strip() else ""))
     return new
 
@@ -1106,51 +1131,47 @@ def classify_inbound(from_addr: str, subject: str, body: str, sent_to: set) -> t
 
 
 def process_inbox(profile: dict) -> dict:
-    """Read recent Gmail over IMAP (needs IMAP enabled + the app password); suppress bounced / opted-out addresses."""
-    pw = core.read_secret("gmail_app_password")
-    if not pw:
+    """Read Gmail (needs IMAP enabled + the app password): suppress bounced / opted-out addresses we wrote to, then look
+    for recruiter replies and invitations, also when no outreach mail was ever sent."""
+    if not mail_reader.linked(profile)[0]:
         return {"skipped": "no gmail app password"}
     with core.db() as c:
-        sent_to = {r[0].lower() for r in c.execute("SELECT to_email FROM emails_sent WHERE result='sent'")}
-    if not sent_to:
-        return {"skipped": "nothing sent yet"}
+        sent_to = {r[0].lower() for r in c.execute(f"SELECT to_email FROM emails_sent WHERE result IN {durable.MAYBE_SENT}")}
     res = {"bounces": 0, "unsubscribes": 0}
+
+    def handle(em) -> None:
+        body = ""
+        for part in em.walk():
+            if part.get_content_type() == "text/plain":
+                body += mail_reader.payload(part)
+            elif part.get_content_type() == "message/delivery-status":
+                body += str(part.get_payload())
+        act, addr = classify_inbound(mail_reader.text(em.get("From")), mail_reader.text(em.get("Subject")), body, sent_to)
+        if act == "bounce":
+            contacts.suppress(addr, "bounced")
+            res["bounces"] += 1
+        elif act == "unsubscribe":
+            contacts.suppress(addr, "unsubscribe reply")
+            contacts.suppress(contacts.domain_of(addr), "unsubscribe reply")
+            res["unsubscribes"] += 1
     try:
-        m = imaplib.IMAP4_SSL("imap.gmail.com", timeout=30)
-        m.login(profile["hr_outreach"]["gmail_user"], pw.replace(" ", ""))
-        m.select("INBOX", readonly=True)
-        since = (datetime.now() - timedelta(days=10)).strftime("%d-%b-%Y")
-        _, data = m.search(None, "SINCE", since)
-        for num in data[0].split()[-200:]:
-            _, msg = m.fetch(num, "(RFC822)")
-            em = emaillib.message_from_bytes(msg[0][1])
-            body = ""
-            for part in em.walk():
-                if part.get_content_type() == "text/plain":
-                    body += (part.get_payload(decode=True) or b"").decode("utf-8", "replace")
-                elif part.get_content_type() == "message/delivery-status":
-                    body += str(part.get_payload())
-            act, addr = classify_inbound(em.get("From", ""), em.get("Subject", ""), body, sent_to)
-            if act == "bounce":
-                contacts.suppress(addr, "bounced")
-                res["bounces"] += 1
-            elif act == "unsubscribe":
-                contacts.suppress(addr, "unsubscribe reply")
-                contacts.suppress(contacts.domain_of(addr), "unsubscribe reply")
-                res["unsubscribes"] += 1
-        m.logout()
-        try:
-            import email_scanner
-            scan_res = email_scanner.scan_inbox(profile, max_messages=30)
-            res["recruiter_replies"] = scan_res.get("replies_found", 0)
-        except Exception:
-            pass
+        if sent_to:
+            started, complete = time.time(), True
+            with mail_reader.session(profile) as m:
+                for em in mail_reader.messages(m, "INBOX", mail_reader.position("optouts", 10)):
+                    complete &= mail_reader.guarded(handle, em, "opt-outs")
+            if complete:
+                mail_reader.done("optouts", started)
+        import email_scanner
+        scan_res = email_scanner.scan_inbox(profile)
+        res["recruiter_replies"] = scan_res.get("replies_found", 0)
+        if scan_res.get("error"):
+            res["error"] = scan_res["error"]
     except Exception as e:  # noqa: BLE001 - IMAP disabled etc.; never block the run
-        res["error"] = f"{type(e).__name__}: {str(e)[:100]}"
+        res["error"] = str(e)[:160] if isinstance(e, mail_reader.MailFault) else f"{type(e).__name__}: {str(e)[:100]}"
     return res
 
 
-# ---------------------------------------------------------------- email phase
 def _window_hours(c: dict):
     w = c.get("send_window")
     if w in (None, "", "always", "any", [], False) or not isinstance(w, (list, tuple)) or len(w) != 2:
@@ -1194,7 +1215,7 @@ def send_window_text(c: dict) -> str:
 def domain_recently_emailed(domain: str, days: int) -> bool:
     cutoff = (datetime.now() - timedelta(days=days)).isoformat()
     with core.db() as c:
-        return c.execute("SELECT 1 FROM emails_sent WHERE domain=? AND result='sent' AND sent_at>=?", (domain, cutoff)).fetchone() is not None
+        return c.execute(f"SELECT 1 FROM emails_sent WHERE domain=? AND result IN {durable.MAYBE_SENT} AND sent_at>=?", (domain, cutoff)).fetchone() is not None
 
 
 def fresh_valid_contact(email: str, source: str = "", company: str = "") -> bool:
@@ -1380,7 +1401,7 @@ def employer_recently_emailed(days: int) -> set:
     with core.db() as db:
         return {contacts.company_key(r[0]) for r in db.execute(
             "SELECT DISTINCT h.company FROM emails_sent e JOIN hr_contacts h ON lower(h.email)=lower(e.to_email)"
-            " WHERE e.result='sent' AND e.sent_at>=? AND COALESCE(h.company,'')<>''", (cutoff,))} - {""}
+            f" WHERE e.result IN {durable.MAYBE_SENT} AND e.sent_at>=? AND COALESCE(h.company,'')<>''", (cutoff,))} - {""}
 
 
 def lookup_summary(reasons: dict) -> list:
@@ -1438,6 +1459,13 @@ def _plain_contact_reason(reason: str, route_kept: bool) -> str:
     ]
     base = f"No verified contact yet ({'; '.join(parts)})." if parts else "No verified contact yet."
     return f"{base} The application route is unchanged." if route_kept else base
+
+
+def mail_service_text(exc: BaseException) -> str:
+    """Why no mail can be sent now, in words for the owner."""
+    if type(exc).__name__ == "SMTPAuthenticationError" or "password" in str(exc).lower():
+        return "Google refused the saved app password. Link Gmail again in the app's settings."
+    return f"Gmail did not take mail ({type(exc).__name__})."
 
 
 def email_phase(profile: dict, c: dict, dry: bool, job_ids: list | None = None) -> dict:
@@ -1579,12 +1607,21 @@ def email_phase(profile: dict, c: dict, dry: bool, job_ids: list | None = None) 
                 out["deferred"] += 1
                 note(j, "deferred", "rejected: " + str(exc)[:80])  # preflight texts carry no address
             continue
+        except durable.SendUncertain as exc:
+            # It counts as sent: never repeated by itself. The connection is not sound, so the other jobs wait.
+            set_job(j["id"], status="emailed", contact=ct["email"], reason=str(exc))
+            out["uncertain"] = out.get("uncertain", 0) + 1
+            note(j, "uncertain", "delivery_unknown")
+            out["error"] = str(exc)
+            break
         except Exception as e:  # noqa: BLE001
             res = f"error: {type(e).__name__}: {str(e)[:100]}"
-        if res != "sent":
-            with core.db() as db:
-                db.execute("INSERT INTO emails_sent(to_email,domain,subject,sent_at,result) VALUES(?,?,?,?,?)",
-                           (ct["email"], dom, mail["subject"], core.now_iso(), res))
+            if durable.send_fault(e) == "service":  # mail itself does not work: no job lost its place because of it
+                services.down("mail", mail_service_text(e), profile)
+                out["error"] = res
+                break
+        if res == "sent":
+            services.up("mail")
         set_job(j["id"], status="emailed" if res == "sent" else "error", contact=ct["email"], reason=res)
         log(f"{res}: {j['title']} @ {j['company']} -> {ct['email']} ({ct['source']})")
         if res == "sent":
@@ -1594,9 +1631,6 @@ def email_phase(profile: dict, c: dict, dry: bool, job_ids: list | None = None) 
             out["sent_emails"].append({"job_id": j["id"], "company": j.get("company", ""), "title": j.get("title", ""),
                                        "to_email": ct["email"], "subject": mail["subject"]})
             time.sleep(random.uniform(*h["send_delay_sec"]))
-        elif "Authentication" in res or "password" in res.lower():
-            out["error"] = res
-            break
     out["smtp_port_25"] = contacts.smtp_port_status()
     out["reasons"] = dict(sorted(out["reasons"].items(), key=lambda kv: -kv[1]))  # run details keep only the first ones
     out["why_no_email"] = lookup_summary(out["reasons"])
@@ -1833,6 +1867,17 @@ INDEED_APPLY_SKIP = "Indeed has no auto-apply: company-site jobs are applied the
 
 
 # ---------------------------------------------------------------- entry point
+def _phase(summary: dict, name: str, fn, *args, **kwargs):
+    """One phase of a run. Its error is kept in the summary and the next phases still get their turn. -> (result, ok)"""
+    try:
+        return fn(*args, **kwargs), True
+    except Exception as e:  # noqa: BLE001 - e.g. a busy database: this phase waits for the next run, the others do not
+        log(f"phase {name} failed: {type(e).__name__}: {str(e)[:150]}")
+        summary.setdefault("phase_errors", {})[name] = f"{type(e).__name__}: {str(e)[:150]}"
+        return None, False
+
+
+@durable.patient()
 def run(opts: dict) -> dict:
     import selected_apply
     p = core.load_profile()
@@ -1852,14 +1897,16 @@ def run(opts: dict) -> dict:
         budget = opts.get("max_discover", c["max_discover"])
         found = {}
         if "linkedin" in platforms:
-            found["linkedin"] = discover_linkedin(p, c, budget)
+            found["linkedin"] = _phase(summary, "LinkedIn search", discover_linkedin, p, c, budget)[0] or 0
         if "naukri" in platforms and not stopped():
             import naukri_alerts
             if naukri_alerts.enabled():
-                summary["naukri_alerts"] = naukri_alerts.sync(p, budget)
-                found["naukri"] = summary["naukri_alerts"]["saved"]
+                alerts, ok = _phase(summary, "Naukri alerts", naukri_alerts.sync, p, budget)
+                if ok:
+                    summary["naukri_alerts"] = alerts
+                    found["naukri"] = alerts["saved"]
             else:
-                found["naukri"] = discover_naukri(p, c, budget)
+                found["naukri"] = _phase(summary, "Naukri search", discover_naukri, p, c, budget)[0] or 0
                 pause = platform_blocked("naukri_search") or _NETWORK_ISSUES.get("naukri_search", "")
                 if pause:
                     summary["naukri_search_paused"] = ("access denied" if "access denied" in pause.lower() else
@@ -1868,9 +1915,9 @@ def run(opts: dict) -> dict:
                                                        else "unavailable")
         if "indeed" in platforms and not stopped():
             # Indeed cards come from the search result itself (no page per job), so handoffs are not limited.
-            found["indeed"] = discover_indeed(p, c, opts.get("max_discover", core.UNLIMITED), dry)
+            found["indeed"] = _phase(summary, "Indeed search", discover_indeed, p, c, opts.get("max_discover", core.UNLIMITED), dry)[0] or 0
         if c.get("use_jobspy") and not stopped():
-            found["jobspy"] = discover_jobspy(p, c, budget)
+            found["jobspy"] = _phase(summary, "JobSpy search", discover_jobspy, p, c, budget)[0] or 0
         summary["discovered"] = found
     if opts.get("posts", c.get("scan_posts")) and not stopped() and (core.ROOT / ".profiles" / "linkedin").exists():
         import asyncio
@@ -1881,7 +1928,9 @@ def run(opts: dict) -> dict:
             summary["posts"] = {"error": f"{type(e).__name__}: {str(e)[:150]}"}
     if opts.get("career", True) and not stopped():
         import career_scan  # lazy: career_scan imports this module
-        summary["career"] = career_scan.run({"limit": opts.get("career_companies", 5)})
+        career, ok = _phase(summary, "career pages", career_scan.run, {"limit": opts.get("career_companies", 5)})
+        if ok:
+            summary["career"] = career
     if opts.get("careerops", c.get("careerops", True)) and os.environ.get("JOBHUB_CAREEROPS", "1") != "0" and not stopped():
         import careerops  # lazy: careerops imports this module
         try:
@@ -1905,22 +1954,26 @@ def run(opts: dict) -> dict:
         except Exception as e:  # noqa: BLE001 - a feed failure must not stop scoring / applying
             summary["public_feeds"] = {"error": f"{type(e).__name__}: {str(e)[:150]}"}
     log("phase: scoring")
-    summary["scoring"] = score_new(p, c)
+    scoring, ok = _phase(summary, "scoring", score_new, p, c)
+    if ok:
+        summary["scoring"] = scoring
     if max_job_id is not None:  # without a baseline every job would look newly discovered
         summary["discovered_jobs"], summary["discovered_jobs_total"] = _discovered_jobs(max_job_id)
     log("phase: sync contacts")
-    summary["synced_contacts"] = sync_existing_job_contacts()
-    queue = None
+    summary["synced_contacts"] = _phase(summary, "contacts", sync_existing_job_contacts)[0] or 0
+    queue, clean = None, True
     if opts.get("apply", True) and not stopped():
         log("phase: queue cleanup & retry")
-        queue = cleanup_and_retry_phase(p, c, dry, platforms=platforms, form=opts.get("form", True))
-        summary["platform_apply"] = [
-            {"platform": "indeed", "skipped": INDEED_APPLY_SKIP}
-            if pl == "indeed"
-            else apply_platform(p, c, pl, dry, queue=queue)
-            for pl in dict.fromkeys(platforms)
-            if not stopped()
-        ]
+        queue, clean = _phase(summary, "queue cleanup", cleanup_and_retry_phase, p, c, dry, platforms=platforms, form=opts.get("form", True))
+        summary["platform_apply"] = []
+        for pl in dict.fromkeys(platforms) if clean else ():  # never apply from a list that was not cleaned up
+            if stopped():
+                break
+            if pl == "indeed":
+                summary["platform_apply"].append({"platform": "indeed", "skipped": INDEED_APPLY_SKIP})
+                continue
+            res, ok = _phase(summary, f"{pl} applications", apply_platform, p, c, pl, dry, queue=queue)
+            summary["platform_apply"].append(res if ok else {"platform": pl, "error": "could not run this time"})
     job_ids = [int(x) for x in opts.get("job_ids") or []]
     if job_ids:  # the user picked these jobs: give them another chance even if an earlier run skipped them
         with core.db() as db:
@@ -1930,17 +1983,20 @@ def run(opts: dict) -> dict:
     if opts.get("form", True) and c.get("career_resolve", True) and not stopped():
         import career_resolve
         log("phase: career resolve")
-        summary["career_resolve"] = career_resolve.resolve_phase(
-            job_ids or None, int(c.get("career_resolve_max_per_run", 15)), use_firecrawl=bool(c.get("career_resolve_firecrawl", True)))
-    if opts.get("form", True) and not stopped():
+        summary["career_resolve"] = _phase(
+            summary, "career links", career_resolve.resolve_phase,
+            job_ids or None, int(c.get("career_resolve_max_per_run", 15)), use_firecrawl=bool(c.get("career_resolve_firecrawl", True)))[0] or {}
+    if opts.get("form", True) and clean and not stopped():
         log("phase: career forms")
-        summary["career_apply"] = form_phase(p, c, dry, job_ids or None, queue=queue)
+        forms, ok = _phase(summary, "career forms", form_phase, p, c, dry, job_ids or None, queue=queue)
+        summary["career_apply"] = forms if ok else {"error": "could not run this time"}
     if queue is not None:
         summary["cleanup_retry"] = {k: queue[k] for k in ("closed_synced", "checked", "dead_archived",
                                                         "dead_job_ids", "retried_ids")}
     if opts.get("email", True) and not stopped():
         log("phase: email")
-        summary["email"] = email_phase(p, c, dry, job_ids or None)
+        mail, ok = _phase(summary, "email", email_phase, p, c, dry, job_ids or None)
+        summary["email"] = mail if ok else {"error": "could not run this time"}
     held = []
     seen_held = set()
     for item in [h for phase in summary.get("platform_apply", []) for h in phase.get("held_jobs", [])] + selected_apply.held_jobs(profile=p, dry=dry):
@@ -2007,6 +2063,8 @@ def _phase_notes(summary: dict, dry: bool) -> list:
         else:  # scoring also covers older unscored jobs, so the two counts are not the same population
             notes.append(f"Discovery: {_plural(n, 'new job')} added.")
             notes.append(f"Scoring: {scored} scored, {skipped} skipped.")
+    for name, why in (summary.get("phase_errors") or {}).items():
+        notes.append(f"{name[0].upper() + name[1:]} did not finish ({why.partition(':')[0]}). It is tried again in the next run.")
     if summary.get("naukri_search_paused"):
         notes.append(f"Naukri search stopped ({summary['naukri_search_paused']}). "
                      "Open Naukri alerts in Menu to review direct links.")

@@ -465,7 +465,7 @@ def _field(item: dict) -> dict:
          "peers": [p.strip() for p in notes.get("beside", "").split(";") if p.strip()], "autocomplete": notes.get("autocomplete", ""),
          "options": [{"text": o, "value": o} for o in options], "multi": bool(item.get("multi")), "value": at["now"],
          "origin": "page" if at["now"] else "empty", "maxlength": limit if type(limit) is int and limit > 0 else 0, "required": True, "need": "yes"}
-    m = re.fullmatch(r"(\w+) \(([\w/]+)\)", notes.get("part", ""))
+    m = re.fullmatch(r"([\w -]+) \(([\w/ -]+)\)", notes.get("part", ""))
     if m and not (m[1] == "code" and question_meaning.understand(d, {}).topic == "phone_code"):  # "Country code" is a whole question
         d["parts"] = [{"role": role, "i": f"p{n}"} for n, role in enumerate(m[2].split("/"))]
         d["i"] = next((p["i"] for p in d["parts"] if p["role"] == m[1]), "p-")
@@ -536,6 +536,9 @@ def _settle(d: dict, F: dict, job: dict, ask=None):
 def _part(d: dict, answer: str) -> str:
     """What the owner gave for one box of a date: "5 March 2031" and "5" both answer the box for the day. "" when it can not be read."""
     role = next((p["role"] for p in d.get("parts") or [] if p["i"] == d["i"]), "")
+    import career_apply_decide
+    if career_apply_decide._DIGITS_RX.fullmatch(role):
+        return career_apply_decide._digits(role, answer) or ""
     if role not in ("day", "month", "year") or d["options"]:
         return answer
     if day := question_meaning._date(answer):
@@ -549,6 +552,8 @@ def _for_box(d: dict, answer: str) -> str:
     A date is turned round only when it can be read in one way; every other answer stays as he wrote it."""
     if d.get("parts"):
         return _part(d, answer)
+    if question_meaning.ADDRESS_START.fullmatch(start := question_meaning.clean(d["unit"])):
+        return question_meaning.after_printed_start(start, answer) or ""
     day = question_meaning._date(answer) if not d["options"] and (d["type"] == "date" or question_meaning._form(d)) else None
     return day and question_meaning._write_date(d, day) or answer
 

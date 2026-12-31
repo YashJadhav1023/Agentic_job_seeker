@@ -102,7 +102,7 @@ def _fold(text) -> str:
 
 # "EmailRequired", "Phone Required", "CityBegin typing to search": the mark and the help text of a box, read as part of its label.
 _MARK = r"(?:Required|REQUIRED|Mandatory|MANDATORY|Optional|OPTIONAL)"
-_TYPING = (r"(?:(?:Begin|Start) typing\b.{0,60}|Type to search\b.{0,40}|(?:Please )?[Ss]elect (?:an?|one|your) (?:option|answer|value|item)\b.{0,30}|(?:Please )?(?:[Ee]nter|[Tt]ype|[Ww]rite) (?:your|an?) (?:answer|response|reply|value|text)(?: here)?|(?:This (?:field|question) is|this (?:field|question) is) (?:required|mandatory)|"
+_TYPING = (r"(?:(?:Begin|Start) typing\b.{0,60}|Type to search\b.{0,40}|(?:Please )?[Ss]elect (?:an?|one|your) (?:option|answer|value|item)\b.{0,30}|(?:Please )?(?:[Ee]nter|[Tt]ype|[Ww]rite) (?:your|an?|the) (?:(?:answer|response|reply|value)\b.{0,30}|text(?: here)?)|(?:This (?:field|question) is|this (?:field|question) is) (?:required|mandatory)|"
            r"Required (?:field|question))")
 _AFTER = re.compile(rf"(?:(?<=[a-z)\]?*:.!\u2731])|(?<=[A-Z][A-Z])|(?<=\s))\W*(?:{_MARK}|{_TYPING})[\s*.:\u2731]*$")
 _LOWER_AFTER = re.compile(r"(?:(?<=[?*:.)\]\u2731])|(?<=[?*:.)\]\u2731] )|\s)(?:required|mandatory|optional)[\s*.:\u2731]*$")
@@ -116,10 +116,21 @@ _NEEDED = frozenset("""sponsorship visa visas permit notice relocation accommoda
 _BOXES = frozenset("name first last email phone phone_code linkedin github portfolio city state country postal_code company title current_ctc expected_ctc notice start university grad_year gender nationality hear".split())
 
 
-def bare_label(label) -> str:
-    """A label without the word "Required" and the help text that a page glues to its end. Nothing is taken away where the word
-    has a meaning: "Is sponsorship required?", "Visa required"."""
+# "Q3. ", "Question 4: ", "2) ", "(v) ", "a) ", "6 - ": the place of a question in a list. "5 years", "2 - 3 years" and "C. Programming" are none.
+_COUNTER = re.compile(r"(?:(?:q|que|question)[ .]{0,2}\d{1,3}(?: ?(?:of|/) ?\d{1,3})?(?: ?[.):\u2013-]+| (?!(?:years?|months?|weeks?|days?)\b))|\(?(?:\d{1,2}|[ivx]{1,5}|[a-z])\)|\d{1,2}[.:]|(?:i{1,3}|iv|vi{0,3}|ix)[.:](?= )|"
+                      r"\d{1,2} ?[\u2013-](?= )(?! *(?:years?|yrs?|months?|weeks?|days?|hours?|lakhs?|lacs?|lpa)\b)) *(?=[\"'\u201c\u2018(\u00bf]?[^\W\d_])", re.I)
+
+
+def without_counter(label) -> str:
+    """The question without its number in the list: "Q3. Current company" -> "Current company"."""
     text = clean(label)
+    return text[m.end():] if (m := _COUNTER.match(text)) else text
+
+
+def bare_label(label) -> str:
+    """A label without its number in the list, the word "Required" and the help text that a page glues to its end. Nothing is
+    taken away where the word has a meaning: "Is sponsorship required?", "Visa required"."""
+    text = without_counter(label)
     for _ in range(3):
         m = _AFTER.search(text) or _LOWER_AFTER.search(text) or _GLUED.search(text)
         signs = re.match(r"\W*", text[m.start():])[0] if m else ""
@@ -127,7 +138,7 @@ def bare_label(label) -> str:
         words = _fold(rest).split()
         if not m or not words:
             break
-        sentence = rest.endswith(("?", ".", ")", "]")) or re.search(r"[:*\u2731]", signs) or re.search(r"yping|elect|earch|field|question|(?:nter|ype|rite) (?:your|an?)\b", m[0])
+        sentence = rest.endswith(("?", ".", ")", "]")) or re.search(r"[:*\u2731]", signs) or re.search(r"yping|elect|earch|field|question|(?:nter|ype|rite) (?:your|an?|the)\b", m[0])
         known = {t for t, _ in _readings(_plain(rest))} & _BOXES
         if not sentence and not known and (words[-1] in _NEEDED or re.match(rf"(?:{_AUX}|will|what|which|how|why)\b", words[0]) or m.re is not _AFTER):
             break
@@ -1023,6 +1034,7 @@ def _names_him(topic: str, plain: str, peers: list) -> bool:
 
 def _beside(label: str) -> str:
     """A neighbouring label in the form the patterns read, also when it stands there in another language."""
+    label = without_counter(label)
     plain = _plain(label)
     if _readings(plain):
         return plain
@@ -1109,17 +1121,40 @@ _MONEY_UNIT = re.compile(rf"(?:in )?{_MONEY_WORD}(?: (?:/ )?{_MONEY_WORD})*(?: o
 _HOW_TO_TYPE = re.compile(r"\b(?:digits?|numbers|numeric|numerals?|letters?|alphabets?|characters?|spaces?|symbols?|decimals?|commas?|format|country code|hyphens?|days|months|years|lakhs?|lpa|inr|rupees|words)\b")
 # What helper text says without changing the question: how to type it, where the text comes from, what it is used for.
 _HELPER_WORDS = _SMALL | set("""enter type write fill provide give add select choose pick start typing search click tap here below above list dropdown menu field box value use using only not without exclude omit digits digit numbers number numeric numerals
-    letters letter characters character spaces space symbols decimals commas comma format hyphens words word max maximum up include including country area code with as per appears shown written exactly official government
+    letters letter characters character paste copy spaces space symbols decimals commas comma format hyphens words word max maximum up include including country area code with as per appears shown written exactly official government
     id passport aadhaar aadhar pan card document documents we our will ll may can contact call reach send receive confirmation updates update message sms notify about application applying job role recruitment team
     purposes purpose confidential shared used required optional mandatory valid correct accurate current currently present round nearest whole first last full name so by if any applicable na no one when after submitting
     s re ve or and email phone mobile address link url profile city state town days day months month years year lakhs lakh lpa inr rupees rs annum annual yearly monthly per total""".split())
 
 
+# "linkedin.com/in/" printed before a box: the box takes only the rest of the address. The page reader has the same pattern.
+ADDRESS_START = re.compile(r"(?:https?://)?(?:[a-z0-9-]+\.)+[a-z]{2,}/(?:[\w.~-]+/)*@?|https?://(?:www\.)?", re.I)
+
+
+def after_printed_start(start, value) -> str | None:
+    """The part of an address that goes behind its printed start; None when the address begins in another way. A bare name stays."""
+    def bare(text):
+        return re.sub(r"^(?:https?://)?(?:www\.)?", "", clean(text), flags=re.I)
+    begins, whole = bare(start), bare(value)
+    if whole.casefold().startswith(begins.casefold()):
+        return whole[len(begins):].strip("/") or None
+    return None if re.search(r"[/\s]|\w\.\w+$", whole) else whole
+
+
 _VISAS = r"h ?1 ?b|h ?4|l ?1|o ?1|e ?3|f ?1|tn|opt|cpt|ead|stem opt|green card|visa|skilled worker|tier 2|blue card|employment pass"
 
 
+_EXAMPLE_OF = re.compile(r"\(?(?:e\.? ?g\b\.?|examples?\b|for example\b|ex\b\.?|such as\b)[:,]? *(.+?)[ .)]*", re.I)
+_NAMED_FREELY = {"company", "title", "university", "degree", "branch", "name", "first", "last"}
+
+
 def _sample(topic: str, text: str) -> bool:
-    """A sample value of the kind this box takes: a number, an address of a site, a city beside "City"."""
+    """A sample value of the kind this box takes: a number, an address of a site, a city beside "City", a name beside "Company"."""
+    if topic in _NAMED_FREELY and (named := _EXAMPLE_OF.fullmatch(clean(text))):
+        words, plain = re.findall(r"[^\W\d_][^\s,/&-]*", named[1]), _plain(named[1])
+        if 0 < len(words) <= 8 and all(w[:1].isupper() or w in ("and", "or", "of", "the", "in", "for", "de", "von") for w in words) and not re.search(rf"\b(?:{_PEOPLE})\b", plain) \
+                and not _NARROWS.search(plain) and not _readings(plain):
+            return True
     text = re.sub(r"^(?:e\.? ?g\.?|example|for example|ex\.?|such as|like)[:,]? ", "", text.strip(" ()."), flags=re.I)
     parts = [p for p in re.split(r"\s*(?:,|/|\band\b)\s*", text) if p]
     if not re.search(r"[^\W\d_]", text) or re.fullmatch(r"\S+[.@]\S+", text):
@@ -1133,12 +1168,45 @@ def _sample(topic: str, text: str) -> bool:
     return topic in ("name", "first", "last") and set(_fold(text).split()) <= {"john", "jane", "doe", "smith"} or bool(interval(text))
 
 
+# What the employer does with an answer. It says nothing about what is asked, unless it speaks of somebody else, of a condition or
+# of another kind of the same thing ("your work email").
+_WE = r"(?:we|(?:the|our) (?:[^\W\d_]+ ){0,2}(?:team|recruiters?|company|employer|hr))"
+_WHAT_FOR = re.compile(rf"{_WE} (?:(?:will|may|can|might|would|do|does|never|not|only|also|always|just) )*(?:(?:asks?|uses?|needs?|requires?|collects?|requests?|stores?|keeps?)(?: for)? (?:this|it|these|your (?:data|information|details|answers?))|"
+                       r"share|sell|disclose|publish|spam|contact|call|reach|notify|send you|get in touch with you|reply)\b.*|"
+                       r"(?:this|it|your|the|all) (?:[^\W\d_]+ ){0,2}(?:will|is|are|may|can) (?:(?:never|not|only|always|also|be|strictly) )*(?:shared|used|kept|stored|sold|disclosed|treated|published|processed|handled|confidential|private)\b.*|"
+                       r"(?:this|it) (?:helps?|allows?|lets?|enables?) us\b.*")
+_ANOTHER_KIND = re.compile(r"\b(?:work|office|company|business|school|college|university|institutional|official|personal|permanent|temporary|alternat\w+|secondary|second|other|another|home|birth|native) (?:e ?mail|phone|mobile|number|address|city|town|state|country|name|link|profile|company|employer|date)\b")
+_NOT_HERE = re.compile(r"(?:please )?(?:do not|never) (?:enter|write|type|put|use|include|add|mention|give|provide|paste) (.+)")
+_LEGAL_NAME = re.compile(rf"(?:{_POLITE})(?:the |your |its )?(?=(?:[a-z]+ )*(?:legal|registered|official)\b)(?:(?:full|legal|registered|official|complete|exact) )+name(?: of (?:the|your) (?:{_ORG}|college|university))?")
+
+
+def _says_nothing_new(topic: str, plain: str, yes_no: bool) -> bool:
+    """A sentence that leaves the question as it is: what the answer is for, how a firm's name is written, what does not belong here."""
+    if re.search(rf"\b(?:{_PEOPLE.replace('recruiter|', '')}|if|unless|except|instead|when|where|which|whose|previous|past|former)\b", plain) or _ANOTHER_KIND.search(plain):
+        return False
+    if _WHAT_FOR.fullmatch(plain):
+        return True
+    if topic in ("company", "university") and _LEGAL_NAME.fullmatch(plain):
+        return True
+    other = not yes_no and _NOT_HERE.fullmatch(plain)
+    if not other or "only" in plain.split():
+        return False
+    named = {t for t, rx in _namings() if rx.search(other[1])}  # a thing with another name, never a word nobody knows: "Do not enter Beta Corp"
+    return topic not in named and (bool(named) or bool(re.fullmatch(r"(?:(?:na|n ?/ ?a|nil|none|abbreviations?|initials|acronyms|short forms?|here|an?|or|and|any|in|this|box|field) ?)+", other[1])))
+
+
 def _hint_disagrees(topic: str, label: str, hint: str, yes_no: bool, job: dict) -> bool:
     """The helper text asks something else than the label, narrows it, or says something nobody understood."""
-    for sentence in re.split(r"(?<=[.?!])\s+(?=[A-Z])|\n|\s\|\s", hint):
+    listed = [re.match(r"(\d{1,2})[.)]? [^\W\d_]", p) for p in re.split(r"\s\|\s", hint)]
+    if len(listed) > 1 and all(listed) and [int(m[1]) for m in listed] == list(range(1, len(listed) + 1)):
+        return False  # "1 Personal details | 2 Work details": the steps of the form
+    for sentence in re.split(r"(?<=[.?!])(?<!\be\.g\.)(?<!\bE\.g\.)(?<!\b[Ee]x\.)\s+(?=[A-Z])|\n|\s\|\s", hint):
         plain = _plain(_FORMAT_RX.sub(" ", sentence))
-        if not plain or _sample(topic, sentence) or _PLACEHOLDER.fullmatch(plain):
+        if not plain or _sample(topic, sentence) or _PLACEHOLDER.fullmatch(plain) or "?" not in sentence and _says_nothing_new(topic, plain, yes_no):
             continue
+        plain = re.sub(r" today$", "", plain)
+        if topic == "city":
+            plain = re.sub(r"\btown\b", "city", plain)
         read = [r for r in _clause(plain, sentence, job) if not r.rest] or _split(plain, job) or []
         if read:
             if not {TOPICS[r.topic].fact for r in read} & {TOPICS[topic].fact} or yes_no and topic not in {r.topic for r in read}:
@@ -1210,8 +1278,18 @@ def understand(d: dict, job: dict | None = None) -> Asked:
     if not sure:
         return result(negated=None, rest=tuple(plain.split()), wants=_wants(plain, options), shape="consent" if category == "consent" else "question")
     asks_yes_no = {"yes", "no"} <= {_fold(o.get("text")) for o in options}
-    if asks_yes_no:  # the follow-up has a box of its own: "Do you need sponsorship? If yes, which visa?"
-        plain = re.sub(r" \. (?:if (?:yes|no|so|not)\b).*$", "", plain)
+    if asks_yes_no and (follow := re.search(r" \. if (yes|no|so|not)\b[ ,]*(.*)$", plain)):
+        first = plain[:follow.start()]
+        if re.match(rf"(?:{_POLITE})(?:{_AUX}) (?:you|i|we)\b|(?:whether|if) you\b|{_READY} (?:to|for)\b", follow[2]):
+            # "Are you based in Mysuru? If not, are you willing to relocate?": the same Yes and No answer both, so both are read.
+            both = _one(_clause(first, english, job)), _one(_clause(follow[2], english, job))
+            if None in both or any((r.wants or _topic_wants(r.topic)) != "yesno" for r in both):
+                return result(topic="", rest=tuple(plain.split()), wants="yesno", negated=negated(english), subject=_whose("name", d, section, entry, job))
+            if both[1].topic == "relocate" and not both[1].scope.place and both[0].topic == "based_in":
+                both = both[0], both[1]._replace(scope=replace(both[1].scope, place=both[0].scope.place))
+            parts = tuple(replace(asked, topic=r.topic, scope=r.scope, wants="yesno", unit=r.unit, negated=False, subject=_whose(r.topic, d, section, entry, job, plain)) for r in both)
+            return result(parts=parts, wants="yesno", negated=False, scope=Scope(limit="either" if follow[1] in ("no", "not") else "both"), subject=next((p.subject for p in parts if p.subject != "me"), "me"))
+        plain = first  # the follow-up has a box of its own: "Do you need sponsorship? If yes, which visa?"
     if (told := _BASED_IN.match(plain)) and (moved := _one(_clause(plain[told.end():], english, job))) and moved.topic == "relocate" and not moved.scope.place:
         plain = re.sub(r"(relocat\w+)(?: for .+)?$", lambda m: f"{m[1]} to {told[1]}", plain[told.end():])  # "This role is based in Pune. Are you willing to relocate?"
     unpaid = _UNPAID.sub(" ", plain)
@@ -1272,7 +1350,7 @@ def understand(d: dict, job: dict | None = None) -> Asked:
         if subject == "me" and re.search(rf"\b(?:{_PEOPLE})\b", _plain(hint)):
             subject = "unknown"
         printed = _plain(d.get("unit") or "")
-        if printed and re.search(r"[^\W\d]", printed) and not (_MONEY_UNIT if wants == "money" else _BOX_UNIT).fullmatch(printed) and not (topic in ("phone", "phone_code") and _iso(clean(d["unit"]))):
+        if printed and re.search(r"[^\W\d]", printed) and not (_MONEY_UNIT if wants == "money" else _BOX_UNIT).fullmatch(printed) and not (topic in ("phone", "phone_code") and _iso(clean(d["unit"]))) and not (wants == "url" and ADDRESS_START.fullmatch(clean(d["unit"]))):
             return result(topic=topic, wants=wants, subject=subject, rest=tuple(printed.split()))  # "hours", "per day"
         if topic == "phone" and re.search(r"\b(?:10 digits?|(?:without|no|not include|exclude|excluding|omit) (?:the |your |any )?country code)\b", _plain(hint)):
             unit, hint = "national", re.sub(r"(?i)\b(?:do not include|exclude|omit)\b", "without", hint)
@@ -2150,6 +2228,11 @@ def fact_for(a: Asked, F: dict, job: dict) -> Fact | None:
         return None
     if a.parts:
         found = tuple(fact_for(p, F, job) for p in a.parts)
+        if a.scope.limit in ("either", "both") and not a.negated:  # one Yes or No for "here, or if not, would you move?"
+            said = [f.value if f and f.type == "yesno" else None for f in found]
+            # "If not" gives a second way to a Yes only where moving there makes up for not living there. "Do you need a visa? If not, would you move?" has no one answer.
+            sure = True in said and (a.parts[0].topic, a.parts[1].topic) == ("based_in", "relocate") if a.scope.limit == "either" else said[0] is False
+            return Fact(a.parts[0].topic, "yesno", a.scope.limit == "either", source="profile") if sure else None
         if None in found or a.negated or all(p.wants == "yesno" for p in a.parts):
             return None  # two yes/no questions have no one answer
         return Fact("", "parts", found)

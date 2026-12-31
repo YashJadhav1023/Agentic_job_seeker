@@ -491,9 +491,10 @@ def test_a_hidden_sign_out_on_an_email_page_is_no_sign_in(browser, body, signed_
 
 # ---------------------------------------------------------------- "Nothing was sent" is only said when it is known
 @pytest.mark.parametrize("next_page", ["<button>Apply now</button>", "<p>Please sign in to go on.</p><button>Sign in</button>"], ids=["apply_again", "sign_in"])
-def test_an_accepted_request_to_apply_is_never_called_nothing(world, F, next_page):  # noqa: F811
+def test_an_accepted_request_to_apply_is_never_called_nothing(world, F, next_page, monkeypatch):  # noqa: F811
     """The site knows the visitor. The press sends POST /api/apply, the site accepts it, and the link opens another page."""
     from reach_world import JOB, html
+    monkeypatch.setattr(site_accounts, "signed_in", lambda url: "acme.com" in str(url))  # he signed in there before
     page = posting("<p><a href='https://careers.acme.com/jobs/4711/next' onclick=\"fetch('/api/apply',{method:'POST',body:'job=4711',keepalive:true})\">Apply now</a></p>")
     r = world({JOB: page, "https://careers.acme.com/jobs/4711/next": html(f"<h1>DevOps Engineer</h1>{next_page}"), "https://careers.acme.com/api/apply": "{}"},
               facts=F, job={"_known_sites": {"acme.com"}})
@@ -516,6 +517,7 @@ def test_an_account_the_app_may_have_made_itself_is_tried_before_the_password_is
     try:
         page.goto(f"https://{host}/register")
         account_step.run(page, {"email": "mira@example.org", "name": "Mira Solace"}, host, False, log=lambda *a: None)
+        assert "already exists" in page.inner_text("body")
         claim = site_accounts.open_claim(host) or site_accounts.get(host) or {}
         assert claim.get("password") == pw and not claim.get("password_rejected"), {k: v for k, v in claim.items() if k != "password"}
     finally:

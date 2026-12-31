@@ -1,1 +1,2 @@
 tests/test_hunt_breaks.py
+tests/test_hunt_breaks_waiting.py

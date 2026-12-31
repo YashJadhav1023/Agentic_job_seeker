@@ -229,9 +229,16 @@ def world(monkeypatch, tmp_path):
     sqlite3.Connection.close(memory)
 
 
+RULES = ("relatives_at_company", "worked_at_company_before", "office_days_in_my_cities", "interview_on_working_days", "other_paid_work", "fixed_term_contract",
+         "night_or_overseas_shift", "other_job_offers", "restrictive_agreement", "salary_without_currency")
+
+
 def needs_rules(*names: str) -> None:
-    """Skip while the version under test has no such setting."""
-    missing = sorted(set(names) - set(master_profile_facts.answer_rule_names()))
+    """Skip while the version under test has none of these settings. Once one exists all have to, or a renamed or lost setting
+    would only turn its tests into skips."""
+    have = set(master_profile_facts.answer_rule_names())
+    missing = sorted(set(names) - have)
+    assert not missing or not have & set(RULES), f"the profile setting answer_rules.{', '.join(missing)} is missing or has another name"
     if missing:
         pytest.skip("the profile setting answer_rules." + ", ".join(missing) + " does not exist in this version yet")
 

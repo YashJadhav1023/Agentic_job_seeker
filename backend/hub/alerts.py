@@ -27,6 +27,13 @@ def queue(key: str, title: str, text: str, *, hours: float = 72, db=None, **data
         return put(c)
 
 
+def withdraw(key: str) -> None:
+    """The reason is over: an alert that did not get out yet would now be wrong."""
+    with core.db() as c:
+        c.execute(_SCHEMA)
+        c.execute("DELETE FROM alerts WHERE key=? AND sent_at IS NULL", (key,))
+
+
 def deliver(profile: dict | None = None, now=time.time) -> int:
     """Send every waiting alert that is due. -> how many a channel accepted."""
     import notify

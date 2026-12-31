@@ -339,6 +339,8 @@ def timeout_outcome(job: dict | None, limit: float, dry: bool, method: str = "")
                      + "; review the posting before retrying."}
     if last_stage:
         out["last_stage"] = last_stage
+    if not dry and progress.get("submission_attempted"):
+        out["submission_attempted"] = True  # known, so the employer's "thank you" mail can still confirm it
     return out
 
 
@@ -1112,16 +1114,17 @@ def held_jobs(*, profile: dict | None = None, dry: bool | None = None) -> list[d
 
 
 def job_ineligible_reason(db, job: dict, chosen: dict, config: dict, dry: bool, *, profile: dict | None = None,
-                          fresh_preview: bool = False, allow_phone: bool = False, owner_retry: bool = False) -> tuple[str, dict]:
+                          fresh_preview: bool = False, allow_phone: bool = False, owner_retry: bool = False,
+                          near: _Near | None = None) -> tuple[str, dict]:
     import autopilot
-    active = active_task(db, job, chosen["target_url"])
+    active = active_task(db, job, chosen["target_url"], near=near)
     if active:
         return "An application run is already active for this job.", {"active_run_id": active["run_id"]}
-    copy = None if dry else _active_vacancy_copy(db, job)
+    copy = None if dry else _active_vacancy_copy(db, job, near=near)
     if copy:
         return (f"Another copy of this vacancy (job {copy['id']}) already has an application run in progress.",
                 {"active_run_id": copy["run_id"], "blocking_job_id": copy["id"], "blocking_task_id": copy["task_id"]})
-    guarded = _submission_guard(db, job, chosen["target_url"])
+    guarded = _submission_guard(db, job, chosen["target_url"], near=near)
     if guarded:
         extra = {"application_method": chosen["application_method"],
                  **{key: guarded[key] for key in ("blocking_job_id", "blocking_task_id") if key in guarded}}
@@ -1340,11 +1343,88 @@ def _task_keys(row: dict) -> set:
     return _posting_urls(row, row["target_url"]) | _learned(row["learned"])
 
 
-def _matching_history(db, job: dict, target: str) -> list[dict]:
+class _Near:
+    """Which recorded rows can match a job at all, so a selection does not read the whole history once per job.
+
+    Working out the keys of a long history is slow and is done before the write lock. refresh() under the lock compares
+    every row with what was keyed and keys only the new and the changed ones. It only narrows what the checks below read:
+    they read those rows again under the lock and decide as always, so an entry too many does no harm."""
+
+    def __init__(self, db):
+        self._tasks: dict = {}    # key -> ids of attempts
+        self._own: dict = {}      # job id -> ids of its attempts
+        self._names: dict = {}    # (company, title) -> job ids
+        self._history: dict = {}  # key -> urls in applications
+        self._keyed: dict = {}    # row -> the values its keys came from
+        self.refresh(db)
+
+    def refresh(self, db) -> int:
+        """-> how many rows were new or changed."""
+        changed = []
+        for row in db.execute("SELECT t.id,t.job_id,t.target_url,t.result,j.url,j.apply_url,j.company,j.title "
+                              "FROM application_tasks t LEFT JOIN jobs j ON j.id=t.job_id"):
+            task_id, job_id, target, result, url, apply_url, company, title = row
+            if self._new(("task", task_id), (job_id, target, hash(result), url, apply_url)):
+                changed.append(task_id)
+            self._name(job_id, company, title)
+        for row in db.execute(f"SELECT t.id,t.job_id,t.target_url,{_LEARNED_SQL} AS learned,j.url,j.apply_url "
+                              "FROM application_tasks t LEFT JOIN jobs j ON j.id=t.job_id "
+                              "WHERE t.id IN (SELECT value FROM json_each(?))", (json.dumps(changed),)):
+            self._task(row["id"], row["job_id"], _task_keys(dict(row)))
+        for row in db.execute("SELECT id,company,title FROM jobs WHERE status IN ('applied','form_unconfirmed','form_submitted')"):
+            self._name(*row)
+        for (url,) in db.execute("SELECT url FROM applications WHERE status IN ('applied','already_applied','unconfirmed')"):
+            if self._new(("application", url), True):
+                changed.append(url)
+                for key in _posting_urls({}, url):
+                    self._history.setdefault(key, set()).add(url)
+        return len(changed)
+
+    def add(self, task_id: int, job: dict, target: str) -> None:
+        """An attempt this selection has just queued; the jobs after it must see it."""
+        self._task(task_id, job["id"], _posting_urls(job, target))
+        self._name(job["id"], job.get("company"), job.get("title"))
+
+    def _new(self, row: tuple, values) -> bool:
+        if self._keyed.get(row) == values:
+            return False
+        self._keyed[row] = values
+        return True
+
+    def _task(self, task_id: int, job_id: int, keys: set) -> None:
+        self._own.setdefault(job_id, set()).add(task_id)
+        for key in keys:
+            self._tasks.setdefault(key, set()).add(task_id)
+
+    def _name(self, job_id: int, company, title) -> None:
+        if company and title and self._new(("job", job_id), (company, title)):
+            self._names.setdefault(vacancy_parts({"company": company, "title": title})[:2], set()).add(job_id)
+
+    def tasks(self, keys: set, job_id: int | None) -> set:
+        return set(self._own.get(job_id, ())).union(*(self._tasks.get(key, ()) for key in keys))
+
+    def history(self, keys: set) -> set:
+        return set().union(*(self._history.get(key, ()) for key in keys))
+
+    def jobs(self, job: dict) -> set:
+        """Jobs with this company and title that have an attempt or an application."""
+        return self._names.get(vacancy_parts({**job, "description": ""})[:2], set())
+
+    def vacancy_tasks(self, job: dict, keys: set) -> set:
+        return self.tasks(keys, None).union(*(self._own.get(job_id, ()) for job_id in self.jobs(job)))
+
+
+def _within_rows(column: str, values: set | None) -> tuple[str, tuple]:
+    """SQL for "only these rows"; None reads every row."""
+    return ("", ()) if values is None else (f" AND {column} IN (SELECT value FROM json_each(?))", (json.dumps(list(values)),))
+
+
+def _matching_history(db, job: dict, target: str, *, near: _Near | None = None) -> list[dict]:
     """Include legacy ledger URLs and both sides of an employer fallback."""
     urls = _job_keys(db, job, target)
+    only, values = _within_rows("url", near and near.history(urls))
     return [dict(row) for row in db.execute(
-        "SELECT url,status FROM applications WHERE status IN ('applied','already_applied','unconfirmed')")
+        "SELECT url,status FROM applications WHERE status IN ('applied','already_applied','unconfirmed')" + only, values)
         if urls.intersection(_posting_urls({}, row["url"]))]
 
 
@@ -1356,13 +1436,14 @@ def _parse_task_result(raw: str | None) -> dict:
     return result if isinstance(result, dict) else {}
 
 
-def _same_vacancy_guard(db, job: dict, *, task_id: int = 0) -> dict | None:
+def _same_vacancy_guard(db, job: dict, *, task_id: int = 0, near: _Near | None = None) -> dict | None:
     """Refuse when another copy of the same vacancy already has an application or uncertain attempt."""
     if not job.get("company") or not job.get("title"):
         return None
     if not (job.get("location") or "").strip() and not (job.get("description") or "").strip():
         return None
     job_id = job.get("id") or 0
+    only, values = _within_rows("j.id", near and near.jobs(job))
     rows = db.execute(
         "SELECT j.id, j.company, j.title, j.location, j.description, j.status, "
         "t.id AS task_id, t.state AS task_state, t.dry_run AS task_dry_run, t.result AS task_result "
@@ -1374,8 +1455,8 @@ def _same_vacancy_guard(db, job: dict, *, task_id: int = 0) -> dict | None:
         "AND (j.status IN ('applied','form_unconfirmed','form_submitted') OR t.id IS NOT NULL) "
         # No row cap: an old application must still block a new copy of the same vacancy. The rows are only jobs
         # with an application or an uncertain live attempt, so the set is small and compared in memory.
-        "ORDER BY t.id DESC, j.id DESC",
-        (task_id, job_id),
+        + only + " ORDER BY t.id DESC, j.id DESC",
+        (task_id, job_id, *values),
     )
     base = {"submission_attempted": False, "submission_confirmed": False, "filled": 0}
     for row in rows:
@@ -1403,31 +1484,33 @@ def _same_vacancy_guard(db, job: dict, *, task_id: int = 0) -> dict | None:
     return None
 
 
-def _active_vacancy_copy(db, job: dict, *, task_id: int = 0, earlier_than: int = 0) -> dict | None:
+def _active_vacancy_copy(db, job: dict, *, task_id: int = 0, earlier_than: int = 0, near: _Near | None = None) -> dict | None:
     """L2: a live task in progress for another job row of the same vacancy (as _same_vacancy_guard matches it, or the
     same employer requisition): any running one, and a queued one created before task `earlier_than` (0: every queued one). The earlier task wins."""
     keys = {k for k in _job_keys(db, job, "") if isinstance(k, tuple)}
+    only, values = _within_rows("t.id", near and near.vacancy_tasks(job, keys))
     rows = db.execute(
         f"SELECT t.id AS task_id, t.run_id, t.state, t.target_url, {_LEARNED_SQL} AS learned, "
         "j.id, j.url, j.apply_url, j.company, j.title, j.location, j.description "
         "FROM application_tasks t JOIN jobs j ON j.id=t.job_id WHERE t.dry_run=0 AND t.id<>? AND t.job_id<>? "
-        "AND (t.state='running' OR (t.state='queued' AND (?=0 OR t.id<?))) ORDER BY t.id",
-        (task_id, job.get("id") or 0, earlier_than, earlier_than))
+        "AND (t.state='running' OR (t.state='queued' AND (?=0 OR t.id<?)))" + only + " ORDER BY t.id",
+        (task_id, job.get("id") or 0, earlier_than, earlier_than, *values))
     return next((dict(row) for row in rows if same_vacancy(job, dict(row)) or keys & _task_keys(dict(row))), None)
 
 
-def _submission_guard(db, job: dict, target: str, *, task_id: int = 0) -> dict | None:
+def _submission_guard(db, job: dict, target: str, *, task_id: int = 0, near: _Near | None = None) -> dict | None:
     """Recheck durable evidence before reservation and immediately before execution."""
     if job.get("status") == "closed":
         return {"status": "closed", "reason": "This posting has closed.", "submission_attempted": False,
                 "submission_confirmed": False, "filled": 0}
-    history = _matching_history(db, job, target)
+    history = _matching_history(db, job, target, near=near)
     urls = _job_keys(db, job, target)
+    only, values = _within_rows("t.id", near and near.tasks(urls, job.get("id")))
     observed = [dict(row) for row in db.execute(
         f"SELECT t.id,t.job_id,t.target_url,t.state,t.dry_run,t.result,{_LEARNED_SQL} AS learned,j.url,j.apply_url "
         "FROM application_tasks t LEFT JOIN jobs j ON j.id=t.job_id WHERE t.id<>? "
-        "AND t.state NOT IN ('queued','running','reviewed_not_submitted') ORDER BY t.id DESC",
-        (task_id,)) if row["job_id"] == job.get("id") or urls & _task_keys(dict(row))]
+        "AND t.state NOT IN ('queued','running','reviewed_not_submitted')" + only + " ORDER BY t.id DESC",
+        (task_id, *values)) if row["job_id"] == job.get("id") or urls & _task_keys(dict(row))]
     base = {"submission_attempted": False, "submission_confirmed": False, "filled": 0}
     if (job.get("status") == "applied" or any(row["status"] in ("applied", "already_applied") for row in history)
             or any(row["state"] in ("applied", "already_applied") for row in observed)):
@@ -1443,7 +1526,7 @@ def _submission_guard(db, job: dict, target: str, *, task_id: int = 0) -> dict |
                     "reason": f"An earlier attempt for this employer posting has an uncertain outcome. Review job #{row['job_id']} before starting another application."}
     if job.get("status") in ("form_unconfirmed", "form_submitted") or any(row["status"] == "unconfirmed" for row in history):
         return {**base, "status": "unresolved", "reason": "An earlier submission is unconfirmed. Check its outcome before starting another application."}
-    return _same_vacancy_guard(db, job, task_id=task_id)
+    return _same_vacancy_guard(db, job, task_id=task_id, near=near)
 
 
 def _applied_elsewhere(job: dict, observed: list[dict]) -> dict:
@@ -1456,11 +1539,12 @@ def _applied_elsewhere(job: dict, observed: list[dict]) -> dict:
     return {"blocking_job_id": done[0]["job_id"], "blocking_task_id": done[0]["id"]}
 
 
-def active_task(db, job, target, *, task_id=0):
+def active_task(db, job, target, *, task_id=0, near: _Near | None = None):
     urls = _job_keys(db, job, target)
+    only, values = _within_rows("t.id", near and near.tasks(urls, job.get("id")))
     return next((dict(row) for row in db.execute(
         f"SELECT t.id,t.job_id,t.run_id,t.target_url,{_LEARNED_SQL} AS learned,j.url,j.apply_url FROM application_tasks t "
-        "LEFT JOIN jobs j ON j.id=t.job_id WHERE t.id<>? AND t.state IN ('queued','running')", (task_id,))
+        "LEFT JOIN jobs j ON j.id=t.job_id WHERE t.id<>? AND t.state IN ('queued','running')" + only, (task_id, *values))
         if row["job_id"] == job.get("id") or urls & _task_keys(dict(row))), None)
 
 
@@ -1793,7 +1877,7 @@ def continue_selected(profile: dict, now=time.time) -> dict:
     and every duplicate check apply as for a new selection; an attempt that may have been sent is never in this list."""
     import autopilot
     reconcile()
-    if autopilot.stopped():
+    if autopilot.stopped() or dry_mode(None, profile):  # practice mode switched on since: nothing goes live by itself
         return {}
     with core.db() as db:
         rows = [dict(r) for r in db.execute(
@@ -1856,6 +1940,10 @@ def enqueue(profile: dict, ids: list[int], dry: bool, fresh_preview: bool = Fals
         if not allowed:
             return {"error": "Live applications blocked: " + reason}
     reconcile()
+    placeholders = ",".join("?" for _ in ids)
+    with core.db() as db:  # the slow part, before the limits are read and before anything is locked
+        status_before = dict(tuple(r) for r in db.execute(f"SELECT id,status FROM jobs WHERE id IN ({placeholders})", ids))
+        near = _Near(db)
     config = autopilot.cfg(profile)
     limits = profile.get("limits") or {}
     if dry:
@@ -1869,11 +1957,14 @@ def enqueue(profile: dict, ids: list[int], dry: bool, fresh_preview: bool = Fals
                      "linkedin": per_platform, "naukri": per_platform}
     routes, skipped, counts = [], [], Counter()
     hit_daily_cap = False
+    career_open = None  # one answer for the whole selection: nothing it counts can change under the lock
     lane_batches: dict[str, str] = {}
     lane_routes: dict[str, list[dict]] = {}
     with core.db() as db:
         db.execute("BEGIN IMMEDIATE")
-        placeholders = ",".join("?" for _ in ids)
+        if autopilot.stopped():  # STOP pressed while the selection was prepared
+            return {"error": "Applications are paused. Resume them before starting another run."}
+        near.refresh(db)
         records = {r["id"]: dict(r) for r in db.execute(f"SELECT * FROM jobs WHERE id IN ({placeholders})", ids)}
         unknown = [i for i in ids if i not in records]
         if unknown:
@@ -1881,6 +1972,9 @@ def enqueue(profile: dict, ids: list[int], dry: bool, fresh_preview: bool = Fals
         for jid in ids:
             job = records[jid]
             reason = ""
+            if job.get("status") == "skip" and status_before.get(jid) != "skip":
+                skipped.append({"job_id": jid, "reason": "This job was skipped while the run was being prepared."})
+                continue
             try:
                 chosen = route(job)
             except ValueError as exc:
@@ -1888,7 +1982,7 @@ def enqueue(profile: dict, ids: list[int], dry: bool, fresh_preview: bool = Fals
                 continue
             # An explicit selection may go to phone review. Autopilot's ranking must still skip held jobs.
             reason, extra = job_ineligible_reason(db, job, chosen, config, dry, profile=profile,
-                                                  fresh_preview=fresh, allow_phone=True, owner_retry=owner_retry)
+                                                  fresh_preview=fresh, allow_phone=True, owner_retry=owner_retry, near=near)
             if reason:
                 skipped.append({"job_id": jid, "reason": reason, **extra})
                 continue
@@ -1897,8 +1991,11 @@ def enqueue(profile: dict, ids: list[int], dry: bool, fresh_preview: bool = Fals
                 hit_daily_cap = True
             elif counts[chosen["application_method"]] >= method_limits[chosen["application_method"]]:
                 reason = "The application limit for this route has been reached for this run."
-            elif chosen["application_method"] == "career" and not career_cap_available(profile, db, dry):
-                reason = "The career application daily cap has been reached."
+            elif chosen["application_method"] == "career":
+                if career_open is None:
+                    career_open = career_cap_available(profile, db, dry)
+                if not career_open:
+                    reason = "The career application daily cap has been reached."
             if reason:
                 skipped.append({"job_id": jid, "reason": reason, "application_method": chosen["application_method"]})
                 continue
@@ -1913,8 +2010,9 @@ def enqueue(profile: dict, ids: list[int], dry: bool, fresh_preview: bool = Fals
                     _hold_key(chosen["application_method"], chosen["target_url"], dry),
                     _retry_key(chosen["application_method"], chosen["target_url"], dry),
                 ))
-            db.execute("INSERT INTO application_tasks(batch_id,job_id,method,target_url,dry_run,state,previous_status,created_at,updated_at,by_owner) VALUES(?,?,?,?,?,'queued',?,?,?,1)",
-                       (batch_id, jid, chosen["application_method"], chosen["target_url"], int(dry), job.get("status") or "new", now, now))
+            task = db.execute("INSERT INTO application_tasks(batch_id,job_id,method,target_url,dry_run,state,previous_status,created_at,updated_at,by_owner) VALUES(?,?,?,?,?,'queued',?,?,?,1)",
+                              (batch_id, jid, chosen["application_method"], chosen["target_url"], int(dry), job.get("status") or "new", now, now))
+            near.add(task.lastrowid, job, chosen["target_url"])
             if not dry:
                 db.execute("UPDATE jobs SET status='queued',updated_at=? WHERE id=?", (now, jid))
             routes.append(chosen)
@@ -2895,13 +2993,16 @@ def run(task_id: str, *, profile: dict | None = None, execute=None, emit=print, 
                     result = {"status": "error", "reason_code": "failed_before_form", "not_attempted": True, "submission_attempted": False,
                               "submission_confirmed": False, "last_stage": job.get("_last_stage"),
                               "reason": f"The form was not opened ({type(exc).__name__}). Nothing was sent; the job is tried again."
-                              } if before_form and not dry and not _tried(job) else {"status": "unconfirmed" if not dry else "error", "reason": f"Application interrupted ({type(exc).__name__}); review before retrying."}
+                              } if before_form and not dry and not _tried(job) else {"status": "unconfirmed" if not dry else "error", "reason": f"Application interrupted ({type(exc).__name__}); review before retrying.",
+                                 **({"submission_attempted": True} if _tried(job) and not dry else {})}
                 finally:
                     last_attempt = time.monotonic()
-                if result.get("reason_code") == "browser_start_failed":  # the machine, not this job
+                reached = job.get("_last_stage") or result.get("last_stage")
+                if result.get("reason_code") == "browser_start_failed" or (
+                        result.get("reason_code") == "failed_before_form" and reached == "browser_start"):  # the machine, not this job
                     browser_failures += 1
                     services.down("browser", str(result.get("reason") or ""), profile, after=2)
-                else:
+                elif reached not in (None, "session_check", "browser_start"):  # a job that needed no browser proves nothing about it
                     browser_failures = 0
                     services.up("browser")
                 if not dry and _never_opened(result, task):

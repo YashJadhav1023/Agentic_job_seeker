@@ -14,6 +14,7 @@ TEXTS = {
     "mail_read": ("The app cannot read your Gmail", "Replies, codes and confirmations are not seen until it works again."),
     "browser": ("Applications are paused: the browser does not start",
                 "Nothing was sent. The jobs stay in line and are tried again in the next run."),
+    "whatsapp": ("WhatsApp is not working", "Messages wait and are sent when it works again."),
     "disk": ("The server's disk is almost full", "Results, backups and new applications may fail until space is freed."),
     "naukri_search": ("Naukri search finds nothing", "The page could not be read, so new Naukri jobs may be missing."),
 }
@@ -49,8 +50,10 @@ def down(name: str, reason: str, profile: dict | None = None, *, after: int = 1)
 def up(name: str) -> None:
     """The service worked: the next failure is a new outage with its own alert. Never raises."""
     try:
-        if state(name):
+        if old := state(name):
             core.kv_set(_key(name), {})
+            import alerts
+            alerts.withdraw(f"{_key(name)}:{old.get('since')}")
     except Exception as exc:  # noqa: BLE001
         print(f"service state of {name} not saved: {type(exc).__name__}", flush=True)
 

@@ -356,6 +356,7 @@ def db() -> sqlite3.Connection:
     CREATE UNIQUE INDEX IF NOT EXISTS one_active_application_per_target ON application_tasks(target_url)
       WHERE state IN ('queued','running');
     CREATE INDEX IF NOT EXISTS application_task_history ON application_tasks(job_id,id);
+    CREATE INDEX IF NOT EXISTS application_task_target ON application_tasks(target_url,id);
     CREATE INDEX IF NOT EXISTS form_attempts_job_id ON form_attempts(job_id,id);
     CREATE INDEX IF NOT EXISTS runs_started ON runs(started);
     CREATE INDEX IF NOT EXISTS jobs_status ON jobs(status);

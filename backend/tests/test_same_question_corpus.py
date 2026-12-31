@@ -181,7 +181,9 @@ def results(tmp_path_factory):
 
 def _right(case, value):
     expected = case["expected"]
-    return value is not None and value in (expected if isinstance(expected, list) else [expected])
+    if value is None:  # decided for this pair: work authorisation and a work permit are not the same question (one way only)
+        return "asking_is_right" in case
+    return value in (expected if isinstance(expected, list) else [expected])
 
 
 def _false_match(case, value, without):
@@ -211,7 +213,7 @@ def test_corpus_is_large_and_well_formed():
 
 
 def test_no_positive_case_is_answered_without_its_saved_entry(results):
-    trivial = [c["id"] for c in POSITIVE if _right(c, results["found"][c["id"], "model"][1])]
+    trivial = [c["id"] for c in POSITIVE if (v := results["found"][c["id"], "model"][1]) is not None and _right(c, v)]
     assert not trivial, "these corpus cases prove nothing"
 
 

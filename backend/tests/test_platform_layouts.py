@@ -11,6 +11,7 @@ import pytest
 
 import career_apply as ca
 import career_apply_browser as cb
+import core
 import platform_naukri as nk
 from platform_layouts import LAYOUTS, T
 from test_ats_fillers import PROFILE
@@ -118,11 +119,6 @@ CHAT_LATER = {
     **dict.fromkeys(("answer-refused-once", "hint-bubble-after",),
                     "the Naukri chat reader (hints under a question)"),
 }
-# Layouts the phone script does not manage yet.
-PHONE_LATER = {
-    **dict.fromkeys(("eightfold-default-country", "freshteam-power-select", "greenhouse-old-select2", "personio-german",),
-                    "the phone script (its own reader and list handling)"),
-}
 
 
 def later(ids, waiting):
@@ -212,13 +208,15 @@ def test_naukri_hint_is_never_asked_or_reused_as_a_question(browser, F):
 
 
 # ---------------------------------------------------------------- phone Copilot on the same forms
-@pytest.mark.parametrize("layout", later([(x.id, x) for x in LAYOUTS if x.form_url], PHONE_LATER))
-def test_phone_copilot(browser, layout):
-    import copilot
+@pytest.mark.parametrize("layout", [x for x in LAYOUTS if x.form_url], ids=[x.id for x in LAYOUTS if x.form_url])
+def test_phone_copilot(browser, monkeypatch, layout):
+    """The way of the app: the page script, the listed questions to the server, the script it returns, then the resume."""
     import form_qa
-    from test_copilot_filler import attach, settle
-    fields = copilot._safe_fields(PROFILE)
-    answers = [{"key": form_qa.key(q), "question": q, "answer": a} for q, a in (("Are you legally authorized to work in India?", "Yes"),)]
+    from test_b81_funnel_copilot import _seed_job
+    from test_copilot_filler import App, attach
+    monkeypatch.setattr(core, "load_profile", lambda: PROFILE)
+    job_id = _seed_job(T, "Acme", layout.url)[0]
+    form_qa.remember("Are you legally authorized to work in India?", "Yes", "Acme", location="India", job_url=layout.url)
     events, ctx = [], browser.new_context(viewport={"width": 412, "height": 900}, is_mobile=True, has_touch=True)
     ctx.set_default_timeout(6000)
     serve(ctx, layout.pages, events)
@@ -226,9 +224,7 @@ def test_phone_copilot(browser, layout):
         page = ctx.new_page()
         page.goto(layout.form_url)
         page.wait_for_timeout(300)
-        js = copilot._build_autofill_js(fields, answers, posting=layout.url, sites=copilot._site(layout.url, posting=True) or [], title=T)
-        first = json.loads(page.evaluate(js))
-        status = settle(page) if first["state"] == "form" else first
+        first = status = App(page, job_id, PROFILE).finish()
         if first["state"] == "form":
             attach(page, layout.url)
             page.wait_for_timeout(700)

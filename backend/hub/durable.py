@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import smtplib
 import socket
 import sqlite3
@@ -34,9 +35,10 @@ def send_fault(exc: BaseException) -> str:
     if isinstance(exc, (smtplib.SMTPAuthenticationError, smtplib.SMTPConnectError, smtplib.SMTPHeloError,
                         ConnectionRefusedError, socket.gaierror)):
         return "service"
-    if isinstance(exc, smtplib.SMTPResponseException):  # an answer other than "accepted"
-        text = str(exc.smtp_error)
-        return "service" if exc.smtp_code in (421, 454) or "5.4.5" in text or "4.7." in text else "message"
+    answers = [(exc.smtp_code, exc.smtp_error)] if isinstance(exc, smtplib.SMTPResponseException) else (
+        list(exc.recipients.values()) if isinstance(exc, smtplib.SMTPRecipientsRefused) else [])
+    if answers:  # an answer other than "accepted": about our account (limit, sign-in), or about this message
+        return "service" if any(code in (421, 454, 530, 534, 535) or re.search(r"5\.4\.5|4\.7\.", str(text)) for code, text in answers) else "message"
     if isinstance(exc, (smtplib.SMTPRecipientsRefused, smtplib.SMTPNotSupportedError)):
         return "message"
     return "unknown" if isinstance(exc, OSError) else "message"  # SMTPException is an OSError: lost connection, time-out

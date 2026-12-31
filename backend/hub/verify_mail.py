@@ -20,10 +20,15 @@ from mail_reader import text as _decode_str
 
 CODE_WORD_RX = re.compile(r"\b\w*code\b|\bc[oó]digo\b|\botp\b|\bpin\b|\bverification\b|\bone[- ]time\b", re.I)  # "code" ends many words: passcode, Bestätigungscode
 CODE_SHAPE_RX = re.compile(r"(?<![\w@/#.,+-])(?:(?P<d>\d{4,8})|(?P<s>\d{3}[ -]\d{3})|(?P<m>(?=[A-Z0-9]*\d)(?=[A-Z0-9]*[A-Z])[A-Z0-9]{5,8}))(?![\w@/%]|[.,-]\d)")
-# A number in one of these is a date, a price or a phone number, whatever stands near it.
+_MONTH = r"(?:jan|feb|m[aä]r|apr|ma[iy]|jun|jul|aug|sep|o[ck]t|nov|de[cz]|ene|abr|ago|dic|f[eé]v|avr|ao[uû]|d[eé]c)[^\W\d_]*"
+# A number in one of these is a date, a price, a phone number, a postal code or the number of a job, whatever stands near it.
 NOT_CODE_RX = re.compile(
+    r"\b(?:pin|zip|post|postal|area|country|job|req|requisition|ref|reference|vacancy|position|posting|employee|company|branch|"
+    r"promo|discount|coupon|referral|offer|product|project|tracking|error)[ -]?code\b(?:\W{0,4}(?=[\w-]*\d)[\w-]{3,12}\b(?: \d{3}\b)?)?|"
+    r"\b(?:india|pune|mumbai|bangalore|bengaluru|hyderabad|chennai|delhi|kolkata|noida|gurgaon|gurugram|ahmedabad|maharashtra|karnataka|telangana|"
+    r"tamil nadu|gujarat|haryana|uttar pradesh|west bengal|kerala)[ .,\u2013-]{1,4}(?:pin\W{0,4})?\d{3} ?\d{3}\b|\b1[89]00[ -]\d{2,4}[ -]\d{2,4}\b|"
     r"https?://\S+|\+\d[\d ()-]{7,}|(?:[$€£₹]|\b(?:rs|inr|usd|eur)\b\.?)\s*[\d.,]+|"
-    r"\b\d{1,2}(?:st|nd|rd|th)?[ ./-](?:\d{1,2}|[A-Za-z]{3,9})\.?,?[ ./-]\d{2,4}\b|\b[A-Za-z]{3,9}\.? \d{1,2},? \d{4}\b|\b\d{4}-\d{2}-\d{2}\b|"
+    rf"\b\d{{1,2}}(?:st|nd|rd|th)?[ ./-](?:\d{{1,2}}|{_MONTH})\.?,?[ ./-]\d{{2,4}}\b|\b{_MONTH}\.? \d{{1,2}},? \d{{4}}\b|" r"\b\d{4}-\d{2}-\d{2}\b|"
     r"(?:\(c\)|©|copyright)\W*\d{4}(?:\W+\d{4})?|\b\d{4} (?:\(c\)|©)", re.I)
 CODE_NEAR = 120  # characters between the code and the word that names it
 # Greenhouse's "Security code for your application to <Company>" mail carries 8 letters/digits after '#'

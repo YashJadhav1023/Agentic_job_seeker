@@ -21,6 +21,7 @@ DAYS = 30
 SHOT_RX = re.compile(r"(?:redirect-|step-stuck-)?(?P<job>\d+)-(?:step\d+-)?(?P<at>\d{10})\.png")
 # Attempts that ended without anything sent and wait for nothing. Every other state keeps its files.
 FINISHED = ("cancelled", "previewed", "closed", "retryable")
+_MAYBE_SENT = "result LIKE '%\"submission_attempted\": true%'"  # also after the owner closed it: what was sent stays provable
 FINISHED_JOBS = ("skip", "closed", "dead", "no_contact", "error", "scored", "new", "dry_ready")
 
 
@@ -39,7 +40,7 @@ def _job_is_finished(db, job_id: int) -> bool:
     if not job or job["status"] not in FINISHED_JOBS:
         return False
     marks = ",".join("?" * len(FINISHED))
-    if db.execute(f"SELECT 1 FROM application_tasks WHERE job_id=? AND state NOT IN ({marks})", (job_id, *FINISHED)).fetchone():
+    if db.execute(f"SELECT 1 FROM application_tasks WHERE job_id=? AND (state NOT IN ({marks}) OR {_MAYBE_SENT})", (job_id, *FINISHED)).fetchone():
         return False
     if db.execute("SELECT 1 FROM form_attempts WHERE job_id=? AND (dry=0 OR dry IS NULL) AND status NOT IN ('closed','stopped','no_form')",
                   (job_id,)).fetchone():
@@ -51,7 +52,7 @@ def _run_is_finished(db, run_id: str, log: Path) -> bool:
     run = db.execute("SELECT kind,log,dry_run FROM runs WHERE id=?", (run_id,)).fetchone()
     if not run or Path(run["log"]) != log or not Path(str(log) + ".exit").is_file():
         return False
-    tasks = [r[0] for r in db.execute("SELECT state FROM application_tasks WHERE run_id=?", (run_id,))]
+    tasks = [r[0] for r in db.execute(f"SELECT CASE WHEN {_MAYBE_SENT} THEN 'maybe sent' ELSE state END FROM application_tasks WHERE run_id=?", (run_id,))]
     if "appl" in run["kind"] and not run["dry_run"] and not tasks:  # an older bot: what it sent stands only in its log
         return False
     return all(s in FINISHED for s in tasks)

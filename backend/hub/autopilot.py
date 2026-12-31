@@ -1600,6 +1600,11 @@ def email_phase(profile: dict, c: dict, dry: bool, job_ids: list | None = None) 
             continue
         if core.sent_today() >= h["max_emails_per_day"]:
             break
+        with core.db() as db:  # this list is minutes old: the owner may have skipped the job, or its form may be on its way
+            now_is = db.execute("SELECT status FROM jobs WHERE id=?", (j["id"],)).fetchone()
+        if not now_is or now_is[0] != j["status"]:
+            note(j, "skipped", "decided_meanwhile")
+            continue
         try:
             core.dispatch_outreach(profile, ct["email"], mail["subject"], body, attach_resume=True)
             res = "sent"

@@ -286,8 +286,10 @@ FILL = r"""(() => {
   // What the owner touched and what we wrote stays known to every later script on this page.
   let spent, wroteAt, agreed, asked, ids;
   try { ({spent, wroteAt, agreed, asked, ids} = window.__nrCopilot); window.__nrCopilot.stop(); } catch (_) {}
-  // Which control each id was given to. of: control -> {at, id}; twice: descriptions more than one control had; told: id -> the question as listed.
+  // Which control each id was given to. of: control -> its description, number and id; twice: descriptions that more than one
+  // control had; told: id -> the question as it was listed.
   if (!(ids && ids.of instanceof WeakMap)) ids = {of: new WeakMap(), twice: new Set(), told: new Map(), page: Math.random(), n: 0};
+  const toldBefore = new Map(ids.told);
   let surface = probe();
   if (surface.state !== 'form') return JSON.stringify({...surface, filled: 0, missing: 0});
 """ + WATCH + r"""
@@ -392,7 +394,7 @@ FILL = r"""(() => {
       it.options.length > 1 && it.options.filter(o => /^\+\d|\+\d{1,4}\)?$/.test(o.text)).length * 2 > it.options.length);
     items.forEach((it, k) => { const b = items[k - 1]; it.codeBefore = !!b && it.kind === 'text' && !it.role && b.d.section === it.d.section && b.d.entry === it.d.entry && codes(b) &&
       (it.d.type === 'tel' || /\b(?:phone|mobile|number|telephone)\b/.test(fold(it.d.question))); });
-    const seen = new Map();
+    const seen = new Set();
     for (const it of items) {
       const d = it.d;
       it.label = bare(it.question || d.question) || bare(attrName(it.el)) || (it.req ? 'A field without a name' : '');
@@ -400,18 +402,26 @@ FILL = r"""(() => {
       it.role = ((d.parts || []).find(p => p.i === d.i) || {}).role || '';
       it.plain = neutral(d.section) || quickKey(d.section) === quickKey(it.label);  // a box around the question alone repeats it
       const at = [it.plain ? '' : fold(d.section), d.entry > 1 ? d.entry : '', fold(it.label), it.kind, it.role, it.kind === 'radio' || it.kind === 'checks' ? it.options.map(o => fold(o.text)).join('|') : ''].join('|');
-      const nth = (seen.get(at) || 0) + 1;
-      seen.set(at, nth);
-      it.entry = d.entry || (nth > 1 ? nth : 0);
       it.at = at;
-      if (nth > 1) ids.twice.add(at);
+      if (seen.has(at)) ids.twice.add(at);
+      seen.add(at);
     }
     // One description on one control names it on every page load. Controls that look the same are told apart by the control
     // itself: such an id is never given to another one, also not when a box is added, removed or drawn again.
+    // The number of such a box in its name stays with it too.
+    const known = it => { const was = ids.of.get(it.el); return was && was.at === it.at ? was : null; }, taken = new Map();
+    for (const it of items) taken.set(it.at, new Set([...(taken.get(it.at) || []), ...(known(it) ? [known(it).nth] : [])]));
     for (const it of items) {
-      const was = ids.of.get(it.el);
-      it.id = was && was.at === it.at ? was.id : ids.twice.has(it.at) ? hash([it.at, ids.page, ++ids.n].join('#')) : hash(it.at);
-      ids.of.set(it.el, {at: it.at, id: it.id});
+      let was = known(it);
+      if (!was) {
+        let nth = 1;
+        while (taken.get(it.at).has(nth)) nth++;
+        taken.get(it.at).add(nth);
+        was = {at: it.at, nth, id: ids.twice.has(it.at) ? hash([it.at, ids.page, ++ids.n].join('#')) : hash(it.at)};
+        ids.of.set(it.el, was);
+      }
+      it.id = was.id;
+      it.entry = it.d.entry || (was.nth > 1 ? was.nth : 0);
     }
     return items;
   };
@@ -441,7 +451,8 @@ FILL = r"""(() => {
   };
 
   // The question in words for a person, without the notes for the server.
-  const spoken = it => ((it.plain || !it.d.section ? '' : clean(it.d.section) + (it.entry > 1 && !clean(it.d.section).endsWith(String(it.entry)) ? ' ' + it.entry : '') + ': ') + it.label + (it.role ? ' (' + it.role + ')' : '')).slice(0, 300);
+  const spoken = it => { const place = it.plain && it.entry < 2 ? '' : it.d.section;
+    return (joinLabel(place, place || it.entry > 1 ? it.entry : 0, it.label.slice(0, 300), '', '').replace(' > ', ': ') + (it.role ? ' (' + it.role + ')' : '')).slice(0, 400); };
 
   // ---- choosing an option: the same text, and only one of them
   const only = (opts, test) => { const hits = opts.filter(test); return hits.length === 1 ? hits[0] : null; };
@@ -456,9 +467,10 @@ FILL = r"""(() => {
   const choose = (options, a) => { for (const want of [a.value, ...(a.also || [])]) { const hit = chooseOne(options, want); if (hit) return hit; } return null; };
 
   // ---- the answer of the server for this field, or null
+  // quickKey drops the signs that make another question of it ("Expected salary (\u20ac)"): such a label is for the server.
   const instant = it => {
     const d = it.d;
-    if (it.tie || it.unnamed || it.codeBefore || d.chosen !== true || !it.plain || it.entry > 1 || it.role || d.unit || d.format || d.parent || d.hint || it.multi || it.list || it.state !== 'ok') return null;
+    if (it.tie || it.unnamed || [...it.label].some(c => DATA.signs.includes(c)) || it.codeBefore || d.chosen !== true || !it.plain || it.entry > 1 || it.role || d.unit || d.format || d.parent || d.hint || it.multi || it.list || it.state !== 'ok') return null;
     if (!/^(?:text|textarea|select|radio)$/.test(it.kind) || it.kind === 'text' && !/^(?:text|email|tel|url|)$/.test(d.type || '')) return null;
     const key = quickKey(it.label), hit = Object.hasOwn(DATA.quick, key) ? DATA.quick[key] : null, peers = (d.peers || []).map(quickKey).filter(p => p !== key);
     if (!hit || peers.some(p => OTHERS.test(p)) || hit.topic === 'name' && peers.some(p => SURNAME.has(p)) || peers.length && !STEADY.has(key) && !peers.some(p => IDENTITY.has(p)) && !peers.every(p => KNOWN.has(p))) return null;
@@ -466,11 +478,12 @@ FILL = r"""(() => {
     return {value: hit.value, from: 'profile'};
   };
   // An answer belongs to one control AND to the question that was asked there: the same words in the same place, with the
-  // same unit, format and part. When any of it is different or unknown the answer is not used and the field stays listed.
-  const terms = label => clean(label).split(/\s[|\u00a6]\s/).filter((x, k) => !k || /^(?:unit|format|after|part|autocomplete): /.test(x)).join(' | ');
+  // same hint, unit, format and part. When any of it is different or unknown the answer is not used and the field stays
+  // listed. Not compared: the value in the box, and neighbours that do not change whose answer is asked for.
+  const terms = label => tidy(label).replace(/ \| now: [^|]*$/, '').split(/\s[|\u00a6]\s/).filter((x, k) => !k || !x.startsWith('beside: ')).join(' | ');
   const answered = it => {
     if (!Object.hasOwn(DATA.drafts, it.id)) return false;
-    const q = Object.hasOwn(DATA.questions, it.id) ? DATA.questions[it.id] : ids.told.get(it.id), now = wireLabel(it, '');
+    const q = Object.hasOwn(DATA.questions, it.id) ? DATA.questions[it.id] : toldBefore.get(it.id), now = wireLabel(it, '');
     return typeof q === 'string' && terms(q) === terms(now) && (own || it.odd.every(p => q.includes(p)));  // odd: a box beside it that changes whose answer is asked for
   };
   const draft = it => !it.tie && answered(it) && (own || !it.role || partsReady(it)) ? {value: DATA.drafts[it.id], also: DATA.also[it.id], from: 'draft'} : null;
@@ -514,7 +527,7 @@ FILL = r"""(() => {
     const el = it.el;
     let val = String(raw);
     if (/^(?:date|month)$/.test(el.type)) {  // the server writes dates for these boxes as 2031-02-15
-      if (!/^\d{4}-\d{2}-\d{2}$/.test(val)) return false;
+      if (!(el.type === 'month' ? /^\d{4}-\d{2}(?:-\d{2})?$/ : /^\d{4}-\d{2}-\d{2}$/).test(val)) return false;
       if (el.type === 'month') val = val.slice(0, 7);
     } else if (/^(?:time|week|datetime-local)$/.test(el.type)) return false;
     if (/^(?:number|range)$/.test(el.type)) { const m = val.match(/^\s*(\d+(?:\.\d+)?)\s*$/); if (!m) return false; val = m[1]; }

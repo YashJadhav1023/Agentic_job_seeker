@@ -278,6 +278,7 @@ def _words_for_the_page() -> dict:
             "known": sorted(qm.quick_key(x) for of_topic in qm.QUICK_LABELS.values() for x in of_topic if known(x)),
             "steady": sorted(qm.quick_key(x) for of_topic in qm.QUICK_LABELS.values() for x in of_topic if steady(x)),
             "identity": sorted(k for keys in labels.values() for k in keys), "surname": sorted(labels["first"] + labels["last"]),
+            "signs": "<>%" + "".join(form_qa._SIGNS),
             "others": rf"\b(?:{qm._PEOPLE})\b|\b(?:relation|relationship|how do you know)\b|^(?:{qm._ENDS.pattern})$"}
 
 
@@ -530,6 +531,15 @@ def _part(d: dict, answer: str) -> str:
     return answer if fits else ""
 
 
+def _for_box(d: dict, answer: str) -> str:
+    """The owner's words as this box takes them: only the asked part of a date, and a date in the order the page prints.
+    A date is turned round only when it can be read in one way; every other answer stays as he wrote it."""
+    if d.get("parts"):
+        return _part(d, answer)
+    day = question_meaning._date(answer) if not d["options"] and (d["type"] == "date" or question_meaning._form(d)) else None
+    return day and question_meaning._write_date(d, day) or answer
+
+
 def _model_may_write(d: dict, F: dict, job: dict) -> bool:
     """A model sees only the words of the question, so it is asked only when they say everything."""
     a = question_meaning.understand(d, job)
@@ -636,13 +646,14 @@ def owner_answer(job_id: int, question: dict, answer, *, save: bool = False) -> 
     saved, note = False, ""
     d = _field(question)
     label, (asked, context) = d["label"], form_qa.place(d, dict(job))
-    if d.get("parts") and not multi:
-        picked = [_part(d, picked[0])]
+    typed = picked  # kept as he wrote it: "03/05/2031" means another day on the next page
+    if not multi:
+        picked = [_for_box(d, picked[0])]
         if not picked[0]:
             raise ValueError("Enter only this part, for example 05")
     if save:
         import master_profile_qa
-        value = json.dumps(picked, ensure_ascii=False) if multi else picked[0]
+        value = json.dumps(typed, ensure_ascii=False) if multi else typed[0]
         if re.search(rf"\b(?:{copilot_js.ID_WORDS})\b", re.sub(r"[^a-z0-9]+", " ", label.lower())) \
                 or master_profile_qa._HARD_BLOCK_RX.search(label) or career_apply_fields.CONSENT_RX.search(label) \
                 or career_apply_fields.is_captcha_text(label):

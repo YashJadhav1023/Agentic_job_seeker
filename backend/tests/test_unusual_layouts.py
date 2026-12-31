@@ -16,6 +16,7 @@ import pytest
 import career_apply as ca
 import career_apply_browser as cb
 import copilot
+import question_meaning
 from conftest import launch_chromium
 from test_career_apply import F, isolated_form_environment  # noqa: F401
 
@@ -44,6 +45,21 @@ def fits(want, got):
 
 def owner_reply(case, question):
     return next((a for rx, a in case["owner"] if re.search(rx, question, re.I)), None)
+
+
+def reply(case, question):
+    """The owner's reply to one listed question, as the app sends it: one of the listed choices, or his words. He reads the
+    question first, then its place ("Employment 2 Company name") and what is printed beside the box. The names of the other
+    boxes, which the line also carries for the server ("beside: ..."), are not the question."""
+    at, options = question_meaning.split_label(question["label"]), question["options"]
+    place = f"{at['section']} {at['entry'] or ''}"
+    hint = re.split(r"(?:^|\s[|\u00a6]\s)beside: ", at["hint"])[0]
+    answer = next((a for text in (at["question"], f"{place} {at['question']}", f"{at['question']} {hint}") if (a := owner_reply(case, text)) is not None), None)
+    if answer is None or not options:
+        return answer
+    if question["multi"]:
+        return [o for o in options if o in (json.loads(answer) if answer.startswith("[") else re.split(r",\s*", answer))] or None
+    return next((o for o in options if o.casefold() == answer.casefold()), None)
 
 
 def judge(case, held, events, reason, asked):
@@ -121,21 +137,6 @@ SERVER_LATER = {
     **dict.fromkeys(("date_calendar_only", "rich_editor_in_iframe", "slider_aria", "stars_buttons_only",),
                     "the page reader's unknown or folded required control as a stop in the last check"),
 }
-# The same for the phone.
-PHONE_LATER = {
-    **dict.fromkeys(("ask_a_question_form_after", "checkbox_group_without_fieldset", "ctl_late_question_1500", "ctl_prefilled_wrong_company",
-                     "ctl_trap_second_email_optional", "date_calendar_only", "date_format_in_hint_below", "drag_to_rank", "dropdown_mui_select",
-                     "dropdown_plain_divs", "emergency_contact_heading", "french_first_last", "job_alert_form_first",
-                     "modal_application_over_page_form", "name_and_surname", "newsletter_and_search_beside", "newsletter_popup_appears",
-                     "notice_unit_preselected_months", "number_starts_at_zero", "phone_country_code_preselected", "phone_prefix_printed_before_box",
-                     "preselected_radio_contradicts_profile", "refer_a_friend_beside", "reference_person_block", "repeated_education_blocks",
-                     "salary_currency_preselected_usd", "salary_in_thousands", "salary_period_preselected_month", "salary_unit_after_the_box",
-                     "same_id_twice", "select_first_option_is_a_real_value", "select_placeholder_german", "slider_aria", "slider_native",
-                     "slider_native_opinion", "spanish_two_surnames", "stars_buttons_only", "toggle_switch_button", "trap_second_email",
-                     "typeahead_google_places", "yes_no_buttons_no_first", "yes_no_cards", "yes_no_three_buttons",),
-                    "the phone script (its own reader and list handling)"),
-}
-
 
 def later(ids, waiting):
     """Known gaps that another step of the plan closes; each mark goes with that step, all of them before the final gate."""
@@ -181,18 +182,25 @@ def test_server_filler(browser, serve, F, tmp_path, monkeypatch, case):  # noqa:
     assert verdict != "wrong", (notes, r["status"], r.get("reason"), asked)
 
 
-@pytest.mark.parametrize("case", later([(c["id"], c) for c in PHONE_CASES], PHONE_LATER))
+@pytest.mark.parametrize("case", PHONE_CASES, ids=[c["id"] for c in PHONE_CASES])
 def test_phone_autofill(browser, case):
-    """The phone fills, the person submits: so a required answer left blank must be on the app's list, never silent."""
+    """The phone fills, the person submits: so a required answer left blank must be on the app's list, never silent.
+    The page script alone fills only what needs no reading; like the app, each listed question goes to the server's rules first
+    (copilot._settle, the core of /copilot/draft-answers) and then to the owner."""
+    from test_phone_server_same_rules import PROFILE
+    job = {"id": 91, "title": "DevOps Engineer", "company": "Acme", "location": "Pune, India", "url": GH}
+    facts, fields = copilot._facts_for(PROFILE, job), {}
     guard = "<script>document.addEventListener('submit', e => nr('trap', 'submit'), true);</script>"
     page = browser.new_page(viewport={"width": 390, "height": 780})
     try:
         page.route("**/*", lambda r: r.fulfill(content_type="text/html; charset=utf-8", body=case["html"].replace("</body>", guard + "</body>")))
         page.goto(GH)
         start = [(k, v) for k, v in page.evaluate("() => state()").items() if not isinstance(v, list)]
-        drafts, status, asked = {}, {}, []
-        for _ in range(2):
-            js = copilot._build_autofill_js(FIELDS, [], posting=GH, sites=copilot._site(GH, posting=True), title="DevOps Engineer", drafts=drafts)
+        drafts, lines, status, asked, seen, from_server = {}, {}, {}, [], set(), set()
+        steps = ["#nx"] if case["id"] == "horizontal_steps_all_in_dom" else []  # two steps on one page: the owner presses Next himself, then Autofill again
+        for _ in range(3 + 3 * len(steps)):
+            js = copilot._build_autofill_js(FIELDS, [], posting=GH, sites=copilot._site(GH, posting=True), title="DevOps Engineer", drafts=drafts, questions=lines,
+                                            also={i: more for i, a in drafts.items() if isinstance(a, str) and (more := copilot._spelled(fields[i], a, facts, job))})
             status = json.loads(page.evaluate(js))
             if status.get("state") != "form":
                 break  # the app shows the person what to do on this page
@@ -201,15 +209,30 @@ def test_phone_autofill(browser, case):
                 if not now.get("pending"):
                     break
                 page.wait_for_timeout(100)
-            if case["group"].startswith("conditional"):  # the script keeps watching the page: give a late question its time
+            if case["group"].startswith("conditional") or "late" in case["id"]:  # the script keeps watching the page: give a late question its time
                 page.wait_for_timeout(4000)
                 now = json.loads(page.evaluate(copilot.copilot_js.STATUS))
             status = {**status, **now}
-            new = {q["id"]: a for q in status.get("questions") or [] if (a := owner_reply(case, q["label"])) and q["id"] not in drafts}
+            new = {}
+            for q in status.get("questions") or []:
+                if q["id"] in seen:
+                    continue
+                d = fields[q["id"]] = copilot._field(q)
+                single = q["kind"] == "checkbox" and not q["options"]  # one tick box: the owner's reply only
+                answer = None if single or q["id"] in from_server else copilot._settle(d, facts, job)[0]
+                from_server.add(q["id"])
+                if answer is None and (own := reply(case, q)) is not None:
+                    answer = own if q["multi"] else copilot._for_box(d, own)  # the way of copilot.owner_answer
+                    seen.add(q["id"])
+                if answer:
+                    new[q["id"]] = answer
+            lines.update({q["id"]: q["label"] for q in status.get("questions") or []})
             asked += [(q["label"], q["options"]) for q in status.get("questions") or []]
-            if not new:
-                break
             drafts.update(new)
+            if not new:
+                if not steps:
+                    break
+                page.click(steps.pop())
         got = page.evaluate(READ)
     finally:
         page.close()

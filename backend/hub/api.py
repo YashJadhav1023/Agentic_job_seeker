@@ -30,6 +30,7 @@ import hmac
 import json
 import math
 import os
+import re
 import sys
 import tempfile
 import threading
@@ -194,7 +195,7 @@ def _experience_settings(profile: dict | None) -> tuple:
 # ---------------------------------------------------------------- one way to change the profile
 MASK = "***"
 _SECRET_WORDS = {"key", "apikey", "secret", "password", "passwd", "token"}
-_served: dict[str, dict] = {}  # version -> the profile a client was given; what a later save was based on
+_served: dict[str, dict] = {}  # version -> the profile clients were given, the latest last; what a later save was based on
 
 
 def _profile_file() -> Path:
@@ -208,17 +209,24 @@ def _profile_version() -> str:
         return ""
 
 
-def _shown(value, name: str = ""):
-    """The profile as a client may see it. A setting NAMED key/secret/password/token loses its text; the owner's own words
-    as names (a skill such as Keycloak or Azure Key Vault) do not, and text shaped like a key is masked anywhere."""
+def _is_secret(name: str) -> bool:
+    """api_key, apiKey, API-KEY, portalPassword. Not a name of several words: that is the owner's own text."""
+    words = re.sub(r"(?<=[a-z0-9])(?=[A-Z])|(?<=[A-Z])(?=[A-Z][a-z])|-", "_", name).lower().split("_")
+    return " " not in name and words[-1] in _SECRET_WORDS
+
+
+def _shown(value, name: str = "", skills: bool = False):
+    """The profile as a client may see it. A setting NAMED key/secret/password/token loses its value; the owner's skills
+    (Keycloak, Azure Key Vault) do not, and text shaped like a key is masked anywhere."""
     if isinstance(value, dict):
-        return {k: _shown(v, str(k)) for k, v in value.items()}
+        return {k: _shown(v, str(k), skills or name == "skill_years") for k, v in value.items()}
     if isinstance(value, list):
-        return [_shown(v, name) for v in value]
-    if isinstance(value, str) and value:
-        setting = name == name.lower() and " " not in name and name.replace("-", "_").split("_")[-1] in _SECRET_WORDS
-        return MASK if setting else keys.redact(value)
-    return value
+        return [_shown(v, name, skills) for v in value]
+    if value in ("", None) or isinstance(value, bool) or not isinstance(value, (str, int, float)):
+        return value
+    if _is_secret(name) and not skills:
+        return MASK
+    return keys.redact(value) if isinstance(value, str) else value
 
 
 def _unmask(value, stored, where: str = "profile"):
@@ -230,7 +238,7 @@ def _unmask(value, stored, where: str = "profile"):
         old = stored if isinstance(stored, list) else []
         return [_unmask(v, old[i] if i < len(old) else None, where) for i, v in enumerate(value)]
     if isinstance(value, str) and MASK in value:
-        if isinstance(stored, (str, int, float)) and _shown(stored, where.rpartition(".")[2]) == value or value == MASK and stored is not None:
+        if isinstance(stored, (str, int, float)) and _shown(stored, where.rpartition(".")[2], ".skill_years." in where) == value or value == MASK and stored is not None:
             return stored
         if value == MASK:
             raise HTTPException(422, f"{where} is hidden here. Enter its value again.")
@@ -256,9 +264,18 @@ def _merge_edit(base, mine, current):
     return out
 
 
+def _last_given() -> dict | None:
+    """What an app that names no version most likely edited."""
+    return next(reversed(_served.values()), None)
+
+
+def _practice(p) -> bool:
+    return bool(((p or {}).get("safety") or {}).get("dry_run_default"))
+
+
 def _change_profile(change, version: str = "") -> dict:
     """The only way a request changes the profile: read, change and write under one lock, in a worker thread. change(profile
-    or None, base or None) -> (new profile, raw bytes or None). version: the one the client edited; a newer one is not
+    or None) -> (new profile, raw bytes or None). version: the one the client edited; a newer one is not
     overwritten (409)."""
     with PROFILE_EDIT_LOCK, core.profile_lock(_profile_file()):
         now_at = _profile_version()
@@ -269,8 +286,7 @@ def _change_profile(change, version: str = "") -> dict:
         except Exception:  # noqa: BLE001 - first profile save
             p = None
         old_exp = _experience_settings(p) if p is not None else None
-        base = None if version else (_served.get(_last_served[0]) if _last_served else None)
-        data, raw = change(p, base)
+        data, raw = change(p)
         target = _save_profile(data, raw)
         out = {"saved": str(target), "version": _profile_version(), "missing_profile_fields": core.missing_profile_fields(data)}
     if old_exp != _experience_settings(data):
@@ -279,16 +295,13 @@ def _change_profile(change, version: str = "") -> dict:
     return out
 
 
-_last_served: list[str] = []
-
-
 def _serve_profile() -> dict:
     with PROFILE_EDIT_LOCK:
         raw_yaml, prof, version = core.PROFILE_PATH.read_text(encoding="utf-8"), core.load_profile(), _profile_version()
+        _served.pop(version, None)
         _served[version] = copy.deepcopy(prof)
         for old in list(_served)[:-5]:
             _served.pop(old, None)
-        _last_served[:] = [version]
     return {"path": str(core.PROFILE_PATH), "yaml": keys.redact(raw_yaml), "profile": _shown(prof), "version": version}
 
 
@@ -406,6 +419,7 @@ def run_tool(name: str, args: dict) -> dict:
 
 
 def create_app() -> FastAPI:
+    _served.clear()
     _token()  # fail fast on a missing/weak token
     @contextlib.asynccontextmanager
     async def lifespan(_app):
@@ -435,9 +449,14 @@ def create_app() -> FastAPI:
         if req.method in ("GET", "HEAD", "OPTIONS") or kind.startswith("multipart/") or not (
                 req.headers.get(repeats.HEADER) or path in repeats.BY_BODY):
             return await call_next(req)
+        once, about = repeats.thing(req.method, path, await req.body())
+        if not once:
+            res = await call_next(req)
+            await run_in_threadpool(repeats.decided, about)
+            return res
         rid, by_body = repeats.request_id(req.method, path, req.headers.get("authorization", ""),
                                           req.headers.get(repeats.HEADER, ""), await req.body())
-        state, known = await run_in_threadpool(repeats.begin, rid, by_body)
+        state, known = await run_in_threadpool(repeats.begin, rid, by_body, about=about)
         if state == "done":
             return Response(known[1], status_code=known[0], media_type="application/json", headers={"Idempotent-Replay": "true"})
         if state == "busy":
@@ -450,6 +469,8 @@ def create_app() -> FastAPI:
             await run_in_threadpool(repeats.finish, rid, by_body, 500, b"")
             raise
         await run_in_threadpool(repeats.finish, rid, by_body, res.status_code, body)
+        if about and res.status_code < 300:
+            await run_in_threadpool(repeats.decided, about, rid)
         headers = {k: v for k, v in res.headers.items() if k.lower() != "content-length"}
         return Response(body, status_code=res.status_code, headers=headers)
 
@@ -831,12 +852,15 @@ def create_app() -> FastAPI:
         import screening_answers
         is_json = req.headers.get("content-type", "").startswith("application/json") or raw.strip().startswith(b"{")
 
-        def change(p, base):
+        def change(p):
             if not isinstance(data, dict):
                 _validate_profile(data, _stored_resume_path())
             new = _unmask(data, p or {})
+            base = None if version else _last_given()
             if base is not None and p is not None:
                 new = _merge_edit(base, new, p)
+                if _practice(p) and not _practice(new) and not all(map(_practice, _served.values())):
+                    new.setdefault("safety", {})["dry_run_default"] = True  # maybe an old copy: practice mode is never ended by accident
             screening_answers.merge_identical_skill_aliases(new)
             _validate_profile(new, (p.get("applicant") or {}).get("resume_path") if p else _RESUME_UNCHECKED)
             if base is None and p and not version and (p.get("safety") or {}).get("dry_run_default") is True:
@@ -862,7 +886,9 @@ def create_app() -> FastAPI:
                 else:
                     orig[k] = v
 
-        def change(p, base):
+        version = req.headers.get("if-match", "").strip(' "')
+
+        def change(p):
             if p is None:
                 raise HTTPException(409, "There is no profile yet. Save a whole one first.")
             p = copy.deepcopy(p)
@@ -872,7 +898,9 @@ def create_app() -> FastAPI:
             # profile objects retain the usual recursive PATCH semantics.
             if isinstance(patch.get("screening"), dict) and "skill_years" in patch["screening"] and isinstance(p.get("screening"), dict):
                 mine, saved = patch["screening"]["skill_years"], p["screening"].pop("skill_years", None)
-                opened = ((base or {}).get("screening") or {}).get("skill_years")
+                def skills(q):
+                    return ((q or {}).get("screening") or {}).get("skill_years") or {}
+                opened = None if version else skills(_last_given())
                 if isinstance(mine, dict) and isinstance(saved, dict) and isinstance(opened, dict):
                     patch["screening"]["skill_years"] = _merge_edit(opened, mine, saved)  # one learned meanwhile stays
             _merge(p, patch)
@@ -880,14 +908,14 @@ def create_app() -> FastAPI:
             screening_answers.merge_identical_skill_aliases(p)
             _validate_profile(p, stored_resume)
             return p, None
-        return await run_in_threadpool(_change_profile, change, req.headers.get("if-match", "").strip(' "'))
+        return await run_in_threadpool(_change_profile, change, version)
 
     @app.get("/api/v1/form-questions", dependencies=auth)
     def get_form_questions(all: bool = False):
         import form_qa
         if all:
             return {"questions": form_qa.all_questions_for_display()}
-        return {"questions": review_inbox.live_questions() + form_qa.pending_for_display()}
+        return {"questions": review_inbox.waiting_questions()}
 
     @app.get("/api/v1/master-prompt/additions", dependencies=auth)
     def get_master_prompt_additions(company: str = "", location: str = "", global_only: bool = True):
@@ -1270,7 +1298,7 @@ def create_app() -> FastAPI:
             with os.fdopen(fd, "w") as fh:
                 fh.write(pw)
             os.chmod(f, 0o600)
-        def change(p, _base):
+        def change(p):
             p = p if p is not None else core.load_profile()
             p["hr_outreach"]["gmail_user"] = email
             if str(p["applicant"].get("email", "")).strip().lower() in resume.PLACEHOLDERS:

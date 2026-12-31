@@ -56,10 +56,18 @@ def _due(key: str, hours: float, now: datetime) -> bool:
     return datetime.fromisoformat(last) - now > timedelta(hours=1)  # the clock was corrected backwards
 
 
+def beat() -> None:
+    """The timer thread is at work: a long timer (the first reading of a full inbox) is not a dead scheduler."""
+    global _tick_heartbeat
+    if threading.current_thread() is _thread:
+        _tick_heartbeat = time.monotonic()
+
+
 def _isolated(name: str, fn, now: datetime, out: dict) -> None:
     """Run one timer. Its failure is kept, tried again after a growing pause (at most an hour) and told to the owner once
     when it keeps failing; it never stops the timers behind it."""
     import services
+    beat()
     try:
         retry = core.kv_get(f"scheduler:{name}:retry") or {}
         if retry and now < datetime.fromisoformat(retry["at"]) and now >= datetime.fromisoformat(retry["failed"]):

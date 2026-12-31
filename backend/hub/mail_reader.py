@@ -97,8 +97,10 @@ def messages(m, box: str, since: float, newest: int = NEWEST):
     typ, data = m.search(None, f'(SINCE "{day}")')
     if typ != "OK" or not data or not data[0]:
         return
+    import scheduler
     unreadable = 0
     for num in reversed(data[0].split()[-newest:]):
+        scheduler.beat()
         try:
             typ, got = m.fetch(num, "(RFC822)")
             if typ != "OK" or not got or not got[0]:
@@ -115,12 +117,10 @@ def messages(m, box: str, since: float, newest: int = NEWEST):
 
 
 def guarded(fn, msg, what: str) -> bool:
-    """Run fn(msg); an error in one message is reported and never stops the ones behind it."""
+    """Run fn(msg), which only works on this message; its error is reported and never stops the ones behind it."""
     try:
         fn(msg)
         return True
-    except (imaplib.IMAP4.error, OSError):
-        raise
     except Exception as exc:  # noqa: BLE001
         print(f"[mail] {what}: one message skipped ({type(exc).__name__})", flush=True)
         return False

@@ -1,7 +1,7 @@
 """The phone and the server read a page with the same text and answer by the same rules. Synthetic pages and person only."""
+import html
 import json
 import os
-import re
 from pathlib import Path
 
 import pytest
@@ -16,7 +16,7 @@ import question_meaning
 import test_platform_layouts as platforms
 from test_b81_funnel_copilot import _seed_job
 from test_copilot_filler import App
-from test_unusual_layouts import READ, fits, owner_reply
+from test_unusual_layouts import READ, fits, reply
 from unusual_pages import CASES
 
 GH = "https://boards.greenhouse.io/acme/jobs/4001"
@@ -94,18 +94,6 @@ def test_unusual_page_in_the_app(page, job, case):
     assert verdict != "wrong", (wrong, listed)
 
 
-def reply(case, question):
-    """The owner's reply as the app sends it: one of the listed choices, or his words. He reads the question first, then the heading."""
-    at, options = question_meaning.split_label(question["label"]), question["options"]
-    answer = next((a for text in (at["question"], f"{at['section']} {at['question']}", f"{at['question']} {at['hint']}") if (a := owner_reply(case, text)) is not None), None)
-    if answer is None or not options:
-        return answer
-    if question["multi"]:
-        chosen = [o for o in options if o in (json.loads(answer) if answer.startswith("[") else re.split(r",\s*", answer))]
-        return chosen or None
-    return next((o for o in options if o.casefold() == answer.casefold()), None)
-
-
 @pytest.mark.parametrize("case", PHONE, ids=[c["id"] for c in PHONE])
 def test_older_app_fills_nothing_wrong(page, job, case):
     """An installed app that runs only the page script fills fewer boxes, and none wrong."""
@@ -163,6 +151,104 @@ def test_what_is_filled_at_once_is_what_the_server_decides(page, job, heading):
                 act, want, _ = career_apply_decide.decide(d, F, row)
                 assert (act, str(want)) == ("fill", value), (heading, beside, label)
     assert filled or heading not in ("", "Personal details")
+
+
+@pytest.mark.parametrize("sign", ["\u20ac", "$", "\u00a3", "\u00a5", "%", "<", ">"])
+def test_a_sign_that_changes_the_question_is_never_filled_at_once(page, job, sign):
+    """The stored salary is in rupees. The script alone leaves the box empty and lists it; the server decides."""
+    page.html = f"<title>DevOps Engineer</title><form><label>Full name<input></label><label>Email<input></label><label>Expected salary ({html.escape(sign)})<input id=x></label><button>Submit</button></form>"
+    page.goto(GH)
+    app = App(page, job, PROFILE)
+    app.script(app.payload["js"])
+    assert page.input_value("#x") == "" and [q["title"] for q in app.status["questions"] if q["title"].startswith("Expected salary")]
+
+
+TWO_NAMES = ("<title>DevOps Engineer</title><form><label>Full name<input id=a></label><label>Email<input></label><div id=box><label>Trainer<input class=t></label>"
+             "<label>Trainer<input class=t></label></div><button>Submit</button></form>")
+
+
+def _answer(app, question, text):
+    app.script(copilot.owner_answer(app.job_id, {k: v for k, v in question.items() if k != "now"}, text)["js"])
+
+
+@pytest.mark.parametrize("change, held", [
+    ("", ["", "Ravi Shah"]),
+    ("box.prepend(box.lastElementChild)", ["Ravi Shah", ""]),  # moved: the answer follows its box
+    ("box.insertAdjacentHTML('afterbegin', '<label>Trainer<input class=t></label>')", None),
+    ("box.firstElementChild.remove()", None),
+    ("box.lastElementChild.remove()", [""]),
+    ("box.innerHTML = box.innerHTML", ["", ""]),  # drawn again: nobody can say which box was meant
+    ("box.querySelectorAll('label')[1].firstChild.data = 'Trainee'", ["", ""]),
+], ids=["same", "moved", "added", "first removed", "removed", "drawn again", "renamed"])
+def test_an_answer_reaches_only_the_box_it_was_given_for(page, job, change, held):
+    """Two boxes with one name. The page changes while the owner writes. The answer lands in the box he saw or nowhere, and an
+    open box stays on the list."""
+    page.html = TWO_NAMES
+    page.goto(GH)
+    app = App(page, job, PROFILE)
+    app.tap()
+    first, second = [q for q in app.status["questions"] if q["title"].endswith("Trainer")]
+    assert first["id"] != second["id"]
+    page.evaluate("window.meant = document.querySelectorAll('.t')[1]")
+    page.evaluate(change or "0")
+    _answer(app, second, "Ravi Shah")
+    now = page.evaluate("[...document.querySelectorAll('.t')].map(e => [e.value, e === window.meant])")
+    assert not [v for v, meant in now if v and not meant], now
+    if held is not None:
+        assert [v for v, _ in now] == held
+    left = [q for q in app.status["questions"] if q["title"].endswith(("Trainer", "Trainee"))]
+    assert len(left) == sum(not v for v, _ in now), "an empty box is still listed"
+
+
+@pytest.mark.parametrize("before, after", [
+    ("Expected salary (INR per year)", "Expected salary (INR per month)"), ("Start date (DD/MM/YYYY)", "Start date (MM/DD/YYYY)"),
+    ("Years with Docker", "Years with Jenkins"), ("Trainer", "Trainer's phone"),
+    ("Skills | Level", "Skills | Years")])
+def test_an_answer_is_not_used_for_another_question_in_the_same_box(page, job, before, after):
+    """A site that shows one question after the other in one box. The first answer comes back when the second is on the page."""
+    page.html = f"<title>DevOps Engineer</title><form><label>Full name<input></label><label>Email<input></label><label><span id=l>{before}</span><input id=x></label><button>Submit</button></form>"
+    page.goto(GH)
+    app = App(page, job, {**PROFILE, "compensation": {}, "screening": {}})
+    app.script(app.payload["js"])
+    q = next(q for q in app.status["questions"] if q["title"] == before)
+    page.evaluate("t => { l.textContent = t; }", after)
+    _answer(app, q, "12")
+    assert page.input_value("#x") == "" and [x for x in app.status["questions"] if x["title"] == after]
+
+
+def test_a_value_of_the_page_is_replaced_whatever_signs_it_has(page, job):
+    page.html = "<title>DevOps Engineer</title><form><label>Full name<input></label><label>Email<input></label><label>Trainer<input id=x value='A | B > C'></label><button>Submit</button></form>"
+    page.goto(GH)
+    app = App(page, job, PROFILE)
+    app.tap()
+    _answer(app, next(q for q in app.status["questions"] if q["title"] == "Trainer"), "Ravi Shah")
+    assert page.input_value("#x") == "Ravi Shah"
+
+
+def test_an_answer_without_its_question_is_not_used(page, job):
+    """An id alone, from an earlier page load, does not say what was asked."""
+    page.html = "<title>DevOps Engineer</title><form><label>Full name<input></label><label>Email<input></label><label>Trainer<input id=x></label><button>Submit</button></form>"
+    page.goto(GH)
+    app = App(page, job, PROFILE)
+    app.tap()
+    q = next(q for q in app.status["questions"] if q["title"] == "Trainer")
+    build = lambda **kw: copilot._build_autofill_js({}, [], posting=GH, sites=copilot._site(GH, posting=True), title="DevOps Engineer", drafts={q["id"]: "Ravi Shah"}, own="x", **kw)
+    page.goto(GH)
+    app.script(build())
+    assert page.input_value("#x") == "" and any(x["id"] == q["id"] for x in app.status["questions"])
+    page.goto(GH)
+    app.script(build(questions={q["id"]: q["label"]}))
+    assert page.input_value("#x") == "Ravi Shah"
+
+
+@pytest.mark.parametrize("printed, held", [("MM/DD/YYYY", "03/05/2031"), ("DD.MM.YYYY", "05.03.2031"), ("", "5 March 2031")])
+def test_a_date_of_the_owner_is_written_in_the_printed_order(page, job, printed, held):
+    page.html = f"<title>DevOps Engineer</title><form><label>Full name<input></label><label>Email<input></label><label>Course start date<input id=x placeholder='{printed}'></label><button>Submit</button></form>"
+    page.goto(GH)
+    app = App(page, job, PROFILE)
+    app.tap()
+    _answer(app, next(q for q in app.status["questions"] if q["title"] == "Course start date"), "5 March 2031")
+    assert page.input_value("#x") == held
 
 
 def test_the_page_script_has_no_rules_of_its_own_and_uses_the_reader_of_the_server(job):

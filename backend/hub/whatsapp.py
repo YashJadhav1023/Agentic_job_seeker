@@ -33,6 +33,7 @@ import requests
 
 import core
 import durable
+import services
 
 TIMEOUT = 30
 CONNECT_EVERY = 60  # seconds between /instance/connect calls while waiting for a QR scan
@@ -144,7 +145,12 @@ class Evo:
             body = {"raw": (r.text or "")[:200]}
         if r.status_code >= 400:
             msg = body.get("error") if isinstance(body, dict) else None
-            raise EvoError(str(msg or body)[:200], r.status_code)
+            err = EvoError(str(msg or body)[:200], r.status_code)
+            if r.status_code in (401, 403, 503):  # our key, or the gateway is not up: not about this message
+                err.delivery = "service"
+            elif r.status_code in (502, 504):  # a proxy lost the answer of a gateway that may have sent it
+                err.delivery = "unknown"
+            raise err
         return body.get("data", body) if isinstance(body, dict) else body
 
     def ensure_instance(self) -> None:
@@ -529,6 +535,8 @@ def send_batch(limit: int = 10, only: list | None = None, evo: Evo | None = None
             _mark(r["number"], "no_whatsapp")
             out["skipped_not_on_whatsapp"] += 1
             continue
+        if not _eligible(1, [r["number"]]):  # opted out or removed since this list was made
+            continue
         msg = render(s["template"], r, p) + FOOTER
         # Out of the list before it leaves: a process that ends here must not send it again.
         _mark(r["number"], "failed", note="Not confirmed: this message may have been sent.")
@@ -540,7 +548,16 @@ def send_batch(limit: int = 10, only: list | None = None, evo: Evo | None = None
             res = "uncertain: this message may have been sent"
         except EvoError as e:
             res = f"error: {str(e)[:100]}"
+            if durable.send_fault(e) == "service":  # the gateway itself does not work: no contact loses its place
+                _mark(r["number"], r["status"], note=r["note"] or "")
+                services.down("whatsapp", f"{str(e)[:120]}.", p)
+                out["error"] = res
+                break
+        except Exception:  # not noted, so not sent (durable.recorded_send)
+            durable.write(lambda: _mark(r["number"], r["status"], note=r["note"] or ""))
+            raise
         if res == "sent":
+            services.up("whatsapp")
             _mark(r["number"], "sent", sent_at=core.now_iso())
             out["sent"] += 1
         else:

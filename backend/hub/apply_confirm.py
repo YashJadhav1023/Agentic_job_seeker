@@ -60,6 +60,14 @@ OTHER_TITLE_RX = re.compile(
     r"(?:position|role|job|vacancy)\s+(?:applied(?:\s+for)?|title|name)\s*[:\-]\s*(?P<a>[^\n.,;!|()]{3,80})"
     r"|application\s+(?:received|submitted|confirmation)\s*[:\-\u2013]\s*(?P<b>[^\n.,;!|()]{3,80})"
     r"|\b(?:our|the)\s+(?P<c>[a-z][^\n.,;!|():]{2,60}?)\s+(?:vacancy|opening|position|role)\b", re.I)
+# ... and where only a word for a profession tells a title from other text: a part of the subject ("Office Manager - your
+# application"), a line "Job: X", "your interest in X at Acme".
+JOB_NOUN_RX = re.compile(r"\b(?:engineer|developer|programmer|manager|analyst|architect|consultant|lead|head|director|officer|executive|specialist|"
+                         r"administrator|associate|assistant|intern|trainee|designer|scientist|technician|coordinator|supervisor|recruiter|accountant|"
+                         r"operator|tester|representative|advisor|adviser|writer|editor|nurse|teacher|driver|clerk|sre|devops)s?\b", re.I)
+SUBJECT_TALK_RX = re.compile(r"\b(?:application|applying|applied|thanks?|your?|we|team|careers?|received|confirmation)\b", re.I)
+LOOSE_TITLE_RX = re.compile(r"^\s*(?:job|vacancy|opening|title|requisition)\s*[:\-]\s*(?P<a>[^\n,;!|()]{3,80})"
+                            r"|\binterest(?:ed)? in (?:the |our |an? )?(?P<b>[^\n.,;!|():]{3,80}?)(?=\s+(?:at|with|in|here|role|position)\b|[\n.,;!|():]|$)", re.I | re.M)
 VAGUE_TITLE_RX = re.compile(r"^(?:(?:open|current|advertised|above|relevant|right|best|following|same|next|new|vacant|respective|applied|"
                             r"mentioned|desired|specific|job|status|of|your|a|an|suitable|any)\b\s*)+$", re.I)
 GENERIC_TITLES = {"us", "our team", "the company", "this job", "this position", "this role", "this opening"}
@@ -111,6 +119,11 @@ def _other_title(text: str, company: str) -> str:
     for m in OTHER_TITLE_RX.finditer(text):
         t = " ".join((m.group("a") or m.group("b") or m.group("c") or "").split()).strip(" :-'\"")
         if len(t) >= 3 and not VAGUE_TITLE_RX.match(t) and not _names_company(company, t) and t.lower() not in GENERIC_TITLES:
+            return t
+    parts = [p for p in re.split(r"\s+[-\u2013|]\s+|:\s*", text.partition("\n")[0]) if not SUBJECT_TALK_RX.search(p)]
+    for t in [*parts, *(m.group("a") or m.group("b") for m in LOOSE_TITLE_RX.finditer(text))]:
+        t = " ".join(t.split()).strip(" :-'\"")
+        if len(t.split()) <= 8 and JOB_NOUN_RX.search(t) and not _names_company(company, t):
             return t
     return ""
 

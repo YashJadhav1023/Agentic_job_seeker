@@ -90,6 +90,12 @@ def decide(kind: str, rid: int, sent: bool) -> dict:
                        "AND reason LIKE 'Delivery could not be confirmed%'", (now, row["address"]))
             if not db.execute(f"SELECT 1 FROM emails_sent WHERE LOWER(to_email)=LOWER(?) AND result IN {durable.MAYBE_SENT}", (row["address"],)).fetchone():
                 db.execute("UPDATE hr_contacts SET status='new' WHERE LOWER(email)=LOWER(?) AND status='emailed'", (row["address"],))
+            dom = row["address"].rpartition("@")[2].lower()
+            if not db.execute(f"SELECT 1 FROM emails_sent WHERE LOWER(domain)=? AND result IN {durable.MAYBE_SENT}", (dom,)).fetchone():
+                # A run in between met this open message and skipped the company's jobs as already written to.
+                db.execute("UPDATE jobs SET status='scored',reason='',updated_at=? WHERE status='skip' AND (LOWER(reason) LIKE ? "
+                           "OR reason LIKE 'domain already emailed%' AND LOWER(contact)=LOWER(?))",
+                           (now, f"already emailed {dom} within %", row["address"]))
         if kind == "whatsapp":
             db.execute("UPDATE wa_contacts SET status=?,note='',sent_at=CASE WHEN ? THEN ? ELSE sent_at END WHERE number=? AND status='failed'",
                        ("sent" if sent else "new", sent, now, row["address"]))

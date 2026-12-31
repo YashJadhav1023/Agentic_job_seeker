@@ -132,8 +132,15 @@ def test_a_model_may_still_confirm_a_rewording(new, saved):
 
 
 def test_copilot_script_builds_the_same_key():
+    """The phone no longer builds form_qa.key(): it compares whole labels by question_meaning.quick_key, and
+    test_phone_server_same_rules runs both versions of that key on the same texts. quick_key drops signs, so a label with a
+    sign that decides (a currency, "<", ">", "%") must never be looked up on the phone; the server reads it."""
+    import copilot
     import copilot_js
-    script = next(v for v in vars(copilot_js).values() if isinstance(v, str) and "const keyOf" in v)
-    line = script[script.index("const SIGNS"):script.index("const bare")]
-    for sign, word in form_qa._SIGNS.items():
-        assert re.search(re.escape(f"'\\u{ord(sign):04x}'") + "|" + re.escape(f"'{sign}'"), line) and f"'{word}'" in line
+    import question_meaning
+    signs = copilot._words_for_the_page()["signs"]
+    assert set(form_qa._SIGNS) | set("<>%") <= set(signs)
+    assert "const quickKey" in copilot_js.LABELS and "[...it.label].some(c => DATA.signs.includes(c))" in copilot_js.FILL
+    for sign in signs:  # the reason for the rule: the key alone cannot tell them apart
+        assert question_meaning.quick_key(f"Expected salary {sign}") == question_meaning.quick_key("Expected salary")
+        assert not any(sign in label for labels in question_meaning.QUICK_LABELS.values() for label in labels)

@@ -38,7 +38,7 @@ _KEY_SHAPES = re.compile(r"(jina_[A-Za-z0-9]{30,}|gsk_[A-Za-z0-9]{8,}|ksk_[A-Za-
                          r"Bearer\s+[A-Za-z0-9._\-]{12,})")
 _AUTH_RX = re.compile(r"\b(401|403)\b|unauthori[sz]ed|forbidden|invalid[ _-]*(api[ _-]*)?(key|token)|expired[ _-]*(api[ _-]*)?(key|token)|"
                       r"authentication (failed|required)|not logged in", re.I)
-_CREDIT_RX = re.compile(r"\b402\b|insufficient[ _-]*(credits?|funds|balance)|out of credits|credits? (exhausted|used up)|"
+_CREDIT_RX = re.compile(r"\b402\b|insufficient[ _-]*(credits?|funds|balance)|credit balance|out of credits|credits? (exhausted|used up)|"
                         r"searches?.*(?:exhausted|used|run out)|run out of searches|quota|usage limit|limit exceeded|"
                         r"payment required|billing|subscription (required|expired)|upgrade your plan", re.I)
 _RATE_LIMIT_RX = re.compile(r"rate[ _-]?limit(?:ed|s|ing)?|too many requests|tokens? per minute|"
@@ -119,6 +119,7 @@ _TOO_LARGE_RX = re.compile(r"context[ _-]*(length|window)|reduce (the length|you
                            r"(input|prompt|context)[ _-]*(tokens?|length)?[ _-]*(limit exceeded|is too long|too long)|maximum context", re.I)
 _MODEL_GONE_RX = re.compile(r"model[ _-]*(not[ _-]*found|decommissioned|deprecated)|"
                             r"\bmodel\b.{0,80}(decommissioned|does not exist|no longer (supported|available)|is not supported)", re.I | re.S)
+_MODEL_REFUSED_RX = re.compile(r"model_permission|\bmodel\b.{0,80}(is blocked|not enabled|not available|does not have access|not allowed)", re.I | re.S)
 
 
 def classify(status: int | None = None, text: str = "") -> str:
@@ -128,6 +129,8 @@ def classify(status: int | None = None, text: str = "") -> str:
     text = text or ""
     if status == 403 and _BLOCKED_RX.search(text):  # a page of the network in between, not an answer about the key
         return "blocked"
+    if status == 403 and _MODEL_REFUSED_RX.search(text):  # the key works, this model is switched off for it
+        return "model_gone"
     if status in (401, 403):
         return "invalid"
     if status is not None and status >= 500:

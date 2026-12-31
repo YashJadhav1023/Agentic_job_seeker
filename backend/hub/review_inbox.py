@@ -190,7 +190,7 @@ def _location_scope_matches(scope: str, company_key: str, location: str) -> bool
 
 def live_questions() -> list[dict]:
     """The questions a form waits for right now, first and with a negative id, in the shape of the saved ones: an alert
-    about one opens this list. One that is also in the saved list is shown once, where it still reaches the form."""
+    about one opens this list."""
     import attention
     out = []
     for r in attention.pending():
@@ -202,11 +202,21 @@ def live_questions() -> list[dict]:
             expect = {}
         job = str(r.get("job") or "")
         choices = [str(c) for c in (expect.get("choices") or [])] if isinstance(expect, dict) else []
-        out.append({"id": -r["id"], "live": True, "attention_id": r["id"], "question": r["reason"], "options": choices,
+        out.append({"id": -r["id"], "live": True, "attention_id": r["id"], "question": r["reason"], "original_question": r.get("qkey") or r["reason"], "options": choices,
                     "company": job.rpartition(" @ ")[2] or r.get("site") or "", "answer": None, "scope": "", "location": "",
                     "context": "", "multi": bool(r.get("multi")), "qtype": r.get("qtype") or "",
                     "seconds_left": max(0, int(float(r["expires"]) - time.time()))})
     return out
+
+
+def waiting_questions() -> list[dict]:
+    """Every question without an answer. One that is live and saved is shown once, where the answer still reaches the form."""
+    def words(q):
+        return " ".join(re.sub(r"[*:?]", " ", str(q.get("original_question") or q.get("question") or "")).casefold().split())
+    live = live_questions()
+    asked = {(words(q), q["company"].casefold()) for q in live} | {words(q) for q in live}
+    return live + [q for q in form_qa.pending_for_display()
+                   if ((words(q), str(q.get("company") or "").casefold()) if q.get("scope") else words(q)) not in asked]
 
 
 def answer_live(rid: int, value: str) -> dict:

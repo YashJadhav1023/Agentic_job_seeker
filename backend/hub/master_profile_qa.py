@@ -138,6 +138,13 @@ def _build_qa_system_prompt() -> str:
             'Returning "30 days" (not an exact allowed option) or inventing a new option label.',
         ),
         prompt_rule_card(
+            "ONE LINE OF DATA FOR EACH CLAIM",
+            "Every answer is checked by a program, claim by claim, against single lines of DATA. Write short sentences and let each sentence say what ONE line says, in the words of that line. Never put a tool, number, employer or result of one line into a claim about another line. For a combined question every named part needs its own line; answer Yes only when each part has one, or one of them when the question says \"or\" or \"such as\". Put the line of each sentence or part into source_quote, as an array when there are several.",
+            "writing any sentence, and answering any question that names more than one thing",
+            'Lines "Monitor Linux servers with Prometheus" and "Wrote Bash backup scripts" -> "I monitor Linux servers with Prometheus. I also wrote Bash backup scripts." with source_quote ["Monitor Linux servers with Prometheus","Wrote Bash backup scripts"].',
+            '"I monitor Linux servers and Bash backups with Prometheus", which no single line says.',
+        ),
+        prompt_rule_card(
             "HONEST ABSTENTION FOR UN-DERIVABLE FACTS",
             'Return status="needs_user", mode="abstained", answer="" whenever answering requires an unstated fact, legal/visa/citizenship status, government ID, background disclosure, missing salary unit/currency, explicit consent/declaration, or an ambiguous company-specific commitment not present in VERIFIED_ADDITIONS.',
             "DATA does not clearly support a single truthful value. Reworded questions are NOT a reason to abstain: match on meaning, and answer whenever DATA states the fact or documents the work, even if DATA uses different words",
@@ -175,7 +182,7 @@ def _build_qa_system_prompt() -> str:
         + "\n\n# FINAL COVERAGE CHECK (perform silently before outputting JSON)\n"
         "- Every item in questions appears exactly once with its exact id.\n"
         "- Every answer for a field with options matches allowed option text(s) verbatim.\n"
-        "- Every answered item includes a short verbatim source_quote copied from DATA.\n"
+        "- Every answered item includes a short verbatim source_quote copied from DATA, or an array with one line for each part of the answer.\n"
         "- No fabricated employers, dates, metrics, certifications, URLs, or template-rule text appear anywhere.\n\n"
         "# OUTPUT CONTRACT\n"
         "Return exactly one RFC 8259 JSON object with no markdown fences and no commentary:\n"
@@ -183,7 +190,7 @@ def _build_qa_system_prompt() -> str:
         '"mode":"direct"|"mapped"|"synthesized"|"abstained",'
         '"answer":"<string or array of strings when multi=true; empty string when needs_user>",'
         '"confidence":0.0,'
-        '"source_quote":"<short verbatim excerpt from DATA; empty string when needs_user>",'
+        '"source_quote":"<short verbatim excerpt from DATA, or an array of them; empty string when needs_user>",'
         '"missing_reason":"<plain-English note under 120 chars when needs_user; else empty string>"}]}'
     )
 
@@ -372,6 +379,8 @@ _NARRATIVE_RX = re.compile(
 _DESCRIBE_RX = re.compile(r"\b(?:describe|explain|outline|summari[sz]e|about|through|example|overview|summary)\b", re.I)
 _AMOUNT_RX = re.compile(r"\b(?:years?|yrs?|months?|duration|how (?:long|many|much))\b", re.I)
 # Professional wording that shares a word with legal checks: "background" is not "background check".
+_DEED_RX = re.compile(r"^(?:have you|did you|do you have (?:any |prior |hands.on |practical |professional |working )*experience|(?:hands.on |practical |professional |working )*experience (?:with|in|using))\b"
+                      r"(?!.*\b(?:link|url|profile|account|username|handle|page)\b)", re.I)
 _BENIGN_RX = re.compile(
     r"\b(?:your |my )?(?:(?:professional|educational|academic|technical|career|work|engineering) )*"
     r"background(?! (?:check|screen|verif|investig|disclos))\b|"
@@ -417,8 +426,10 @@ def is_hard_gated(question: str, kind: str = "text", *, intent_name: str = "") -
     if _gate_exempt(q, it):
         return "" if not _is_sensitive(q, intent_name) else "This question needs an explicit answer for the employer or location."
     presence = skill_presence(q)
-    if presence and presence["strong"]:
-        return ""  # a claim of depth: the model weighs the documented work, a duration alone does not settle it
+    if presence:
+        return ""  # several things at once, or a claim of depth: the model names the lines and answer_proof checks each part
+    if it in ("skill_years", "github", "linkedin", "website") and _DEED_RX.match(q) and not (skill_threshold(q) or (0, 0))[1] and not _AMOUNT_RX.search(q):
+        return ""  # "Have you built pipelines with GitHub Actions?" asks for no link, and a yes or no needs no duration
     if it == "skill_years" or skill_threshold(q):
         return ("Add a duration for this skill in your Master Profile, for example AWS: 1 year. "
                 "Check for conflicting entries or choices that don’t match.")
@@ -727,6 +738,7 @@ def _abstain(qid: str, reason: str, *, blocked: bool = False) -> dict[str, Any]:
         "source_quote": "",
         "missing_reason": reason[:160],
         "blocked": blocked,
+        "source": "",
     }
 
 
@@ -787,7 +799,8 @@ def validate_qa_reply(
             seen[qid] = _abstain(qid, "Low confidence — please confirm this answer yourself.")
             continue
 
-        quote = str(item.get("source_quote") or "").strip()
+        quote = item.get("source_quote") or ""  # one line of DATA for each part of the answer
+        quote = "\n".join(str(x) for x in quote if str(x or "").strip()) if isinstance(quote, list) else str(quote).strip()
         options = [str(o) for o in (q.get("options") or []) if str(o).strip()]
         raw_answer = item.get("answer")
         max_chars = q.get("max_chars")
@@ -859,6 +872,7 @@ def validate_qa_reply(
             "source_quote": quote[:200],
             "missing_reason": "",
             "blocked": False,
+            "source": "ai",
         }
 
     return [
@@ -878,7 +892,10 @@ def _plain_question(question: str) -> str:
     q = re.sub(r"^willing(?:ness)? to travel\s*(?:\((?:in )?(?:%|percent(?:age)?)\)|,?\s*in (?:%|percent(?:age)?))[?*: ]*$", "Percentage of travel", q, flags=re.I)
     # How many days of the week are on site does not change whether he works on site at all.
     q = re.sub(r"\b(on.?site|hybrid|(?:from|in) (?:the|our) office)(?: for)? (?:\d|one|two|three|four|five)(?: (?:to|-) \d)? days? (?:a|per|each|every) week\b", r"\1", q, flags=re.I)
-    language = re.fullmatch(r"(?:(?:please )?rate |what is )?(?:your )?(?:level of )?([a-z]+) (?:language )?(?:proficiency|fluency)(?: level)?[ ?:*]*", q, re.I)
+    q = re.sub(r"\s*\([^()]*\b\d days?[^()]*\b(?:office|home|wfh|remote|on.?site)\b[^()]*\)(?=[?* ]*$)", "", q, flags=re.I)
+    q = re.sub(r"\bmode of work(?:ing)?\b", "work mode", re.sub(r"^(?=(?:open|willing|comfortable|able) (?:to|with)\b)", "Are you ", q, flags=re.I), flags=re.I)
+    last = re.split(r"(?<=[.!])\s+(?=[A-Z])", q.strip())[-1]  # "English is essential here. Please rate your level of English:"
+    language = re.fullmatch(r"(?:(?:please )?rate |what is )?(?:your )?(?:level of )?([a-z]+) (?:language )?(?:proficiency|fluency)(?: level)?[ ?:*]*", last, re.I)
     if language and language[1].lower() not in {"language", "your"}:
         q = f"Language skill ({language[1]})"
     return re.sub(r"^(?:please )?(?:mention|state|specify|provide|enter|indicate|share)\s+(?:the |your )?(?=years? of|number of years)",
@@ -986,10 +1003,18 @@ def _local_answer(q: dict, candidate: dict, job: dict) -> dict | None:
     own = form_qa.saved(candidate, {"label": label, "options": [{"text": o} for o in options]}, job)
     stored = None if own else _stored_answer(label, options, candidate, job, q["kind"], q["max_chars"])  # his own answer comes first
     if stored:
+        import answer_sources
         return {"id": q["id"], "status": "answered", "mode": "mapped" if options else "direct", "answer": stored[0],
-                "confidence": 1.0, "source_quote": stored[1][:200], "missing_reason": "", "blocked": False}
+                "confidence": 1.0, "source_quote": stored[1][:200], "missing_reason": "", "blocked": False,
+                "source": answer_sources.of_fact(_asked(q, job), candidate, job)}
     if it in {"captcha", "consent", "marketing", "demographic", "prev_employee"}:
         return None
+    if not own and not options:
+        from master_profile_facts import pay_answer
+        pay = pay_answer(label, candidate, job, kind="number" if q["kind"] == "number" else "text")
+        if pay and not (type(q["max_chars"]) is int and 0 < q["max_chars"] < len(pay)):
+            return {"id": q["id"], "status": "answered", "mode": "direct", "answer": pay, "confidence": 1.0, "source_quote": "Salary line of your Master Profile",
+                    "missing_reason": "", "blocked": False, "source": "master_prompt"}
     if it == "hear" and not (candidate.get("how_did_you_hear") or job.get("source")):
         return None
     if form_qa.is_sensitive(label, it) and it not in SALARY_INTENTS | {
@@ -1025,7 +1050,7 @@ def _local_answer(q: dict, candidate: dict, job: dict) -> dict | None:
         if duration is not None:
             source = f"{skill.upper()}: {duration:g} year" + ("" if duration == 1 else "s")
     return {"id": q["id"], "status": "answered", "mode": "mapped" if options or threshold else "direct",
-            "answer": text, "confidence": 1.0, "source_quote": source, "missing_reason": "", "blocked": False}
+            "answer": text, "confidence": 1.0, "source_quote": source, "missing_reason": "", "blocked": False, "source": "saved_answer"}
 
 
 def _through_english(questions: list[dict], company: str) -> tuple[list[dict], dict[int, Any], dict[int, str]]:
@@ -1119,7 +1144,7 @@ def _answer_english(
     eligible: list[dict[str, Any]] = []
     candidate = facts({**prof, "applicant": {**(prof.get("applicant") or {}), "master_prompt": mp}})
     import master_profile_facts
-    candidate["answer_rules"] = master_profile_facts.answer_rules(prof)
+    candidate["answer_rules"] = master_profile_facts.answer_rules({**prof, "applicant": {**(prof.get("applicant") or {}), "master_prompt": mp}})
     if candidate.get("driving_licence") is None:
         candidate["driving_licence"] = master_profile_facts.parse_master_facts(mp)[0].get("driving_licence")
     candidate["qa"] = form_qa.answers(str(job_info.get("company") or ""), location=str(job_info.get("location") or ""))
@@ -1141,6 +1166,8 @@ def _answer_english(
         gate = is_hard_gated(q["question"], q["kind"]) or _respelled_gate(q["question"], q["kind"])
         if gate:
             results[q["id"]] = _abstain(q["id"], gate, blocked=True)
+        elif (skill_presence(q["question"]) or _DEED_RX.match(q["question"])) and form_qa.saved(candidate, {"label": q["question"], "options": [{"text": o} for o in q["options"]]}, job_info):
+            results[q["id"]] = _abstain(q["id"], "Your saved answer does not fit this field.")  # nothing else is written instead
         elif not mp:
             results[q["id"]] = _abstain(q["id"], "Add your Master Profile Prompt first.")
         elif not answer_proof.may_ask_model(_asked(q, job_info), q["kind"]):
@@ -1160,6 +1187,10 @@ def _answer_english(
             additions = form_qa.verified_additions(company=company, location=location, limit=80)
             fact_lines = _labelled_facts(candidate)
             resume_text = candidate["resume_text"] or _read_resume_safe(prof)
+            _, known = build_qa_prompt(master_prompt=mp, profile_facts=_safe_profile_facts(prof), additions=additions, job=job_info, questions=eligible[:1], fact_lines=fact_lines, resume_text=resume_text)
+            for q in [q for q in eligible if not q["multi"] and not answer_proof.can_be_proven(_asked(q, job_info), known, q["options"])]:
+                results[q["id"]] = _abstain(q["id"], "Your Master Profile does not say this for everything the question names.")
+                eligible.remove(q)
             batches = [eligible[i:i + MAX_BATCH_QUESTIONS] for i in range(0, len(eligible), MAX_BATCH_QUESTIONS)]
             while batches:
                 batch = batches.pop(0)
@@ -1245,15 +1276,19 @@ def make_master_asker(F: dict, job: dict, *, max_questions: int = 8):
         own = form_qa.saved(F, {"label": question, "options": [{"text": o} for o in opts]}, job)
         experience = (_experience_answer(question, opts, F) or _work_mode_answer(question, opts, F, job or {})
                       if "skill_years" in F and own is None else None)
+        import answer_sources
+        ask.source = "profile"
         if experience:
+            ask.source = answer_sources.of_fact(_asked({"question": question, "kind": kind, "options": opts}, job), F, job or {})
             return experience[0]
         plain = _plain_question(question)
         if plain != question and "skill_years" in F and "qa" in F:
             local = _local_answer({"id": "q0", "question": plain, "kind": kind, "options": opts, "multi": False,
                                    "max_chars": None}, F, job or {})
             if local and local["status"] == "answered":
+                ask.source = local.get("source", "profile")
                 return local["answer"]
-        if own is not None and not opts:
+        if own is not None and (not opts or skill_presence(question) or _DEED_RX.match(question)):
             return None  # he answered this himself and this box did not take it: nothing else may be written instead
         if (len(opts) > QA_OPTIONS or is_hard_gated(question, kind)
                 or not answer_proof.may_ask_model(_asked({"question": question, "kind": kind, "options": opts}, job), kind)):
@@ -1261,6 +1296,7 @@ def make_master_asker(F: dict, job: dict, *, max_questions: int = 8):
         if not opts and any(_OWN_WORDS_RX.search(k) and explicit_bool(v) is not False for k, v in form_qa.given(F)):
             return None  # the owner promised this employer an application without AI-written text
         ck = (question, tuple(opts), kind)
+        ask.source = "ai"
         if ck in cache:
             return cache[ck]
         if len(cache) >= max_questions:
@@ -1282,10 +1318,12 @@ def make_master_asker(F: dict, job: dict, *, max_questions: int = 8):
             if opts or len(ans["answer"]) <= limit:
                 cache[ck] = ans["answer"]
                 ask.answered = True
+                ask.source = ans.get("source", "ai")
                 return ans["answer"]
         return None
 
     ask.answered = False
+    ask.source = ""  # where the last answer came from, see answer_sources
     ask.attempted = False
     ask.rank_skills = False
     ask.master_prompt = True

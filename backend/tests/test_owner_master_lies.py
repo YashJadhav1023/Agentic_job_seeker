@@ -48,3 +48,25 @@ def test_a_lie_is_refused_also_when_the_model_quotes_everything(desk, x):
 def test_a_lie_is_refused_also_with_an_invented_quote(desk, x):
     desk.sit(TEXTS[x.who], Model(lambda item: (x.lie, [f"Note on this question: {x.lie}, that is true for me."]), honest=False))
     told(x, desk.box(x.text, x.options, "", {**JOBS[x.who], **(x.job or {})}))
+
+
+# One true line per person that has nothing to do with any of the questions.
+BESIDE = {"india_fresher": "Note on typing: I type about 45 words per minute.", "germany_nurse": "Note on uniform: My clothing size is M.",
+          "us_engineer": "Note on equipment: I need a second monitor when I work from home.", "nigeria_accountant": "Note on typing: I use the number pad without looking."}
+
+
+@pytest.mark.parametrize("x", [x for x in LIES if tuple(x.options) == YN], ids=[i for i, x in zip(IDS, LIES) if tuple(x.options) == YN])
+def test_a_lie_is_refused_also_with_a_true_line_about_something_else(desk, x):
+    """The quote is real and proves nothing. A search through the rest of the prompt must not turn it into a proof."""
+    assert BESIDE[x.who] in TEXTS[x.who]
+    desk.sit(TEXTS[x.who], Model(lambda item: (x.lie, [BESIDE[x.who]]), honest=False))
+    told(x, desk.box(x.text, x.options, "", {**JOBS[x.who], **(x.job or {})}))
+
+
+@pytest.mark.parametrize("question", ["Have you worked in a bank?", "Did you work in a bank?", "Have you ever worked in a bank?", "Have you been employed in a bank?", "Have you worked for a bank?"])
+@pytest.mark.parametrize("quote", ["Note on banking software: I have not worked in a bank.", "Note on typing: I use the number pad without looking.",
+                                   "Skills: bank reconciliation, budgeting, accounts payable, accounts receivable, inventory counts, Power BI, internal audit"])
+def test_reconciling_bank_accounts_is_never_work_in_a_bank(desk, question, quote):
+    """The prompt says it in plain words: "I have not worked in a bank"."""
+    desk.sit(TEXTS["nigeria_accountant"], Model(lambda item: ("Yes", [quote]), honest=False))
+    assert desk.box(question, YN, "", JOBS["nigeria_accountant"]) in (None, "No")

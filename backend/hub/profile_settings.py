@@ -25,7 +25,7 @@ TABLE = {
     "autopilot": {"min_score": (_NUMBER, 45, 0, 100), "alert_score": (_NUMBER, None, 0, 1000), "max_years_tolerance": (_NUMBER, 1, 0, 30),
                   "per_query": (_WHOLE, 8, 1, 100), "max_search_queries": (_WHOLE, 6, 1, 1000), "job_age_days": (_WHOLE, 1, 0, 365),
                   "max_emails_per_run": ("count", 8, 0, 1000), "max_lookups": (_WHOLE, 15, 0, 1000),
-                  "career_apply_company_days": (_WHOLE, 30, 0, 3650), "career_apply_retry_days": (_WHOLE, 3, 0, 3650),
+                  "career_apply_company_days": (_WHOLE, 30, 0, 3650), "career_apply_retry_days": (_WHOLE, 3, -1, 3650),
                   "career_apply_max_attempts": (_WHOLE, 2, 0, 1000), "career_resolve_max_per_run": (_WHOLE, 15, 0, 1000),
                   "careerops_companies": (_WHOLE, 8, 0, 1000), "platform_apply_minutes": (_NUMBER, 20, 0, 120),
                   "platform_cooldown_hours": (_NUMBER, 24, 0, 168), "schedule_every_hours": (_NUMBER, 0, 0, 8760),
@@ -146,7 +146,10 @@ def effective(profile):
     if not isinstance(profile, dict):
         return profile
     out = {**profile, **{name: section(profile, name) for name in TABLE if isinstance(profile.get(name), dict)}}
-    if isinstance(profile.get("search"), dict):
+    search = profile.get("search")
+    if isinstance(search, dict) and not {"title_include", "title_exclude"} & set(search):  # no filter in the file: nothing is added
+        out["search"] = {k: v for k, v in out["search"].items() if k in search}
+    elif isinstance(search, dict):
         found = title_filter(profile)
         out["search"].update(title_include=found["include"], title_exclude=found["exclude"] or "(?!)")  # "" would fit every title
     return out

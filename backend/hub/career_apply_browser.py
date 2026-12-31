@@ -127,7 +127,7 @@ _RIVALS_JS = r"""ids => ids.filter(i => { const f = document.querySelector('[dat
 def _this_form(scope) -> list:
     """SEAM to the page reader (contract U12): the controls of the application form only. The reader scores the forms of a
     page and marks the controls of every other form with chosen=False (search, newsletter, a second enquiry form)."""
-    descs = _collect(scope)
+    descs = [d for d in _collect(scope) if (d.get("type") or "").lower() != "password"]  # typed by account_step.FormAccount only
     ids = [d["i"] for d in descs if d.get("chosen") is False and d.get("i")]
     if not ids or len(ids) == len(descs):
         return descs
@@ -1796,6 +1796,9 @@ def _hard_login_blocker(page, blockers) -> bool:
 
 
 def _fillable_candidate_form(page, blockers) -> bool:
+    import account_step
+    if blockers.get("password") and not blockers.get("challenge") and not blockers.get("denied") and account_step.application_sign_up(page):
+        return True
     return not _hard_login_blocker(page, blockers) and _candidate_form_scope(page)[0] is not None
 
 
@@ -1824,6 +1827,8 @@ def _login_beside_the_form(page) -> bool:
 def _login_required(page, blockers):
     import account_step
     url = urlparse(page.url)
+    if blockers["password"] and account_step.application_sign_up(page):
+        return False  # signing up is the first step of the application itself
     if (blockers["password"] and not _login_beside_the_form(page)
             or account_step.in_account_recovery(page.url, blockers["body"])
             or bool(_HARD_LOGIN_WALL_RX.search(blockers["body"]))
@@ -4486,6 +4491,28 @@ def _avature_first_time(page, job, res):
                    reason="The new applicant path starts with a resume before registration.")
 
 
+RESUME_STEP_WAIT_S = 45  # a site can take this long to read an uploaded resume
+_UPLOAD_GO_RX = re.compile(r"^(?:upload(?: (?:resume|cv|file))?|continue|next|submit|save(?: (?:and|&) continue)?|proceed)\W*$", re.I)
+_UPLOAD_REFUSED_RX = re.compile(r"\b(?:file|resume|r[ée]sum[ée]|cv|document|upload)\b[^.\n]{0,80}\b(?:too (?:large|big)|not (?:supported|allowed|accepted|valid|be (?:read|uploaded|processed))|"
+                                r"invalid|unsupported|failed|fails?|error|exceeds?|corrupt\w*)|\b(?:invalid|unsupported) (?:file|document|format)|unable to (?:read|upload|process)", re.I)
+_WITHOUT_RESUME_RX = re.compile(r"\bwithout (?:an? |my |your )?(?:resume|r[ée]sum[ée]|cv|file)\b|\b(?:upload|add|attach)\b.{0,30}\blater\b|"
+                                r"\b(?:apply|enter|fill|continue)\b.{0,30}\bmanual(?:ly)?\b|\bno (?:resume|cv)\b|\bskip\b", re.I)
+
+
+def _without_resume(page, source, expected) -> str:
+    """The page's own "continue without a resume" link of exactly this posting, else ""."""
+    from ats import portals
+    from urllib.parse import urljoin
+    links = set()
+    for b in _buttons(page):
+        if b.get("tag") != "a" or not b.get("href") or b.get("cookie") or b.get("disabled") or not _WITHOUT_RESUME_RX.search(b.get("text") or b.get("aria") or ""):
+            continue
+        dest = urljoin(page.url, b["href"]).split("#", 1)[0]
+        if dest != page.url.split("#", 1)[0] and _same_application_origin(source, dest) and portals.identity("avature", dest) == expected:
+            links.add(dest)
+    return links.pop() if len(links) == 1 else ""
+
+
 def _avature_resume_step(page, job, res, facts):
     """Advance the first-time upload path next to Avature's unrelated existing-user login.
 
@@ -4531,14 +4558,28 @@ def _avature_resume_step(page, job, res, facts):
         res.update(status="stopped", reason="Application stopped before the resume upload.")
         return False
     res["resume_action"] = "upload_attempted"
+    refusal = ""
     try:
+        before = _body_text(page)
         file.set_input_files(str(path), timeout=8000)
         settle(page, 5000, 600)
         # The first-time flow must advance without a second upload or a click in the login panel.
-        if page.url == start and file.count() and trigger.is_visible():
-            page.wait_for_function("""() => !document.querySelector('form#manualRegisterMethodsForm #resumeFile')
-                || !document.querySelector('.uploadResumeTriggerFile, #methodButton--file')?.getClientRects().length""",
-                                   timeout=5000)
+        began, pressed = time.monotonic(), False
+        while page.url == start and file.count() and trigger.is_visible() and not _stop_requested():
+            said = _UPLOAD_REFUSED_RX.search(_new_text(before, _body_text(page)))
+            if said:
+                refusal = " ".join(said.group(0).split())[:120]
+                break
+            if time.monotonic() - began > RESUME_STEP_WAIT_S:
+                break
+            if not pressed and time.monotonic() - began > 3:  # the form's own button, once; never one of the login panel
+                go = form.locator("button:enabled,input[type=submit]:enabled,a[role=button]")
+                own = [i for i in range(go.count()) if go.nth(i).is_visible()
+                       and _UPLOAD_GO_RX.match((go.nth(i).evaluate("e => e.innerText || e.value || ''") or "").strip())]
+                pressed = True
+                if len(own) == 1:
+                    go.nth(own[0]).click(timeout=5000)
+            page.wait_for_timeout(500)
         if _route_changed(job, res, page):
             return False
         if page.url != start or not file.count() or not trigger.is_visible():
@@ -4551,8 +4592,24 @@ def _avature_resume_step(page, job, res, facts):
         if page.url != start:
             res.update(status="error", reason="", resume_action="upload_step_advanced")
             return True
+    if _stop_requested():
+        res.update(status="stopped", reason="Application stopped at the resume upload. Nothing was submitted.")
+        return False
+    try:  # the page's own way on without a file; the form asks for the resume again later
+        other = _without_resume(page, source, expected)
+        if other and _navigate_initial(page, other, res):
+            settle(page, 5000, 600)
+            if _route_changed(job, res, page):
+                return False
+            if page.url != start:
+                res.pop("reason_code", None)
+                res.update(status="error", reason="", resume_action="upload_later")
+                return True
+    except Exception:  # noqa: BLE001 - the stop below says what happened
+        pass
     res.update(status="no_form", reason_code="resume_upload_required",
-               reason="The resume step did not advance. Check the file on the company site. No application was submitted.")
+               reason="The resume step did not advance" + (f': the site says "{refusal}"' if refusal else "")
+               + ". Check the file on the company site. No application was submitted.")
     return False
 
 
@@ -4569,6 +4626,7 @@ def apply_one(ctx, job: dict, F: dict, dry: bool, ask=None, shot_dir: Path = SHO
     make_account() attaches to `account` (verify_mail.wait_for). On Workday / Greenhouse / Lever / Ashby (ats.detect)
     the ats adapter fills that site's custom widgets each step; every other site keeps the generic behaviour.
     """
+    import account_step
     import ats
     if platform not in {"career", "linkedin", "naukri"}:
         raise ValueError("unsupported application platform")
@@ -4619,6 +4677,17 @@ def apply_one(ctx, job: dict, F: dict, dry: bool, ask=None, shot_dir: Path = SHO
                                               stop=lambda: (ROOT / "data" / "STOP").exists())
     drawer = drawer if platform == "naukri" else None
 
+    form_account = account_step.FormAccount()
+
+    def sign_in_stage() -> None:
+        """Nothing of the application is filled or sent while the site asks for an account."""
+        if res["submission_attempted"]:
+            return
+        try:
+            mark("sign_in")
+        except ValueError:  # selected_apply does not list this stage yet
+            mark("form_scan")
+
     def hand_over(kind: str, reason: str) -> bool:
         if human is None or kind in asked or _stop_requested():
             return False
@@ -4632,6 +4701,7 @@ def apply_one(ctx, job: dict, F: dict, dry: bool, ask=None, shot_dir: Path = SHO
         if account is None:
             return "failed"
         try:
+            sign_in_stage()
             outcome = account(page) or "failed"
             issue = getattr(account, "last_issue", None)
             if outcome == "failed" and isinstance(issue, str) and issue:
@@ -4648,7 +4718,28 @@ def apply_one(ctx, job: dict, F: dict, dry: bool, ask=None, shot_dir: Path = SHO
         if st == "captcha" and hand_over("human_check", "CAPTCHA on the sign-up / sign-in page"):
             if own_account() == "ok":
                 return "account"
-        return "human" if hand_over("login", reason) else None
+        issue = str(res.get("account_issue") or "")
+        if issue == "signup_in_progress":
+            return None  # another job makes this account right now: this one is tried again, the owner is not asked
+        for offer in (True, False):  # the second request comes only after "create one for me" did not work
+            if not offer:
+                asked.discard("login")
+            sign_in_stage()
+            caller_job["_sign_in_ask"] = {"issue": issue, "offer": offer and account is not None and issue != "account_exists"}
+            done = hand_over("login", reason)
+            caller_job.pop("_sign_in_ask", None)
+            if _stop_requested():
+                res.update(status="stopped", reason="kill switch requested while the site waited for a sign-in")
+                return None
+            if elsewhere := caller_job.pop("_sign_in_elsewhere", None):
+                res.update(account_issue="other_site_unfinished", sign_in_site=elsewhere)
+            if not caller_job.pop("_create_account", None):
+                return "human" if done else None
+            st = own_account()
+            if st == "ok" or st == "captcha" and hand_over("human_check", "CAPTCHA on the sign-up / sign-in page") and own_account() == "ok":
+                return "account"
+            issue = str(res.get("account_issue") or "")
+        return None
     try:
         mark("navigation")
         page = ctx.new_page()
@@ -4698,7 +4789,9 @@ def apply_one(ctx, job: dict, F: dict, dry: bool, ask=None, shot_dir: Path = SHO
             opened_pages.add(page)
         if scope is None and platform == "career" and res.get("ats") == "avature":
             import site_accounts
-            saved = (site_accounts.get(site_accounts.account_key(page.url, urlparse(page.url).hostname or "")) or site_accounts.owner_managed(page.url)) if not dry and account else None
+            store = site_accounts.account_key(page.url, urlparse(page.url).hostname or "")
+            claim = site_accounts.open_claim(store) or {}
+            saved = (site_accounts.get(store) or claim.get("sent") and not claim.get("tested") or site_accounts.owner_managed(page.url)) if not dry and account else None
             # Existing applicants use their saved login instead of starting a second registration.
             if not saved:
                 if account is not None and not dry:
@@ -4776,7 +4869,7 @@ def apply_one(ctx, job: dict, F: dict, dry: bool, ask=None, shot_dir: Path = SHO
                     opened_pages.add(page)
                 if (scope is None and platform == "career" and not res["submission_attempted"]
                         and res.get("status") not in ("login", "captcha", "already_applied", "applied")
-                        and not _stop_requested() and _same_application_origin(entry, page.url)
+                        and not _stop_requested()
                         and page.url.split("#", 1)[0] != entry.split("#", 1)[0]
                         and not res.get("resume_action") and not _blockers(page).get("password")):
                     # Career portals (Workday, SuccessFactors, iCIMS, etc.) often redirect to Candidate Home after sign-in; return to the posting once.
@@ -4786,6 +4879,15 @@ def apply_one(ctx, job: dict, F: dict, dry: bool, ask=None, shot_dir: Path = SHO
                         _dismiss_cookies(page)
                         res.update(status="error", reason="")
                         page, scope, descs = _reach_form(ctx, page, job, res, check_title=False, drawer=drawer, on_stage=mark)
+                        opened_pages.add(page)
+                        # A sign-up that ends on "now sign in": the posting asks again, and the saved login is there now.
+                        if (scope is None and res.get("status") == "login" and ok == "account" and not res["submission_attempted"]
+                                and not _stop_requested() and own_account() == "ok"):
+                            settle(page, 6000, 700)
+                            res.pop("account_issue", None)
+                            res.update(status="error", reason="")
+                            page, scope, descs = _reach_form(ctx, page, job, res, check_title=False, drawer=drawer, on_stage=mark)
+                            opened_pages.add(page)
                     except Exception:  # noqa: BLE001
                         pass
                 if scope is None:
@@ -4884,6 +4986,14 @@ def apply_one(ctx, job: dict, F: dict, dry: bool, ask=None, shot_dir: Path = SHO
             res.update(status="applied", reason="new application confirmation shown", submission_confirmed=True,
                        evidence=evidence, confirmation_url=page.url)
             return res
+        sign_in_instead = False
+
+        def account_refused(before_text: str) -> bool:
+            """The form did not go on because of the account it makes. True: go through the step again."""
+            nonlocal sign_in_instead
+            verdict = form_account.after(page, before_text) if platform == "career" and not dry else ""
+            sign_in_instead = verdict == "exists"
+            return verdict in ("exists", "rule")
         while step < MAX_STEPS:
             res["steps"] = step + 1
             mark("form_scan")
@@ -4906,7 +5016,14 @@ def apply_one(ctx, job: dict, F: dict, dry: bool, ask=None, shot_dir: Path = SHO
                 res.update(status="captcha", reason_code="human_verification",
                            reason=f"Human check: apply by hand ({page.url})")
                 return res
-            if _login_required(page, b):
+            if platform == "career" and not dry and not sign_in_instead and b["password"]:
+                typed = form_account.fill(page, F)
+                sign_in_instead = typed == "sign_in"
+                if typed == "failed":
+                    res.update(status="login", account_issue=form_account.issue, reason="the form asks to create an account / log in")
+                    return res
+            if sign_in_instead or _login_required(page, b):
+                sign_in_instead = False
                 if res["submission_attempted"]:
                     res.update(status="unconfirmed", reason="Login required after a possible submission; review before retrying")
                     return res
@@ -4930,7 +5047,8 @@ def apply_one(ctx, job: dict, F: dict, dry: bool, ask=None, shot_dir: Path = SHO
                     settle(page)
                     scope = _find_form(page)[0] or scope
                     continue
-                res.update(status="login", reason="the form asks to create an account / log in")
+                if res["status"] != "stopped":
+                    res.update(status="login", reason="the form asks to create an account / log in")
                 return res
             job_ctx = job
             if kind and not job.get("page_text"):
@@ -5330,6 +5448,9 @@ def apply_one(ctx, job: dict, F: dict, dry: bool, ask=None, shot_dir: Path = SHO
                 res.update(status="dry_filled", reason="DRY-RUN: stopped at the required resume upload; "
                            "a live run uploads the current resume here. Not submitted")
                 return res
+            if dry and platform == "career" and account_step.application_sign_up(page):
+                res.update(status="dry_filled", reason="DRY-RUN: this step also creates the account; form filled, nothing sent, no account made")
+                return res
             if platform == "career":
                 _close_layer(page, scope, descs)
             if platform == "career" and _answers_lost(scope, form_state, F, res):
@@ -5573,6 +5694,7 @@ def apply_one(ctx, job: dict, F: dict, dry: bool, ask=None, shot_dir: Path = SHO
                     return res
                 res["submission_attempted"] = True  # a click error can occur after the browser dispatched the event
                 submitted_at = time.time()
+                form_account.pressed()
                 mark("apply_click")
                 held.callback(native.stop)
                 _click_button(nav_scope, submit)
@@ -5637,6 +5759,9 @@ def apply_one(ctx, job: dict, F: dict, dry: bool, ask=None, shot_dir: Path = SHO
                     if not nothing:
                         res["maybe_sent"] = True
                     return res
+                if form_account.password and not claim and not _may_be_sent(before, after) and account_refused(before):
+                    res["submission_attempted"] = False  # the site refused the account and still shows the form
+                    continue
                 if (not _may_be_sent(before, after)
                         and not _submit_in_progress(nav_scope, submit, platform, kind)):  # with STOP on, the loop ends before any second press
                     verdict = refused_again(press, before)
@@ -5712,6 +5837,7 @@ def apply_one(ctx, job: dict, F: dict, dry: bool, ask=None, shot_dir: Path = SHO
                 res.update(status="stopped", reason="kill switch requested before advancing the form")
                 return res
             if not dry:
+                form_account.pressed()
                 res["submission_attempted"] = True  # uncertain until a distinct next form is observed
             _click_button(scope, again_next or nxt)
             settle(page, 4000, 800)
@@ -5737,6 +5863,11 @@ def apply_one(ctx, job: dict, F: dict, dry: bool, ask=None, shot_dir: Path = SHO
                         res.update(status="unresolved", reason_code="input_required", submission_attempted=prior_attempt,
                                    reason="Workday rejected one or more answers on this step. Review the highlighted fields.")
                         return res
+                if press is not None and form_account.password and account_refused(before):
+                    res["submission_attempted"] = prior_attempt  # the site refused the account, so this step went nowhere
+                    advanced.discard(signature)
+                    correct = True
+                    break
                 sc2, desc2 = _find_form(page, in_progress=True)
                 if sc2 is None and platform == "career":
                     sc2, desc2, found = _next_step(page, scope, signature)
@@ -5776,6 +5907,7 @@ def apply_one(ctx, job: dict, F: dict, dry: bool, ask=None, shot_dir: Path = SHO
                                 status="step_advanced",
                             )
                         res["submission_attempted"] = prior_attempt
+                        form_account.accepted(page)
                         step += 1
                         replans, plans = 0, 0
                         seen_questions.clear()
@@ -5819,6 +5951,7 @@ def apply_one(ctx, job: dict, F: dict, dry: bool, ask=None, shot_dir: Path = SHO
                     if verdict == "stop":
                         return res
                     if verdict:
+                        form_account.refused()
                         advanced.discard(signature)
                         correct = True
                         break
@@ -5861,6 +5994,11 @@ def apply_one(ctx, job: dict, F: dict, dry: bool, ask=None, shot_dir: Path = SHO
     finally:
         if getattr(account, "owner_help", False):
             res["owner_help"] = True
+        if res["submission_confirmed"] and page is not None:
+            try:
+                form_account.accepted(page)
+            except Exception:  # noqa: BLE001 - the page is gone: the sign-up stays open and is tested next time
+                pass
         res["model_answered"] = getattr(ask, "answered", False) is True
         res["model_available"] = ask is not None
         res["model_attempted"] = getattr(ask, "attempted", False) is True or res["model_answered"]
@@ -5878,10 +6016,34 @@ def apply_one(ctx, job: dict, F: dict, dry: bool, ask=None, shot_dir: Path = SHO
                                     [str(q)[:120] for q in res.get("missing_questions") or []]
         if F.get("_answers_read_at"):
             res["answers_read_at"] = F["_answers_read_at"]
+        if not dry and not res["screenshot"] and (res["status"] in ("login", "captcha") or res.get("account_issue") or res.get("resume_action")
+                                                  and res["status"] == "no_form"):
+            _stop_picture(page, shot_dir, job, res, F)
         traffic.close()
         held.close()
         for p in list(opened_pages):
             _close_page(p)
+
+
+_HIDE_SECRETS_JS = r"""() => { for (const e of document.querySelectorAll('input')) {
+  const t = [e.name, e.id, e.autocomplete, e.getAttribute('aria-label'), e.placeholder, ...[...(e.labels || [])].map(l => l.innerText)].join(' ');
+  if (e.type === 'password' || /passwor|passwort|kennwort|passcode|one.?time|\botp\b|verif|\bcode\b|\bpin\b/i.test(t)) e.style.webkitTextSecurity = 'disc'; } }"""
+
+
+def _stop_picture(page, shot_dir: Path, job: dict, res: dict, F: dict) -> None:
+    """What the page showed when a sign-in, a sign-up or the resume step stopped. Passwords and codes are covered."""
+    try:
+        if page is None or page.is_closed():
+            return
+        import site_accounts
+        for frame in page.frames:
+            frame.evaluate(_HIDE_SECRETS_JS)  # an error here means no picture
+        shot_dir.mkdir(parents=True, exist_ok=True)
+        shot = shot_dir / f"sign-in-stop-{digits(job.get('id')) or 'job'}-{int(time.time())}.png"
+        _picture(page, shot, {"_only_here": {**(F.get("_only_here") or {}), **{f"_{n}": p for n, p in enumerate(site_accounts.passwords())}}})
+        res["screenshot"] = str(shot)
+    except Exception as exc:  # noqa: BLE001 - evidence only
+        print(f"  account step: no picture of the stop ({type(exc).__name__})", flush=True)
 
 
 def _stop_requested() -> bool:
@@ -5920,6 +6082,12 @@ def make_account(profile: dict, F: dict, job: dict):
         return verify_mail.wait_for(profile, host, since, company=company,
                                      extra_companies=extra_companies, stop=_stop_requested)
 
+    details = make_user_asker(profile, job)
+
+    def ask_details(question, options, *args, **kw):  # a required box of the sign-up form that the profile does not answer
+        account.owner_help = True
+        return details(question, options, *args, **kw)
+
     def account(page):
         host = urlparse(page.url).hostname or ""
         account.last_issue = ""
@@ -5933,8 +6101,13 @@ def make_account(profile: dict, F: dict, job: dict):
         try:
             # N13: a sign-up or sign-in can make the site email a code that names no application: hold the
             # platform's mail lock from before that click until the code is used (one open challenge per platform).
-            with verify_mail.challenge(host):
-                return account_step.run(page, F, host, False, ask_value=ask_account, wait_mail=wait_mail, log=account_log)
+            token = account_step.form_help.set({"job": job, "ask": None, "budget": {"left": MAX_USER_QUESTIONS},
+                                                "ask_user": ask_details if attention.available(profile) else None})
+            try:
+                with verify_mail.challenge(host):
+                    return account_step.run(page, F, host, False, ask_value=ask_account, wait_mail=wait_mail, log=account_log)
+            finally:
+                account_step.form_help.reset(token)
         except TimeoutError:
             return "failed"  # another lane keeps its challenge open on this platform
     # Also used by apply_one for a code an ATS emails after Submit (Greenhouse security code); asked in the app if
@@ -6033,19 +6206,44 @@ def make_user_asker(profile: dict, job: dict):
     return ask_user
 
 
+SIGN_IN_RETURN_S = 20  # how long a finished "Sign in with ..." may take to come back to the employer
+SIGN_IN_RETURN_ROUNDS = 2
+
+
 def make_human(profile: dict, job: dict):
     """human() for apply_one: notify the user and wait in the visible browser (attention.py). None when unavailable."""
     import attention
     if not attention.available(profile):
         return None
+    import account_step
     from urllib.parse import urlparse
 
     def human(page, kind, reason):
         site = (urlparse(page.url).hostname or "the site").replace("www.", "")
         site = "Workday" if "myworkdayjobs" in site else site
+        wall_url, create = page.url, []
+
+        def elsewhere() -> str:
+            """The other site where a "Sign in with ..." is still open: a window it opened, or this page itself."""
+            import remote_view
+            import site_accounts
+            from career_apply_select import BOARD_RX
+            popup = getattr(remote_view, "open_popup", lambda _page: None)(page)
+            here = (urlparse(popup.url if popup else page.url).hostname or "").lower()
+            hosts = [(urlparse(u).hostname or "").lower() for u in (wall_url, job.get("url") or "", job.get("apply_url") or "")]
+            own = hosts[:1] + [h for h in hosts[1:] if not BOARD_RX.search(h)]
+            if popup is not None:
+                return here or "another site"
+            if not here or here in own or any(h and (_same_application_origin(f"https://{h}", f"https://{here}")
+                                                     or site_accounts._same_employer(here, h, both=False)) for h in own):
+                return ""
+            return "" if _candidate_form_scope(page)[0] is not None else here  # the employer's form may live on a third site
 
         def cleared():
-            import account_step
+            if create:
+                return True
+            if kind == "login" and elsewhere():
+                return False
             b = _blockers(page)
             if kind == "human_check":
                 return not b["challenge"]
@@ -6074,22 +6272,55 @@ def make_human(profile: dict, job: dict):
         if kind == "login":
             if _fillable_candidate_form(page, _blockers(page)):
                 return True
-            if site == "Workday":
-                reason = ("Sign in with your employer account. If you choose Forgot Password, finish the reset "
-                          "and sign in here. Keep this window open until the application appears.")
+            ask = job.get("_sign_in_ask") or {}
+            offer = bool(ask.get("offer"))
+            reason = account_step.sign_in_request(reason if site != "Workday" else "Sign in with your employer account; "
+                                                  "Forgot Password works here too", str(ask.get("issue") or ""), offer)
         try:
             page.bring_to_front()
         except Exception:  # noqa: BLE001 - best-effort focus before opening remote browser
             pass
         import remote_view
         from selected_apply import owner_wait
-        wall_url = page.url
-        with owner_wait():
-            done = attention.ask_and_wait(kind, site, page.url, reason, cleared, job=f"{job.get('title')} @ {job.get('company')}",
-                                          profile=profile, sleep=lambda sec: page.wait_for_timeout(int(sec * 1000)),
-                                          stop=_stop_requested, wait_hook=lambda rid: remote_view.session(rid, page))
-        if done and kind == "login":
-            import account_step
+
+        def view(rid):
+            if kind == "login" and offer:
+                remote_view.on_create_account(rid, lambda: create.append(True))
+            return remote_view.session(rid, page)
+
+        def request(text):
+            with owner_wait():
+                return attention.ask_and_wait(kind, site, page.url, text, cleared, job=f"{job.get('title')} @ {job.get('company')}",
+                                              profile=profile, sleep=lambda sec: page.wait_for_timeout(int(sec * 1000)),
+                                              stop=_stop_requested, wait_hook=view)
+        done = request(reason)
+        if kind != "login":
+            return done
+        # A sign-in through another site is finished only when that site has sent the browser back.
+        for _ in range(SIGN_IN_RETURN_ROUNDS):
+            if not done or create or not elsewhere():
+                break
+            for _ in range(SIGN_IN_RETURN_S):
+                if not elsewhere() or _stop_requested():
+                    break
+                page.wait_for_timeout(1000)
+            other = elsewhere()
+            if not other or _stop_requested():
+                break
+            done = request(f"The sign-in on {other} is not finished: it has not returned to {urlparse(wall_url).hostname or site}. "
+                           f"Finish it in this window, or go back and use an email and password. {account_step.GOOGLE_NOTE}")
+        if create:
+            import site_accounts
+            site_accounts.no_account_here(wall_url)
+            job["_create_account"] = True
+            if page.url != wall_url:
+                page.goto(wall_url, wait_until="domcontentloaded", timeout=NAVIGATION_TIMEOUT_MS)
+            return True
+        other = elsewhere()
+        if other:
+            job["_sign_in_elsewhere"] = other
+            return False
+        if done:
             account_step.note_hand_sign_in(page, wall_url, cleared, company=str(job.get("company") or ""))
         return done
     return human

@@ -105,14 +105,12 @@ def identity(kind: str, url: str) -> tuple[str, str] | None:
         if ids and (len(ids) != 1 or not re.fullmatch(r"[0-9]+", ids[0])):
             return None
         step = segments[1].lower()
-        if step == "jobdetail" and len(segments) == 2 and ids:
-            return site, ids[0]
         if step == "jobdetail" and len(segments) in (3, 4) and re.fullmatch(r"[0-9]+", segments[-1]):
             return (site, segments[-1]) if not ids or ids == [segments[-1]] else None
+        if len(segments) == 2 and ids and re.fullmatch(r"[\w-]+", step):
+            return site, ids[0]  # each employer names its steps itself; the requisition number is what counts
         if step in ("applicationmethods", "login", "applicationform", "register", "apply", "application",
                     "yourinformation", "registration", "personalinformation", "additionalquestions"):
-            if len(segments) == 2 and ids:
-                return site, ids[0]
             if len(segments) == 3 and re.fullmatch(r"[0-9]+", segments[-1]) and not ids:
                 return site, segments[-1]
         return None

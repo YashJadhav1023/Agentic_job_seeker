@@ -17,6 +17,8 @@ _actions = ContextVar("account_layout_actions", default=None)
 # What this run really did to get in (password accepted, account made, code or link used); empty = nothing proven.
 _proof = ContextVar("account_sign_in_proof", default=None)
 _account_key = ContextVar("account_store_key", default="")  # set once per run: later pages may not name the employer
+# What a sign-up form may need beyond the profile: {"job", "ask", "ask_user", "budget"} (career_apply_browser.make_account).
+form_help = ContextVar("account_form_help", default=None)
 WRONG_PASSWORD_RX = re.compile(
     r"\b(?:wrong|incorrect|invalid)\b[^.\n]{0,40}\b(?:password|credentials)\b|"
     r"\b(?:password|credentials)\b[^.\n]{0,40}\b(?:(?:is|are|was|were) (?:wrong|incorrect|invalid|not (?:correct|valid|recogni[sz]ed)))",
@@ -35,18 +37,35 @@ FIELDS_JS = r"""
     let lab = '';
     if (el.id) { const l = document.querySelector('label[for="' + CSS.escape(el.id) + '"]'); if (l) lab = l.innerText; }
     if (!lab && el.closest('label')) lab = el.closest('label').innerText;
+    if (!lab) lab = (el.getAttribute('aria-labelledby') || '').split(/\s+/).map(i => (i && document.getElementById(i)?.innerText) || '').join(' ').trim();
     lab = lab || el.getAttribute('aria-label') || el.placeholder || '';
+    // A box whose text only stands beside it: the nearest wrapper that holds this one field and some words.
+    for (let p = el.parentElement, k = 0; !lab.trim() && t === 'checkbox' && p && k < 4; p = p.parentElement, k++) {
+      if (p.querySelectorAll('input:not([type=hidden]),select,textarea').length > 1) break;
+      lab = (p.innerText || '').slice(0, 600);
+    }
     el.setAttribute('data-ajsa', 'a' + (++n));
     out.push({form: el.form ? [...document.forms].indexOf(el.form) : -1, foreign, i: 'a' + n, tag: el.tagName.toLowerCase(), type: t, name: el.name || '', id: el.id || '', ac: el.autocomplete || '',
-              label: lab.replace(/\s+/g, ' ').trim(), checked: !!el.checked});
+              label: lab.replace(/\s+/g, ' ').trim(), checked: !!el.checked, max: el.maxLength > 0 ? el.maxLength : 0});
   }
   return out;
 }
 """
 
-SIGNUP_BTN_RX = re.compile(r"create( an?| your)? (?:candidate )?(?:account|profile)|sign[ -]?up|register|join|get started", re.I)
-SIGNIN_BTN_RX = re.compile(r"sign ?in|log ?in|continue|next", re.I)
-SIGNIN_SUBMIT_RX = re.compile(r"sign ?in|log ?in", re.I)
+# The same actions in the other languages the form filler reads.
+_SIGNUP_WORDS = (r"konto (?:erstellen|anlegen)|registrieren|cr[ée]er (?:un |mon |votre )?(?:compte|profil)|s['’]inscrire|crear (?:una |mi |tu )?cuenta|"
+                 r"registrarse|reg[íi]strate|criar (?:uma |minha )?conta|cadastr(?:ar|e)|crea (?:un |il tuo )?account|registrati|"
+                 r"account (?:aanmaken|maken)|registreren|(?:utw[óo]rz|za[łl][óo][żz]) konto|zarejestruj|skapa (?:ett )?konto|registrera|"
+                 r"opret (?:en )?(?:konto|profil)|opprett (?:en )?(?:konto|profil)")
+_SIGNIN_WORDS = (r"anmelden|einloggen|se connecter|connexion|iniciar sesi[óo]n|inicia sesi[óo]n|entrar|acessar|accedi|inloggen|"
+                 r"zaloguj(?: si[ęe])?|logga in|log ind|logg inn")
+SIGNUP_BTN_RX = re.compile(r"create( an?| your| my)?(?: new)? (?:candidate )?(?:account|profile)|sign[ -]?up|register|join|get started|" + _SIGNUP_WORDS, re.I)
+SIGNIN_BTN_RX = re.compile(r"sign ?in|log ?in|continue|next|weiter|continuer|continuar|" + _SIGNIN_WORDS, re.I)
+SIGNIN_SUBMIT_RX = re.compile(r"sign ?in|log ?in|" + _SIGNIN_WORDS, re.I)
+# A button that names no action. It counts only as the submit button of the account form itself.
+GENERIC_SUBMIT_RX = re.compile(r"^(?:submit|continue|next|save(?: (?:and|&) continue)?|confirm|ok|done|finish|proceed|go|complete(?: registration)?|"
+                               r"absenden|weiter|speichern|envoyer|continuer|suivant|valider|enviar|continuar|siguiente|guardar|avan[çc]ar|seguinte|"
+                               r"invia|continua|avanti|verzenden|doorgaan|volgende|wy[śs]lij|dalej|skicka|forts[äa]tt|n[äa]sta|send|n[æe]ste|neste)\W*$", re.I)
 EMAIL_LOGIN_BTN_RX = re.compile(
     r"continue with e-?mail|e-?mail me (?:a |the )?(?:code|link|magic link|one[- ]time)|"
     r"send (?:me )?(?:a |the )?(?:code|otp|link|magic link|verification|pin)|"
@@ -59,15 +78,28 @@ EMAIL_LOGIN_WALL_RX = re.compile(
     re.I,
 )
 VERIFY_BTN_RX = re.compile(r"verify|confirm|submit|continue|next|activate", re.I)
-SIGNUP_LINK_RX = re.compile(r"create (?:an? |your )?(?:candidate )?(?:account|profile)|create one|sign[ -]?up|register|new (?:user|candidate|applicant)|join now", re.I)
-SIGNIN_LINK_RX = re.compile(r"sign ?in|log ?in|already have an account", re.I)
+SIGNUP_LINK_RX = re.compile(r"create (?:an? |your )?(?:candidate )?(?:account|profile)|create one|sign[ -]?up|register|new (?:user|candidate|applicant)|join now|" + _SIGNUP_WORDS, re.I)
+SIGNIN_LINK_RX = re.compile(r"sign ?in|log ?in|already have an account|" + _SIGNIN_WORDS, re.I)
 SIGNIN_HEADING_RX = re.compile(r"\b(?:sign|log)[ -]?in\b", re.I)
 SIGNUP_HEADING_RX = re.compile(r"\b(?:create (?:an |your )?account|sign[ -]?up|register)\b", re.I)
 LOGIN_PATH_RX = re.compile(r"/(?:authwall|checkpoint|login|signin|nlogin|sso|auth)(?:[/.]|$)", re.I)
 APP_FORM_ROLES = {"first", "last", "name", "phone", "linkedin", "country", "state", "city", "postal_code"}
-PW_RULE_RX = re.compile(r"password (must|should|cannot|can't|may not|needs?)|special characters?|invalid password|password (is )?(too|not)",
-                        re.I)
-EXISTS_RX = re.compile(r"already (exists|registered|in use|have an account)|account with (this|that) e-?mail", re.I)
+PW_RULE_RX = re.compile(r"password (must|should|cannot|can't|may not|needs?|does not|doesn't)|special characters?|invalid password|(?:weak|stronger) password|"
+                        r"password (is )?(too|not)|(?:passwort|kennwort) (?:muss|darf|ist zu|entspricht)|mot de passe (?:doit|ne|est trop)|"
+                        r"contrase[ñn]a (?:debe|no)|senha (?:deve|n[ãa]o)|password (?:deve|non)|wachtwoord (?:moet|mag)|has[łl]o (?:musi|nie)|"
+                        r"l[öo]senordet (?:m[åa]ste|f[åa]r)|(?:adgangskoden|passordet) (?:skal|m[åa])", re.I)
+# The site's answer to a sign-up. "Already have an account? Sign in" stands on every sign-up page and says nothing.
+EXISTS_RX = re.compile(r"already (?:exists?|registered|in use|taken|been (?:used|registered|taken))|(?:have|has) an existing account|"
+                       r"already (?:have|has) an account (?:with|for|under|using|associated)|account (?:with|for) (?:this|that|the same) (?:e-?mail|user)|"
+                       r"existiert bereits|(?:bereits|schon) (?:registriert|vorhanden|vergeben|verwendet)|existe d[ée]j[àa]|d[ée]j[àa] (?:utilis|enregistr|associ)|"
+                       r"\bya (?:existe|est[áa] (?:registrad|en uso))|\bj[áa] (?:existe|est[áa] (?:em uso|registrad|cadastrad))|esiste gi[àa]|gi[àa] (?:registrat|in uso|esistente)|"
+                       r"bestaat al|al in gebruik|ju[żz] istnieje|finns redan|findes allerede|finnes allerede", re.I)
+# Something the site asks to correct on the sign-up form: then it made no account.
+FORM_ERROR_RX = re.compile(r"\b(?:required|invalid|incorrect|not valid|do(?:es)? not match|must|please (?:enter|select|choose|provide|fill|accept|correct|complete)|"
+                           r"can(?:not|'t) be (?:empty|blank))\b|pflichtfeld|ung[üu]ltig|obligatoire|invalide|obligatori|inv[áa]lid|verplicht|ongeldig|wymagan", re.I)
+# The site cannot say anything about the password right now.
+LATER_RX = re.compile(r"try again (?:later|in )|temporar(?:ily|y)|too many (?:attempts|requests|failed)|(?:account|user) (?:is |has been )?(?:temporarily )?locked|"
+                      r"something went wrong|service (?:is )?unavailable|unexpected error", re.I)
 VERIFY_TEXT_RX = re.compile(
     r"verify your (e-?mail|account|phone|mobile)|check your (e-?mail|inbox|messages|phone)|"
     r"we(?:'ve| have)? sent|enter the (code|otp)|"
@@ -79,6 +111,26 @@ SMS_OTP_RX = re.compile(r"\b(?:sms|text message|mobile(?: number)?|phone(?: numb
 EMAIL_OTP_RX = re.compile(r"\b(?:e-?mail|inbox|mailbox)\b", re.I)
 CODE_RX = re.compile(r"\b(code|otp|passcode|pin)\b|verif|one.?time", re.I)
 NOT_CODE_RX = re.compile(r"country|zip|postal|area|promo|referr|coupon|invite|pin[\s_-]*code", re.I)
+
+
+GOOGLE_NOTE = "Google sign-in does not work in this window; use an email and password."
+
+
+def sign_in_request(reason: str, issue: str = "", offer: bool = False) -> str:
+    """What the owner reads when only he can go on. Short: the request keeps 300 characters."""
+    why = {"account_exists": "This site says your email already has an account. Sign in, or use Forgot Password here.",
+           "owner_account": "The saved sign-in for your own account here has ended. Sign in again.",
+           "unconfirmed_registration": "The app signed up here, but the site does not accept that login. Sign in, or use Forgot Password here.",
+           "mail_timeout": "The site sent a confirmation mail that the app could not read. Open the mail, confirm, then sign in here.",
+           }.get(issue) or (reason[:1].upper() + reason[1:]).rstrip(".") + "."
+    return " ".join(x for x in (why, 'No account here? Tap "I have no account here, create one for me".' if offer else "", GOOGLE_NOTE,
+                                "Keep this window open until the application appears.") if x)
+
+
+def _says(rx, text: str) -> bool:
+    """A statement of the page matches. A question ("Already have an account?") states nothing."""
+    return any(rx.search(part) and not part.rstrip().endswith("?")
+               for line in (text or "").splitlines() for part in re.findall(r"[^.!?]+[.!?]*", line))
 
 
 def in_account_recovery(url: str, body: str) -> bool:
@@ -269,6 +321,72 @@ def _account_button(scope, rx, field_id=""):
     return choice
 
 
+# The control that sends the form of the filled boxes, when the plain search found none: a button without a form around it,
+# an overlay that takes the click of a button hidden from readers, a control outside the form tag in the same panel, or a
+# submit button that names no action. Never one of another form, of another site, of the page header or of another purpose.
+_FORM_SUBMIT_JS = r"""([key, want, generic, bad]) => {
+  document.querySelectorAll('[data-ajsc]').forEach(e => e.removeAttribute('data-ajsc'));
+  const vis = e => !!e.getClientRects().length && getComputedStyle(e).visibility !== 'hidden';
+  const W = new RegExp(want, 'i'), G = new RegExp(generic, 'i'), B = new RegExp(bad, 'i');
+  const boxes = [...document.querySelectorAll('[data-ajsa]')];
+  const input = key ? boxes.find(e => e.dataset.ajsa === key) : boxes.filter(e => e.type === 'password').pop() || boxes[0];
+  if (!input) return '';
+  const form = input.form;
+  const label = e => (e.innerText || e.value || e.getAttribute('aria-label') || e.title || '').replace(/\s+/g, ' ').trim();
+  const owner = e => e.form || e.closest('form');
+  const hit = e => {
+    e.scrollIntoView({block: 'center'});
+    const r = e.getClientRects()[0], t = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+    return !!t && (t === e || e.contains(t));
+  };
+  const here = e => { const h = (e.getAttribute('href') || '').trim(); return !h || h[0] === '#' || /^javascript:/i.test(h); };
+  const all = [...document.querySelectorAll('button,input[type=submit],input[type=button],input[type=image],[role=button],a')].filter(e =>
+    vis(e) && !e.closest('[inert],[hidden]') && !e.matches('[role=tab]') && (e.tagName !== 'A' || here(e))
+    && (owner(e) === form || (!owner(e) && !(e.hasAttribute('form'))))
+    && (owner(e) === form && form || !e.closest('nav,header,footer,[role=banner],[role=navigation]')) && label(e).length <= 60 && !B.test(label(e)));
+  const native = e => (e.tagName === 'BUTTON' ? e.type === 'submit' : /^(?:submit|image)$/.test(e.type || ''));
+  let off = false;
+  for (let n = form || input.parentElement, k = 0; n && k < 8; n = n.parentElement, k++) {
+    const inside = all.filter(e => n.contains(e));
+    for (const [rx, plain] of [[W, false], [G, true]]) {
+      let c = inside.filter(e => rx.test(label(e)) && (!plain || n === form && native(e) || !form && !!(input.compareDocumentPosition(e) & 4)));
+      if (c.some(e => e.disabled || e.getAttribute('aria-disabled') === 'true')) off = true;
+      c = c.filter(e => !e.disabled && e.getAttribute('aria-disabled') !== 'true' && hit(e));
+      c = c.filter(e => !c.some(x => x !== e && x.contains(e)));
+      const after = c.filter(e => input.compareDocumentPosition(e) & 4);
+      if (c.length > 1 && after.length) c = after;
+      if (c.length > 1 && c.filter(native).length === 1) c = c.filter(native);
+      if (c.length > 1) return '';
+      if (!c.length) continue;
+      const act = c[0].getAttribute('formaction') || form?.getAttribute('action');
+      if (act && new URL(act, location.href).origin !== location.origin) return '';
+      c[0].setAttribute('data-ajsc', '1');
+      return 'found';
+    }
+    if (off || n === document.body) break;
+  }
+  return off ? 'off' : '';
+}"""
+_NOT_ACCOUNT_RX = re.compile(r"\b(?:employee|internal|staff|marketing|newsletter|google|linkedin|apple|facebook|indeed|xing|microsoft|sso|social|"
+                             r"cancel|withdraw|submit application|apply now|job alerts?|talent community|forgot|reset|back|show|hide|search)\b", re.I)
+# Many sign-up forms check a box only when it was visited, so every box of the form gets the events of a visit.
+_VISIT_JS = r"""() => { for (const e of document.querySelectorAll('[data-ajsa]')) { try {
+  e.focus({preventScroll: true});
+  if (!['checkbox', 'radio'].includes(e.type)) for (const [K, n] of [[KeyboardEvent, 'keydown'], [Event, 'input'], [KeyboardEvent, 'keyup'], [Event, 'change']]) e.dispatchEvent(new K(n, {bubbles: true}));
+  e.blur();
+} catch (_) {} } }"""
+
+
+def _press_form_submit(scope, rx, field_id="") -> str:
+    """-> 'pressed', 'off' (the form's own button is there and disabled) or ''."""
+    generic = GENERIC_SUBMIT_RX.pattern if rx in (SIGNUP_BTN_RX, SIGNIN_BTN_RX, EMAIL_LOGIN_BTN_RX, VERIFY_BTN_RX) else "$^"
+    found = scope.evaluate(_FORM_SUBMIT_JS, [field_id, rx.pattern, generic, _NOT_ACCOUNT_RX.pattern])
+    if found != "found" or _stopped():
+        return found if found == "off" else ""
+    scope.locator('[data-ajsc="1"]').first.click(timeout=8000)
+    return "pressed"
+
+
 def _submit(scope, rx, field_id="") -> bool:
     if _stopped():
         return False
@@ -278,15 +396,19 @@ def _submit(scope, rx, field_id="") -> bool:
     if not btn and rx in (SIGNUP_BTN_RX, SIGNIN_BTN_RX):
         original = scope.url
         scope.evaluate("() => document.activeElement?.blur()")
-        for delay in (200, 400, 700):
+        for turn, delay in enumerate((200, 400, 700, 1200, 1500, 2000) if rx is SIGNUP_BTN_RX else (200, 400, 700, 1200)):
             scope.wait_for_timeout(delay)
             if _stopped() or scope.url != original:
                 return False
             btn = _account_button(scope, rx, field_id)
             if btn:
                 break
+            if turn and _press_form_submit(scope, rx, field_id) == "pressed":
+                return True
+            if turn < 2:
+                scope.evaluate(_VISIT_JS)
     if not btn:
-        return False
+        return rx not in (SIGNUP_BTN_RX, SIGNIN_BTN_RX) and _press_form_submit(scope, rx, field_id) == "pressed"
     if _actions.get() is not None and btn.get("_layout_plan"):
         _actions.get().append(btn["_layout_plan"])
     _click(scope, btn)
@@ -352,7 +474,9 @@ def kind(page) -> str | None:
     signup_btns = _buttons(sc, SIGNUP_BTN_RX)
     signin_btns = _buttons(sc, SIGNIN_SUBMIT_RX)
     if not signup_btns:
-        return "login"
+        new = any(_role(f) == "password" and (f["ac"] == "new-password" or re.search(
+            r"\b(?:create|choose|set|new)\b[^.]{0,20}password", f["label"], re.I)) for f in fields)
+        return "signup" if new and not signin_btns else "login"
     if not signin_btns:
         return "signup"
     submit_in = [b for b in signin_btns if _is_submit_btn(b)]
@@ -371,6 +495,138 @@ def kind(page) -> str | None:
     if SIGNUP_HEADING_RX.search(heading) and not SIGNIN_HEADING_RX.search(heading):
         return "signup"
     return "login"
+
+
+# A form with two new-password boxes that also asks for the application: signing up IS its first step.
+_APPLICATION_SIGN_UP_JS = r"""() => {
+  const vis = e => !!e.getClientRects().length && getComputedStyle(e).visibility !== 'hidden' && !e.closest('[hidden],[aria-hidden=true],[inert]');
+  const panel = e => e.form || e.closest('[role=dialog],dialog,[role=form],main') || document.body;
+  const pw = [...document.querySelectorAll('input[type=password]')].filter(vis);
+  const text = e => [e.name, e.id, e.getAttribute('aria-label'), e.placeholder, ...[...(e.labels || [])].map(l => l.innerText)].join(' ').replace(/[_-]+/g, ' ');
+  const job = /\b(?:street|address ?(?:line)?|city|zip|postal|salary|compensation|notice|experience|linked ?in|cover ?letter|current (?:company|employer|title|position)|relocat\w*|availab\w*|visa|work (?:permit|authori[sz]ation)|education|university|degree)\b/i;
+  return [...new Set(pw.map(panel))].some(p => {
+    const mine = pw.filter(e => panel(e) === p);
+    if (mine.length < 2 && !mine.some(e => e.autocomplete === 'new-password')) return false;
+    if (p.querySelector('input[type=file]')) return true;
+    const asked = [...p.querySelectorAll('input:not([type=hidden]):not([type=password]):not([type=checkbox]):not([type=submit]):not([type=button]),select,textarea')]
+      .filter(e => vis(e) && !/e-?mail/i.test(text(e)));
+    return asked.filter(e => e.tagName === 'TEXTAREA' || job.test(text(e))).length >= 2;
+  });
+}"""
+
+
+def application_sign_up(page) -> bool:
+    """The application form itself asks for a new password. It is filled as an application, never taken for a login wall."""
+    import career_apply as ca
+    try:
+        return any(sc.evaluate(_APPLICATION_SIGN_UP_JS) is True for sc in ca._scopes(page) if sc is page or _same_site(page.url, sc.url))
+    except Exception:  # noqa: BLE001 - the page moved on
+        return False
+
+
+class FormAccount:
+    """The account that an application form makes on its way (application_sign_up): its password is typed here, kept as an
+    open sign-up before the form is sent on, and confirmed only by what the site shows then."""
+
+    def __init__(self):
+        self.key = self.password = self.issue = ""
+        self.tries = 0
+
+    def fill(self, page, F: dict) -> str:
+        """-> '' (no such form here), 'filled', 'sign_in' (a saved login or the owner's own account is used instead) or 'failed'."""
+        host = urlsplit(getattr(page, "url", "") or "").hostname or ""
+        if not application_sign_up(page):
+            return ""
+        sc, fields = _new_password_boxes(page)
+        self.key = site_accounts.account_key(page.url, host)
+        if site_accounts.get(self.key) or site_accounts.owner_managed(page.url):
+            return "sign_in"
+        claim = site_accounts.open_claim(self.key)
+        if sc is None or not F.get("email") or not _account_origin(sc, host):
+            self.issue = "no_password_field"
+            return "failed"
+        if claim and claim["sign_ups"] >= site_accounts.MAX_SIGN_UPS:
+            self.issue = "unconfirmed_registration"
+            return "failed"
+        try:
+            self.password = self.password or site_accounts.reserve(self.key, F["email"], _rules(page, fields))
+        except site_accounts.SignUpInProgress:
+            self.issue = "signup_in_progress"
+            return "failed"
+        for f in fields:
+            _fill(sc, f, self.password)
+        return "filled"
+
+    def pressed(self) -> None:
+        if self.password:
+            site_accounts.mark_sent(self.key, self.password)
+
+    def after(self, page, before: str) -> str:
+        """What the site answered: 'exists', 'rule' (a new password is ready to be typed), 'failed' or ''."""
+        if not self.password or not application_sign_up(page):
+            return ""
+        said = _new_text(before, _blockers(page)["body"])
+        if _says(EXISTS_RX, said):
+            site_accounts.mark_exists(self.key, self.password)
+            self.password = ""
+            return "exists"
+        if _says(PW_RULE_RX, said):
+            site_accounts.mark_refused(self.key, self.password)
+            if self.tries:
+                self.issue = "password_rule"
+                return "failed"
+            self.tries += 1
+            self.password = _next_password(self.key, said, self.password)
+            return "rule"
+        return ""
+
+    def refused(self) -> None:
+        """The form was not accepted and stayed where it was: no account came out of it."""
+        if self.password:
+            site_accounts.mark_refused(self.key, self.password)
+
+    def accepted(self, page) -> None:
+        """The form went on. The account exists; its password is proven only by a signed-in page."""
+        if self.password:
+            site_accounts.confirm(self.key, proven=signed_in_page(page))
+            self.password = ""
+
+
+def _new_password_boxes(page):
+    """-> (scope, password fields) of the form application_sign_up() saw; a sign-in form beside it is left alone."""
+    import career_apply as ca
+    for sc in ca._scopes(page):
+        if sc is not page and not _same_site(page.url, sc.url):
+            continue
+        try:
+            fields = [f for f in sc.evaluate(FIELDS_JS) if f["type"] == "password" and not f["foreign"]]
+        except Exception:  # noqa: BLE001 - frame navigated away
+            continue
+        for form in dict.fromkeys(f["form"] for f in fields):
+            mine = [f for f in fields if f["form"] == form]
+            if len(mine) >= 2 or mine[0]["ac"] == "new-password":
+                return sc, mine
+    return None, []
+
+
+def _rules(page, fields: list) -> dict:
+    limits = [f["max"] for f in fields if f["type"] == "password" and f.get("max")]
+    return site_accounts.password_rules(_blockers(page)["body"], min(limits) if limits else 0)
+
+
+def _next_password(key: str, said: str, old: str) -> str:
+    """Another password after the site refused `old`: by what the message says, else with symbols left out (or put in)."""
+    rules = site_accounts.password_rules(said)
+    if "symbols" not in rules and not re.search(r"at least|minimum|\blong|characters? (?:or more|long)|upper|lower|digit", said, re.I):
+        rules["symbols"] = "" if re.search(r"[^A-Za-z0-9]", old) else site_accounts.SYMBOLS
+    elif "symbols" not in rules and re.search(r"[^A-Za-z0-9]", old) and re.search(r"\b(?:invalid|not allowed|unsupported)\b", said, re.I):
+        rules["symbols"] = ""
+    return site_accounts.reserve(key, "", rules, replace=True)
+
+
+def _new_text(before: str, after: str) -> str:
+    import career_apply as ca
+    return ca._new_text(before, after)
 
 
 def _follow_link(page, rx) -> bool:
@@ -395,74 +651,143 @@ def _follow_link(page, rx) -> bool:
     return False
 
 
-def _sign_up(page, F: dict, host: str, log) -> str:
+def _tick_consent(sc, f: dict) -> None:
     import career_apply as ca
+    if not f["checked"] and ca.CONSENT_RX.search(f["label"]) and not ca.MARKETING_RX.search(f["label"]):
+        sc.locator(f'[data-ajsa="{f["i"]}"]').first.check(timeout=6000, force=True)
+
+
+# The boxes of the application reader that stand in the form of the filled account boxes.
+_SAME_FORM_JS = r"""ids => { const pw = [...document.querySelectorAll('[data-ajsa]')].find(e => e.type === 'password');
+  return !pw ? [] : ids.filter(i => { const e = document.querySelector('[data-ajs="' + CSS.escape(i) + '"]'); return !!e && (e.form || null) === (pw.form || null); }); }"""
+
+
+def _fill_rest(sc, F: dict, host: str, log) -> list:
+    """The other required fields of a sign-up form, answered like those of an application: from the profile and the saved
+    answers, else by the owner. -> the labels that stay open."""
+    import career_apply as ca
+    from career_apply_blanks import name
+    more = form_help.get()
+    if not more:
+        return []
+    job, ask, ask_user = more.get("job") or {}, more.get("ask"), more.get("ask_user")
+
+    def open_fields() -> list:
+        descs = ca._collect(sc)
+        mine = set(sc.evaluate(_SAME_FORM_JS, [d["i"] for d in descs if d.get("i")]))
+        return [d for d in descs if d.get("i") in mine and d.get("required") and (d.get("type") or "").lower() != "password"
+                and d.get("kind") != "file" and not str(d.get("value") or "").strip() and not d.get("checked") and not d.get("group_checked")]
+    try:
+        for turn in range(2):
+            todo = open_fields()
+            if not todo:
+                return []
+            for d in todo:
+                act, val, _ = ca.decide(d, F, job, ask)
+                if act not in ("skip", "unresolved", "upload"):
+                    ca._apply_action(sc, d, act, val, F)
+            left = [d for d in open_fields() if ca.decide(d, F, job, ask)[0] == "unresolved"]
+            if not left or turn or ask_user is None or not ca._ask_missing(left, F, job, ask_user, more["budget"], all_descs=left):
+                return [name(d)[:80] for d in left]
+    except Exception as exc:  # noqa: BLE001 - the site then says itself what it misses
+        log(f"  account step: extra sign-up fields on {host} not read ({type(exc).__name__})")
+    return []
+
+
+def _after_press(page, before: str, timeout_s: float = 8.0) -> tuple[dict, str]:
+    """Wait for the site's answer to a sign-up. -> (blockers, the text that is new since the press)."""
+    _settle(page)
+    deadline = time.monotonic() + timeout_s
+    while True:
+        b = _blockers(page)
+        said = _new_text(before, b["body"])
+        if (not b["password"] and b["body"].strip() or b["challenge"] or VERIFY_TEXT_RX.search(said) or _scope(page, "code")[0] is not None
+                or any(_says(rx, said) for rx in (EXISTS_RX, PW_RULE_RX, FORM_ERROR_RX)) or time.monotonic() >= deadline
+                or b["password"] and kind(page) != "signup"):
+            return b, said
+        page.wait_for_timeout(400)
+
+
+def _fill_sign_up(sc, fields: list, F: dict, pw: str, host: str, log) -> None:
+    for f in fields:
+        role = _role(f)
+        try:
+            if role == "password":
+                _fill(sc, f, pw)
+            elif role in ("email", "first", "last", "phone", "name", "linkedin", "country", "state", "city", "postal_code") and F.get(role):
+                _fill(sc, f, F[role])
+            elif role == "checkbox":
+                _tick_consent(sc, f)
+        except Exception as exc:  # noqa: BLE001 - one box that takes no text: the site says so if it matters
+            if role == "password":
+                raise
+            log(f"  account step: a sign-up box on {host} took no value ({type(exc).__name__})")
+
+
+def _sign_up(page, F: dict, host: str, log) -> str:
+    if application_sign_up(page):
+        log(f"  account step: signing up is part of the application form on {host}")
+        return "ok"  # apply_one fills it: FormAccount
     sc, fields = _scope(page)
     if sc is None or not _account_origin(sc, host) or _stopped() or not F.get("email"):
         return "failed"
+    key = _account(host)
+    claim = site_accounts.open_claim(key)
+    if claim and claim["sign_ups"] >= site_accounts.MAX_SIGN_UPS:
+        log(f"  account step: sign-up already sent {claim['sign_ups']} times on {host} (unconfirmed_registration)")
+        return "failed"
     try:
-        pw = site_accounts.create(_account(host), F.get("email", ""), pending=True)
+        pw = site_accounts.reserve(key, F["email"], _rules(page, fields))
     except site_accounts.SignUpInProgress:  # another lane signs up / signed up on this site: never replace its password
-        log(f"  account step: another application signed up or is signing up on {host}; not creating a second account")
+        log(f"  account step: another application signed up or is signing up on {host}; not creating a second account (signup_in_progress)")
         return "failed"
-    for f in fields:
-        role = _role(f)
-        if role == "password":
-            _fill(sc, f, pw)
-        elif role in (
-            "email",
-            "first",
-            "last",
-            "phone",
-            "name",
-            "linkedin",
-            "country",
-            "state",
-            "city",
-            "postal_code",
-        ) and F.get(role):
-            _fill(sc, f, F[role])
-        elif role == "checkbox" and not f["checked"] and ca.CONSENT_RX.search(f["label"]) and not ca.MARKETING_RX.search(f["label"]):
-            sc.locator(f'[data-ajsa="{f["i"]}"]').first.check(timeout=6000, force=True)
-    if not _submit(sc, SIGNUP_BTN_RX):
-        if _account_origin(sc, host) and kind(page) == "signup":
-            site_accounts.release_unsent(_account(host), pw)
-        log(f"  account step: sign-up stopped on {host} (no_submit_button)")
+    _fill_sign_up(sc, fields, F, pw, host, log)
+    still_open = _fill_rest(sc, F, host, log)
+    if still_open:
+        site_accounts.unsent(key, pw, pressed=False)
+        log(f"  account step: sign-up on {host} still asks for {len(still_open)} answer(s) (signup_question)")
         return "failed"
-    _settle(page)
-    b = _blockers(page)
-    if b["password"] and PW_RULE_RX.search(b["body"]):  # the site rejects symbols / length: one retry, letters + digits
-        sc, fields = _scope(page)
-        if sc is None or not _account_origin(sc, host) or _stopped():
-            log(f"  account step: sign-up stopped on {host} (retry_scope_lost)")
+    for attempt in range(2):
+        before = _blockers(page)["body"]
+        site_accounts.mark_sent(key, pw)  # before the press: whatever happens now, this password may be the account's
+        if not _submit(sc, SIGNUP_BTN_RX):
+            if _account_origin(sc, host) and kind(page) == "signup":
+                site_accounts.unsent(key, pw, pressed=True)
+            log(f"  account step: sign-up stopped on {host} (no_submit_button)")
             return "failed"
-        try:
-            pw = site_accounts.create(_account(host), F.get("email", ""), simple=True, pending=True)
+        b, said = _after_press(page, before)
+        if b["challenge"]:
+            log(f"  account step: sign-up paused on {host} (captcha)")
+            return "captcha"  # not confirmed: after the user's CAPTCHA the sign-up runs again
+        if _says(EXISTS_RX, said):
+            site_accounts.mark_exists(key, pw)  # this password was never set there
+            log(f"  account step: sign-up stopped on {host} (account_exists)")
+            return "failed"  # an account we do not know the password of: the user signs in
+        verify = VERIFY_TEXT_RX.search(said) or _scope(page, "code")[0] is not None
+        if verify or not b["password"] or kind(page) != "signup":
+            break
+        if not _says(PW_RULE_RX, said):
+            if _says(FORM_ERROR_RX, said):
+                site_accounts.mark_refused(key, pw)
+            log(f"  account step: sign-up stopped on {host} (still_signup_form)")
+            return "failed"  # still the sign-up form (a field the site rejected): no account was made
+        site_accounts.mark_refused(key, pw)
+        sc, fields = _scope(page)
+        if attempt or sc is None or not _account_origin(sc, host) or _stopped():
+            log(f"  account step: sign-up stopped on {host} ({'password_rule' if attempt else 'retry_scope_lost'})")
+            return "failed"
+        try:  # the site refuses this password: one more, by its rules
+            pw = _next_password(key, said, pw)
         except site_accounts.SignUpInProgress:
             log(f"  account step: sign-up stopped on {host} (signup_in_progress)")
             return "failed"
-        for f in fields:
-            if _role(f) == "password":
-                _fill(sc, f, pw)
-        _submit(sc, SIGNUP_BTN_RX)
-        _settle(page)
-        b = _blockers(page)
-    if b["password"] and EXISTS_RX.search(b["body"]):
-        site_accounts.reject_password(_account(host), pw)  # this password was never set there
-        log(f"  account step: sign-up stopped on {host} (account_exists)")
-        return "failed"  # an account we do not know the password of: the user signs in
-    if b["password"] and PW_RULE_RX.search(b["body"]):
-        log(f"  account step: sign-up stopped on {host} (password_rule)")
-        return "failed"
-    if b["challenge"]:
-        log(f"  account step: sign-up paused on {host} (captcha)")
-        return "captcha"  # not confirmed: after the user's CAPTCHA the sign-up runs again
-    if b["password"] and kind(page) == "signup" and not VERIFY_TEXT_RX.search(b["body"]):
-        log(f"  account step: sign-up stopped on {host} (still_signup_form)")
-        return "failed"  # still the sign-up form (a field the site rejected): no account was made
-    if site_accounts.confirm(_account(host)):
+        _fill_sign_up(sc, fields, F, pw, host, log)  # many sites give the form back empty
+        _fill_rest(sc, F, host, log)
+    proven = signed_in_page(page)
+    if site_accounts.confirm(key, proven=proven):
         log(f"  🔑 created an account on {host}")
-        _proven()
+        if proven:
+            _proven()
     else:  # N12: another lane's claim replaced this one meanwhile; its saved password is left as it is
         log(f"  account step: the saved sign-up for {host} belongs to another application; not confirming it")
     return "ok"
@@ -488,6 +813,7 @@ def _sign_in(page, acct: dict, host: str = "", log=None) -> str:
         if log:
             log(f"  account step: sign-in stopped on {host} (no_password_field)")
         return "failed"
+    before = _blockers(page).get("body", "") if host else ""
     for f in fields:
         role = _role(f)
         if role == "password":
@@ -502,12 +828,21 @@ def _sign_in(page, acct: dict, host: str = "", log=None) -> str:
     # An unproven password gets one try only, so a slow site must not look like a refusal.
     _wait_leave_password(page, 15.0 if acct.get("password_unproven") else 4.0)
     after = _blockers(page) if host else {}
-    if host and not after.get("password") and not after.get("challenge"):
+    said = _new_text(before, after.get("body", "")) if host else ""
+    if not host or after.get("challenge"):
+        return "ok"
+    if not after.get("password"):
         _proven()
+        site_accounts.confirm(_account(host), proven=True)
         site_accounts.prove_password(_account(host), acct["password"])
-    elif host and after.get("password") and not after.get("challenge") and (
-            acct.get("password_unproven") or WRONG_PASSWORD_RX.search(after.get("body", ""))):
-        site_accounts.reject_password(_account(host), acct["password"])  # one try only: never lock the owner's account
+    elif VERIFY_TEXT_RX.search(said):
+        pass  # the site wants the mail address confirmed first: that says nothing against the password
+    elif LATER_RX.search(said) and not WRONG_PASSWORD_RX.search(said):
+        if log:
+            log(f"  account step: sign-in not possible now on {host} (sign_in_unavailable)")
+        return "failed"
+    elif acct.get("password_unproven") or WRONG_PASSWORD_RX.search(after.get("body", "")):
+        site_accounts.refuse_password(_account(host), acct["password"])  # one try only: never lock the owner's account
     return "ok"
 
 
@@ -525,8 +860,33 @@ SIGN_IN_OFFERED_JS = r"""() => {
   const all = (root, out) => { for (const e of root.querySelectorAll('*')) { out.push(e); if (e.shadowRoot) all(e.shadowRoot, out); } return out; };
   return all(document, []).some(e => e.matches('button,a,[role=button],input[type=submit],input[type=button]')
     && !e.disabled && e.getClientRects().length && getComputedStyle(e).visibility !== 'hidden'
-    && /^\s*(?:sign|log)[ -]?in\s*$/i.test(e.innerText || e.value || e.getAttribute('aria-label') || ''));
+    && /^\s*(?:(?:sign|log)[ -]?in|anmelden|einloggen|se connecter|connexion|iniciar sesi[óo]n|entrar|accedi|inloggen|zaloguj(?: si[ęe])?|logga in|log ind|logg inn)\s*$/i.test(e.innerText || e.value || e.getAttribute('aria-label') || ''));
 }"""
+
+
+_SIGN_OUT_JS = r"""() => {
+  const all = (root, out) => { for (const e of root.querySelectorAll('*')) { out.push(e); if (e.shadowRoot) all(e.shadowRoot, out); } return out; };
+  const says = e => (e.innerText || e.textContent || e.value || e.getAttribute('aria-label') || '').replace(/\s+/g, ' ').trim();
+  const out_ = /^(?:(?:sign|log)[ -]?(?:out|off)|abmelden|ausloggen|(?:se )?d[ée]connecter|d[ée]connexion|cerrar sesi[óo]n|salir|sair|terminar sess[ãa]o|esci|disconnetti|uitloggen|afmelden|wyloguj(?: si[ęe])?|logga ut|log ud|logg ut)$/i;
+  const in_ = /^(?:(?:sign|log)[ -]?in|anmelden|einloggen|se connecter|connexion|iniciar sesi[óo]n|entrar|accedi|inloggen|zaloguj(?: si[ęe])?|logga in|log ind|logg inn)$/i;
+  const controls = all(document, []).filter(e => e.matches('button,a,[role=button],[role=menuitem],input[type=submit],input[type=button]'));
+  const shown = e => e.getClientRects().length && getComputedStyle(e).visibility !== 'hidden';
+  if (controls.some(e => shown(e) && (out_.test(says(e)) || /^candidate home$/i.test(says(e))))) return true;
+  // An account menu that is folded shut keeps the control hidden; a page that also holds a sign-in control proves nothing.
+  return controls.some(e => out_.test(says(e))) && !controls.some(e => in_.test(says(e)));
+}"""
+
+
+def signed_in_page(page) -> bool:
+    """Somebody is signed in on this page: it offers to sign out, and it offers no sign-in. The only proof of an account."""
+    import career_apply as ca
+    try:
+        b = _blockers(page)
+        if b.get("password") or b.get("challenge") or b.get("denied") or _sign_in_offered(page):
+            return False
+        return any(sc.evaluate(_SIGN_OUT_JS) is True for sc in ca._scopes(page) if sc is page or _same_site(page.url, sc.url))
+    except Exception:  # noqa: BLE001 - the page moved on: not seen, so not proven
+        return False
 
 
 def _sign_in_offered(page) -> bool:
@@ -555,12 +915,17 @@ def _remember(page, wall_url: str, by_owner: bool, company: str = "") -> bool:
 
 
 def note_hand_sign_in(page, wall_url: str, cleared, company: str = "", wait_s: int = 10) -> bool:
-    """The owner's sign-in request ended. A tap on Done is not proof: record it only once cleared() says the wall is
-    gone and the page no longer offers a sign-in. Never raises."""
+    """The owner's sign-in request ended. A tap on Done is not proof: record it only once the page shows that somebody is
+    signed in (signed_in_page). A wall that went away without that is kept as nothing. Never raises."""
     try:
+        clear = 0
         for left in range(wait_s, -1, -1):
             if cleared():
-                return False if _sign_in_offered(page) else _remember(page, wall_url, True, company)
+                clear += 1
+                if signed_in_page(page):
+                    return _remember(page, wall_url, True, company)
+                if _sign_in_offered(page) or clear > 3:
+                    return False
             if left:
                 page.wait_for_timeout(1000)
     except Exception as exc:  # noqa: BLE001 - bookkeeping must never stop the application
@@ -611,7 +976,8 @@ def _verify(page, host: str, since: float, ask_value, wait_mail, log=None) -> st
         if not _submit(sc, VERIFY_BTN_RX, next(f["i"] for f in fields if _role(f) == "code")):
             return "failed"
         _settle(page)
-        _proven()
+        if signed_in_page(page):
+            _proven()
         return "ok"
     mail = wait_mail(host, since) or {}
     if _stopped():  # N1: STOP turned on during the mail wait (up to 180 s): no link is followed, no code typed
@@ -621,7 +987,8 @@ def _verify(page, host: str, since: float, ask_value, wait_mail, log=None) -> st
         _settle(page)
         sc, fields = _scope(page, "code")
         if sc is None:
-            _proven()
+            if signed_in_page(page):
+                _proven()
             return "ok"
     if sc is None:
         if log:
@@ -640,7 +1007,8 @@ def _verify(page, host: str, since: float, ask_value, wait_mail, log=None) -> st
     if not _submit(sc, VERIFY_BTN_RX, next(f["i"] for f in fields if _role(f) == "code")):
         return "failed"
     _settle(page)
-    _proven()
+    if signed_in_page(page):  # a code can also confirm the address only
+        _proven()
     return "ok"
 
 
@@ -721,6 +1089,7 @@ def _email_only_step(page, F: dict, host: str, since: float, acct: dict | None, 
         return st
     if _blockers(page)["password"] or _email_only_scope(page)[0] is not None or _scope(page, "code")[0] is not None:
         return "failed"
+    _proven()  # the code or link of an email sign-in was accepted
     log(f"  signed in with email verification on {host}")
     return "ok"
 
@@ -750,6 +1119,14 @@ def run(page, F: dict, host: str, dry: bool, ask_value=None, wait_mail=None, log
         _account_key.reset(key_token)
 
 
+def _epoch(when) -> float:
+    from datetime import datetime
+    try:
+        return datetime.fromisoformat(str(when)).timestamp()
+    except ValueError:
+        return 0.0
+
+
 def _run(page, F: dict, host: str, dry: bool, ask_value=None, wait_mail=None, log=print) -> str:
     """-> 'ok' (past the wall: look for the form again) | 'captcha' (caller hands it to the user) | 'failed' | 'skipped'.
 
@@ -773,23 +1150,31 @@ def _run(page, F: dict, host: str, dry: bool, ask_value=None, wait_mail=None, lo
         return "captcha"
     since = time.time()
     k = kind(page)
-    acct = site_accounts.get(_account(host))
-    # A previous manual handoff may already have created the employer account.
-    # Do not rotate a pending password, treat it as verified, or start a duplicate signup.
-    # The same holds where the owner has an own account: only the owner can sign in, a second account is never made.
-    unconfirmed = not acct and site_accounts.pending(_account(host))
-    if (not acct and _account_origin(page, host) and (unconfirmed or site_accounts.owner_managed(page.url))
+    key = _account(host)
+    acct = site_accounts.get(key)
+    if not acct and _account_origin(page, host) and site_accounts.other_lane_signing_up(key):
+        log(f"  account step: another application is signing up on {host} right now (signup_in_progress)")
+        return "failed"
+    # A sign-up of this app that nobody saw confirmed: the account may exist with exactly this password. It is tested once
+    # at the sign-in, and only if the site refuses it the same sign-up is sent again. Never a second account.
+    claim = None if acct else site_accounts.open_claim(key)
+    if claim and claim["sent"] and not claim["tested"] and _account_origin(page, host):
+        site_accounts.reserve(key, claim["email"])  # this lane goes on with it
+        acct = {"email": claim["email"], "password": claim["password"], "created": claim["created"], "password_unproven": True, "claim": True}
+    # Where the owner has an own account only he can sign in: a second account is never made.
+    if (not acct and _account_origin(page, host) and site_accounts.owner_managed(page.url)
             and (k is not None or _email_only_scope(page)[0] is None)):
         if k != "login":
             _follow_link(page, SIGNIN_LINK_RX)
-        log(f"  account step: sign-in needed on {host} ({'unconfirmed_registration' if unconfirmed else 'owner_account'})")
+        log(f"  account step: sign-in needed on {host} ({'account_exists' if site_accounts.account_exists(key) else 'owner_account'})")
         return "failed"
     ask = ask_value or (lambda *a, **k: None)
     mail = wait_mail or (lambda *a, **k: {})
     if k is None and _email_only_scope(page)[0] is None and _account_origin(page, host):
         # Some portals start with a chooser, before showing an email or password.
         if not _follow_link(page, SIGNIN_LINK_RX if acct else SIGNUP_LINK_RX):
-            return "failed"
+            if not (acct and acct.get("claim") and _follow_link(page, SIGNUP_LINK_RX)):
+                return "failed"
         blocked = _blockers(page)
         if blocked["challenge"]:
             return "captcha"
@@ -798,14 +1183,32 @@ def _run(page, F: dict, host: str, dry: bool, ask_value=None, wait_mail=None, lo
         k = kind(page)
     if k is None:
         return _email_only_step(page, F, host, since, acct, ask, mail, log)
+    if acct and acct.get("claim") and k == "signup" and not (_follow_link(page, SIGNIN_LINK_RX) and _wait_kind(page, "login") == "login"):
+        acct, k = None, kind(page)  # no way to a sign-in here: the sign-up form itself says whether the account exists
+        if k is None:
+            log(f"  account step: sign-in stopped on {host} (no_signin_link)")
+            return "failed"
+    elif acct and acct.get("claim") and k == "signup":
+        k = "login"
     st = _password_step(page, F, host, acct, k, log)
+    if st == "ok" and acct and acct.get("password_unproven") and _blockers(page)["password"] and (site_accounts.open_claim(key) or {}).get("tested"):
+        # The site does not know this login, so that sign-up never came to an end: send it once more.
+        log(f"  account step: the unconfirmed sign-up for {host} is not accepted; signing up again")
+        acct, k = None, kind(page)
+        st = _password_step(page, F, host, None, k or "login", log)
     if st != "ok":
         return st
+    if application_sign_up(page):
+        return "ok"
     if _blockers(page)["challenge"]:
         return "captcha"
+    if acct and acct.get("password_unproven") and _scope(page, "code")[0] is None:
+        since = min(since, _epoch(acct.get("created")) or since)  # the confirmation mail of that sign-up counts too
     st = _verify(page, host, since, ask, mail, log=log)
     if st != "ok":
         return st
+    if not (acct and acct.get("password")) and signed_in_page(page):  # the sign-up of this run ended signed in
+        site_accounts.prove_password(key, (site_accounts.get(key) or {}).get("password") or "")
     if _blockers(page)["password"]:
         # Many portals land back on a Sign In form after creating/verifying an account: sign in once with the saved credentials.
         saved = site_accounts.get(_account(host))

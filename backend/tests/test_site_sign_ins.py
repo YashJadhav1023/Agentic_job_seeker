@@ -260,16 +260,16 @@ def test_backfill_adds_past_sign_ins_once_as_saved():
     _applied(wd.format("next"), "2026-12-29T10:20:00+00:00")
     _past(wd.format("ntt"), "2026-12-30T10:00:00+00:00")
     _past(wd.format("idle"), "2026-12-30T10:00:00+00:00", status="expired")
-    _past("https://koch.avature.net/careers/Login?jobId=1", "2026-12-28T10:00:00+00:00", job="Engineer @ Koch")
+    _past("https://northgate.avature.net/careers/Login?jobId=1", "2026-12-28T10:00:00+00:00", job="Engineer @ Northgate")
     _past("https://www.linkedin.com/login", "2026-12-28T10:00:00+00:00")
     _applied("https://boards.greenhouse.io/acme/jobs/1", "2026-12-28T10:00:00+00:00")  # needs no account
     rows = {r["host"]: r for r in site_accounts.employer_overview()}
-    assert set(rows) == {"next.wd5.myworkdayjobs.com", "ntt.wd5.myworkdayjobs.com", "idle.wd5.myworkdayjobs.com", "koch.avature.net"}
+    assert set(rows) == {"next.wd5.myworkdayjobs.com", "ntt.wd5.myworkdayjobs.com", "idle.wd5.myworkdayjobs.com", "northgate.avature.net"}
     states = {h.split(".")[0]: (r["status"], r["state"], bool(r["last_signed_in"])) for h, r in rows.items()}
     assert states == {"next": ("confirmed", "saved", True), "ntt": ("confirmed", "saved", False),
-                      "idle": ("pending", "unfinished", False), "koch": ("confirmed", "saved", False)}
-    assert rows["koch.avature.net"]["source"] == "signed_in_by_you" and rows["koch.avature.net"]["label"] == "Koch (Avature)"
-    assert "28 Dec 2026" in rows["koch.avature.net"]["detail"]
+                      "idle": ("pending", "unfinished", False), "northgate": ("pending", "unfinished", False)}
+    assert rows["northgate.avature.net"]["source"] == "signed_in_by_you" and rows["northgate.avature.net"]["label"] == "Northgate (Avature)"
+    assert "28 Dec 2026" in rows["northgate.avature.net"]["detail"]
     before = (core.SECRETS / site_accounts.SESSIONS_FILE).read_text()
     _past(wd.format("idle"), "2026-12-30T11:00:00+00:00")
     assert site_accounts.backfill_once() is False

@@ -1,0 +1,5 @@
+tests/test_account_auto_pages.py tests/test_account_auto_store.py
+tests/test_account_step.py tests/test_b84_auto_account.py tests/test_b83_avature.py tests/test_site_accounts.py tests/test_site_sign_ins.py tests/test_login_feature_end_to_end.py
+tests/test_ats_fillers.py tests/test_b46_captcha_groups.py tests/test_b50_apply.py tests/test_b62_live_fixes.py tests/test_b65_live_fixes.py tests/test_b66_universal_tier3_otp.py tests/test_b70_workday_surface.py tests/test_b74_ats_and_groq.py
+tests/test_career_apply.py tests/test_form_qa.py tests/test_r9_browser.py tests/test_r9b_int4.py tests/test_r9b_lanes_fixes.py tests/test_r9b_legacy3.py tests/test_r9b_verify3.py tests/test_r10j_lock_races.py tests/test_r8_site_adapters.py
+tests/test_board_sign_ins.py tests/test_build42_safety.py tests/test_daily_cap_notice.py tests/test_inapp_platform_login.py tests/test_login_helper.py tests/test_login_persistence_and_browser.py tests/test_obscura_client.py tests/test_remote_view.py tests/test_remote_view_review.py tests/test_session_check.py tests/test_task_lifecycle_career_timeout.py tests/test_automation_progress.py

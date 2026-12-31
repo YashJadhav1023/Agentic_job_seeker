@@ -48,7 +48,9 @@ RATE_PER_SEC, RATE_BURST = 30.0, 90.0  # input commands per session
 SEQ_KEEP_SEC = 120.0  # a resent batch is recognised for this long
 # Sent as X-Remote-Features: the app hides what an older server does not list.
 FEATURES = ("wait_ms", "quality", "batch", "seq", "dblclick", "longpress", "drag", "scroll", "paste", "clear",
-            "forward", "shortcuts")
+            "forward", "shortcuts", "create_account")
+CREATE_ACCOUNT = "create_account"  # the owner's "I have no account here, create one for me"
+_create_hooks: dict[int, object] = {}  # request id -> what to run on that tap; only while its session offers it
 ALLOWED_KEYS = frozenset({
     "Enter",
     "Backspace",
@@ -306,6 +308,7 @@ def read_frame(rid: int, *, if_none_match: str = "", prefs: dict | None = None) 
         etag = str(meta.get("etag") or "")
         if not _ETAG_RX.match(etag):
             return None
+        meta["create_account"] = (d / "create.offer").exists()
         if if_none_match and if_none_match.strip('"') == etag:
             return {"unchanged": True, "meta": meta}
         frame_path = d / f"frame-{etag}.jpg"
@@ -363,7 +366,19 @@ def validate_command(payload: dict) -> dict:
         if action not in ALLOWED_NAV:
             raise ValueError("nav action must be back, forward or reload")
         return {"type": "nav", "action": action}
+    if kind == CREATE_ACCOUNT:
+        return {"type": CREATE_ACCOUNT}
     raise ValueError("unsupported command type")
+
+
+def on_create_account(rid: int, hook) -> None:
+    """The next session(rid, ...) offers "I have no account here, create one for me" and calls hook() on that tap."""
+    _create_hooks[rid] = hook
+
+
+def google_blocked(url: str) -> bool:
+    """Google refuses its sign-in in a browser that a program controls. The app says so instead of trying around it."""
+    return (urlsplit(str(url or "")).hostname or "").lower() == "accounts.google.com"
 
 
 class _InputGuard:
@@ -454,6 +469,8 @@ def enqueue_batch(rid: int, commands, seq=None) -> dict:
         d = session_dir(rid)
         if not d.exists() or d.is_symlink() or not _active_marker(d).exists():
             raise LookupError("this browser help session is no longer active")
+        if any(c["type"] == CREATE_ACCOUNT for c in cmds) and not (d / "create.offer").exists():
+            raise ValueError("this sign-in does not offer to create an account")
         _tighten_dir(d)
         _touch_viewer_locked(d)
         sid = str(d)
@@ -911,33 +928,90 @@ def frame_headers(meta: dict) -> dict[str, str]:
         "X-Page-Url": quote(str(meta.get("url") or ""), safe=":/?=&%-._~"),
         "X-Page-Title": quote(str(meta.get("title") or ""), safe=" -._~"),
     }
+    if meta.get("create_account"):
+        headers["X-Sign-In-Options"] = CREATE_ACCOUNT
+    if google_blocked(str(meta.get("url") or "")):
+        headers["X-Page-Note"] = "google_sign_in_blocked"
     if etag:
         headers["ETag"] = f'"{etag}"'
     return headers
+
+
+def open_popup(page):
+    """The newest window the page opened and that is still open (a "Sign in with ..." window), or None."""
+    try:
+        for p in reversed(page.context.pages):
+            if p is not page and not p.is_closed() and p.opener() == page:
+                return p
+    except Exception:  # noqa: BLE001 - a page that is closing
+        pass
+    return None
 
 
 @contextmanager
 def session(rid: int, page):
     """Context manager yielding a `tick()` callable for `attention.wait`; `tick.nap(seconds)` is its serving sleep."""
     sweep_stale()
+    create = _create_hooks.pop(rid, None)
     with _ipc_lock():
         d = _ensure_dir(rid)
+        if create is not None:
+            _atomic_write(d / "create.offer", b"1")
         _atomic_write(_active_marker(d), f"{time.time():.3f}".encode("ascii"))
-    cdp = None
-    try:
-        ctx = getattr(page, "context", None)
-        if ctx is not None and hasattr(ctx, "new_cdp_session"):
-            cdp = ctx.new_cdp_session(page)
-    except Exception:  # noqa: BLE001 - fallback to page.screenshot
-        cdp = None
 
+    def attach(target):
+        try:
+            ctx = getattr(target, "context", None)
+            return ctx.new_cdp_session(target) if ctx is not None and hasattr(ctx, "new_cdp_session") else None
+        except Exception:  # noqa: BLE001 - fallback to page.screenshot
+            return None
+
+    def release(cdp) -> None:
+        if cdp is None:
+            return
+        try:
+            cdp.detach()
+        except Exception as exc:  # noqa: BLE001
+            print(f"[remote_view] cdp detach skipped: {type(exc).__name__}", flush=True)
+
+    main, popups = page, [p for p in [open_popup(page)] if p is not None]
+
+    def opened(window) -> None:
+        popups.append(window)
+    try:
+        page.on("popup", opened)
+    except Exception:  # noqa: BLE001 - no events: only the page itself is shown
+        pass
+    cdp = attach(page)
     stream = _Stream(rid, page, cdp)
 
+    def follow() -> None:
+        """Show the window a sign-in through another site opened, and the page again once that window has closed."""
+        nonlocal page, cdp, stream
+        if not popups:
+            return
+        popups[:] = [p for p in popups if not p.is_closed()]
+        target = popups[-1] if popups else main
+        if target is page:
+            return
+        try:
+            stream.stop_viewing()
+        except Exception as exc:  # noqa: BLE001 - its window is gone
+            print(f"[remote_view] old window skipped: {type(exc).__name__}", flush=True)
+        release(cdp)
+        page, cdp = target, attach(target)
+        stream = _Stream(rid, page, cdp)
+
     def apply_pending() -> None:
+        follow()
         cmds = drain_commands(rid)
         width, height = _viewport(page)
         for cmd in cmds:
             try:
+                if cmd["type"] == CREATE_ACCOUNT:
+                    if create is not None:
+                        create()
+                    continue
                 apply_command(page, cmd, width=width, height=height)
             except Exception as exc:  # noqa: BLE001 - never crash the wait loop on bad click/nav
                 print(f"[remote_view] input {cmd['type']} skipped: {type(exc).__name__}", flush=True)
@@ -972,7 +1046,7 @@ def session(rid: int, page):
                 print(f"[remote_view] view skipped: {type(exc).__name__}", flush=True)
                 active = False
             # A closed page raises here, as the caller's own page.wait_for_timeout would.
-            _pump(page, min(left, 0.02 if active else 0.25))
+            _pump(main, min(left, 0.02 if active else 0.25))
             if not active and viewer_active(rid):
                 return
 
@@ -984,10 +1058,10 @@ def session(rid: int, page):
             stream._shoot(time.monotonic(), sharp=False)
         yield tick
     finally:
+        try:
+            main.remove_listener("popup", opened)
+        except Exception:  # noqa: BLE001 - the listener was never set, or the page is gone
+            pass
         stream.stop_viewing()
-        if cdp is not None:
-            try:
-                cdp.detach()
-            except Exception as exc:  # noqa: BLE001
-                print(f"[remote_view] cdp detach skipped: {type(exc).__name__}", flush=True)
+        release(cdp)
         cleanup(rid)

@@ -3337,7 +3337,7 @@ def _last_look(page, scope, platform: str, form_state) -> tuple[list[dict], list
 
 
 # A number that is never stored (a government id) must not stay in a picture of the filled form either.
-_COVER_JS = """([values, on]) => { for (const e of document.querySelectorAll('input,textarea')) {
+_HIDE_NUMBERS_JS = """([values, on]) => { for (const e of document.querySelectorAll('input,textarea')) {
   if (on && values.includes(e.value)) { e.dataset.nrCover = e.style.webkitTextSecurity || ''; e.style.webkitTextSecurity = 'disc'; }
   else if (!on && 'nrCover' in e.dataset) { e.style.webkitTextSecurity = e.dataset.nrCover; delete e.dataset.nrCover; } } }"""
 
@@ -3348,12 +3348,12 @@ def _picture(page, path, F: dict) -> None:
     frames = list(page.frames) if values else []
     try:
         for frame in frames:
-            frame.evaluate(_COVER_JS, [values, True])  # an error here means no picture
+            frame.evaluate(_HIDE_NUMBERS_JS, [values, True])  # an error here means no picture
         page.screenshot(path=str(path), full_page=True)
     finally:
         for frame in frames:
             try:
-                frame.evaluate(_COVER_JS, [values, False])
+                frame.evaluate(_HIDE_NUMBERS_JS, [values, False])
             except Exception:  # noqa: BLE001 - the frame is gone, and its picture with it
                 pass
 

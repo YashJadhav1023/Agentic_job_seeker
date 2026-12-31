@@ -187,6 +187,7 @@ def standing(scope, strict: bool = False) -> list[dict]:
         scope.evaluate(_SHOW_JS, [SKIP_ATTR, False])
         try:
             found = scope.evaluate(STANDING_JS)
+            found += [d for d in scope.evaluate(_UNLISTED_JS) if name(d) not in {name(x) for x in found}]
         finally:
             scope.evaluate(_SHOW_JS, [SKIP_ATTR, True])
     except Exception as e:  # noqa: BLE001 - the page moved on; the next look decides
@@ -209,6 +210,60 @@ def open_section(scope, opened: list) -> bool:
         return False
     if found:
         opened.append(found)
+    return bool(found)
+
+
+# Shared by the two scripts below: the form that holds the fields of the last look, and its required, unanswered controls
+# inside one box, by name. A control counts as required by its own attribute or by the star at its label.
+_LEFT_JS = r"""
+  const seen = e => !!e && e.getClientRects().length > 0 && getComputedStyle(e).visibility !== 'hidden';
+  const say = e => ((e && (e.innerText || e.textContent)) || '').replace(/\s+/g, ' ').trim();
+  const forms = [...document.querySelectorAll('[data-ajs]')].map(e => e.form || e.closest('form')).filter(Boolean);
+  const form = forms.sort((a, b) => forms.filter(f => f === b).length - forms.filter(f => f === a).length)[0] || null;
+  const nameOf = e => say(e.labels && e.labels[0]) || (e.getAttribute('aria-labelledby') || '').split(/\s+/).map(i => say(document.getElementById(i))).join(' ').trim()
+    || e.getAttribute('aria-label') || e.getAttribute('placeholder') || e.name || '';
+  const starred = e => e.required || e.getAttribute('aria-required') === 'true' || /[*\u2731]\s*$/.test(nameOf(e));
+  const empty = e => /^(?:radio|checkbox)$/.test(e.type) ? !(e.checked || e.name && [...(e.form || document).querySelectorAll('input')].some(x => x.checked && x.name === e.name)) : !(e.value || '').trim();
+  const left = box => [...box.querySelectorAll('input:not([type=hidden]):not([type=submit]):not([type=button]):not([type=password]),select,textarea')]
+    .filter(e => !/captcha/i.test(e.name + ' ' + e.id) && starred(e) && empty(e));"""
+# A tab whose panel is folded away and holds required, unanswered questions of this same form: its own button opens it. Tabs
+# that are two ways to give one thing (upload or paste a resume) are no such steps.
+_OPEN_TAB_JS = "(done) => {" + _LEFT_JS + r"""
+  for (const t of document.querySelectorAll('[role=tab]')) {
+    const id = t.getAttribute('aria-controls') || (t.getAttribute('data-bs-target') || t.getAttribute('data-target') || t.getAttribute('href') || '').replace(/^#/, '');
+    const box = id && document.getElementById(id), name = say(t) || id;
+    if (!box || seen(box) || !seen(t) || t.disabled || t.getAttribute('aria-disabled') === 'true' || done.includes(name) || (box.closest('form') || box.querySelector('form')) !== form) continue;
+    const list = t.closest('[role=tablist]') || t.parentElement;
+    if ([...list.querySelectorAll('[role=tab]')].some(x => document.getElementById(x.getAttribute('aria-controls') || '')?.querySelector('input[type=file],input[type=password]'))) continue;
+    const open = left(box).filter(e => !e.disabled);
+    if (!open.length) continue;
+    t.click(); return name;
+  }
+  return ''; }"""
+# Required questions no reader lists: a tab that does not open, a tick box the page keeps locked, a frame inside the form.
+_UNLISTED_JS = "() => {" + _LEFT_JS + r"""
+  const out = [], add = (e, widget) => nameOf(e) && out.push({kind: 'unknown', widget, label: nameOf(e).slice(0, 300), name: e.name || '', id: e.id || '', required: true});
+  for (const t of document.querySelectorAll('[role=tab][aria-controls]')) {
+    const box = document.getElementById(t.getAttribute('aria-controls'));
+    if (box && !seen(box) && form && box.closest('form') === form) left(box).filter(e => e.willValidate && e.required && !form.noValidate).forEach(e => add(e, 'hidden_tab'));
+  }
+  for (const e of (form || document).querySelectorAll('input[type=checkbox]:disabled')) if (!e.checked && starred(e) && (seen(e) || seen(e.labels && e.labels[0]))) add(e, 'locked');
+  for (const f of form ? form.querySelectorAll('iframe') : []) {
+    let inner = null; try { inner = f.contentDocument; } catch (_) {}
+    if (inner && inner.body && seen(f)) left(inner).filter(seen).forEach(e => add(e, 'in_frame'));
+  }
+  return out; }"""
+
+
+def open_tab(scope, opened: list) -> bool:
+    """Open one tab that hides required, unanswered questions of this form; each one at most twice."""
+    try:
+        found = scope.evaluate(_OPEN_TAB_JS, [x[4:] for x in opened if x.startswith("tab:") and opened.count(x) >= 2])
+    except Exception as e:  # noqa: BLE001
+        _skip(e)
+        return False
+    if found:
+        opened.append(f"tab:{found}")
     return bool(found)
 
 
@@ -709,6 +764,19 @@ class Submission:
             return ""
         return line if line and same and self.traffic.nothing_sent() and not self.maybe_sent() and self.untouched() else ""
 
+    def new_message(self, lines) -> str:
+        """What the page shows since the press, whatever its language or wording, "" unless it is certain that nothing was
+        sent: the same document, every filled answer still in the form and no request that can have carried it. A page that is
+        still at work, or that says its own sending broke, proves nothing."""
+        lines = [t for t in (" ".join(str(x).split()) for x in lines) if re.search(r"[^\W\d_]{2}", t)]
+        try:
+            same = (self.token and self.page.url.split("#", 1)[0] == self.url and self.scope.evaluate("() => window.__ajsPressed || ''") == self.token)
+        except Exception:  # noqa: BLE001
+            return ""
+        if not lines or not same or not self.traffic.silent() or self.maybe_sent() or not self.untouched() or any(_WAIT_RX.search(x) or _BROKE_RX.search(x) for x in lines):
+            return ""
+        return " ".join(dict.fromkeys(lines))[:240].strip()
+
     def refused(self, new_text: str = "") -> list[dict]:
         """The fields the page rejected, or [] unless it is certain that nothing was sent: the same document, everything
         that was filled still there, no request that can have carried the form (or the server answered it 400/422), and
@@ -777,6 +845,11 @@ MISSING_RX = re.compile(r"\b(?:required|mandatory|missing)\b[^.\n]{0,40}\b(?:fie
                         r"\S.{0,120}\b(?:is|are) (?:required|mandatory|missing)\b|\b(?:required|mandatory|missing) *: *\S|\b(?:can(?:not|'t|\u2019t)|must not) be (?:blank|empty|left blank)\b|"
                         r"\bplease (?:enter|select|choose|provide|answer|fill|complete|check|correct|pick|specify)\b|"
                         r"\b(?:pflichtfeld|bitte (?:ausf\u00fcllen|w\u00e4hlen|angeben)|champs? obligatoires?|(?:campos?|campo) (?:obligatorios?|obrigat[o\u00f3]rios?|obbligatori?o?)|verplichte? veld)", re.I)
+# The page is still at work, so it may send later: no word about a refusal.
+_WAIT_RX = re.compile(r"\b(?:submitting|sending|processing|uploading|loading|saving|please wait|one moment|in progress|working on|bitte warten|wird (?:gesendet|\u00fcbermittelt|verarbeitet)|veuillez patienter|"
+                      r"envoi en cours|un momento|espere|aguarde|enviando|attendere|invio in corso|een ogenblik|even geduld)\b|(?:\.\.\.|\u2026)\s*$", re.I)
+_BROKE_RX = re.compile(r"\b(?:try again|went wrong|errors? (?:has |have )?occurred|failed|timed? ?out|erneut versuchen|fehlgeschlagen|schiefgegangen|fehler (?:ist )?aufgetreten|r[e\u00e9]essayer|"
+                       r"erreur (?:est survenue|s['\u2019]est produite)|(?:se produjo|ha ocurrido) un error|ocorreu um erro|si \u00e8 verificato un errore|opnieuw proberen|er ging iets mis)\b", re.I)
 _ERROR_RX = re.compile(r"\b(?:required|invalid|missing|correct|error|must|please)\b", re.I)
 
 

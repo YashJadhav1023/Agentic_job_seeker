@@ -78,7 +78,7 @@ def _isolated(name: str, fn, now: datetime, out: dict) -> None:
             services.up(f"timer {name}")
     except Exception as e:  # noqa: BLE001
         print(f"scheduler timer {name} failed: {type(e).__name__}: {e}", flush=True)
-        out[name] = {"error": f"{type(e).__name__}: {str(e)[:160]}"}
+        out[name] = {"ok": False, "error": f"{type(e).__name__}: {str(e)[:160]}"}
         try:
             n = int((core.kv_get(f"scheduler:{name}:retry") or {}).get("n") or 0) + 1
             core.kv_set(f"scheduler:{name}:retry", {"n": n, "failed": now.isoformat(), "at": (now + timedelta(minutes=min(60, 2 ** n))).isoformat()})

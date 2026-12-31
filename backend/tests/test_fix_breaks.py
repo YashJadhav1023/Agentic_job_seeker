@@ -82,6 +82,12 @@ def test_his_own_filter_wins_and_the_titles_it_refuses_are_named(fresh):
     assert found == {"include": "analyst", "exclude": "intern", "source": "own", "left_out": ["Welder"]}
 
 
+def test_an_empty_filter_still_means_every_title(fresh):
+    fresh["search"].update(keywords=["Welder"], title_include="", title_exclude="intern")
+    assert autopilot.title_ok(fresh, "Data Analyst") and not autopilot.title_ok(fresh, "Welding Intern")
+    assert autopilot.title_ok(profile_settings.effective(fresh), "Data Analyst")
+
+
 def test_a_filter_read_from_the_resume_follows_when_he_chooses_other_titles(fresh):
     resume.apply_suggestion(fresh, {"search": {"keywords": ["Teacher"], "title_include": "teacher", "title_exclude": r"\bhead\b"}}, True)
     assert autopilot.title_ok(fresh, "Teacher") and not autopilot.title_ok(fresh, "Head Teacher")

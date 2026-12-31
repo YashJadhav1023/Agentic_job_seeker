@@ -67,7 +67,7 @@ def test_record_rolls_back_attempt_and_job_if_ledger_write_fails():
 def test_exact_target_url_dedup_also_applies_to_explicit_selection(tmp_path, monkeypatch):
     import autopilot
     resume = tmp_path / "resume.pdf"
-    resume.write_bytes(b"fixture")
+    resume.write_bytes(b"%PDF-1.4 fixture")
     monkeypatch.setattr(core, "ROOT", tmp_path)
     first, second = job("https://jobs.example.test/role/1"), job("https://jobs.example.test/role/10")
     with core.db() as db:

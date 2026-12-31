@@ -23,7 +23,7 @@ DESC = f"Join our team.\nApply here: {ATS}?utm_source=naukri"
 @pytest.fixture
 def candidate(tmp_path, monkeypatch):
     cv = tmp_path / "fixture.pdf"
-    cv.write_bytes(b"local fixture")
+    cv.write_bytes(b"%PDF-1.4 local fixture")
     profile = {
         "applicant": {"name": "Test Applicant", "email": "user@example.test", "resume_path": str(cv)},
         "compensation": {"current_ctc_inr": 0, "notice_period_days": 0},

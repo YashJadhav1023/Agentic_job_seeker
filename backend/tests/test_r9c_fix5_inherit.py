@@ -56,7 +56,7 @@ def test_local_chromium_launches_pass_no_concealment_argument(tmp_path, monkeypa
 @pytest.fixture
 def live_profile(tmp_path):
     resume = tmp_path / "resume.pdf"
-    resume.write_bytes(b"fixture document")
+    resume.write_bytes(b"%PDF-1.4 fixture document")
     return {"applicant": {"resume_path": str(resume)},
             "compensation": {"current_ctc_inr": 0, "notice_period_days": 0},
             "safety": {"confirmed_by_user": True},

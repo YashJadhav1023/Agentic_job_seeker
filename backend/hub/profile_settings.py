@@ -206,7 +206,8 @@ def title_filter(profile: dict) -> dict:
 
     def given(key, text, sample):  # not written by the owner
         return text in (sample, search.get(key + "_from_resume"))
-    own = bool(include) and not given("title_include", include, SAMPLE_INCLUDE)
+    every = isinstance(search.get("title_include"), str) and not search["title_include"].strip()  # he left it empty: any title
+    own = every or bool(include) and not given("title_include", include, SAMPLE_INCLUDE)
     if not own and titles:
         fits = [t for t in titles if include and re.search(include, t, re.I)]
         if len(fits) < len(titles):

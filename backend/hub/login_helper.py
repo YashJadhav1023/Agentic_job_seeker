@@ -199,7 +199,7 @@ def run_inapp(platform: str) -> int:
         "login",
         platform,
         URLS[platform],
-        f"Sign in to {platform} directly inside the app.",
+        f"Sign in to {platform} directly inside the app with an email or phone and a password. Google sign-in does not work in this window.",
         run_id=run_id,
         notify=False,
     )

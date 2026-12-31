@@ -213,14 +213,15 @@ def test_missing_submit_does_not_leave_phantom_signup_lock(page):
     assert not page.evaluate("window.wrong")
 
 
-def test_existing_pending_handoff_opens_sign_in_without_using_unverified_password(page, monkeypatch):
+def test_unconfirmed_sign_up_is_tested_once_at_the_sign_in_and_never_repeated(page, monkeypatch):
+    """The account may exist with exactly this password, so the login is tested before the owner is asked."""
     page.goto(BASE + "Choose")
     page.set_content(CHOICE)
-    site_accounts.create(HOST, F["email"], pending=True)
+    pw = site_accounts.create(HOST, F["email"], pending=True)
     monkeypatch.setattr(site_accounts, "create", lambda *a, **kw: pytest.fail("duplicate signup"))
-    assert accounts.run(page, F, HOST, False) == "failed"
-    assert page.url == LOGIN and page.input_value("#pw") == ""
-    assert site_accounts.pending(HOST)
+    assert accounts.run(page, F, HOST, False) == "ok"
+    assert page.url == LOGIN and page.locator("h1").inner_text() == "My application"
+    assert site_accounts.get(HOST)["password"] == pw and not site_accounts.pending(HOST)
 
 
 def test_registration_failure_reaches_the_application_review():

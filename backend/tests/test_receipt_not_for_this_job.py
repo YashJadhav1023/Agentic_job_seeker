@@ -18,20 +18,21 @@ def _mail(n=1):
 
 
 def test_no_keeps_the_job_open_and_that_mail_is_never_offered_again(world, pushes):
-    a, b = _uncertain("Data Engineer"), _uncertain("Platform Engineer")  # two open attempts: the mail proves neither
+    """One mail is one question: it used to be put to both jobs."""
+    a, b = _uncertain("Data Engineer", ago=2 * 3600), _uncertain("Platform Engineer")  # two open attempts: the mail proves neither
 
     def offered():
         return {i["job_id"] for i in review_inbox.items() if i.get("maybe_receipt")}
 
     first, second = _mail(), _mail(2)  # the same mails are read again on every check
     apply_confirm.reconcile(ME, imap_factory=lambda: Imap([first]))
-    assert offered() == {a, b}
+    assert offered() == {a}  # the attempt the mail follows most closely
     assert review_inbox.act("not_this_mail", [a]) == {"done": [a], "skipped": [], "run_id": None}
     apply_confirm.reconcile(ME, imap_factory=lambda: Imap([first]))
-    assert offered() == {b} and _state(a) == _state(b) == "form_unconfirmed"
+    assert offered() == set() and _state(a) == _state(b) == "form_unconfirmed"
     assert not review_inbox.act("not_this_mail", [a])["done"]  # nothing is waiting any more
     apply_confirm.reconcile(ME, imap_factory=lambda: Imap([first, second]))
-    assert offered() == {a, b}  # another mail is a new question
+    assert offered() == {a}  # another mail is a new question
 
 
 def test_a_service_is_shown_as_down_only_after_the_owner_was_told(world, pushes):

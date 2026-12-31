@@ -7,6 +7,8 @@ attempt applied. Rules:
   * the mail is sent after the attempt was reserved, reads as an application confirmation and not a rejection;
   * it comes from the employer's own domain, or from a known ATS / job-board sender and names the employer;
   * when the mail names a job title it must match the task's title; a mail that fits two attempts confirms nothing.
+A receipt that proves nothing is put to the owner once, for one job, and only when it names that job's employer, comes
+from the employer's own domain, or names the job on the third-party site that took the application.
 Nothing from the mail is stored except a short hash of its Message-ID. It never sends mail or starts an application.
 """
 from __future__ import annotations
@@ -100,10 +102,12 @@ def _employer_sites(db, job: dict, target: str) -> set:
         site = verify_mail._site(host) if host else ""
         if site and not BOARD_RX.search(host) and site not in ATS_HOSTS:
             sites.add(site)
-    row = db.execute("SELECT domain FROM domains WHERE company=?", (job.get("company") or "",)).fetchone()
-    if row and row["domain"]:
-        sites.add(verify_mail._site(row["domain"]))
-    return sites
+    return sites | _known_sites(db, job.get("company"))
+
+
+def _known_sites(db, company: str) -> set:
+    row = db.execute("SELECT domain FROM domains WHERE company=?", (company or "",)).fetchone()
+    return {verify_mail._site(row["domain"])} if row and row["domain"] else set()
 
 
 def _named_title(text: str, company: str) -> str:
@@ -135,6 +139,15 @@ def _from_employer(c: dict, sender: str, text: str) -> bool:
     if frm in c["sites"]:
         return True
     return frm in ATS_SENDERS and _names_company(c["company"], text)
+
+
+def _about_employer(c: dict, mail: dict, text: str) -> bool:
+    """The mail is about this employer: it names it, or the employer's own domain sent it. A recruiter or job site that
+    took the application (its address is in the job's link) writes for many employers, so its domain alone says nothing."""
+    from career_resolve import owned_registrable_domain
+    frm = verify_mail._sender_site(mail["sender"])
+    return (frm in c.get("known", ()) or owned_registrable_domain(f"https://{frm}/", c["company"])
+            or _names_company(c["company"], f"{parseaddr(mail['sender'])[0]}\n{text}"))
 
 
 def _html_to_text(raw: str) -> str:
@@ -197,7 +210,9 @@ def _pick(cands: list, mail: dict) -> dict | None:
         if named:
             return c if title_matches(c["title"], named, need=0.75) else None
         other = _other_title(text, c["company"])  # a receipt for another job there proves nothing about this one
-        return c if not other or title_matches(c["title"], text, need=0.75) else None
+        if not title_matches(c["title"], text, need=0.75) and (other or not _about_employer(c, mail, text)):
+            return None
+        return c
     titled = [c for c in fits if c["title"] and title_matches(c["title"], text, need=0.75)]
     if len(titled) == 1:
         return titled[0]
@@ -216,7 +231,8 @@ def _pick(cands: list, mail: dict) -> dict | None:
 
 
 def _maybe(cands: list, mail: dict) -> list:
-    """Open attempts this receipt could belong to although it does not prove it: the owner is asked, nothing is recorded."""
+    """Open attempts this receipt could belong to although it does not prove it, the likeliest first. The owner is asked
+    about the first one only; nothing is recorded."""
     text = f"{mail['subject']}\n{_html_to_text(mail['body'])}"
     if not _is_receipt(text):
         return []
@@ -224,9 +240,10 @@ def _maybe(cands: list, mail: dict) -> list:
     for c in cands:
         if c["open"] and mail["sent_at"] >= c["attempt_at"] - SKEW and _from_employer(c, mail["sender"], text):
             named = _named_title(text, c["company"]) or _other_title(text, c["company"])
-            if not named or title_matches(c["title"], named, need=0.4):
-                out.append(c)
-    return out
+            titled = bool(c["title"]) and title_matches(c["title"], named or text, need=0.4 if named else 0.75)
+            if titled or not named and _about_employer(c, mail, text):
+                out.append((not titled, mail["sent_at"] - c["attempt_at"], c))  # a receipt follows its application closely
+    return [c for *_, c in sorted(out, key=lambda x: x[:2])]
 
 
 def _mail_key(mail: dict) -> str:
@@ -234,24 +251,48 @@ def _mail_key(mail: dict) -> str:
     return hashlib.sha256((mail["message_id"] or f"{subject}|{mail['sent_at']}").encode()).hexdigest()[:16]
 
 
-def _ask(c: dict, mail: dict, profile: dict) -> None:
-    """Keep the mail with the attempt: the review card then asks 'Is this for this job?', answered with one tap."""
+def _offered(db, key: str) -> bool:
+    """This mail was put to the owner before, for whatever job."""
+    import alerts
+    db.execute(alerts._SCHEMA)
+    return bool(db.execute("SELECT 1 FROM alerts WHERE key=? OR key LIKE ?", (f"maybe_receipt:{key}", f"maybe_receipt:%:{key}")).fetchone()
+                or db.execute("SELECT 1 FROM application_tasks WHERE instr(result,?) AND (instr(result,'\"maybe_receipt\"') "
+                              "OR instr(result,'\"not_receipts\"'))", (f'"{key}"',)).fetchone())
+
+
+def _ask(c: dict, mail: dict, others: list) -> None:
+    """Keep the mail with the attempt: the review card then asks 'Is this for this job?', answered with one tap.
+    others: open attempts it could belong to as well; the card names them, so a Yes is not given to the wrong one."""
     import alerts
     subject = " ".join(str(mail["subject"]).split())[:120]
     key = _mail_key(mail)
     receipt = {"key": key, "subject": subject, "from": parseaddr(mail["sender"])[1][:120],
-               "at": datetime.fromtimestamp(mail["sent_at"], timezone.utc).isoformat(timespec="seconds")}
+               "at": datetime.fromtimestamp(mail["sent_at"], timezone.utc).isoformat(timespec="seconds"),
+               **({"also": [{"job_id": o["job_id"], "title": o["title"], "company": o["company"]} for o in others[:5]]} if others else {})}
     with core.db() as db:
+        db.execute("BEGIN IMMEDIATE")
+        if _offered(db, key):
+            return
         changed = db.execute("UPDATE application_tasks SET result=? WHERE id=? AND state=?",
                              (json.dumps({**c["result"], "maybe_receipt": receipt}), c["task_id"], c["state"])).rowcount
         if changed:
-            alerts.queue(f"maybe_receipt:{c['task_id']}:{key}", "Is this for this job?",
-                         f"{c['company']}: \"{subject}\" may confirm your application for {c['title']}. Open the job and tap Yes or No.",
+            also = f" You also have an open application there for {others[0]['title']}." if others else ""
+            alerts.queue(f"maybe_receipt:{key}", "Is this for this job?",
+                         f"{c['company']}: \"{subject}\" may confirm your application for {c['title']}.{also} Open the job and tap Yes or No.",
                          db=db, kind="review", job_id=c["job_id"])
-    c["result"]["maybe_receipt"] = receipt
+            c["result"]["maybe_receipt"] = receipt
 
 
-def refuse_receipt(db, job_id: int) -> bool:
+def _withdraw(c: dict, key: str) -> None:
+    """An older version put one mail to several jobs: the question goes from the job it does not fit. The job stays open."""
+    with core.db() as db:
+        db.execute("BEGIN IMMEDIATE")
+        if ((c["result"].get("maybe_receipt") or {}).get("key") == key and refuse_receipt(db, c["job_id"], key)):
+            c["result"].pop("maybe_receipt", None)
+            c["result"]["not_receipts"] = [*c["result"].get("not_receipts", []), key][-50:]
+
+
+def refuse_receipt(db, job_id: int, key: str = "") -> bool:
     """The owner says the offered mail is not for this job: the attempt stays open and this mail is not offered for it again."""
     row = db.execute("SELECT id,result FROM application_tasks WHERE job_id=? ORDER BY id DESC LIMIT 1", (job_id,)).fetchone()
     try:
@@ -259,7 +300,7 @@ def refuse_receipt(db, job_id: int) -> bool:
     except ValueError:
         return False
     receipt = result.pop("maybe_receipt", None) if isinstance(result, dict) else None
-    if not receipt:
+    if not receipt or key and receipt.get("key") != key:
         return False
     result["not_receipts"] = [*result.get("not_receipts", []), receipt.get("key") or receipt.get("at")][-50:]
     db.execute("UPDATE application_tasks SET result=? WHERE id=?", (json.dumps(result), row["id"]))
@@ -297,7 +338,7 @@ def candidates(days: int, now=time.time) -> list:
             out.append({"task_id": r["id"], "job_id": r["job_id"], "state": r["state"], "method": r["method"],
                         "target_url": r["target_url"], "title": r["title"] or "", "company": r["company"] or "",
                         "attempt_at": _ts(started), "result": result, "open": is_open,
-                        "sites": _employer_sites(db, job, r["target_url"])})
+                        "sites": _employer_sites(db, job, r["target_url"]), "known": _known_sites(db, r["company"])})
     return out
 
 
@@ -347,9 +388,13 @@ def reconcile(profile: dict, days: int = 14, imap_factory=None, now=time.time) -
         if c and c["open"] and _confirm(c, mail):
             c["open"] = False  # now an applied attempt: still competes for later mails
             out["confirmed"].append(c["job_id"])
-        elif not c:
-            for maybe in _maybe(everyone, mail):
-                if not maybe["result"].get("maybe_receipt") and _mail_key(mail) not in maybe["result"].get("not_receipts", []):
-                    _ask(maybe, mail, profile)
+        fits = _maybe(everyone, mail) if not c else []
+        key = _mail_key(mail)
+        for other in everyone:
+            if other["open"] and (not fits or other is not fits[0]) and (other["result"].get("maybe_receipt") or {}).get("key") == key:
+                _withdraw(other, key)
+        for maybe in fits[:1]:
+            if not maybe["result"].get("maybe_receipt"):
+                _ask(maybe, mail, fits[1:])
     out["skipped"] = len(cands) - len(out["confirmed"])
     return out

@@ -604,6 +604,7 @@ def answer_or_remember(rid: int, value: str) -> dict:
 def _still_unsent(r: dict) -> bool:
     """True when the application that asked this question has sent nothing yet, so the late answer still reaches it:
     a form being filled reads saved answers again, and a stopped one is opened again now that its answer exists."""
+    import autopilot
     import selected_apply
     run_id, label = str(r.get("run_id") or ""), str(r.get("job") or "").strip()
     if not run_id or not label:
@@ -611,7 +612,7 @@ def _still_unsent(r: dict) -> bool:
     try:
         with core.db() as db:
             rows = db.execute(
-                "SELECT t.state, t.result, j.title, j.company, j.status FROM application_tasks t JOIN jobs j ON j.id=t.job_id "
+                "SELECT t.id AS task_id, t.state, t.result, j.* FROM application_tasks t JOIN jobs j ON j.id=t.job_id "
                 "WHERE t.run_id=? AND t.dry_run=0 AND t.state IN ('running','requires_input','retryable')", (run_id,)).fetchall()
     except Exception:  # noqa: BLE001 - this only words the message; the answer is saved
         return False
@@ -628,7 +629,14 @@ def _still_unsent(r: dict) -> bool:
         except ValueError:
             continue
         if isinstance(result, dict) and result.get("submission_attempted") is False:
-            return True
+            job = dict(row)
+            try:  # "it goes on with your answer" is said only when nothing else keeps the job out of the next run
+                profile = core.load_profile()
+                with core.db() as db:
+                    return not selected_apply.job_ineligible_reason(db, job, selected_apply.route(job), autopilot.cfg(profile), False,
+                                                                    profile=profile, owner_retry=True)[0]
+            except Exception:  # noqa: BLE001 - not known: nothing is promised
+                return False
     return False
 
 

@@ -54,7 +54,7 @@ def apply_to_jobs(a):
         if type(fresh) is not bool:
             raise ValueError("fresh_preview must be true or false")
         return selected_apply.enqueue(p, selected_apply.job_ids(a.get("job_ids")),
-                                      selected_apply.dry_mode(a.get("dry_run"), p), fresh_preview=fresh)
+                                      selected_apply.dry_mode(a.get("dry_run"), p), fresh_preview=fresh, by_owner=True)
     except ValueError as exc:
         return {"error": str(exc)}
 
@@ -139,6 +139,10 @@ def career_apply(a):
     if autopilot.stopped():
         return {"error": "Applications are paused."}
     params = {"dry": bool(dry), "job_ids": a.get("job_ids"), "limit": a.get("limit", 3), "resolve_links": True}
+    if a.get("job_ids") and not dry:  # chosen by the owner: an answer he took back no longer holds them
+        import durable
+        with core.db() as db:
+            durable.release_hold(db, a["job_ids"])
     import browser_runtime
     env = {"PYTHONUNBUFFERED": "1", "PLAYWRIGHT_BROWSERS_PATH": browser_runtime.subprocess_browsers_path(core.ROOT)}
     r = core.spawn("career-apply", [core.PY, str(core.ROOT / "hub" / "career_apply.py"), json.dumps(params)], core.ROOT, env, bool(dry),

@@ -27,8 +27,11 @@ APPLIED = {"status": "applied", "submission_attempted": True, "submission_confir
 
 
 # ---------------------------------------------------------------- jobs the owner selected go on after a crash
-def crash(ids, prof, spawned, monkeypatch, stage="navigation"):
-    run_until_killed(ids, prof, spawned, monkeypatch, lambda j: sa.report_stage(j, stage))
+def crash(ids, prof, spawned, monkeypatch, stage="navigation", pressed=False):
+    def at(j):
+        j["_apply_progress"] = {"submission_attempted": pressed}  # the form filler sets it before every click that can send
+        sa.report_stage(j, stage)
+    run_until_killed(ids, prof, spawned, monkeypatch, at)
 
 
 def waiting(ids):
@@ -47,7 +50,7 @@ def test_selected_jobs_go_on_in_the_owners_order(prof, spawned, monkeypatch):
 
 def test_what_may_have_been_sent_is_not_continued(prof, spawned, monkeypatch):
     ids = [job(1), job(2)]
-    crash(ids, prof, spawned, monkeypatch, stage="apply_click")
+    crash(ids, prof, spawned, monkeypatch, stage="apply_click", pressed=True)
     assert sa.continue_selected(prof)["continued"] == ids[1:] and task(ids[0])["state"] == "needs_review"
 
 
@@ -140,16 +143,18 @@ def test_old_outage_jobs_are_listed_and_retried_only_by_the_owner(world):
 
 # ---------------------------------------------------------------- a mail that is probably the receipt
 def test_a_probable_receipt_is_asked_about_and_never_confirms(world, pushes):
-    a, b = _uncertain("Data Engineer"), _uncertain("Platform Engineer")  # two open attempts, a mail that names no job
+    a, b = _uncertain("Data Engineer", ago=2 * 3600), _uncertain("Platform Engineer")  # two open attempts, a mail that names no job
     mail = raw("Globex <jobs@globex.com>", "Thank you for applying", "Thank you for applying to Globex. We received your application.")
     for _ in range(2):
         apply_confirm.reconcile(ME, imap_factory=lambda: Imap([mail]))
     assert _state(a) == _state(b) == "form_unconfirmed"
     cards = {i["job_id"]: i for i in review_inbox.items()}
-    assert set(cards) == {a, b} and all(c["need"] == "check_sent" and "Is this for this job?" in c["reason"] for c in cards.values())
+    assert set(cards) == {a, b} and all(c["need"] == "check_sent" for c in cards.values())
+    asked = [i for i in cards if "Is this for this job?" in cards[i]["reason"]]
+    assert asked == [a] and "Platform Engineer" in cards[a]["reason"]  # one mail, one question; it names the other job
     import alerts
     alerts.deliver(ME)
-    assert len(pushes) == 2
+    assert len(pushes) == 1
     review_inbox.act("mark_applied", [a])  # one tap
     assert _state(a) == "applied" and _state(b) == "form_unconfirmed"
 

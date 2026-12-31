@@ -221,6 +221,9 @@ Future<void> _open(
   double text = 1,
   ThemeMode mode = ThemeMode.light,
   NrPalette palette = NrPalette.blue,
+
+  /// As on the phone: what failed is asked for again by itself.
+  bool retries = false,
 }) async {
   tester.view.physicalSize = size;
   tester.view.devicePixelRatio = 1;
@@ -232,7 +235,7 @@ Future<void> _open(
   await tester.pumpWidget(
     ProviderScope(
       key: UniqueKey(),
-      retry: (_, _) => null,
+      retry: retries ? null : (_, _) => null,
       overrides: [
         clientProvider.overrideWithValue(testClient(handler: world.answer)),
         receiptStoreProvider.overrideWithValue(receipts ?? _Receipts()),
@@ -950,6 +953,31 @@ void main() {
       'outage_jobs': [_outage(1), _outage(2)],
     };
 
+    testWidgets('keeps the page while the lost connection is tried again', (
+      tester,
+    ) async {
+      final w = _World()..decisions = both();
+      await _open(tester, w, at: '/decisions', retries: true);
+      w
+        ..offline = {'decide_message', 'waiting_decisions'}
+        ..slow = {'waiting_decisions': const Duration(milliseconds: 300)};
+      await tester.tap(_key('sent-email-7'));
+      // Each failed look is followed by another one, with a longer pause.
+      for (var i = 0; i < 80; i++) {
+        await tester.pump(const Duration(milliseconds: 100));
+        expect(_key('unsure-email-7'), findsOneWidget, reason: '$i');
+        expect(_key('unsure-whatsapp-8'), findsOneWidget, reason: '$i');
+      }
+      expect(w.sent('waiting_decisions').length, greaterThan(3));
+      expect(find.textContaining('could not be refreshed'), findsOneWidget);
+      expect(find.textContaining('Noted as'), findsNothing);
+      w.offline = {};
+      await tester.pump(const Duration(seconds: 7));
+      await _settle(tester);
+      expect(find.textContaining('could not be refreshed'), findsNothing);
+      await _close(tester);
+    });
+
     testWidgets('sees that a slow server is still working', (tester) async {
       final w = _World()
         ..decisions = both()
@@ -1137,6 +1165,23 @@ void main() {
       await _tap(tester, find.text('Save answers'));
       expect(find.text('Not sent: 1 answer missing.'), findsWidgets);
       expect(find.textContaining('Your answers are saved'), findsNothing);
+      await _close(tester);
+    });
+
+    testWidgets('a saved answer is no longer counted as open', (tester) async {
+      final w = _World()
+        ..review = [_asking(3, paused: true)]
+        ..questions = [
+          for (var i = 3; i <= 5; i++)
+            {'id': i, 'question': 'Q$i', 'answer': ''},
+        ];
+      await _open(tester, w, at: '/jobs?stage=review&job_id=3');
+      expect(find.text('Answer 3 questions'), findsOneWidget);
+      await tester.enterText(_key('review-question-answer-3'), '30 days');
+      await _settle(tester);
+      await _tap(tester, find.text('Save answers'));
+      await _settle(tester);
+      expect(find.text('Answer 2 questions'), findsOneWidget);
       await _close(tester);
     });
 

@@ -472,15 +472,18 @@ class _ReviewWhatsNeededSectionState
   /// question is still open after it: then nothing may go on without it.
   Future<int> _saveAnswers() async {
     var saved = 0;
+    // The sheet can be closed while the answer is on its way.
+    final app = ProviderScope.containerOf(context, listen: false);
     for (final q in _questions) {
       final id = int.tryParse('${q['id'] ?? ''}');
       final answer = id == null ? '' : _answerFor(id);
       if (id == null || answer.isEmpty) continue;
       final closed = await saveFormAnswer(ref, id, answer);
       _drafts.write('review', id, _asked[id], null);
+      // Home and the Jobs list count the questions that are still open.
+      app.invalidate(pendingQuestionsProvider);
       if (!mounted) return saved;
       if (!closed) {
-        ref.invalidate(pendingQuestionsProvider);
         ref.invalidate(reviewProvider);
         setState(() {
           _controllers[id]?.clear();

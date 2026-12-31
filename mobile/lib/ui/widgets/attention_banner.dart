@@ -192,6 +192,9 @@ class _AttentionBannerState extends ConsumerState<AttentionBanner>
             content: Text(
               closed
                   ? 'Sent. NextRole is carrying on.'
+                  // A government id. It is held for this one form.
+                  : result['once'] == true
+                  ? 'Kept only for this application, for one day at most. It is not used anywhere else.'
                   : result['continues'] == true
                   ? 'Saved. The application will continue with it.'
                   : result['already_answered'] == true

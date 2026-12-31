@@ -128,6 +128,9 @@ extension NrAsyncPage<T> on AsyncValue<T> {
     required List<Widget> Function(T value) data,
   }) => when(
     skipLoadingOnRefresh: true,
+    // After a failed refresh the list is asked for again by itself, several
+    // times. That is no first load: what is on screen stays.
+    skipLoadingOnReload: keepsOldValue,
     skipError: keepsOldValue,
     loading: loading,
     error: (error, _) => [ErrorPanel(error: error, onRetry: onRetry)],

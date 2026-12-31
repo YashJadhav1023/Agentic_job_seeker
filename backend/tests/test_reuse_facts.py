@@ -179,3 +179,9 @@ def test_the_gate_of_the_master_prompt_decides_what_reaches_the_model(monkeypatc
     monkeypatch.setattr(master_profile_qa, "is_hard_gated", lambda *a, **k: "")
     assert send(question)
     assert not any(send(x) for x in ("What is your expected salary?", "What is your gender?", "Do you consent to the processing of your personal data?", "Do you have any other job offers?", "Do you hold a valid passport number?"))
+
+
+def test_a_common_word_in_the_name_of_an_employer_does_not_bind_a_question_to_it():
+    question = "Do you have experience managing Linux systems?"
+    assert told(question, "Yes", YN, job={**HERE, "company": "Bluepeak Systems"}) == "Yes"
+    assert form_qa.is_portable(question, "Acorn Systems") and not form_qa.is_portable("Do you use Acorn at home?", "Acorn Systems") and not form_qa.is_portable("Have you used Cloud before?", "Cloud Ltd")

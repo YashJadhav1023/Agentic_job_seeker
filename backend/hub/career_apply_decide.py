@@ -687,17 +687,22 @@ def _listed_years(a, F: dict) -> float | None:
 
 def _standing(d: dict, ruled, F: dict, job: dict) -> tuple | None:
     """The answer he gave this employer to the same matter, else what he decided for every employer."""
-    if (told := _told_this_employer(ruled, job)) is not None:
+    told, near = _told_this_employer(ruled, job)
+    if told is not None:
         return _said(d, ruled.asked, told[0], f"saved answer (from: {told[1]})", F)
     fact = question_standing.fact(ruled, F, _certain_place(job))
+    if fact and (not fact.value) in near:
+        return None  # he told this employer something else about nearly the same: he is asked
     return _shown_as(d, ruled.asked, fact, "your standing answer") if fact else None
 
 
-def _told_this_employer(ruled, job: dict) -> tuple[str, str] | None:
+def _told_this_employer(ruled, job: dict) -> tuple[tuple[str, str] | None, set]:
+    """(his reply to the same question and its words, what he said to others on the same matter)"""
     import form_qa
+    near = set()
     company, place = str(job.get("company") or ""), str(job.get("location") or "")
     if form_qa._hidden_employer(company):
-        return None
+        return None, near
     for row in form_qa._saved_rows():  # newest first
         if form_qa.key(row["company"]) != form_qa.key(company) or row["context"] or row["multi"] or explicit_bool(row["answer"]) is None:
             continue
@@ -706,8 +711,10 @@ def _told_this_employer(ruled, job: dict) -> tuple[str, str] | None:
             continue  # office days in another country
         same = question_standing.read({"label": row["question"], "kind": "radio", "options": [{"text": "Yes"}, {"text": "No"}]}, job)
         if same and question_standing.alike(same, ruled):
-            return str(row["answer"]), row["question"]
-    return None
+            return (str(row["answer"]), row["question"]), near
+        if same and same.rule == ruled.rule:
+            near.add(explicit_bool(row["answer"]))
+    return None, near
 
 
 def form_qa_saved(F: dict, d: dict, job: dict) -> str | None:

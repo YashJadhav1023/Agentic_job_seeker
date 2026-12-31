@@ -196,7 +196,11 @@ def _worked(plain: str, english: str) -> tuple[tuple, str] | None:
     m = _WORKED.fullmatch(plain)
     if not m:
         return None
-    text, kind = (m[1] or m[2]).strip(), ""
+    text, kind, how = (m[1] or m[2]).strip(), "", plain[:m.start(1 if m[1] else 2)]
+    if re.match(r"(?:are you|do you) (?:an? )?(?:currently|presently|now|current)\b(?!.*\b(?:or|ever|former|formerly|previous|previously|past)\b)", how):
+        return None  # where he works now is another question than where he ever worked
+    if re.search(r"\b(?:contractor|intern|consultant|contracted|interned)\b", how) and not re.search(r"\b(?:employees?|employed|work(?:ed|ing)?)\b", how):
+        kind = "one kind"
     for _ in range(3):
         text = _SPAN.sub("", f" {text}").strip()
         if any_kind := _ANY_KIND.search(f" {text}"):
@@ -219,13 +223,16 @@ def _worked(plain: str, english: str) -> tuple[tuple, str] | None:
     return tuple(named), kind
 
 
+# The words that make two questions about one matter different: 3 days or at least 3, 3 months or 3 years, employee or contractor.
+_DETAIL = re.compile(rf"\b(?:\d+|once|twice|(?:half|part|full) |days?|weeks?|months?|years?|least|minimum|maximum|most|more|less|up to|every|night|first degree|blood|spouse|partner|parents?|siblings?|child(?:ren)?|brothers?|sisters?|"
+                     rf"confidentiality|disclosure|nda|compete|solicit\w*|hybrid|on ?site|remote|freelance\w*|directors?\w*|board|trustee|employees?|employed|contract\w*|intern\w*|consult\w*|temp\w*|apprentice|trainee|currently|former|virtual|video|phone|{_ZONE})\b")
+
+
 def alike(one: Ruled, other: Ruled) -> bool:
     """Is a reply to one question a reply to the other? Two days in the office are not five, a confidentiality clause is no non-compete."""
     def detail(r: Ruled) -> tuple:
-        if r.rule in ("worked_at_company_before", "work_requirements"):
-            return (r.note,)
-        return tuple(sorted(set(re.findall(rf"\b(?:\d+|once|twice|night|first degree|blood|spouse|parents?|confidentiality|disclosure|nda|hybrid|{_ZONE})\b", r.note))))
-    return (one.rule, one.cities, one.employers, detail(one)) == (other.rule, other.cities, other.employers, detail(other))
+        return r.rule, r.cities, r.employers, tuple(sorted({w.strip().rstrip("s") for w in _DETAIL.findall(qm._fold(qm.clean(r.asked.english)))}))
+    return detail(one) == detail(other)
 
 
 def _decided(F: dict, name: str) -> bool | None:

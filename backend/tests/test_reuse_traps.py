@@ -9,7 +9,7 @@ import pytest
 import career_apply_fields as caf
 import form_qa
 import career_apply_decide as cad
-from test_reuse_wordings import ASHA, ASK, HAMBURG, JONAS, PUNE, REMOTE, YN, answered
+from test_reuse_wordings import ASHA, ASK, GAMMA, HAMBURG, JONAS, PUNE, REMOTE, YN, answered
 
 # Every decision made, so that nothing below is asked only because a decision is missing.
 DECIDED = {**copy.deepcopy(ASHA), "answer_rules": {**dict.fromkeys(ASHA["answer_rules"], True), "relatives_at_company": False, "worked_at_company_before": False, "other_paid_work": False, "restrictive_agreement": False}}
@@ -150,3 +150,21 @@ def test_no_bare_or_cut_amount_reaches_an_employer_abroad(field):
 
 def test_the_other_person_and_his_rules():
     assert answered(JONAS, HAMBURG, "Are you open to a fixed-term contract?", YN) == "Yes" and answered(JONAS, HAMBURG, "Do you have any relatives working at Elbe Hospital?", YN) is ASK
+
+
+@pytest.mark.parametrize("asked, reply, label", [("Are you available for a 3 month contract?", "No", "Are you available for a 3 year contract?"), ("Are you willing to work in our office 3 days a week?", "No", "Are you willing to work in our office at least 3 days a week?"),
+                                                 ("Do you do any freelance work outside your main job?", "Yes", "Are you a director of another company?")])
+def test_a_nearly_same_question_he_answered_against_the_rule_is_asked(asked, reply, label):
+    person = {**DECIDED, "answer_rules": {**DECIDED["answer_rules"], "fixed_term_contract": True}}
+    standing = answered(person, PUNE, label, YN)
+    assert standing not in (ASK, reply)
+    for told, expected in ((reply, "unresolved"), (standing, "choose")):
+        form_qa.remember(asked, told, PUNE["company"], location=PUNE["location"], options=list(YN))
+        F = {**caf.facts(copy.deepcopy(person)), "qa": form_qa.answers(PUNE["company"], location=PUNE["location"])}
+        assert cad.decide({"kind": "radio", "label": label, "options": [{"text": o, "value": o} for o in YN], "required": True, "need": "yes"}, F, dict(PUNE))[0] == expected
+
+
+@pytest.mark.parametrize("label, expected", [("Are you currently an employee of Gamma Works?", "No"), ("Have you ever been a contractor of Gamma Works?", ASK), ("Have you ever been an intern at Gamma Works?", ASK), ("Have you ever been employed by Gamma Works?", "Yes"),
+                                             ("Were you previously employed by Gamma Works?", "Yes")])
+def test_where_he_works_now_and_as_what_are_other_questions_than_where_he_ever_worked(label, expected):
+    assert answered(DECIDED, GAMMA, label, YN) == expected

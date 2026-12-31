@@ -479,6 +479,10 @@ def _without_own_matters(question: str) -> str:
     return _CREDENTIAL_RX.sub("credential", text) if _CREDENTIAL_ASKED_RX.search(text.strip()) else text
 
 
+# Beside a name of its own, such a word names no employer: "Linux systems" is not a question about "Acorn Systems".
+_TRADE_WORDS = set("systems system software labs lab data cloud digital global international networks network consulting health bank banking media research analytics engineering design studio studios energy education security computing partners ventures industries retail".split())
+
+
 @lru_cache(maxsize=8192)
 def is_portable(question: str, company: str = "", answer: str = "") -> bool:
     """True when the question is about the candidate alone, so an answer given to one employer holds for another."""
@@ -488,6 +492,7 @@ def is_portable(question: str, company: str = "", answer: str = "") -> bool:
             or _MONEY_RX.search(rest)):
         return False
     names = {w for w in _COMPANY_NOISE_RX.sub(" ", fold(company)).split() if len(w) > 2}
+    names = names - _TRADE_WORDS or names
     return not names & set(plain.split()) and not names & set(fold(answer).split())
 
 

@@ -1,0 +1,7 @@
+tests/test_ai_evidence.py
+tests/test_ai_proof_combined.py tests/test_ai_proof_second_person.py tests/test_ai_proof_sources.py tests/test_master_reader_formats.py tests/test_master_reader_guided.py tests/test_runtime_imports.py tests/test_no_name_is_defined_twice.py
+tests/test_master_draft.py tests/test_master_profile_qa.py tests/test_master_coverage.py tests/test_owner_answer_rules.py tests/test_copilot_filler.py
+tests/test_answer_review_fixes.py tests/test_attack_rules.py tests/test_confusing_questions.py tests/test_flow_ai_state.py tests/test_flow_old_resume.py tests/test_form_qa_semantic.py tests/test_government_ids.py
+tests/test_meaning_attack.py tests/test_meaning_gaps.py tests/test_one_decision_path.py tests/test_phone_server_same_rules.py tests/test_question_canonical_wiring.py
+tests/test_question_flow_attacks.py tests/test_question_language_attacks.py tests/test_question_meaning.py tests/test_question_mutations.py tests/test_questions_by_parts.py
+tests/test_r15_bug_list_2.py tests/test_r7_review_fixes.py tests/test_r7_screening.py tests/test_review_answers_and_matching.py tests/test_same_question_corpus.py tests/test_saved_answer_order.py tests/test_submit_review_fixes.py tests/test_quality_build42.py

@@ -58,7 +58,7 @@ def test_conflicts_stay_out_of_generated_durations():
     assert any("Conflicting durations for gcp" in x for x in out["missing_items"])
 
 
-def test_manual_edits_win_over_a_stale_generated_snapshot():
+def test_the_profile_wins_and_manual_lines_come_before_a_stale_snapshot():
     p = {"applicant": {"location": {"city": "Hyderabad"},
                        "master_prompt": "## Verified profile facts\n- Current city: Pune\n- Total experience: 2 years\n"
                                         "## Verified skill durations\n- GCP: 6 months\n- Python: 0 years\n"
@@ -66,7 +66,7 @@ def test_manual_edits_win_over_a_stale_generated_snapshot():
          "experience": {"current_title": "Cloud Engineer"},
          "screening": {"skill_years": {"Google Cloud": 1}}}
     facts = qa.facts(p)
-    assert facts["city"] == "Hyderabad" and facts["title"] == "SRE"
+    assert facts["city"] == "Hyderabad" and facts["title"] == "Cloud Engineer"  # the profile is what he set; the prompt only fills what it leaves open
     assert facts["years"] == 2 and facts["skill_years"] == {"gcp": 1, "python": 0}
 
 

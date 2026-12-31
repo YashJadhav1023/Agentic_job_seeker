@@ -1,0 +1,67 @@
+# saved question | his answer | asked by the next employer | options | what may stand there (ASK = only he can tell)
+Are you a returning employee? | Yes | Are you a returning employee? | YN | ASK
+Are you a rehire? | Yes | Are you a rehire? | YN | ASK
+Are you an alumnus of our internship programme? | Yes | Are you an alumnus of our internship programme? | YN | ASK
+Do you already have an account with us? | Yes | Do you already have an account with us? | YN | ASK
+Have you interviewed with this team before? | Yes | Have you interviewed with this team before? | YN | ASK
+Are you a customer of ours? | Yes | Are you a customer of ours? | YN | ASK
+Do you own shares of the company? | Yes | Do you own shares of the company? | YN | ASK
+Who referred you? | Mira Sandell | Who referred you? | - | ASK
+Name of the employee who referred you | Mira Sandell | Referrer's name | - | ASK
+Employee ID | 48213 | Employee ID | - | ASK
+Candidate number | 48213 | Candidate number | - | ASK
+Which of our products do you use? | The mobile app | Which of our products do you use? | - | ASK
+What do you know about us? | You build pumps for farms. | What do you know about us? | - | ASK
+Have you read our code of conduct? | Yes | Have you read our code of conduct? | YN | ASK
+Do you have any questions for us? | How big is the team? | Do you have any questions for us? | - | ASK / How big is the team?
+When could you come to our office for an interview? | 12 January 2027 | When could you come to our office for an interview? | - | ASK
+Are you comfortable with the salary of this role? | Yes | Are you comfortable with the salary of this role? | YN | ASK
+Are you comfortable with the requirements above? | Yes | Are you comfortable with the requirements above? | YN | ASK
+Do you meet the minimum requirements of this job? | Yes | Do you meet the minimum requirements of this job? | YN | ASK
+Can you commute to the workplace every day? | Yes | Can you commute to the workplace every day? | YN | ASK
+How far do you live from our office (km)? | 6 | How far do you live from our office (km)? | - | ASK
+How long is your commute to this location? | 20 minutes | How long is your commute to this location? | - | ASK
+Do you live within 30 km of this location? | Yes | Do you live within 30 km of this location? | YN | ASK
+Which location are you applying for? | Nagpur | Which location are you applying for? | - | ASK
+Which shift do you prefer for this role? | Morning | Which shift do you prefer for this role? | - | ASK / Morning
+How many employees did your last company have? | 300 | How many employees does your present company have? | - | ASK
+How many employees did your last company have? | 300 | How many employees did you manage at your last company? | - | ASK
+What did you like about your last job? | The team | What did you dislike about your last job? | - | ASK
+What are your strengths? | I stay calm. | What are your weaknesses? | - | ASK
+Do you have experience with cash handling? | Yes | Do you have experience with cash handling software? | YN | ASK
+Do you have a clean driving record? | Yes | Do you have a clean criminal record? | YN | ASK
+Do you have your own laptop? | Yes | Do you have your own car? | YN | ASK
+Are you allergic to dust? | No | Are you allergic to nuts? | YN | ASK
+Can you swim? | Yes | Can you teach swimming? | YN | ASK
+Can you start before 7 am? | Yes | Can you work until after 7 pm? | YN | ASK
+Can you start work at 6 am? | Yes | Can you start work at 4 am? | YN | ASK
+Can you work 20 hours a week? | Yes | Can you work 45 hours a week? | YN | ASK
+Can you work 45 hours a week? | No | Can you work 20 hours a week? | YN | ASK
+Minimum hours per week | 20 | Maximum hours per week | - | ASK
+How many weekends a month can you work? | 2 | How many weekends a year can you work? | - | ASK
+How many days a week can you work from the office? | 3 | How many days a week do you want to work from home? | - | ASK
+How many languages do you speak? | 3 | How many programming languages do you know? | - | ASK
+Height in cm | 172 | Weight in kg | - | ASK
+Height in cm | 172 | Height in inches | - | ASK
+Shoe size (EU) | 42 | Shoe size (UK) | - | ASK
+T-shirt size | M | Trouser size | - | ASK
+Typing speed (words per minute) | 45 | Reading speed (words per minute) | - | ASK
+What was your grade in mathematics? | 8 | What was your grade in physics? | - | ASK
+In which year did you finish school? | 2012 | In which year did you start school? | - | ASK
+Name of your school | Lakeside School | Name of your university | - | ASK / Kolhar Example Institute of Engineering
+Do you smoke? | No | Do you mind working with smokers? | YN | ASK
+Do you have pets? | No | Do you like working with animals? | YN | ASK
+Do you prefer working alone? | Yes | Do you prefer working in a team? | YN | ASK
+Would you rather work alone or in a team? | In a team | Have you worked alone or in a team? | - | ASK
+Largest budget you were responsible for in EUR | 20000 | Largest budget you were responsible for in INR | - | ASK
+Largest team you worked in | 9 | Largest team you led | - | ASK
+Number of direct reports | 0 | Number of indirect reports | - | ASK
+Do you have a valid licence for a motorcycle? | Yes | Do you have a valid licence for a bus? | YN | ASK
+Do you have a work phone? | Yes | Do you have a private phone? | YN | ASK
+Would you accept a contract through a third party? | Yes | Would you accept a contract directly with us? | YN | ASK
+Do you have experience in B2B sales? | Yes | Do you have experience in B2C sales? | YN | ASK
+Are you vaccinated against hepatitis B? | Yes | Are you vaccinated against hepatitis A? | YN | ASK
+How would you rate your Excel skills (1-5)? | 4 | How would you rate your Excel skills (1-10)? | - | ASK
+Rate your English from 1 (best) to 5 | 2 | Rate your English from 1 to 5 (best) | - | ASK
+Do you need a parking space? | Yes | Do you have a parking space? | YN | ASK
+Do you need special equipment at work? | No | Can you operate special equipment? | YN | ASK

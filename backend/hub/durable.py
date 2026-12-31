@@ -102,8 +102,10 @@ def attempt(raw) -> dict | None:
 
 
 def may_be_sent(stage: dict | None) -> bool:
-    """Something of this attempt may already have left: the form filler said so, or a click on Apply / Submit came last."""
-    return bool(stage) and (bool(stage.get("attempted")) or stage.get("stage") in ("apply_click", "drawer", "confirmation"))
+    """Something of this attempt may already have left: the form filler said so, or the page after Submit was reached.
+    "apply_click" without that word is the button that only opens the form: selected_apply._before_acting never lets the
+    filler press a button that can send before `attempted` is stored."""
+    return bool(stage) and (bool(stage.get("attempted")) or stage.get("stage") in ("drawer", "confirmation"))
 
 
 def set_stage(task_id: int, stage: str, *, attempted: bool = False, waiting: dict | None = None, unless=None):
@@ -137,6 +139,111 @@ def decision(db, job_id: int, task_id: int) -> str:
     row = db.execute("SELECT value FROM kv WHERE key=?", (_decision_key(job_id),)).fetchone()
     data = attempt(row[0]) if row else None
     return str(data.get("decision") or "") if data and task_id <= int(data.get("task") or 0) else ""
+
+
+# ---------------------------------------------------------------- taking back a tap ("applied", "not sent")
+# table -> (key column, columns a tap can change); an undo puts exactly these back.
+_TAP_TABLES = {"jobs": ("id", ("status", "reason")), "application_tasks": ("id", ("state", "result", "updated_at")),
+               "applications": ("url", ("platform", "title", "company", "location", "status", "at")),
+               "phone_handoffs": ("event", ("job_id", "recorded_at")), "kv": ("key", ("value",)),
+               "form_attempts": ("id", ("job_id", "at", "status", "reason", "screenshot", "dry"))}
+HOLD_REASON = ("You took back your answer about this job, so the app does not apply by itself. "
+               "Tap Apply or Retry when you want it to.")
+
+
+def _kv(db, key: str):
+    row = db.execute("SELECT value FROM kv WHERE key=?", (key,)).fetchone()
+    try:
+        return json.loads(row[0]) if row else None
+    except (TypeError, ValueError):
+        return None
+
+
+def _put(db, key: str, value) -> None:
+    db.execute("INSERT INTO kv(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value", (key, json.dumps(value)))
+
+
+def _tap_rows(db, job_id: int, urls, keys) -> dict:
+    where = {"jobs": ("id=?", (job_id,)), "application_tasks": ("job_id=?", (job_id,)), "phone_handoffs": ("job_id=?", (job_id,)),
+             "form_attempts": ("job_id=?", (job_id,)),
+             "applications": ("url IN (SELECT value FROM json_each(?))", (json.dumps(sorted(urls)),)),
+             "kv": ("key IN (SELECT value FROM json_each(?))", (json.dumps(sorted(keys)),))}
+    return {table: {str(r[0]): dict(zip(columns, tuple(r)[1:])) for r in db.execute(
+        f"SELECT {key},{','.join(columns)} FROM {table} WHERE {where[table][0]}", where[table][1])}
+        for table, (key, columns) in _TAP_TABLES.items()}
+
+
+@contextmanager
+def owner_tap(db, job_id: int, action: str, *, urls=(), keys=()):
+    """Record what the owner's tap changes inside this transaction, so take_back() can put it back."""
+    urls = {u for u in urls if u} | {r[0] for r in db.execute("SELECT target_url FROM application_tasks WHERE job_id=?", (job_id,))}
+    keys = {_decision_key(job_id), *keys}
+    before = _tap_rows(db, job_id, urls, keys)
+    yield
+    after = _tap_rows(db, job_id, urls, keys)
+    changed = {table: {k: [before[table].get(k), after[table].get(k)] for k in {**before[table], **after[table]}
+                       if before[table].get(k) != after[table].get(k)} for table in _TAP_TABLES}
+    last = db.execute("SELECT COALESCE(MAX(id),0) FROM application_tasks WHERE job_id=?", (job_id,)).fetchone()[0]
+    _put(db, f"owner_tap:{job_id}", {"action": action, "at": core.now_iso(), "task": last,
+                                     "changed": {t: rows for t, rows in changed.items() if rows}})
+
+
+def last_tap(db, job_id: int) -> dict | None:
+    data = _kv(db, f"owner_tap:{job_id}")
+    return data if isinstance(data, dict) and isinstance(data.get("changed"), dict) else None
+
+
+def cannot_take_back(db, job_id: int, tap: dict) -> str:
+    """Why this tap can no longer be taken back, or ''. Whatever happened after it is newer knowledge and stays."""
+    last = db.execute("SELECT id,state FROM application_tasks WHERE job_id=? ORDER BY id DESC LIMIT 1", (job_id,)).fetchone()
+    if last and last["state"] in ("queued", "running"):
+        return "The app is working on this job right now. Wait until it is done."
+    if last and last["id"] > int(tap.get("task") or 0):
+        return "A newer application exists for this job, so the old answer can no longer be taken back."
+    for table, column in (("jobs", "status"), ("application_tasks", "state"), ("applications", "status")):
+        key = _TAP_TABLES[table][0]
+        for k, (_, after) in (tap["changed"].get(table) or {}).items():
+            row = db.execute(f"SELECT {column} FROM {table} WHERE {key}=?", (k,)).fetchone()
+            if (row[0] if row else None) != (after or {}).get(column):
+                return "This job has changed since your answer, so it can no longer be taken back."
+    return ""
+
+
+def take_back(db, job_id: int, tap: dict) -> None:
+    """Put back everything the tap changed. The history keeps both steps, and the job waits for the owner: nothing is
+    sent for it until he taps Apply or Retry. A queued application the tap had stopped does not start again."""
+    for table, rows in tap["changed"].items():
+        key, columns = _TAP_TABLES[table]
+        for k, (before, _) in rows.items():
+            this, row = f"{key}=?", (k,)
+            if table == "phone_handoffs":  # keyed by job and event
+                this, row = f"{key}=? AND job_id=?", (k, job_id)
+            if before is None:
+                db.execute(f"DELETE FROM {table} WHERE {this}", row)
+                continue
+            if table == "application_tasks" and before["state"] in ("queued", "running"):
+                continue
+            if table == "jobs" and before["status"] == "queued":
+                was = db.execute("SELECT previous_status FROM application_tasks WHERE job_id=? ORDER BY id DESC LIMIT 1", (job_id,)).fetchone()
+                before = {**before, "status": was[0] if was else "queued"}
+            values = tuple(before[c] for c in columns)
+            if not db.execute(f"UPDATE {table} SET {','.join(f'{c}=?' for c in columns)} WHERE {this}", (*values, *row)).rowcount:
+                db.execute(f"INSERT INTO {table}({key},{','.join(columns)}) VALUES({','.join('?' * (len(columns) + 1))})", (k, *values))
+    now = core.now_iso()
+    db.execute("UPDATE jobs SET updated_at=? WHERE id=?", (now, job_id))
+    db.execute("DELETE FROM kv WHERE key=?", (f"owner_tap:{job_id}",))
+    _put(db, f"owner_hold:{job_id}", {"at": now, "action": tap["action"]})
+    _put(db, f"owner_history:{job_id}", [*(_kv(db, f"owner_history:{job_id}") or []),
+                                         {"action": tap["action"], "at": tap.get("at") or "", "undone_at": now}][-20:])
+
+
+def held_for_owner(db, job_id) -> bool:
+    return bool(job_id) and db.execute("SELECT 1 FROM kv WHERE key=?", (f"owner_hold:{job_id}",)).fetchone() is not None
+
+
+def release_hold(db, job_ids) -> None:
+    """The owner himself starts these jobs."""
+    db.executemany("DELETE FROM kv WHERE key=?", [(f"owner_hold:{j}",) for j in job_ids])
 
 
 # ---------------------------------------------------------------- finished outcomes that wait for the database

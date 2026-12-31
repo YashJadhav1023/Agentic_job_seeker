@@ -129,8 +129,9 @@ def _plain_reason(state: str, result: dict, questions: list[dict], detail: str) 
         return f"The bot needs {n} answer{'s' if n != 1 else ''} to finish this form."
     receipt = result.get("maybe_receipt")
     if _need_for(state, result) == "check_sent" and isinstance(receipt, dict):
+        also = ", ".join(f'"{o.get("title")}"' for o in receipt.get("also") or [] if isinstance(o, dict))
         return (f'Is this for this job? {receipt.get("from")} wrote on {str(receipt.get("at"))[:10]}: "{receipt.get("subject")}". '
-                "If yes, mark it applied.")
+                "If yes, mark it applied." + (f" It could also be for {also}: say Yes only if you are sure." if also else ""))
     if _need_for(state, result) == "check_sent" and selected_apply.likely_not_sent(result):
         return ("The form still asked for required answers after Submit, so this was most likely not sent. "
                 "Check your mail, then choose Not sent to try again.")
@@ -425,6 +426,10 @@ def items() -> list[dict]:
         return []
     pending_rows = form_qa.pending()
     all_rows = form_qa.all_questions()
+    try:
+        profile = core.load_profile()
+    except Exception:  # noqa: BLE001 - the list itself needs no profile
+        profile = None
     out = []
     descs: dict[int, str] = {}
     with core.db() as db:
@@ -438,6 +443,7 @@ def items() -> list[dict]:
                 or indeed_routes.phone_url(row["method"], row["state"], row["url"], result)
             )
             cool = None
+            out_of_reach = "" if need == "check_sent" or phone else selected_apply.never_retried(profile, dict(row))
             manual_link = ""
             if need != "check_sent" and not phone:
                 job = {**dict(row), "id": row["job_id"]}
@@ -462,7 +468,7 @@ def items() -> list[dict]:
             )
             # Older clients could time out before the missing question was saved.
             # An explicit retry can recapture it, but only before any submission.
-            reopen = (need == "answer" and not questions and not phone and not cool and not manual_link
+            reopen = (need == "answer" and not questions and not phone and not cool and not out_of_reach and not manual_link
                       and row["job_id"] not in copies
                       and row["state"] == "requires_input" and result.get("status") == "unresolved"
                       and result.get("reason_code") == "answer_pending"
@@ -499,9 +505,11 @@ def items() -> list[dict]:
                 **({"not_sent": True, "missing": missing} if (missing := missing_labels(result)) and need == "answer"
                    and result.get("submission_attempted") is False else {}),
                 **({"handoff_url": phone} if phone else {}),
-                **({"retry_blocked_reason": cool["reason"], "retry_after": cool["until"]} if cool else {}),
+                **({"retry_blocked_reason": cool["reason"], "retry_after": cool["until"]} if cool else
+                   {"retry_blocked_reason": out_of_reach} if out_of_reach else {}),  # without retry_after: no Retry at all
                 "need": need,
                 **({"can_reopen_form": True} if reopen else {}),
+                **({"stopped": result["stopped"]} if isinstance(result.get("stopped"), dict) else {}),
                 **({"maybe_receipt": result["maybe_receipt"]} if need == "check_sent" and result.get("maybe_receipt") else {}),
                 **({"likely_not_sent": True} if need == "check_sent" and selected_apply.likely_not_sent(result) else {}),
                 # B46: the same state, label and next action as Jobs and Runs show for this task.
@@ -560,6 +568,21 @@ def _decide(db, job_id: int, decision: str, now: str) -> bool:
     return True
 
 
+def _undo(db, job_id: int) -> str:
+    """Take back the owner's last answer about this job. -> why not, or ''."""
+    tap = durable.last_tap(db, job_id) or selected_apply.old_tap(db, job_id)
+    reason = durable.cannot_take_back(db, job_id, tap) if tap else ""
+    if not tap or reason:
+        row = db.execute("SELECT state,result FROM application_tasks WHERE job_id=? ORDER BY id DESC LIMIT 1", (job_id,)).fetchone()
+        result = _parse_result(row["result"]) if row else {}
+        if row and row["state"] == "applied" and result.get("submission_confirmed") is True:
+            who = "The employer's mail" if result.get("confirmed_by") == "email" else "The site"
+            return f"{who} confirmed this application, so it stays applied."
+        return reason or "There is no answer of yours to take back for this job."
+    durable.take_back(db, job_id, tap)
+    return ""
+
+
 def _platform_for(job: dict, task: dict | None) -> str:
     if task and task.get("method") in ("career", "linkedin", "naukri", "indeed"):
         return task["method"]
@@ -570,9 +593,10 @@ def _platform_for(job: dict, task: dict | None) -> str:
 
 
 def act(action: str, job_ids, dry_run: bool | None = None, *, task_ids: dict | None = None) -> dict:
-    """Apply an owner review action to up to 100 job IDs. not_this_mail: the offered receipt mail belongs to another job."""
-    if action not in ("retry", "skip", "mark_applied", "not_applied", "not_this_mail"):
-        raise ValueError("action must be retry, skip, mark_applied, not_applied, or not_this_mail")
+    """Apply an owner review action to up to 100 job IDs. not_this_mail: the offered receipt mail belongs to another job.
+    undo: take back the last mark_applied or not_applied; the job then waits for the owner's own Apply or Retry."""
+    if action not in ("retry", "skip", "mark_applied", "not_applied", "not_this_mail", "undo"):
+        raise ValueError("action must be retry, skip, mark_applied, not_applied, not_this_mail, or undo")
     ids = selected_apply.job_ids(job_ids)
     placeholders = ",".join("?" for _ in ids)
     with core.db() as db:
@@ -606,6 +630,16 @@ def act(action: str, job_ids, dry_run: bool | None = None, *, task_ids: dict | N
                     skipped.append({"job_id": jid, "reason": "no mail is waiting for an answer"})
         return {"done": done, "skipped": skipped, "run_id": None}
 
+    if action == "undo":
+        with core.db() as db:
+            db.execute("BEGIN IMMEDIATE")
+            for jid in known_ids:
+                if reason := _undo(db, jid):
+                    skipped.append({"job_id": jid, "reason": reason})
+                else:
+                    done.append(jid)
+        return {"done": done, "skipped": skipped, "run_id": None}
+
     if action == "skip":
         now = core.now_iso()
         with core.db() as db:
@@ -628,7 +662,7 @@ def act(action: str, job_ids, dry_run: bool | None = None, *, task_ids: dict | N
                 skipped.append({"job_id": jid, "reason": "already applied"})
                 continue
             outcome = {"status": "applied", "submission_confirmed": True,
-                       "reason": "Marked applied by owner in review inbox"}
+                       "reason": _sa.OWNER_MARK}
             platform = _platform_for(job, tasks.get(jid))
             now = core.now_iso()
             with core.db() as db:
@@ -637,26 +671,22 @@ def act(action: str, job_ids, dry_run: bool | None = None, *, task_ids: dict | N
                 if live_job and live_job["status"] == "applied":
                     skipped.append({"job_id": jid, "reason": "already applied"})
                     continue
-                if not _decide(db, jid, "applied", now):
-                    skipped.append({"job_id": jid, "reason": BEING_SENT})
-                    continue
-                latest = db.execute(
-                    "SELECT * FROM application_tasks WHERE job_id=? ORDER BY id DESC LIMIT 1",
-                    (jid,),
-                ).fetchone()
+                latest = db.execute("SELECT * FROM application_tasks WHERE job_id=? ORDER BY id DESC LIMIT 1", (jid,)).fetchone()
                 latest_task = dict(latest) if latest else None
                 platform = _platform_for(dict(live_job) if live_job else job, latest_task)
-                career_apply.record(
-                    dict(live_job) if live_job else job,
-                    outcome,
-                    dry=False,
-                    platform=platform,
-                    db=db,
-                )
-                if latest_task:
-                    conversion.record(db, latest_task["id"], "confirmed", review_states=selected_apply.REVIEW_STATES)
-                _close_review_tasks(db, jid, "applied", now)
-            _sa.remember_route(platform, job["url"], False, outcome)
+                hold = _sa._hold_key(platform, job["url"], False)
+                with durable.owner_tap(db, jid, "applied", urls=[job["url"], job.get("apply_url")], keys=[hold]):
+                    decided = _decide(db, jid, "applied", now)
+                    if decided:
+                        career_apply.record(dict(live_job) if live_job else job, outcome, dry=False, platform=platform, db=db)
+                        if latest_task:
+                            conversion.record(db, latest_task["id"], "confirmed", review_states=selected_apply.REVIEW_STATES)
+                        _close_review_tasks(db, jid, "applied", now)
+                        db.execute("DELETE FROM kv WHERE key=?", (hold,))
+                if not decided:
+                    db.rollback()
+                    skipped.append({"job_id": jid, "reason": BEING_SENT})
+                    continue
             done.append(jid)
         return {"done": done, "skipped": skipped, "run_id": None}
 

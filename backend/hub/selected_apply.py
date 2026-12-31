@@ -229,6 +229,7 @@ _RUNNING = threading.local()  # .job = the job run() works on in this process: o
 
 
 NAUKRI_DEFAULT_JOB_LIMIT_SEC = 150
+NAUKRI_OPEN_LIMIT_SEC = 45  # a posting that is not open by then is blocked for the server: the owner gets it now
 
 
 def job_time_limit_sec(profile: dict, method: str = "") -> float:
@@ -276,7 +277,7 @@ def _emit_progress(emit, task_id: int, job_id: int, method: str, **fields) -> No
 
 def clear_job_marks(job: dict | None) -> None:
     for key in ("_awaiting_answer", "_awaiting_field", "_awaiting_more", "_apply_progress", "_task_id", "_last_stage", "_emit_stage",
-                "_emitted_stage", "_stored_stage", "_attempted_at_scan"):
+                "_emitted_stage", "_stored_stage", "_stored_tried", "_attempted_at_scan", "_more_time"):
         (job or {}).pop(key, None)
 
 
@@ -423,6 +424,13 @@ def job_time_left() -> float | None:
     return None if clock is None else max(0.0, clock["left"]())
 
 
+def _give_time(seconds: float) -> None:
+    """The posting is open: the job's clock goes on with the rest of its full limit."""
+    clock = _DEADLINES[-1] if _DEADLINES and threading.current_thread() is threading.main_thread() else None
+    if clock is not None:
+        clock["arm"](clock["stop"]() + seconds)
+
+
 def owner_time_left() -> float | None:
     """Seconds this job can still wait for the owner (the pause budget plus the rest of its own clock); None = no limit.
     A question is never shown with more time than this: on 30 Dec 2026 one that promised 15 minutes was closed after 24 s."""
@@ -450,7 +458,7 @@ def _store_stage(job: dict, stage: str, waiting: dict | None = None, *, must: bo
         stop = durable.set_stage(task_id, stage, attempted=_tried(job), waiting=waiting, unless=unless)
         if stop:
             raise JobStopped(stop)
-        job["_stored_stage"] = stage
+        job["_stored_stage"], job["_stored_tried"] = stage, _tried(job)
     except Exception as exc:  # noqa: BLE001
         print(f"stage of task {task_id} not stored: {type(exc).__name__}", flush=True)
         if must:
@@ -461,10 +469,17 @@ def _store_stage(job: dict, stage: str, waiting: dict | None = None, *, must: bo
 @contextmanager
 def owner_wait():
     """The job clock stands still (_owner_clock), and the database says that the form only waits: a run that ends here
-    sent nothing and asks the same question again."""
+    sent nothing and asks the same question again. A sign-in or human check counts only while the bot has put nothing on
+    the page: the owner has the page himself then, and an empty form is nothing he could send."""
     job = getattr(_RUNNING, "job", None) or {}
     asked = {k: job[k] for k in ("_awaiting_answer", "_awaiting_field", "_awaiting_more") if job.get(k)}
-    noted = bool(asked.get("_awaiting_answer")) and not _tried(job)
+    progress = job.get("_apply_progress")
+    before = job.get("_stored_stage")
+    untouched = (isinstance(progress, dict) and not progress.get("filled") and not progress.get("steps")
+                 # On a job board's own form the account's data is already there, so the owner could send it himself.
+                 and before in (*_PRE_FORM_STAGES, "apply_click", *(["form_scan"] if progress.get("application_method", "career") == "career" else [])))
+    noted = (bool(asked.get("_awaiting_answer")) or untouched) and not _tried(job)
+    after = "form_scan" if asked.get("_awaiting_answer") else before
     if noted:
         _store_stage(job, "waiting", asked)
     try:
@@ -472,10 +487,10 @@ def owner_wait():
             yield
     except Exception:  # the form goes on without this answer; a stop of the whole job is no Exception
         if noted and job.get("_stored_stage") == "waiting":
-            _store_stage(job, "form_scan", must=True)
+            _store_stage(job, after, must=True)
         raise
     if noted and job.get("_stored_stage") == "waiting":
-        _store_stage(job, "form_scan", must=True)
+        _store_stage(job, after, must=True)
 
 
 @contextmanager
@@ -855,6 +870,7 @@ def remember_route(method, target, dry, result, *, profile: dict | None = None, 
 
 # Stops that only wait for answers. Everything else (a refused site, a missing upload, a stuck step) is not one.
 _ANSWER_STOP_CODES = ("ats_unanswered", "input_required", "answer_pending", "submit_disabled")
+ANSWERS_COMPLETE = "Your saved answers now cover every question this form asked."
 ANSWERS_READY = "answers_ready"  # reason_code of a stopped task that was reopened because its answers now exist
 _SWEEP_KEY = "answers_ready_sweep"
 _SWEEP_SEC = 120.0  # one sweep works at most this long; the next one goes on where it stopped
@@ -1029,20 +1045,24 @@ def requeue_answered_jobs(profile: dict | None = None) -> list[int]:
                 continue
         new = {k: v for k, v in result.items() if k not in ("missing_questions",)}
         new.update(reason_code=ANSWERS_READY, stopped_code=result.get("reason_code"), state="retryable",
-                   reopened_sig=signature,
-                   reason="Your saved answers now cover every question this form asked. It will be retried in the next run.")
+                   reopened_sig=signature)
         with core.db() as db:
             db.execute("BEGIN IMMEDIATE")
             if _submission_guard(db, job, row["target_url"]):
                 continue
             new["attempts_before"] = db.execute("SELECT COUNT(*) FROM form_attempts WHERE dry=0 AND job_id=?", (row["id"],)).fetchone()[0]
+            targets = {row["target_url"], row["url"] or "", row["apply_url"] or ""} - {""}
+            new["reason"] = ANSWERS_COMPLETE
             changed = db.execute("UPDATE application_tasks SET state='retryable',result=?,updated_at=? "
                                  "WHERE id=? AND state='requires_input' AND result=?",
                                  (json.dumps(new), core.now_iso(), row["task_id"], row["result"])).rowcount
             if not changed:
                 continue
-            targets = {row["target_url"], row["url"] or "", row["apply_url"] or ""} - {""}
             db.executemany("DELETE FROM kv WHERE key=?", [(_hold_key(row["method"], t, False),) for t in targets])
+            # Said after the holds are gone, by the same checks as the next run makes.
+            again = retry_outlook(db, job, task_id=row["task_id"], profile=profile)
+            db.execute("UPDATE application_tasks SET result=? WHERE id=?",
+                       (json.dumps({**new, "reason": f"{ANSWERS_COMPLETE} {again['text']}"}), row["task_id"]))
         reopened.append(row["id"])
     if not later:
         core.kv_set(_SWEEP_KEY, sweep)
@@ -1050,11 +1070,12 @@ def requeue_answered_jobs(profile: dict | None = None) -> list[int]:
     return reopened
 
 
-def answers_reopened(db) -> dict[int, int]:
+def answers_reopened(db, job_id: int | None = None) -> dict[int, int]:
     """{job id: how many live attempts it had when new answers last reopened it}. Those lacked the answers, so they do
     not count against the job's attempt limit or its pause between attempts; later ones do."""
     out = {}
-    for row in db.execute("SELECT job_id,result FROM application_tasks WHERE dry_run=0 AND result LIKE '%\"attempts_before\"%' ORDER BY id"):
+    for row in db.execute("SELECT job_id,result FROM application_tasks WHERE dry_run=0 AND (? IS NULL OR job_id=?) "
+                          "AND result LIKE '%\"attempts_before\"%' ORDER BY id", (job_id, job_id)):
         result = _parse_task_result(row["result"])
         if result.get("reason_code") == ANSWERS_READY and isinstance(result.get("attempts_before"), int):
             out[row["job_id"]] = result["attempts_before"]
@@ -1118,19 +1139,19 @@ def held_jobs(*, profile: dict | None = None, dry: bool | None = None) -> list[d
 
 def job_ineligible_reason(db, job: dict, chosen: dict, config: dict, dry: bool, *, profile: dict | None = None,
                           fresh_preview: bool = False, allow_phone: bool = False, owner_retry: bool = False,
-                          near: _Near | None = None) -> tuple[str, dict]:
+                          near: _Near | None = None, task_id: int = 0) -> tuple[str, dict]:
     import autopilot
-    active = active_task(db, job, chosen["target_url"], near=near)
+    active = active_task(db, job, chosen["target_url"], near=near, task_id=task_id)
     if active:
         return "An application run is already active for this job.", {"active_run_id": active["run_id"]}
-    copy = None if dry else _active_vacancy_copy(db, job, near=near)
+    copy = None if dry else _active_vacancy_copy(db, job, near=near, task_id=task_id)
     if copy:
         return (f"Another copy of this vacancy (job {copy['id']}) already has an application run in progress.",
                 {"active_run_id": copy["run_id"], "blocking_job_id": copy["id"], "blocking_task_id": copy["task_id"]})
-    guarded = _submission_guard(db, job, chosen["target_url"], near=near)
+    guarded = _submission_guard(db, job, chosen["target_url"], near=near, task_id=task_id)
     if guarded:
         extra = {"application_method": chosen["application_method"],
-                 **{key: guarded[key] for key in ("blocking_job_id", "blocking_task_id") if key in guarded}}
+                 **{key: guarded[key] for key in ("blocking_job_id", "blocking_task_id", "reason_code") if key in guarded}}
         return guarded["reason"], extra
     if not job.get("title"):
         return "The posting title is missing; verify the job before applying.", {"application_method": chosen["application_method"]}
@@ -1145,12 +1166,66 @@ def job_ineligible_reason(db, job: dict, chosen: dict, config: dict, dry: bool, 
     phone_only = (allow_phone and method == "naukri" and naukri_routes.denial_pause(pause)
                   and naukri_routes.posting_url(chosen["target_url"]) and not naukri_routes.advertised_ats(job))
     if pause and not employer_only and not phone_only:
-        return "This platform is on cooldown; retry after it becomes available.", {"application_method": chosen["application_method"]}
+        return "This platform is on cooldown; retry after it becomes available.", {
+            "application_method": chosen["application_method"], "reason_code": "platform_pause"}
     retry = retry_reason(db, chosen["application_method"], chosen["target_url"], dry, profile=profile, job=job,
                          fresh_preview=fresh_preview, owner_retry=owner_retry)
     if retry:
         return retry, {"application_method": chosen["application_method"]}
     return "", {}
+
+
+def retry_outlook(db, job: dict, *, task_id: int = 0, profile: dict | None = None, config: dict | None = None,
+                  near: _Near | None = None) -> dict:
+    """Is a stopped job tried again by itself? The same checks as the runs make, so no screen promises a retry that never
+    comes. {automatic, text} plus waiting=True while only a pause is in the way; possible = the owner's own Retry works."""
+    import autopilot
+    import career_apply
+    profile = core.load_profile() if profile is None else profile
+    config = autopilot.cfg(profile) if config is None else config
+
+    def never(reason: str, possible: bool = True) -> dict:
+        return {"automatic": False, "possible": possible, "text": f"It is not tried again by itself: {reason}"}
+    if job.get("status") in ("skip", "closed", "emailed"):
+        return never({"skip": "you skipped this job.", "closed": "this posting has closed."}.get(
+            job["status"], "the employer already got your email."), possible=False)
+    try:
+        chosen = route(job)
+    except ValueError as exc:
+        return never(str(exc), possible=False)
+    method = chosen["application_method"]
+    reason, extra = job_ineligible_reason(db, job, chosen, config, False, profile=profile, near=near, task_id=task_id)
+    pause = extra.get("reason_code") == "platform_pause" or bool(
+        reason and active_retry_cooldown(db, method, chosen["target_url"], job=job))
+    if reason and not pause:
+        possible = extra.get("reason_code") == "owner_hold" or not job_ineligible_reason(
+            db, job, chosen, config, False, profile=profile, allow_phone=True, owner_retry=True, near=near, task_id=task_id)[0]
+        return never(reason, possible)
+    if method == "career":  # what career_apply.eligible() asks of a job nobody selected
+        attempts = db.execute("SELECT COUNT(*) FROM form_attempts WHERE dry=0 AND job_id=?", (job.get("id"),)).fetchone()[0]
+        attempts -= answers_reopened(db, job.get("id")).get(job.get("id"), 0)
+        if not config.get("career_apply", True):
+            return never("applying on company sites is switched off.")
+        if json.loads(job.get("jd_emails") or "[]"):
+            return never("this posting asks for an email, so the app writes to the employer instead.")
+        if attempts >= int(config.get("career_apply_max_attempts", 2)):
+            return never(f"the app already tried {attempts} times.")
+        if not career_apply.is_company_page(chosen["target_url"]):
+            return never("this link is not a page of the employer.")
+    if pause:
+        return {"automatic": True, "possible": True, "waiting": True, "text": f"It is tried again later. {reason}"}
+    return {"automatic": True, "possible": True, "text": "It is tried again in the next run."}
+
+
+def never_retried(profile: dict | None, job: dict) -> str:
+    """Why even the owner's own Retry is refused, whatever the last attempt said; '' = nothing known against it."""
+    import autopilot
+    if profile is None:
+        return ""
+    if mismatch := autopilot.location_mismatch(profile, job):
+        return mismatch
+    blocked = autopilot.cfg(profile).get("company_blocklist") or []
+    return "This company is excluded by your preferences." if any(str(x).lower() in str(job.get("company") or "").lower() for x in blocked) else ""
 
 
 def result_state(result):
@@ -1529,6 +1604,8 @@ def _submission_guard(db, job: dict, target: str, *, task_id: int = 0, near: _Ne
                     "reason": f"An earlier attempt for this employer posting has an uncertain outcome. Review job #{row['job_id']} before starting another application."}
     if job.get("status") in ("form_unconfirmed", "form_submitted") or any(row["status"] == "unconfirmed" for row in history):
         return {**base, "status": "unresolved", "reason": "An earlier submission is unconfirmed. Check its outcome before starting another application."}
+    if durable.held_for_owner(db, job.get("id")):  # he took an answer back: only his own Apply or Retry starts this job
+        return {**base, "status": "cancelled", "reason_code": "owner_hold", "reason": durable.HOLD_REASON}
     return _same_vacancy_guard(db, job, task_id=task_id, near=near)
 
 
@@ -1855,6 +1932,9 @@ def reconcile(run_id: str | None = None, *, statuses: dict | None = None) -> Non
                 and statuses.get(rid, {}).get("state") != "cancelled"):  # the run died; nobody stopped it
             result["continue"] = True
         uncertain, reason = state == "needs_review", result["reason"]
+        told = None
+        if task["state"] == "running" and not task["dry_run"] and statuses.get(rid, {}).get("state") != "cancelled":
+            told = _died_after_answers(task, state, result)
         with core.db() as db:
             changed = db.execute("UPDATE application_tasks SET state=?,result=?,updated_at=? WHERE id=? AND state=?",
                                  (state, json.dumps(result), core.now_iso(), task["id"], task["state"])).rowcount
@@ -1862,6 +1942,25 @@ def reconcile(run_id: str | None = None, *, statuses: dict | None = None) -> Non
                 db.execute("UPDATE jobs SET status=?,reason=?,updated_at=? WHERE id=? AND status='queued'",
                            ("form_unconfirmed" if uncertain else task["previous_status"], reason,
                             core.now_iso(), task["job_id"]))
+            if changed and told:
+                import alerts
+                alerts.queue(db=db, **told)
+
+
+def _died_after_answers(task: dict, state: str, result: dict) -> dict | None:
+    """The alert for a job whose run ended by itself although the owner had answered; the result carries the same note."""
+    try:
+        with core.db() as db:
+            row = db.execute("SELECT * FROM jobs WHERE id=?", (task["job_id"],)).fetchone()
+        given = answers_given(task["run_id"], _utc_time(task["updated_at"]).timestamp(), dict(row)) if row else {}
+        if not given.get("answered"):
+            return None
+        with core.db() as db:
+            result["stopped"] = _stop_note(result, state, given, retry_outlook(db, dict(row), task_id=task["id"]))
+        return stop_alert(task["id"], dict(row), result)
+    except Exception as exc:  # noqa: BLE001 - the task must be settled whatever happens here
+        print(f"stop note skipped: {type(exc).__name__}", flush=True)
+        return None
 
 
 def chosen_by_app(started: dict) -> None:
@@ -1935,7 +2034,9 @@ def run_timeout_sec(profile: dict, routes: list[dict]) -> str:
     return str(int(max(2700, jobs + OWNER_WAIT_BUDGET_SEC + 900)))
 
 
-def enqueue(profile: dict, ids: list[int], dry: bool, fresh_preview: bool = False, owner_retry: bool = False) -> dict:
+def enqueue(profile: dict, ids: list[int], dry: bool, fresh_preview: bool = False, owner_retry: bool = False,
+            by_owner: bool = False) -> dict:
+    """by_owner: the owner himself chose these jobs now, which ends the hold of an answer he took back."""
     import autopilot
     ids = job_ids(ids)
     dry = dry_mode(dry, profile)
@@ -1980,6 +2081,8 @@ def enqueue(profile: dict, ids: list[int], dry: bool, fresh_preview: bool = Fals
         unknown = [i for i in ids if i not in records]
         if unknown:
             return {"error": "Some selected jobs no longer exist.", "unknown_job_ids": unknown}
+        if (by_owner or owner_retry) and not dry:
+            durable.release_hold(db, ids)
         for jid in ids:
             job = records[jid]
             reason = ""
@@ -2166,6 +2269,94 @@ def attach_experience(jobs: list[dict], descriptions: dict[int, str] | None = No
     return jobs
 
 
+_RETRY_PROMISE_RX = re.compile(r"\s*(?:It will be retried in the next run|It is tried again in the next run|It is tried again later|"
+                              r"It is not tried again by itself)\b.*$", re.S)
+
+
+def _owner_requests() -> dict[str, dict]:
+    """{run id: the request a form of that run waits for right now}."""
+    import attention
+    return {str(r["run_id"]): r for r in reversed(attention.pending()) if r.get("run_id")}
+
+
+def waiting_for(db, task: dict, requests: dict | None = None) -> dict | None:
+    """What a job in progress waits for, in words: {kind, text, job_id?, position?}. None while the app works on it."""
+    if task["state"] == "running":
+        ask = (requests or {}).get(str(task["run_id"] or ""))
+        if not ask:
+            return None
+        site = ask.get("site") or "the site"
+        kind, text = {"login": ("your_sign_in", f"Waits until you sign in at {site}."),
+                      "human_check": ("your_check", f"Waits until you do the human check at {site}."),
+                      "otp": ("your_code", f"Waits for the code {site} sent you."),
+                      }.get(ask["kind"], ("your_answer", f"Waits for your answer: {' '.join(str(ask['reason'] or '').split())[:160]}"))
+        return {"kind": kind, "text": text, "attention_id": ask["id"]}
+    if task["state"] != "queued":
+        return None
+    place = db.execute("SELECT COUNT(*) FROM run_queue WHERE n<=(SELECT n FROM run_queue WHERE id=?)", (task["run_id"],)).fetchone()[0]
+    if place:
+        return {"kind": "queue", "position": place, "text": "Waits for a free browser. " + (
+            "It is next." if place == 1 else f"{place - 1} other run{'s are' if place > 2 else ' is'} ahead of it.")}
+    other = db.execute("SELECT t.job_id,j.title,j.company FROM application_tasks t JOIN jobs j ON j.id=t.job_id "
+                       "WHERE t.batch_id=? AND t.state='running'", (task["batch_id"],)).fetchone()
+    ahead = db.execute("SELECT COUNT(*) FROM application_tasks WHERE batch_id=? AND state='queued' AND (method<? OR method=? AND id<?)",
+                       (task["batch_id"], task["method"], task["method"], task["id"])).fetchone()[0]
+    if other:
+        more = f" {ahead} more job{'s are' if ahead > 1 else ' is'} before it." if ahead else ""
+        return {"kind": "other_job", "job_id": other["job_id"], "position": ahead + 1,
+                "text": f"Waits until the app is done with {other['title']} at {other['company']}.{more}"}
+    return {"kind": "starting", "text": "Starts in a moment."}
+
+
+def _undo_offer(db, job_id: int) -> dict | None:
+    """The owner's last answer about this job, while it can still be taken back."""
+    tap = durable.last_tap(db, job_id) or old_tap(db, job_id)
+    if not tap or durable.cannot_take_back(db, job_id, tap):
+        return None
+    return {"action": tap["action"], "at": tap["at"],
+            "label": 'Undo "applied"' if tap["action"] == "applied" else 'Undo "not sent"'}
+
+
+OWNER_MARK = "Marked applied by owner in review inbox"
+
+
+def old_tap(db, job_id: int) -> dict | None:
+    """An answer given before taps were recorded, read back from the rows it left. None when they do not prove one."""
+    task = db.execute("SELECT * FROM application_tasks WHERE job_id=? ORDER BY id DESC LIMIT 1", (job_id,)).fetchone()
+    job = db.execute("SELECT * FROM jobs WHERE id=?", (job_id,)).fetchone()
+    if not task or not job:
+        return None
+    result = _parse_task_result(task["result"])
+    changed = {}
+    if task["state"] in ("already_applied", "reviewed_not_submitted") and result.get("reviewed_by") == "user":
+        before, action = result.get("previous_outcome"), "applied" if task["state"] == "already_applied" else "not_sent"
+        if not isinstance(before, dict) or not before or action == "not_sent" and job["status"] not in STILL_WANTED:
+            return None
+        state, url, at = before.get("state") or "form_unconfirmed", task["target_url"], result.get("reviewed_at") or task["updated_at"]
+        job_after = "applied" if action == "applied" else job["status"]
+    elif (task["state"] == "applied" and result.get("submission_confirmed") is not True and result.get("status") != "applied"
+          and OWNER_MARK in str(job["reason"] or "")):
+        before, action, url, at, job_after = result, "applied", job["url"], task["updated_at"], "applied"
+        state = result.get("state") or result_state(result) if result.get("status") else "form_unconfirmed"
+    else:
+        return None
+    if state in ("applied", "already_applied", *ACTIVE):
+        return None
+    maybe = state == "form_unconfirmed" or before.get("submission_attempted") is not False
+    status = "form_unconfirmed" if maybe else (
+        task["previous_status"] if task["previous_status"] not in ("queued", "running", "form_unconfirmed") else "scored")
+    row = db.execute("SELECT platform,title,company,location,status,at FROM applications WHERE url=?", (url,)).fetchone()
+    shown = dict(row) if row else None
+    open_row = {"platform": task["method"], "title": job["title"], "company": job["company"], "location": job["location"],
+                "at": task["created_at"], **(shown or {}), "status": "unconfirmed"} if maybe and not task["dry_run"] else None
+    changed["jobs"] = {str(job_id): [{"status": status, "reason": str(before.get("reason") or "")[:300]},
+                                     {"status": job_after, "reason": job["reason"]}]}
+    changed["application_tasks"] = {str(task["id"]): [
+        {"state": state, "result": json.dumps(before), "updated_at": task["updated_at"]}, {"state": task["state"]}]}
+    changed["applications"] = {url: [open_row, shown]}
+    return {"action": action, "at": at, "task": task["id"], "changed": changed}
+
+
 def decorate(jobs: list[dict]) -> list[dict]:
     if not jobs:
         return jobs
@@ -2176,6 +2367,7 @@ def decorate(jobs: list[dict]) -> list[dict]:
         copies = elsewhere(db, jobs)
         descs = {r["id"]: r["description"] or "" for r in db.execute(f"SELECT id, description FROM jobs WHERE id IN ({placeholders})", ids)}
     latest = {r["job_id"]: r for r in rows}
+    _say_what_waits(jobs, latest)
     for job in jobs:
         task = latest.get(job["id"])
         if job["id"] in copies and job.get("status") != "applied":
@@ -2203,6 +2395,12 @@ def decorate(jobs: list[dict]) -> list[dict]:
                        application_outcome=json.loads(task["result"] or "{}"), application_dry_run=bool(task["dry_run"]))
             # B46: the same state, label and next action Review and Runs show for this task.
             job["display"] = core.application_display(task["state"], job["application_outcome"], url=task["target_url"] or "")
+            if (again := job.get("retry")) and task["state"] == "retryable":
+                outcome = job["application_outcome"]
+                if outcome.get("reason_code") in (ANSWERS_READY, durable.INTERRUPTED):  # stored words may promise too much
+                    outcome["reason"] = _RETRY_PROMISE_RX.sub("", str(outcome.get("reason") or "")) + " " + again["text"]
+                if not again["automatic"]:
+                    job["display"].update(label="Not retried by itself", **({} if again["possible"] else {"action": "view_reason"}))
             if (job["display"]["action"] == "open_site"
                     and (page := advertised_employer_page(task["method"], job["application_outcome"], job.get("url") or ""))):
                 job["display"]["url"] = page
@@ -2222,6 +2420,37 @@ def decorate(jobs: list[dict]) -> list[dict]:
                                                   url=job.get("apply_url") or job.get("url") or "")
     attach_experience(jobs, descs)
     return jobs
+
+
+def _say_what_waits(jobs: list[dict], latest: dict) -> None:
+    """waiting_for, retry, undo and stopped of each job. Read once for the whole list; only the few jobs that need it."""
+    active = [t for t in latest.values() if t["state"] in ACTIVE]
+    stuck = [j for j in jobs if (t := latest.get(j["id"])) and t["state"] == "retryable" and not t["dry_run"]]
+    requests = _owner_requests() if any(t["state"] == "running" for t in active) else {}
+    profile = config = None
+    if stuck:
+        import autopilot
+        profile = core.load_profile()
+        config = autopilot.cfg(profile)
+    with core.db() as db:
+        for t in active:
+            if waits := waiting_for(db, t, requests):
+                next(j for j in jobs if j["id"] == t["job_id"])["waiting_for"] = waits
+        near = _Near(db) if len(stuck) > 3 else None
+        for job in stuck:
+            row = db.execute("SELECT * FROM jobs WHERE id=?", (job["id"],)).fetchone()
+            job["retry"] = again = retry_outlook(db, dict(row), profile=profile, config=config, near=near)
+            if again.get("waiting"):
+                job["waiting_for"] = {"kind": "pause", "text": again["text"]}
+        for job in jobs:
+            task = latest.get(job["id"])
+            if job.get("status") == "applied" or task and task["state"] in ("applied", "already_applied", "reviewed_not_submitted"):
+                if offer := _undo_offer(db, job["id"]):
+                    job["undo"] = offer
+            elif job.get("status") in STILL_WANTED and durable.held_for_owner(db, job["id"]):
+                job["waiting_for"] = {"kind": "your_choice", "text": durable.HOLD_REASON}
+            if task and '"stopped"' in (task["result"] or "") and (note := _parse_task_result(task["result"]).get("stopped")):
+                job["stopped"] = note
 
 
 def review(job_id: int, task_id: int, outcome: str, note: str = "") -> dict:
@@ -2258,21 +2487,22 @@ def review(job_id: int, task_id: int, outcome: str, note: str = "") -> dict:
         result = {"status": state, "reason": reason, "submission_attempted": False, "submission_confirmed": False,
                   "reviewed_by": "user", "reviewed_at": now, "review_note": note.strip(), "previous_outcome": previous,
                   "job_id": job_id, "application_method": task["method"], "dry_run": bool(task["dry_run"])}
-        if outcome == "applied":
-            # Never the date of this review. N4: the row keeps the date of the live attempt (an existing unconfirmed
-            # row keeps its own; else the time the task recorded its uncertain outcome), so the attempt still holds
-            # its daily slot (_uncertain_sql); a preview has no submission date to keep.
-            at = now if task["dry_run"] else task["updated_at"]
-            db.execute("INSERT INTO applications(platform,title,company,location,url,status,at) VALUES(?,?,?,?,?,'already_applied',?) "
-                       "ON CONFLICT(url) DO UPDATE SET status=CASE WHEN applications.status='applied' THEN 'applied' ELSE 'already_applied' END",
-                       (task["method"], job["title"], job["company"], job["location"], task["target_url"], at))
-            job_status = "applied"
-        else:
-            db.executemany("DELETE FROM applications WHERE url=? AND status='unconfirmed'",
-                           [(row["url"],) for row in history if row["status"] == "unconfirmed"])
-            job_status = task["previous_status"] if task["previous_status"] not in ("queued", "running", "form_unconfirmed") else "scored"
-        db.execute("UPDATE jobs SET status=?,reason=?,updated_at=? WHERE id=?", (job_status, reason, now, job_id))
-        db.execute("UPDATE application_tasks SET state=?,result=?,updated_at=? WHERE id=?", (state, json.dumps(result), now, task_id))
+        with durable.owner_tap(db, job_id, "applied" if outcome == "applied" else "not_sent", urls=[r["url"] for r in history]):
+            if outcome == "applied":
+                # Never the date of this review. N4: the row keeps the date of the live attempt (an existing unconfirmed
+                # row keeps its own; else the time the task recorded its uncertain outcome), so the attempt still holds
+                # its daily slot (_uncertain_sql); a preview has no submission date to keep.
+                at = now if task["dry_run"] else task["updated_at"]
+                db.execute("INSERT INTO applications(platform,title,company,location,url,status,at) VALUES(?,?,?,?,?,'already_applied',?) "
+                           "ON CONFLICT(url) DO UPDATE SET status=CASE WHEN applications.status='applied' THEN 'applied' ELSE 'already_applied' END",
+                           (task["method"], job["title"], job["company"], job["location"], task["target_url"], at))
+                job_status = "applied"
+            else:
+                db.executemany("DELETE FROM applications WHERE url=? AND status='unconfirmed'",
+                               [(row["url"],) for row in history if row["status"] == "unconfirmed"])
+                job_status = task["previous_status"] if task["previous_status"] not in ("queued", "running", "form_unconfirmed") else "scored"
+            db.execute("UPDATE jobs SET status=?,reason=?,updated_at=? WHERE id=?", (job_status, reason, now, job_id))
+            db.execute("UPDATE application_tasks SET state=?,result=?,updated_at=? WHERE id=?", (state, json.dumps(result), now, task_id))
     return {"reviewed": True, "job_id": job_id, "application_task_id": task_id, "application_state": state,
             "can_start_new_application": outcome == "not_submitted", "note": reason}
 
@@ -2497,34 +2727,40 @@ def _before_acting(job: dict, task: dict, stage: str) -> None:
     reached = job.get("_stored_stage") not in (None, *_PRE_FORM_STAGES)
     if reached and stage in _PRE_FORM_STAGES:
         return  # never back to "nothing was sent"
-    # Nothing was sent up to here, and the next step may be the first to send.
+    # Nothing was sent up to here, and the next step may be the first to send. A stored apply_click that was no try is
+    # the button that only opens the form: what follows must be stored too, or the record would go on saying so.
     clean = (stage not in _PRE_FORM_STAGES and not job.get("_attempted_at_scan")
-             and job.get("_stored_stage") in (None, *_PRE_FORM_STAGES, "form_scan", "waiting"))
+             and (job.get("_stored_stage") in (None, *_PRE_FORM_STAGES, "form_scan", "waiting")
+                  or job.get("_stored_stage") == "apply_click" and not job.get("_stored_tried")))
     if clean or stage != job.get("_stored_stage") or _tried(job):
         _store_stage(job, stage, must=clean, unless=(lambda db: _owner_stop(db, task)) if clean else None)
 
 
 def _interrupted(db, task: dict) -> tuple[str, dict]:
     """(state, result) of a live task whose run ended without saving one. What the task stored before each step decides:
-    before the form, or while the form waited for the owner, nothing was sent. A task without a stage (older version) or
+    before the form, or while the form waited for the owner, nothing was sent; "apply_click" that was no try only opened
+    the form. A task without a stage (older version) or
     past the first look at the form may have been sent and is never retried by itself."""
     kept = durable.attempt(task.get("stage"))
     stage = str((kept or {}).get("stage") or "")
     tried = durable.may_be_sent(kept)
+    row = db.execute("SELECT * FROM jobs WHERE id=?", (task["job_id"],)).fetchone()
+    again = retry_outlook(db, dict(row), task_id=task["id"]) if row and kept and not tried else {}
     if kept and not tried and stage == "waiting":
-        row = db.execute("SELECT * FROM jobs WHERE id=?", (task["job_id"],)).fetchone()
         waiting = kept.get("waiting") if isinstance(kept.get("waiting"), dict) else {}
         if row and waiting.get("_awaiting_answer"):
             result = timeout_outcome({**dict(row), **waiting}, 0, False, task["method"])
             result["reason"] = (f'The run ended while the form waited for your answer to '
-                                f'"{result["missing_fields"][0]["label"][:160]}". Nothing was sent. Answer it in the app; the job is then tried again.')
+                                f'"{result["missing_fields"][0]["label"][:160]}". Nothing was sent. Answer it in the app'
+                                + ("; the job is then tried again." if again.get("automatic") else f". {again.get('text')}"))
             return "requires_input", result
-    if kept and not tried and stage in ("claimed", "waiting", *_PRE_FORM_STAGES):
+    if kept and not tried and stage in ("claimed", "waiting", "apply_click", *_PRE_FORM_STAGES):
         before = db.execute("SELECT COUNT(*) FROM application_tasks WHERE job_id=? AND id<>? AND dry_run=0 AND result LIKE ?",
                             (task["job_id"], task["id"], f'%"reason_code": "{durable.INTERRUPTED}"%')).fetchone()[0]
         return "retryable", {"status": "error", "reason_code": durable.INTERRUPTED, "interrupted": before + 1,
                              "submission_attempted": False, "submission_confirmed": False, "last_stage": stage,
-                             "reason": "The run ended before this form was opened. Nothing was sent; the job is tried again."}
+                             "reason": ("The run ended while the site waited for you. Nothing was sent. " if stage == "waiting" else
+                                        "The run ended before this form was opened. Nothing was sent. ") + str(again.get("text") or "")}
     return "needs_review", {"status": "needs_review", "submission_confirmed": False,
                             **({"submission_attempted": True} if tried else {}), **({"last_stage": stage} if stage else {}),
                             "reason": "The run stopped during an application. Check the employer before retrying."}
@@ -2549,6 +2785,84 @@ def _keep_kept_outcome(task: dict) -> bool:
                        (task["previous_status"], core.now_iso(), task["job_id"]))
     durable.drop_outcome(task["id"])
     return True
+
+
+# ---------------------------------------------------------------- a job that stopped after the owner answered
+_SITE_WORDS_RX = re.compile(r'\b(?:site|page|form|employer|linkedin|naukri|indeed) (?:said|says|answered|wrote|shows?|refused)[^"\u201c]{0,40}["\u201c]([^"\u201d]{3,300})["\u201d]', re.I)
+
+
+def answers_given(run_id: str, since: float, job: dict) -> dict:
+    """What the owner did for this job in this run: {"answered": n, "kept": False when one was an ID number}."""
+    if not run_id:
+        return {"answered": 0, "kept": True}
+    import attention
+    label = f"{job.get('title') or ''} @ {job.get('company') or ''}"[:200].strip()
+    with attention._db() as c:
+        rows = [dict(r) for r in c.execute("SELECT * FROM attention WHERE run_id=? AND created>=? AND (status='done' OR late_answered=1)",
+                                           (str(run_id), since - 1))]
+    rows = [r for r in rows if str(r["job"] or "").strip() in ("", label, str(job.get("title") or "").strip())]
+    return {"answered": len(rows), "kept": not any(attention._owner_only(r) for r in rows)}
+
+
+def _stop_options(result: dict, state: str, possible: bool) -> list[str]:
+    """What the owner can do now, in the order the app shows it."""
+    if state == "closed":
+        return ["open_on_phone"]
+    if result.get("submission_attempted") is not False:  # it may be there already: a second one must not go out
+        return ["open_on_phone", "sent", "not_sent"]
+    return [*(["retry"] if possible else []), "open_on_phone", "skip"]
+
+
+def _stop_note(result: dict, state: str, given: dict, again: dict) -> dict:
+    said = str(result.get("site_message") or "").strip()
+    if not said and (found := _SITE_WORDS_RX.search(str(result.get("reason") or ""))):
+        said = found[1]
+    return {"answered": given["answered"], "answers_kept": given["kept"], "site_words": core.redact_url(" ".join(said.split()))[:300],
+            "what": core.redact_url(" ".join(str(result.get("reason") or "").split()))[:300] or "The application stopped.",
+            "sent": "no" if result.get("submission_attempted") is False else "maybe",
+            "options": _stop_options(result, state, bool(again.get("possible"))),
+            "retry_blocked": "" if again.get("possible", True) else str(again.get("text") or "")}
+
+
+def stop_alert(task_id: int, job: dict, result: dict) -> dict:
+    """The one message about a job that stopped after his answers. The key makes a second one impossible."""
+    note = result["stopped"]
+    what = f'The site said: "{note["site_words"][:160]}".' if note["site_words"] else note["what"][:200].rstrip(".") + "."
+    n = note["answered"]
+    parts = [f"{job.get('company') or 'The employer'}: {what}"]
+    if note["sent"] == "maybe":
+        parts.append("It may have been sent. Check it before anything else.")
+    elif "nothing was sent" not in what.lower():
+        parts.append("Nothing was sent.")
+    parts.append(f"Your {'answer is' if n == 1 else f'{n} answers are'} kept." if note["answers_kept"] else
+                 "Your answers are kept, but an ID number is asked again.")
+    words = {"retry": "retry", "open_on_phone": "open it on your phone", "skip": "skip it", "sent": "mark it as sent", "not_sent": "mark it as not sent"}
+    can = [words[o] for o in note["options"]]
+    parts.append("You can " + (", ".join(can[:-1]) + " or " + can[-1] if len(can) > 1 else can[0]) + ".")
+    if note["retry_blocked"]:
+        parts.append(note["retry_blocked"])
+    return {"key": f"stopped:{task_id}", "title": f"Stopped after your answers: {job.get('title') or 'a job'}"[:120],
+            "text": " ".join(parts)[:600], "kind": "review", "job_id": job.get("id") or ""}
+
+
+def _say_what_is_next(result: dict, job: dict, task: dict, state: str, since: float, profile: dict, config: dict) -> None:
+    """Before a live result is saved: a retry is named only when it will happen, and a job that stopped although the
+    owner answered carries everything he needs to know. Never raises: the result itself must be saved."""
+    if state not in (*REVIEW_STATES, "retryable", "closed"):
+        return
+    try:
+        given = answers_given(task.get("run_id") or os.environ.get("JOBHUB_RUN_ID", ""), since, job)
+        if state != "retryable" and not given["answered"]:
+            return
+        with core.db() as db:
+            row = db.execute("SELECT * FROM jobs WHERE id=?", (task["job_id"],)).fetchone()
+            again = retry_outlook(db, dict(row), task_id=task["id"], profile=profile, config=config) if row else {}
+        if state == "retryable" and result.get("reason_code") == "failed_before_form":
+            result["reason"] = f"{result['reason']} {again.get('text') or ''}".strip()
+        if given["answered"]:
+            result["stopped"] = _stop_note(result, state, given, again)
+    except Exception as exc:  # noqa: BLE001
+        print(f"stop note skipped: {type(exc).__name__}", flush=True)
 
 
 NEVER_OPENED_LIMIT = 5  # a page that stays unreachable this often is the job's own fault: it then counts as attempts
@@ -2673,11 +2987,12 @@ def run(task_id: str, *, profile: dict | None = None, execute=None, emit=print, 
                 while time.monotonic() < deadline and not autopilot.stopped():
                     time.sleep(max(0, min(0.25, deadline - time.monotonic())))
             this_run_id = task.get("run_id") or os.environ.get("JOBHUB_RUN_ID", "")
-            task_started = time.monotonic()
+            task_started, task_wall = time.monotonic(), time.time()
             if job is not None:
                 def _attach_stage_recorder(target_job: dict, _task=task) -> dict:
                     # A new form (the employer's page after the board's): nothing was sent from it yet.
-                    for key in ("_stored_stage", "_attempted_at_scan", "_apply_progress", "_emitted_stage", "_last_stage"):
+                    for key in ("_stored_stage", "_stored_tried", "_attempted_at_scan", "_apply_progress", "_emitted_stage", "_last_stage",
+                                "_more_time"):
                         target_job.pop(key, None)
                     _RUNNING.job = target_job
                     def _record_stage(stage: str, _job=target_job) -> None:
@@ -2686,6 +3001,8 @@ def run(task_id: str, *, profile: dict | None = None, execute=None, emit=print, 
                         prev = _job.get("_emitted_stage")
                         _job["_last_stage"] = stage
                         _before_acting(_job, _task, stage)
+                        if stage not in _PRE_FORM_STAGES and (more := _job.pop("_more_time", 0)):
+                            _give_time(more)
                         if prev == stage:
                             return
                         _job["_emitted_stage"] = stage
@@ -2747,6 +3064,10 @@ def run(task_id: str, *, profile: dict | None = None, execute=None, emit=print, 
                 _emit_progress(emit, task["id"], task["job_id"], task["method"], state="running")
                 limit = job_time_limit_sec(profile, task["method"])
                 ends = time.monotonic() + limit
+                opens = ends
+                if task["method"] == "naukri" and not dry and limit > NAUKRI_OPEN_LIMIT_SEC:
+                    opens = time.monotonic() + NAUKRI_OPEN_LIMIT_SEC
+                    job["_more_time"] = limit - NAUKRI_OPEN_LIMIT_SEC  # given back once the form is reached
                 try:
                     if task["method"] == "career":
                         with (_cap_guard() if not dry else nullcontext()):
@@ -2787,7 +3108,7 @@ def run(task_id: str, *, profile: dict | None = None, execute=None, emit=print, 
                             if isinstance(result, dict):
                                 result["fallback_from"] = "naukri"
                     if result is None:
-                        result = _within(ends, execute, job, task["method"], dry)
+                        result = _within(opens, execute, job, task["method"], dry)
                     if not isinstance(result, dict) or not result.get("status"):
                         raise ValueError("The form runner returned an invalid result")
                     if executor is not None and task["method"] in ("linkedin", "naukri") and result.get("submission_confirmed") is True:
@@ -3003,7 +3324,7 @@ def run(task_id: str, *, profile: dict | None = None, execute=None, emit=print, 
                     before_form = job.get("_last_stage") in _PRE_FORM_STAGES or (executor is not None and not job.get("_last_stage"))
                     result = {"status": "error", "reason_code": "failed_before_form", "not_attempted": True, "submission_attempted": False,
                               "submission_confirmed": False, "last_stage": job.get("_last_stage"),
-                              "reason": f"The form was not opened ({type(exc).__name__}). Nothing was sent; the job is tried again."
+                              "reason": f"The form was not opened ({type(exc).__name__}). Nothing was sent."
                               } if before_form and not dry and not _tried(job) else {"status": "unconfirmed" if not dry else "error", "reason": f"Application interrupted ({type(exc).__name__}); review before retrying.",
                                  **({"submission_attempted": True} if _tried(job) and not dry else {})}
                 finally:
@@ -3037,6 +3358,8 @@ def run(task_id: str, *, profile: dict | None = None, execute=None, emit=print, 
                     result.update(_owner_stop(db, task) or {})  # decided meanwhile: it does not come back to Review
             state = result_state(result)
             result["state"] = state
+            if not dry and job:
+                _say_what_is_next(result, job, task, state, task_wall, profile, config)
             record_dest = bool(job and verified_url and verified_url != canonical_posting_url(job["url"])
                                and result.get("status") in ("applied", "already_applied", "unconfirmed"))
             record_job = {**job, "url": verified_url} if (record_dest and result.get("status") != "already_applied") else job
@@ -3086,7 +3409,10 @@ def run(task_id: str, *, profile: dict | None = None, execute=None, emit=print, 
                     db.execute("UPDATE jobs SET status=?,updated_at=? WHERE id=? AND status='queued'",
                                (task["previous_status"], core.now_iso(), task["job_id"]))
             durable.drop_outcome(task["id"])
-            if (not dry and state in ("requires_input", "needs_review") and result.get("submission_attempted") is not True
+            if result.get("stopped"):  # he answered and it still stopped: one message says it all
+                import alerts
+                alerts.send(profile, **stop_alert(task["id"], job, result))
+            elif (not dry and state in ("requires_input", "needs_review") and result.get("submission_attempted") is not True
                     and needs_owner_answer(result)):
                 fcm_key = f"fcm_q_notified:{task['id']}:{task['job_id']}"
                 if not core.kv_get(fcm_key):

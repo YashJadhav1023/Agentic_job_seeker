@@ -144,7 +144,7 @@ def test_while_he_serves_notice_only_the_last_day_counts():
     serving = {**F, "serving_notice": True}
     assert answer("How soon can you join?", F=serving) is None and answer("When can you start?", F=serving) is None
     left = {**serving, "last_working_day": (date.today() + timedelta(days=9)).isoformat()}
-    assert answer("How soon can you join?", F=left) == "9 days" and answer("Can you join within 15 days?", YN, F=left) == "Yes"
+    assert answer("How soon can you join?", F=left) == "10 days" and answer("Can you join within 15 days?", YN, F=left) == "Yes"
 
 
 def test_a_start_date_that_has_passed_is_not_given():

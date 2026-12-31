@@ -173,6 +173,7 @@ _PAY = rf"(?:(?:annual|yearly|monthly|total|inr|{_FOREIGN_MONEY}) )*(?:ctc|salar
 _MONEY_TAIL = rf"(?: (?:(?:and|,|/) )?(?:in )?{_MONEY_WORD})*(?: only)?(?: for {_THIS_JOB})?"
 _AUTH = r"(?:(?:legally|currently|fully) )*(?:authori[sz]ed|eligible|permitted|allowed|entitled)"
 _FUTURE = r"(?:(?: ,)? (?:now|currently|at present|either now))?(?:(?: ,)? (?:or|and|/|and / or))?(?: at any time)?(?: in the future)?(?: ,)?"
+_AFTER_OFFER = r"(?: (?:of|from|after) (?:(?:receiving|getting|accepting) )?(?:(?:the|an|our|your|a) )?(?:job )?(?:offer|selection)(?: letter| date)?)?"
 _SIGNATURE = r"(?:(?:electronic|digital|e) )?signature"
 _VISA_NAME = r"(?:(?:work|employment|h 1b) )*visa"
 _TO_WORK = r"(?: to (?:legally )?(?:continue )?work(?:ing)?(?: legally)?(?: (?:for|at|with) (?:us|(?:our|this|the) company))?)?"
@@ -288,7 +289,7 @@ _RULES: dict[str, _Rule] = {
                                                                r"is your (?:(?:current|official) )?notice period (?P<limit>\d+ (?:days?|weeks?|months?)) or (?P<sign>less|more)"), slots=("limit",)),
     "notice_negotiable": _r("yesno", "notice_negotiable", ("sentence", r"(?:is )?(?:your )?notice period (?:negotiable|flexible)|(?:can|could) your notice period be (?:negotiated|reduced|shortened)")),
     "join_now": _r("yesno", "can_join_immediately", ("willing", rf"(?:join|start|joining|starting)(?: us| our (?:team|company|organi[sz]ation)| work(?:ing)?)? (?:immediately|right away){_IF_HIRED}"), ("be", r"(?:(?:an )?immediate joiner|available immediately)")),
-    "join_within": _r("yesno", "notice_days", ("willing", rf"(?:join|start|joining|starting)(?: us| our (?:team|company|organi[sz]ation)| work(?:ing)?)? (?:within|in|in under|in less than) (?P<limit>\d+ (?:days?|weeks?|months?)){_IF_HIRED}"), slots=("limit",)),
+    "join_within": _r("yesno", "notice_days", ("willing", rf"(?:join|start|joining|starting)(?: us| our (?:team|company|organi[sz]ation)| work(?:ing)?)? (?:within|in|in under|in less than) (?P<limit>\d+ (?:days?|weeks?|months?)){_AFTER_OFFER}{_IF_HIRED}"), slots=("limit",)),
     # ---- pay
     "current_ctc": _r("money", "current_ctc", ("noun", rf"(?:current|present|existing|last drawn|latest|current (?:/|or) last drawn) {_PAY}{_MONEY_TAIL}|{_PAY} (?:current|present){_MONEY_TAIL}"),
                       ("sentence", rf"(?:what|how much)(?: {_PAY})? (?:are you {_CUR}(?:earning|drawing)|do you {_CUR}(?:earn|draw))(?: (?:currently|now|at present|presently|at the moment))?{_MONEY_TAIL}"), unit="INR/year", slots=("currency",)),
@@ -307,6 +308,7 @@ _RULES: dict[str, _Rule] = {
                       ("sentence", rf"(?:do|will|would) (?:you|i){_FUTURE} (?:require|need) (?:us|(?:our|this|the) company|(?:an|any|your) employer|your future employer) to sponsor (?:you(?: for (?:(?:a|an) )?{_VISA_NAME})?|(?:(?:a|an|any|your) )?{_VISA_NAME}(?: for you)?){_FUTURE}{_TO_WORK}(?: in (?P<country>.+?))??{_FUTURE}"), slots=("country",)),
     "adult": _r("yesno", "adult", ("be", rf"(?:(?:at least|over|above) (?:the age of )?{_18}(?: (?:or|and) (?:older|over|above))?|{_18} (?:or|and|/) (?:older|over|above)|18 \+(?: years?)?(?: old| of age)?|{_18} \+)"),
                 ("sentence", rf"(?:at least {_18}|{_18} or (?:older|over|above))|have you (?:attained|reached|completed) (?:the age of )?{_18}"), slots=("limit",)),
+    "citizen": _r("yesno", "nationality", ("be", r"(?:an? )?(?P<nation>[a-z]+) (?:citizen|national)")),
     "passport": _r("yesno", "has_valid_passport", ("have", r"(?:(?:valid|current)(?: ,)? )*(?:(?P<nation>[a-z]+) )?(?:(?:valid|current) )*passport")),
     "driving_licence": _r("yesno", "driving_licence", ("have", r"(?:(?:valid|current|full) )*(?:driving|driver|driver 's|drivers) licen[cs]e")),
     "prev_employee": _r("yesno", "past_employers", ("sentence", r"(?:(?:have you|i have)(?: (?:ever|previously|formerly))*(?: been)? (?:worked|employed|an employee)|did you (?:ever|previously) work)(?: (?:ever|previously))? (?P<how>for|at|by|with|in|of) (?P<employer>.+?)(?: (?:before|previously|in the past|earlier))?"),
@@ -462,21 +464,33 @@ def _countries_in(text) -> set:
     return _countries_and_rest(text)[0]
 
 
+_PLACE_BREAK = re.compile(r"\s*[/;|+&\n\r\u2022\u00b7]\s*|\s+(?:or|and)\s+")
+# Towns that carry the name of a country ("Lebanon, NH, USA"), and big cities with a namesake abroad ("Hyderabad, Pakistan").
+_TOWN_NAMES = frozenset("lebanon peru cuba mexico jamaica poland holland norway sweden denmark china belgium wales scotland ireland jordan chile brazil panama egypt palestine greece italy angola malta monaco cyprus".split())
+_NAMESAKES = {"hyderabad": {"PK"}, "london": {"CA"}, "birmingham": {"US"}, "manchester": {"US"}, "san jose": {"CR"}}
+# Wider than one country. "APAC, India" is India; India is no part of these, so beside it they are another place.
+_NOT_AROUND_INDIA = re.compile(r"(?:the )?(?:europe|eu|european union|emea|eea|dach|nordics?|benelux|americas?|north america|south america|latin america|latam|africa|middle east|gcc|worldwide|world wide|global|globally|anywhere|international|multiple countries)")
+
+
 def _job_countries(job: dict) -> set:
     """ISO codes of the countries a job can be done in; empty when the posting leaves one of its places open."""
     if stated := _countries_in(job.get("country")):
         return stated
-    found = set()
-    for place in re.split(r"\s*[/;|]\s*|\s+(?:or|and)\s+", str(job.get("location") or "")):
+    found, wide = set(), False
+    for place in _PLACE_BREAK.split(str(job.get("location") or "")):
         place = re.sub(r"\b(?:fully|100%|remote|hybrid|on-?site|wfh|only)\b", " ", place, flags=re.I)
-        parts = [p.strip() for p in re.split(r"[,()-]", place) if _city(p)]
+        parts = [p.strip() for p in re.split(r"[,():\u2013\u2014-]", place) if _city(p)]
         if not parts:
             continue  # "Remote / Pune": the other place decides
+        if any(_NOT_AROUND_INDIA.fullmatch(_fold(p)) for p in parts):
+            wide, parts = True, [p for p in parts if not _NOT_AROUND_INDIA.fullmatch(_fold(p))]
+            if not parts:
+                continue
         named = _countries_of(parts)
         if not named or "" in named:
             return set()  # an unknown place, or "London, Ontario"
         found |= named
-    return found
+    return set() if wide and "IN" in found else found
 
 
 def _state_of(part: str) -> str:
@@ -488,15 +502,62 @@ def _home_of(part: str) -> str:
     return CITY_COUNTRY.get(_city(part)) or ("IN" if _city(part) in _HOME_STATES else "")
 
 
+def _is_code(part: str) -> bool:
+    return len(part) == 2 and part.isupper() and part not in ("US", "UK")
+
+
+def _state_in(part: str, before: str, country: str) -> bool:
+    """Is this part a state of the country that follows it? "TN, India", "Gary, IN, USA", "Milan, MI, Italy"; not "Pune, IN, USA"."""
+    if _is_code(part) and before and _iso(part) and _home_of(before) == _iso(part) or part == "IN" and not before:
+        return False
+    if country == "IN":
+        return part in _HOME_STATE_CODES or _home_of(part) == "IN" or _is_code(part) and _home_of(before) == "IN"
+    if _state_of(part) == country:
+        return True
+    return _is_code(part) and country not in ("", "US", "CA") and not (_state_of(part) and _home_of(before) == _state_of(part))
+
+
+def _places(parts: list) -> list[list]:
+    """"Berlin, Germany, Pune, India" is a list of two places: one ends at its country, or at a state no country follows."""
+    out, place = [], []
+    for i, part in enumerate(parts):
+        after = parts[i + 1] if i + 1 < len(parts) else ""
+        place.append(part)
+        if not after:
+            break
+        before = place[-2] if len(place) > 1 else ""
+        code_next = _is_code(after) and bool(_state_of(after))
+        if _state_in(part, before, _iso(after)) and _iso(after):
+            continue
+        if _state_of(part) or _is_code(part):
+            ends = not code_next  # "Ontario, CA" and "New York, NY" are one place
+        else:
+            ends = bool(_iso(part)) and not (code_next and _fold(part) in _TOWN_NAMES)
+        if ends:
+            out.append(place)
+            place = []
+    return [*out, place] if place else out
+
+
 def _countries_of(parts: list) -> set:
-    """The countries that the parts of one place name; empty when they contradict each other or say too little."""
+    """The countries that a list of places names; empty when one of them contradicts itself or says too little."""
+    places = _places(parts)
+    found = [_countries_of_place(p) for p in places]
+    if len(found) > 1 and "" in found[-1] and found[-1] == {_home_of(p) for p in places[-1]}:
+        found[-1] = found[-1] - {""} or set(found[0])  # "India, Hinjewadi": a place nobody knows, after its country
+    return set() if any(not f or "" in f for f in found) else set().union(*found)
+
+
+def _countries_of_place(parts: list) -> set:
     last, before = parts[-1], parts[:-1]
     if own := _state_of(last):
         code = _iso(last)
         if not before:
             return {code or own} if last in _STATE_CODES or not code else set()  # "IN" alone is the country
         homes = {h for p in before if (h := _iso(p) if len(p) > 2 else "") or (h := _home_of(p))}
-        home = homes.pop() if len(homes) == 1 else ""
+        if len(homes) > 1:
+            return set()  # "Pune, Austin, TX"
+        home = homes.pop() if homes else ""
         if home == "IN" and last in _HOME_STATE_CODES:  # "Chennai, TN"
             return {"IN"}
         if code:  # "Pune, IN" and "San Francisco, CA" are certain, "Gary, IN" and "Dublin, CA" are not
@@ -504,17 +565,19 @@ def _countries_of(parts: list) -> set:
         if home:
             return {own} if home == own else set()  # "London, Ontario"
         return {own} if _fold(last) in _STATE_NAMES else set()
-    named, end = set(), _iso(last)
-    for i, part in enumerate(parts):
-        whole = _iso(part)
-        state = part in _HOME_STATE_CODES if end == "IN" else part != "IN" and end and _STATE_CODES.get(part) == end  # "TN, India", "CA, USA"
-        if i < len(parts) - 1 and (_state_of(parts[i + 1]) or state or len(part) == 2 and i and part not in ("US", "UK")):
+    end = _iso(last)
+    if not end:
+        named = set().union(*(_countries_in(p) for p in parts))
+        homes = {_home_of(p) for p in parts}
+        return named | homes - {""} if named else homes
+    named = {end}
+    for i, part in enumerate(before):
+        after = parts[i + 1]
+        if _state_in(part, parts[i - 1] if i else "", end) or i + 1 < len(before) and _state_in(after, part, end):
             continue  # "Lebanon, NH, USA" is a town, "Pune, MH, India" and "Gary, IN, USA" have a state in the middle
-        named |= {whole} if whole else _countries_in(part)
-    if named:
-        return named
-    named = {_home_of(p) for p in parts}
-    return named if len(named) == 1 else set()
+        home = _home_of(part)
+        named |= _countries_in(part) or ({home} if home and end not in _NAMESAKES.get(_city(part), ()) else set())
+    return named
 
 
 def _job_country(job: dict) -> str:
@@ -553,6 +616,10 @@ def _skill_reading(text: str) -> _Reading | None:
     text = re.sub(r"\b((?:number|no\.?) of years) (?:of )?working (?=(?:with|on|in) )", r"\1 of experience ", text, flags=re.I)
     text = re.sub(r"^([^:?.]{1,40}): (how many (?:years|months) of experience do you have)\b", r"\2 with \1", text, flags=re.I)
     text = re.sub(r"^i have (?=at least |a minimum of |more than |over |\d)", "do you have ", text, flags=re.I)
+
+    named = re.fullmatch(r"(do you have (?:at least |more than |over )?\d+(?:\.\d+)? ?\+? ?(?:years?|yrs?)) (?:of )?(.{1,40}?) experience\s*[?*]*", text, re.I)
+    if named and _known_skill(_fold(named[2])) and not _FIELDS.search(_fold(named[2])):
+        text = f"{named[1]} of experience with {named[2]}"  # "more than 5 years of AWS experience"
 
     # "(AKS preferred)" is dropped by screening_answers; that is right only when it names a skill and nothing else.
     note = re.search(r"\(([^()]*?)\s*\b(?:is )?(?:preferred|optional|nice to have|a plus)\)", text, re.I)
@@ -1862,8 +1929,38 @@ def _rule(F: dict, name: str) -> bool:
 
 def _role(title) -> str:
     """A job title without its grade and without notes: 'Senior DevOps Engineer II (Remote) - AWS' -> 'devops engineer'."""
-    title = re.split(r"\s[-\u2013|]\s|,", re.sub(r"\([^)]*\)", " ", clean(title)))[0]
-    return " ".join(w for w in _fold(title).split() if w not in ("senior", "sr", "junior", "jr", "i", "ii", "iii", "iv"))
+    title = clean(title)
+    name, *rest = re.split(r"\s*[|,;:\u2013\u2014]\s*|\s+-\s*|\s*-\s+", re.sub(r"[(\[][^)\]]*[)\]]", " ", title))
+    notes = [*rest, *re.findall(r"[(\[]([^)\]]*)[)\]]", title)]
+    role = _plain_role(name)
+    # Whatever else stands there may be a second role ("DevOps Engineer | Data Engineer", "DevOps Engineer (Sales)").
+    return role if all(_plain_role(n) in ("", role) or _is_note(n) for n in notes) else ""
+
+
+_GRADES = ("senior", "sr", "junior", "jr", "i", "ii", "iii", "iv")
+_NOTE_WORDS = frozenset("""remote hybrid onsite on site office wfh wfo work working from home full part time fulltime permanent contract contractor contractual c2h fte temporary freelance hire to
+    immediate joiner joiners joining only urgent urgently hiring opening openings opportunity job position role req requisition id ref no number m f d w x h all genders any gender day night rotational general us uk shift
+    level grade l band senior sr junior jr mid entry years year yrs yr exp experience min minimum months month days lpa and or in of the for with a an location based pan""".split())
+
+
+# In the vocabulary of skills, and yet a field of work of its own: "DevOps Engineer (Sales)".
+_FIELDS = re.compile(r"\b(?:sales|marketing|support|testing|qa|finance|accounting|accounts|hr|human resources|recruit\w*|operations|training|teaching|management|consulting|design|research|security|legal|procurement|logistics|nursing|data)\b")
+
+
+def _plain_role(name: str) -> str:
+    return " ".join(w for w in _fold(name).split() if w not in _GRADES)
+
+
+def _is_note(text: str) -> bool:
+    """A place, a tool, a work mode or a reference number beside a job title, and nothing that could be a role."""
+    if _iso(text) or _home_of(text) or _state_of(text):
+        return True
+    if _FIELDS.search(_fold(text)):
+        return False
+    if _known_skill(_fold(text)):
+        return True
+    names = re.split(r"\s*(?:[/&+,]|\band\b|\bor\b)\s*", clean(text))
+    return all(_iso(n) or _home_of(n) or _known_skill(_fold(n)) or all(w in _NOTE_WORDS or re.search(r"\d", w) or _known_skill(w) or _home_of(w) for w in _fold(n).split()) for n in names)
 
 
 def _same_company(a, b) -> bool | None:
@@ -1934,10 +2031,11 @@ def _permission(F: dict, countries: set) -> tuple[bool | None, bool | None]:
 
 
 def _notice(F: dict) -> float | None:
-    """Days until he is free. While he serves notice the number in the profile is no longer the time left."""
+    """Days until he can start. While he serves notice the number in the profile is no longer the time left, and the last
+    working day still belongs to the old employer: he is free on the day after."""
     if _yes(F.get("serving_notice")) is True:
         left = _date(F.get("last_working_day"))
-        return max(0, (left - date.today()).days) if left else None
+        return max(0, (left - date.today()).days + 1) if left else None
     return number(F.get("notice_days"), 365)
 
 
@@ -2017,6 +2115,8 @@ def fact_for(a: Asked, F: dict, job: dict) -> Fact | None:
         day, days = _date(F.get(key)), _notice(F)
         if day and day < date.today():
             day = None  # a date that has passed says nothing about the next start
+        if day and _yes(F.get("serving_notice")) is True and days is not None and (day - date.today()).days < days:
+            day = None  # he can not start while he still works for the old employer
         return None if not day and days is None else fact("start", (day.isoformat() if day else "", days))
     if a.topic == "last_day":
         day = _date(F.get(key))
@@ -2072,6 +2172,8 @@ def fact_for(a: Asked, F: dict, job: dict) -> Fact | None:
     if a.topic == "travel_ok":
         share = number(F.get(key), 100)
         return None if share is None else fact("yesno", _meets(float(_limit(s.limit)[1]), f"<={share:g} %", "%") if s.limit else share > 0)
+    if a.topic == "citizen":  # another nationality is not denied: he may have two
+        return fact("yesno", True) if s.country and s.country == _fold(F.get("nationality")) else None
     if a.topic == "passport" and s.country and s.country != _fold(F.get("nationality")):
         return None  # a passport of a country that is not known to be his
     if a.topic == "full_time":
@@ -2199,6 +2301,11 @@ _INTERVALS = [(re.compile(p), k) for p, k in (
 _ZERO = re.compile(r"immediate(?:ly)?(?: joiner| available| joining)?|available immediately|can join immediately|no notice(?: period)?|no experience|fresher|none")
 
 
+_TENS = {w: 10 * i for i, w in enumerate("twenty thirty forty fifty sixty seventy eighty ninety".split(), 2)}
+_COUNTS = {**{w: int(n) for w, n in _NUMBER_WORDS.items()}, **{w: i for i, w in enumerate("thirteen fourteen fifteen sixteen seventeen eighteen nineteen".split(), 13)}, **_TENS, "fourty": 40}
+_COUNT_RX = re.compile(rf"\b(?:({'|'.join(_TENS)})[ -](one|two|three|four|five|six|seven|eight|nine)|({'|'.join(_COUNTS)}))\b")
+
+
 def interval(text: str, unit: str = "") -> tuple[float, float, bool, bool] | None:
     """(low, high, low included, high included) in `unit`, for a text that is an amount or a range and nothing else."""
     out = re.sub(r"(?<=\d),(?=\d)", "", clean(text).casefold()).replace("\u2013", "-").replace("\u2014", "-").replace("\u2265", ">=").replace("\u2264", "<=")
@@ -2207,7 +2314,7 @@ def interval(text: str, unit: str = "") -> tuple[float, float, bool, bool] | Non
     monthly = bool(re.search(r"\bper month\b|\bmonthly\b|/ ?month\b|\bp\.?m\b", out)) and unit in _RUPEES
     out = re.sub(r"\bper (?:month|annum|year)\b|\bmonthly\b|/ ?(?:month|year|annum)\b|\bp\.?[am]\b\.?|\u20b9|\binr\b|\brs\b\.?|\brupees?\b", " ", out)
     out = re.sub(r"\b(?:of|experience|exp|notice|period|ctc|salary)\b\.?|[()]", " ", out)
-    out = re.sub(r"\b(one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|a)(?= (?:day|week|month|year))", lambda m: _NUMBER_WORDS.get(m[1], "1"), out)
+    out = re.sub(r"\ba(?= (?:day|week|month|year))", "1", _COUNT_RX.sub(lambda m: str(_COUNTS[m[3]] if m[3] else _TENS[m[1]] + _COUNTS[m[2]]), out))
     out = re.sub(r"\b(yrs?|mos?|mths?|wks?)\.", r"\1", out)
     out = " ".join(out.split()).strip(" .")
     for rx, kind in _INTERVALS:
@@ -2254,13 +2361,18 @@ def _pick_interval(found: dict, n: float) -> int | None:
     return None
 
 
+_NAMES_AMOUNT = re.compile(r"\d|\b(?:days?|weeks?|fortnights?|months?|quarters?|years?)\b", re.I)
+
+
 def _next_longer(texts: dict, found: dict, n: float) -> int | None:
-    """The shortest option that is longer than n. Not when an option with a number was not understood: it may be the one."""
+    """The shortest option that is longer than n. Not when an option with an amount was not understood: it may be the one."""
     longer = {i: r for i, r in found.items() if r[0] > n or r[0] == n and not r[2]}
-    if not longer or any(re.search(r"\d", t) for i, t in texts.items() if i not in found):
+    if not longer or any(_NAMES_AMOUNT.search(t) for i, t in texts.items() if i not in found):
         return None
     least = min(r[0] for r in longer.values())
     hits = [i for i, r in longer.items() if r[0] == least]
+    for closer in (lambda r: r[2], lambda r: r[0] == r[1]):  # "3 Months" before "More than 3 Months", "60 days" before "60+ days"
+        hits = [i for i in hits if closer(longer[i])] if len(hits) > 1 else hits
     return hits[0] if len(hits) == 1 else None
 
 

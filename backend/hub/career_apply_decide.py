@@ -689,6 +689,32 @@ def _outdated(own: str, a, d: dict) -> bool:
     return bool(d.get("unit")) and a.wants in ("duration", "money") and number(own, 10**10) is not None
 
 
+_TIME_UNIT_RX = re.compile(r"\b(?:how many|(?:number|no\.?) of|in|total) (?:full |completed |whole )?(days|weeks|months|years)\b|\((?:in )?(days|weeks|months|years)\)|^(days|weeks|months|years)\b", re.I)
+
+
+def _time_unit(a) -> str:
+    """The unit of time a question names itself, else ""; "Total experience" does not say what its number counts."""
+    named = _TIME_UNIT_RX.search(qm.clean(a.english))
+    if a.unit in ("days", "weeks", "months", "years") and (a.scope.period == "unit" or a.topic.startswith("skill_") or named):
+        return a.unit
+    return next(x for x in named.groups() if x).lower() if named else ""
+
+
+def _in_asked_unit(answer: str, asked: str, a, job: dict) -> str | None:
+    """His number of years is no number of months. It is converted when both questions say what they count, else he is asked."""
+    n = number(answer, 10**6)
+    theirs = qm.understand({"label": asked, "kind": "text"}, job)
+    if n is None or a.wants in ("money", "yesno") or not {_time_unit(a), _time_unit(theirs)} - {""}:
+        return answer
+    ours, saved = _time_unit(a) or a.unit, _time_unit(theirs) or theirs.unit
+    if ours == saved:
+        return answer
+    if not _time_unit(a) or not _time_unit(theirs) or a.topic != theirs.topic:
+        return None
+    converted = qm._convert(n, saved, ours)
+    return qm._amount(converted) if converted * 100 == round(converted * 100) else None
+
+
 def _once_key(d: dict) -> tuple:
     """This box among the boxes of the form, for an answer that is not kept after it."""
     return tuple(fold(str(d.get(k) or "")) for k in ("section", "entry", "parent", "label"))
@@ -718,6 +744,8 @@ def _said(d: dict, a, answer, note: str, F: dict | None = None) -> tuple | None:
         if i is None or amount is not None and norm(opts[i].get("text")) != norm(answer):
             i = qm.match(opts, amount, a, F) if amount is not None else i
         return _put(d, i, note) if i is not None else None
+    if amount is not None and a.scope.period == "unit" and (named := qm.interval(answer)) and number(answer, 10**12) is None and named[0] != amount:
+        answer = format(amount, "g")  # "5 years" in the box "Total experience in months" is 60
     if d.get("type") == "number" and number(answer, 10**12) is None:
         if amount is None:
             return None
@@ -749,12 +777,12 @@ def _from_profile(d: dict, a, F: dict, job: dict) -> tuple | None:
         view = dict(d, label="Have you previously worked for this company?")  # a company by its full name is no kind of employer
         views.append((view, qm.understand(view, named), None, named))
     where = _certain_place(job)
-    paid, country = _pay_place(where), _job_country(where)
+    paid = _pay_place(where)
     own = _with_nationality(F)
     if not own.get("branch") and own.get("degree"):
         own = dict(own, branch=branch_of(str(own["degree"])))  # "B.Tech Computer Science" names it
     for view, asked, only, posting in views:
-        fact = qm.fact_for(asked, own, paid if asked.wants == "money" else country if asked.topic in ("work_auth", "sponsorship") else where if posting is job else posting)
+        fact = qm.fact_for(asked, own, paid if asked.wants == "money" else where if posting is job else posting)
         if fact is not None and asked.wants == "money":
             fact = _paid(asked, fact, paid)
         if only is not None and (fact is None or fact.type != "yesno" or fact.value is not only):
@@ -968,44 +996,20 @@ def _part_option(options: list, role: str, part: str) -> int | None:
     return hits[0] if len(hits) == 1 else match_option(options, part) if role in ("code", "currency") else None
 
 
-_STATE_CODES = set("""AL AK AZ AR CA CO CT DE FL GA HI ID IL IN IA KS KY LA ME MD MA MI MN MS MO MT NE NV NH NJ NM NY NC ND OH OK OR PA RI SC SD TN TX UT VT
-    VA WA WV WI WY DC AB BC MB NB NL NS NT NU ON PE QC SK YT""".split())
 _MORE_CITIES = {"orleans": "France", "munchen": "Germany", "cork": "Ireland"}
 
 
 def _certain_place(job: dict) -> dict:
-    """The posting without a place that only looks like a country: "Gary, IN" is Indiana, not India, "Albuquerque, New Mexico" is
-    not Mexico and "Dublin, CA" is neither Ireland nor certainly Canada. "Pune, IN" is India: the city says so too."""
-    text = str(job.get("location") or "")
-    parts = [p.strip() for p in re.split(r"[,()-]", text) if p.strip()]
-    if job.get("country") or not parts:
-        return job
-    if re.search(r"\bnew mexico\b", text, re.I):
-        return dict(job, location="United States")
-    last, city = parts[-1], fold(parts[0])
-    if len(parts) > 1 and (last in _STATE_CODES and len(last) == 2 or last.casefold() == "georgia"):
-        home = CITY_COUNTRY.get(CITY_ALIAS.get(city, city)) or ("IN" if city in qm._HOME_STATES else "")
-        return job if home and (home == qm._iso(last) or home == "IN" and last in qm._HOME_STATE_CODES) else dict(job, location="")
-    return dict(job, location=_MORE_CITIES[city]) if len(parts) == 1 and city in _MORE_CITIES else job
+    """The posting with the country of a city that only this file knows. question_meaning reads every other place."""
+    parts = [p for p in re.split(r"[,()-]", str(job.get("location") or "")) if p.strip()]
+    city = fold(parts[0]) if len(parts) == 1 else ""
+    return dict(job, location=_MORE_CITIES[city]) if city in _MORE_CITIES and not job.get("country") else job
 
 
 def _with_nationality(F: dict) -> dict:
     """A citizen may work in his own country: the profile that names his nationality needs no second entry for it."""
     home = qm._iso(str(F.get("country") or ""))
     return dict(F, work_auth={str(F["country"]): "Yes"}) if F.get("work_auth") in (None, "") and home and qm._authorized(F, home) else F
-
-
-def _job_country(job: dict) -> dict:
-    """The posting for a question about the right to work: "Albuquerque, New Mexico, United States" is in the United States."""
-    parts = [p.strip() for p in str(job.get("location") or "").split(",") if p.strip()]
-    if len(parts) > 1 and not re.search(r"[()\[\]/;|]", str(job.get("location"))) and _whole_country(parts[-1]):
-        return dict(job, location=parts[-1])
-    return job
-
-
-def _whole_country(text: str) -> bool:
-    """Is this a country and nothing else? "New Mexico" is not Mexico."""
-    return bool(qm._iso(text)) and len(_authorization_countries(text, profile=True)) == 1
 
 
 def _pay_place(job: dict) -> dict:
@@ -1096,7 +1100,10 @@ def _from_other_words(d: dict, a, it, F: dict, job: dict, ask=None) -> tuple | N
         return None
     if _outdated(found[0], a, d):
         return None
-    return _said(d, a, found[0], f"saved answer (from: {found[1]})", F)
+    own = _in_asked_unit(str(found[0]).strip(), found[1], a, job)
+    if own is None:
+        return None
+    return _said(d, a, own, f"saved answer (from: {found[1]})", F)
 
 
 def _from_role(d: dict, a, F: dict) -> tuple | None:
@@ -1606,10 +1613,10 @@ def tailored_cover(F: dict, job: dict) -> str:
 
 
 def _notice_start(F: dict) -> str:
-    """Today plus the recorded notice period (YYYY-MM-DD): the first day the candidate can start. '' when unknown."""
+    """The first day the candidate can start (YYYY-MM-DD): today plus his notice, or the day after his last working day. '' when unknown."""
     from datetime import date, timedelta
-    days = number(F.get("notice_days"), 180)
-    if days is None or explicit_bool(F.get("serving_notice")) is True:
+    days = qm._notice(F)
+    if days is None or days > 180:
         return ""
     return (date.today() + timedelta(days=int(days))).isoformat()
 
@@ -1621,6 +1628,10 @@ _SKILL_WORDS = _SKILL_NOUNS | frozenset(
     "top key main core primary strongest strong technical tech professional relevant proficient comfortable familiar experienced know known work working worked "
     "please list name mention share tell us any all good daily regularly currently usually frequently "
     "testing test automation cloud devops monitoring programming database security networking scripting deployment container".split())
+
+
+_ONE_SKILL_RX = re.compile(r"(?:(?:your|the|please|enter|add|name of|key|main|core|primary|secondary|top|best|strongest|first|second|third|technical|other) )*"
+                           r"(?:skill|tool|technology|(?:skill|tool|technology)s?(?: name)? ?[#(.-]? ?(?:no\.? ?|number ?)?\d{1,2}\)?|(?:skill|tool|technology) name)")
 
 
 def _asks_for_skills(question: str) -> bool:
@@ -1673,6 +1684,8 @@ def make_asker(F: dict, job: dict):
             return None
         it = intent({"kind": kind, "label": question})
         asked = qm.understand({"kind": kind, "label": question, "options": [{"text": x} for x in options]}, job)
+        if _ONE_SKILL_RX.fullmatch(norm(question).strip(" *:?")) and not options:
+            return None  # a box for one skill of several: which one goes there is his choice
         if it in NO_LLM or skill_threshold(question) or not answer_proof.may_ask_model(asked, kind):
             return None
         key = (question, tuple(options), kind)

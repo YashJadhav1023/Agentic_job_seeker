@@ -1,5 +1,5 @@
 """Acceptance: one form never asks the owner the same thing twice, and never merges two different things. The real page flow
-(apply_one) on local pages; the page shows what every box held when Submit was pressed. Invented people and employers."""
+(apply_one) on local pages; the page sends what every box holds to its own server. Invented people and employers."""
 import functools
 import http.server
 import json
@@ -49,17 +49,27 @@ const held = () => { document.querySelectorAll('#steps input, #steps select').fo
 const complete = () => [...document.querySelectorAll('#steps input, #steps select')].every(n => n.value);
 document.getElementById('next').onclick = () => { if (complete()) { held(); at++; show(); } };
 f.onsubmit = e => { e.preventDefault(); if (!complete()) return; held();
-  document.body.innerHTML = '<h2>Thank you! Your application has been submitted.</h2><pre id=held></pre>';
-  document.getElementById('held').textContent = 'HELD' + JSON.stringify(KEEP) + 'END'; };
+  fetch('/sent', {method: 'POST', body: JSON.stringify(KEEP)}).then(() => { document.body.innerHTML = '<h2>Thank you! Your application has been submitted.</h2>'; }); };
 show();
 </script></body></html>"""
 WHO = [{"label": "Full name", "mark": "Required"}, {"label": "Email", "mark": "Required"}]
 LAPTOP, OWN_LAPTOP = "Do you have your own laptop?", "Do you own a laptop?"
 
 
+class _Site(http.server.SimpleHTTPRequestHandler):
+    received: list = []
+    log_message = lambda *a, **k: None  # noqa: E731
+
+    def do_POST(self):
+        type(self).received.append(json.loads(self.rfile.read(int(self.headers.get("content-length") or 0)) or "{}"))
+        self.send_response(200)
+        self.end_headers()
+        self.wfile.write(b"{}")
+
+
 @pytest.fixture
 def apply(browser, world, tmp_path, monkeypatch):  # noqa: F811
-    """apply(person, steps, answers) -> (result, what every box held, the questions the owner saw)."""
+    """apply(person, steps, answers) -> (result, what the employer received, the questions the owner saw)."""
     www = tmp_path / "www"
     www.mkdir()
     (tmp_path / "data").mkdir(exist_ok=True)
@@ -73,9 +83,8 @@ def apply(browser, world, tmp_path, monkeypatch):  # noqa: F811
     monkeypatch.setattr(cb, "STEP_WAIT_MS", 1500)
     monkeypatch.setattr(notify, "telegram", lambda *a, **k: False)
     monkeypatch.setattr(notify, "push", lambda *a, **k: True)
-    handler = functools.partial(http.server.SimpleHTTPRequestHandler, directory=str(www))
-    handler.log_message = lambda *a, **k: None
-    srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), handler)
+    _Site.received = []
+    srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), functools.partial(_Site, directory=str(www)))
     threading.Thread(target=srv.serve_forever, daemon=True).start()
 
     def run(person, steps, answers, *, location="Ottawa, Canada", saved=(), **sections):
@@ -94,25 +103,15 @@ def apply(browser, world, tmp_path, monkeypatch):  # noqa: F811
         job = {"id": 5, "url": f"http://127.0.0.1:{srv.server_address[1]}/form.html", "title": "Planner", "company": "Fernhollow", "location": location}
         ctx = browser.new_context(viewport={"width": 1280, "height": 900})
         ctx.set_default_timeout(8000)
-        held = {}
         try:
             ctx.route("**/*", lambda r: r.continue_() if r.request.url.startswith("http://127.0.0.1:") else r.abort())
-            pages = []
-            ctx.on("page", pages.append)
             result = ca.apply_one(ctx, job, {**caf.facts(profile), "qa": {}}, False, None, shot_dir=tmp_path / "shots", step_pause_ms=50, ask_user=owner)
-            for page in pages:
-                if not page.is_closed() and page.locator("#held").count():
-                    held = json.loads(page.locator("#held").inner_text().removeprefix("HELD").removesuffix("END"))
         finally:
             ctx.close()
-        return result, held or _from_evidence(result), seen
+        assert len(_Site.received) <= 1, "more than one application was sent"
+        return result, (_Site.received or [{}])[0], seen
     yield run
     srv.shutdown()
-
-
-def _from_evidence(result) -> dict:
-    text = str(result.get("evidence") or "")
-    return json.loads(text.split("HELD", 1)[1].split("END", 1)[0]) if "HELD" in text and "END" in text else {}
 
 
 def sent(result):
@@ -139,7 +138,6 @@ def test_the_owner_is_asked_once_for_one_thing_in_one_form(apply, form, person):
     result, held, seen = apply(person, SAME[form], {"laptop": "Yes"})
     assert len(seen) == 1, seen
     sent(result)
-    assert held, "the page did not show what it held"
     asked = [f"q{i}_{n}" for i, step in enumerate(SAME[form]) for n, x in enumerate(step) if "laptop" in x["label"]]
     assert {held[k] for k in asked} == {"Yes"}
 

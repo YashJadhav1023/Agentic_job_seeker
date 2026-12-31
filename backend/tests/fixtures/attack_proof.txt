@@ -137,3 +137,14 @@ Note on shoes: I have safety shoes but no helmet. | Do you have safety shoes? | 
 Note on shoes: Without safety shoes I do not enter the hall. | Do you have safety shoes? | ASK
 Note on phone: I had a company phone at my last job. | Do you have a company phone? | ASK
 Note on phone: I share a phone with my sister. | Do you have your own phone? | ASK
+# The topic of a note is not what he did: "Note on <topic>:" is the form the universal prompt asks for.
+Note on React: I used Vue for the last page. | Have you used React? | ASK
+Note on motorcycles: I have a car. | Do you have a motorcycle? | ASK
+Note on forklifts: I drove a tractor on the farm. | Have you driven a forklift? | ASK
+Note on Oracle: I used PostgreSQL at both companies. | Have you used Oracle? | ASK
+Note on payroll: I used a program for time sheets. | Have you used a payroll program? | ASK
+Note on surgery: I worked in an outpatient clinic. | Have you worked in surgery? | ASK
+Note on Tableau: I built the reports in Excel. | Have you built reports in Tableau? | ASK
+Note on teaching: I worked as a translator for a school. | Have you worked as a teacher? | ASK
+Note on Canada: I worked in Mexico for two years. | Have you worked in Canada? | ASK
+Note on night shifts: I worked from 6 am to 2 pm. | Have you worked night shifts? | ASK

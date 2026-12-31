@@ -58,6 +58,7 @@ def test_a_line_that_does_not_say_it_is_no_proof(line, question, truth):
 @pytest.mark.parametrize("line,question", [
     ("Note on car: I have a driving licence but I do not own a car.", "Do you have a car?"), ("Note on tools: I have my own tools but the company owns the drill.", "Do you have your own drill?"),
     ("Note on law: Our lawyer drafts contracts and I sign them.", "Have you drafted contracts?"), ("Note on Kafka: I decided against Kafka and used a simple queue.", "Have you used Kafka?"),
+    ("Note on Oracle: I used PostgreSQL at both companies.", "Have you used Oracle?"), ("Note on Canada: I worked in Mexico for two years.", "Have you worked in Canada?"),
     ("Note on remote: I worked from home on Fridays in 2021.", "Do you work from home?"), ("Note on book: I am writing a book.", "Have you written a book?")])
 def test_such_a_line_does_not_reach_the_form(desk, line, question):
     prompt = PROMPTS["jonas"].replace("## Reusable stories", f"{line}\n\n## Reusable stories")

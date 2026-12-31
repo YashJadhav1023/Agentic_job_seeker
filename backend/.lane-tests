@@ -1,10 +1,1 @@
-tests/test_attack_answers.py -k trap_question_never_gets_a_wrong_answer_or_large
-tests/test_attack_answers.py -k tarini-home
-tests/test_attack_answers.py -k jonas-
-tests/test_attack_answers.py -k elodie-
-tests/test_attack_answers.py -k noelia-
-tests/test_attack_answers.py -k nine_of_ten
-tests/test_attack_answers.py -k reply_to_one
-tests/test_attack_answers.py -k always_asked
-tests/test_attack_answers.py -k no_proof
-tests/test_attack_answers.py -k another
+tests/test_attack_answers.py

@@ -148,7 +148,8 @@ _REWRITE = [(re.compile(p), r) for p, r in (
     (r",(?!\d)|(?<!\d),", " , "), (r"/", " / "), (r"(?<=\d)\s*\+", " + "), (r"[?!;]|\.(?=\s|$)", " . "), (r"[\"'\u201c\u201d\u2018()\[\]:_|]+(?!s\b)", " "),
     (r"([$\u20ac\u00a3\u00a5\u20b9%])", r" \1 "),
     (r"\b(one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|an?)(?= (?:day|week|month|year)s?\b)", lambda m: _NUMBER_WORDS.get(m[1], "1")),
-    (r"\beighteen\b", "18"),
+    (r"\beighteen\b", "18"), (r"\bphysically (?=able\b|capable\b)", ""),
+    (r"\bbeen (?:directly )?responsible for managing\b", "managed"),
     (r"\s+", " "),
 )]
 # A date pattern in any language: two or three runs of one repeated letter, "DD/MM/YYYY", "TT.MM.JJJJ", "JJ/MM/AAAA".
@@ -197,7 +198,11 @@ _FRAMES = {
 FRAMES = tuple(f for forms in _FRAMES.values() for f in forms)
 _TAIL = r"(?: yes (?:/|or) no| y / n)?(?: \. is (?:this|that|it) (?:correct|right|true))?(?: please)?"
 
-_IF_HIRED = r"(?: if (?:you are |i am )?(?:selected|hired|offered|required|needed|necessary|successful)(?: (?:the|this) (?:job|role|position))?)?"
+_IF_HIRED = (r"(?: if (?:(?:you are |i am )?(?:selected|hired|offered|required|needed|necessary|successful)(?: (?:the|this) (?:job|role|position))?|"
+             r"we (?:hire|select|choose|employ) you|(?:we|you) (?:make|offer|get|receive) (?:you )?(?:(?:a|an|the|this) )?(?:job|role|position|offer)))?")
+_ONBOARD = r"(?:(?:join|start|begin)(?: with)?(?: us| our (?:team|company|organi[sz]ation))?(?: work(?:ing)?(?: (?:with|for|at) (?:us|our (?:team|company|organi[sz]ation)))?)?)"
+_WAY_OF_WORK = r"(?:(?:work|working) (?:mode|arrangement|model|set ?up|location type|style)|(?:mode|way|form) of work(?:ing)?)"
+_CAN_TRAVEL = r"(?:are you (?:willing|able|open|ready|prepared|happy) to|(?:can|could|would|will) you(?: be (?:willing|able|open|ready|prepared|happy) to)?)"
 _UNIT = r"(?: (?:in )?(?:number of |no of )?(?P<unit>days?|weeks?|months?|years?)(?: only)?)?"
 _CURRENT = r"(?:current(?: (?:/|or) (?:most recent|last|latest|previous|present))?|present|most recent|latest)"
 _ORG = r"(?:company|employer|organi[sz]ation)"
@@ -254,6 +259,7 @@ _RULES: dict[str, _Rule] = {
                ("noun", rf"(?:(?:full|legal|complete) )*name as (?:(?:your|an|a) )?{_SIGNATURE}")),
     "first": _r("name", "first", ("noun", rf"(?:(?:legal|official) )?(?:first|given|fore) ?names?{_ID_DOC}|fname")),
     "last": _r("name", "last", ("noun", rf"(?:(?:legal|official) )?(?:(?:last|family) names?(?: surname)?|sur ?names?(?: (?:last|family) name)?|lname){_ID_DOC}")),
+    "middle": _r("name", "middle", ("noun", rf"(?:(?:legal|official) )?middle names?{_ID_DOC}")),
     "email": _r("email", "email", ("noun", r"(?:(?:personal|primary|best|contact|valid) )*email(?: address| id)?")),
     "phone": _r("phone", "phone", ("noun", r"(?:(?:personal|primary|best|valid|active|current) )*(?:(?:(?:mobile|cell|cellular|telephone|phone|mobile phone|cell phone)(?: number)?)|phone(?: number)? mobile|"
                                            r"(?P<national>10 digits? )?(?:mobile|phone|contact|contact phone|contact mobile) number)(?: (?:with|including) (?:the )?country code| 10 digits?(?: only)?| without country code)?")),
@@ -277,8 +283,14 @@ _RULES: dict[str, _Rule] = {
     # ---- where and how he would work
     "preferred_locations": _r("list", "preferred_locations", ("noun", r"(?:preferred|desired|target) (?:(?:work|job|working|office) )?(?:locations?|city|cities)(?: (?:to|for) work)?"),
                               ("sentence", r"(?:if (?:relocating|you relocate|you were to relocate) , )?(?:which|what) (?:locations?|city|cities) (?:do|would) you prefer(?: to work)?(?: (?:from|in|at))?")),
-    "relocate": _r("yesno", "relocate", ("willing", rf"(?:relocate|relocating|relocation|(?:move|moving|shift|shifting)(?= to ))(?: (?:to|for|within) (?P<place>.+?))??(?: for {_THIS_JOB})?{_IF_HIRED}"), slots=("place",)),
-    "work_mode": _r("choice", "work_mode", ("noun", r"(?:(?:preferred|desired) )?(?:work|working) (?:mode|arrangement|model|set ?up|location type)(?: preference)?|preferred mode of work(?:ing)?")),
+    "relocate": _r("yesno", "relocate",
+                   ("willing", rf"(?:relocate|relocating|move|moving|shift|shifting) (?:to|for) (?:a |an |some )?(?:another|other|different|new) (?:city|town|place|location)(?: for {_THIS_JOB})?{_IF_HIRED}"),
+                   ("willing", rf"(?:relocate|relocating|relocation|(?:move|moving|shift|shifting)(?= to ))(?: (?:to|for|within) (?P<place>.+?))??(?: for {_THIS_JOB})?{_IF_HIRED}"), slots=("place",)),
+    "work_mode": _r("choice", "work_mode", ("noun", r"(?:(?:preferred|desired) )?(?:work|working) (?:mode|arrangement|model|set ?up|location type)(?: preference)?|preferred mode of work(?:ing)?"),
+                    ("sentence", rf"(?:which|what|what kind of|what type of) {_WAY_OF_WORK} (?:do|would|will) you (?:prefer|like|want|choose|favou?r|wish for)(?: (?:the )?(?:most|best))?"),
+                    ("sentence", r"how (?:do|would) you (?:prefer|like|want) to work (?:remote|onsite|hybrid)(?: ?(?:,|/|or) ?(?:or )?(?:remote|onsite|hybrid))+")),
+    "work_mode_wish": _r("yesno", "work_mode",
+                         ("sentence", r"(?:do|would) you (?:want|like|prefer|wish) to (?:work(?:ing)? )?(?:in |with |on )?(?:(?:a|an) )?(?P<limit>hybrid|remote|remotely|onsite|from home|from (?:the )?office)(?: (?:position|role|job|set ?up|mode|model|environment|arrangement|schedule|basis))?"), slots=("limit",)),
     "work_mode_ok": _r("yesno", "work_mode",
                        ("willing", r"(?:(?:a|an) )?(?:work(?:ing)? )?(?:in |with |on )?(?:(?:a|an) )?(?P<limit>hybrid|remote|remotely|onsite|from home|from (?:the )?office)(?: work(?:ing)?)?(?: (?:position|role|job|set ?up|mode|model|environment|arrangement|schedule|basis))?"),
                        ("willing", rf"(?:work(?:ing)? )?(?P<limit>onsite|(?:from|in|at) (?:the |our )?office) (?:for )?(?P<days>[1-5]) days (?:(?:in )?(?:1|a|per|every|each|/) )?week"),
@@ -291,12 +303,17 @@ _RULES: dict[str, _Rule] = {
                          ("noun", r"(?:percentage|percent|%) of (?:(?:the|your) )?time (?:(?:that )?you are (?:willing|able|open|ready) to|(?:that )?you (?:can|could|would)) travel"),
                          ("sentence", r"(?:what|which) (?:percentage|percent|%) of (?:(?:the|your) )?time (?:are you (?:willing|able|open|ready) to|(?:can|could|would) you) travel"),
                          ("noun", r"(?:percentage|percent|%) of travel(?: you are (?:comfortable with|willing to do))?|willingness to travel(?: in)? (?:percentage|percent|%)"),
-                         ("sentence", r"(?:what percentage|what percent|how much)(?: of)? travel(?:ing)? (?:are|would) you (?:be )?(?:comfortable with|willing to do|able to do|ok with)|how much (?:are|would) you (?:be )?(?:willing|able) to travel(?: (?:in )?(?:%|percentage|percent))?"), unit="%"),
+                         ("sentence", r"(?:what percentage|what percent|how much)(?: of)? travel(?:ing)? (?:are|would) you (?:be )?(?:comfortable with|willing to do|able to do|ok with)|how much (?:are|would) you (?:be )?(?:willing|able) to travel(?: (?:in )?(?:%|percentage|percent))?"),
+                         ("sentence", rf"how (?:much|many) (?:(?:%|percent) )?(?:of (?:the |your )?(?:working |work )?time )?{_CAN_TRAVEL} travel(?: (?:for (?:work|business|us)|in total))?(?: (?:in )?(?:%|percentage|percent))?"),
+                         ("sentence", rf"(?:what|which) (?:percentage|percent|%|share|amount) of (?:(?:business|work) )?travel(?:ing)? (?:is|would be) (?:acceptable|ok|okay|fine|possible|suitable) (?:to|for|with) you"),
+                         ("sentence", rf"(?:what is )?(?:the )?(?:most|maximum|highest)(?: (?:amount|percentage|percent|%|share)(?: of)?)? (?:(?:business|work) )?travel(?:ing)? (?:that )?(?:you (?:would|could|can|will) (?:accept|do|manage|agree to)|(?:is )?acceptable (?:to|for) you)(?: (?:in )?(?:%|percentage|percent))?"),
+                         unit="%"),
     "travel_ok": _r("yesno", "willing_to_travel_percent", ("willing", rf"(?:undertake )?(?:(?:work|business) related )?travel(?:ing)?(?: (?:up to )?(?P<limit>\d+) ?(?:%|percent)(?: of the time)?)?(?: for (?:work|business))?{_IF_HIRED}"), slots=("limit",)),
     "full_time": _r("yesno", "job_types", ("be", r"interested in (?:a )?full time (?:employment|position|role|job|work|contract)"), ("willing", r"(?:work(?:ing)? )?full time")),
     # ---- the present job
     "company": _r("name", "company", ("noun", rf"(?:{_CURRENT} )?{_ORG}(?: name)?|name of (?:the |your )?(?:{_CURRENT} )?{_ORG}|{_ORG}(?: name)? (?:current|present)"),
-                  ("sentence", rf"(?:which|what|who) (?:{_ORG} )?(?:do|are) you (?:(?:currently|presently|now) (?:work|working|employed)|(?:work|working|employed) (?:currently|presently|now))(?: (?:for|at|with|by|in)(?: (?:currently|now|at present))?)?")),
+                  ("sentence", rf"(?:which|what|who) (?:{_ORG} )?(?:do|are) you (?:(?:currently|presently|now) (?:work|working|employed)|(?:work|working|employed) (?:currently|presently|now))(?: (?:for|at|with|by|in)(?: (?:currently|now|at present))?)?"),
+                  ("sentence", rf"(?:for |at |by )?(?:which|what|who|whom) (?:{_ORG} )?(?:do|are) you (?:work|working|employed)(?: (?:for|at|with|by))? (?:today|currently|now|at present|presently|at the moment|right now)")),
     "title": _r("name", "title", ("noun", rf"{_CURRENT} (?:job )?(?:title|designation|role|position)|(?:job )?designation|job title|(?:job title|designation|role) (?:current|present)")),
     "skills": _r("list", "skills", ("noun", r"(?:(?:technical|key|core|primary|main|it) )?(?:skills|skill ?sets?)|tech(?:nology)? stack")),
     "certifications": _r("list", "certifications", ("noun", r"(?:(?:please |kindly )?list (?:of )?(?:(?:all|any) )?(?:your )?)?(?:(?:professional|technical|relevant|it) )*certifications(?: (?:held|obtained|earned|(?:that )?you (?:have|hold)))?")),
@@ -312,16 +329,18 @@ _RULES: dict[str, _Rule] = {
     # ---- notice and start
     "notice": _r("duration", "notice_days",
                  ("noun", rf"(?:(?:current|official|standard) )?notice period(?: (?:duration|length))?{_UNIT}(?: if (?:any|applicable))?|notice period (?:at|in|with|for) (?:your )?(?:current|present) (?:{_ORG}|job|role){_UNIT}|(?:length|duration) of (?:(?:the|your) )?(?:(?:current|official) )?notice period{_UNIT}|notice (?:in )?(?P<unit>days|weeks|months)|(?:number of )?(?P<unit>days|weeks|months) (?:of|in) (?:your )?notice(?: period)?"),
-                 ("sentence", rf"(?:what|which) notice period do you have|how (?:long|many (?P<unit>days|weeks|months)) is your (?:(?:current|official) )?notice(?: period)?(?: if (?:any|applicable))?|how (?:many (?P<unit>days|weeks|months)(?: 's)?(?: of)?|much|long a) notice(?: period)? (?:do|must|should) you (?:have|need|give|serve)(?: to (?:give|serve))?(?: (?:to )?(?:your )?(?:(?:current|present) )?{_ORG})?"), unit="days"),
+                 ("sentence", rf"(?:what|which) notice period do you have|how (?:long|many (?P<unit>days|weeks|months)) is your (?:(?:current|official) )?notice(?: period)?(?: if (?:any|applicable))?|how long is your (?:(?:current|official) )?notice(?: period)?{_UNIT}|how (?:many (?P<unit>days|weeks|months)(?: 's)?(?: of)?|much|long a) notice(?: period)? (?:do|must|should) you (?:have|need|give|serve)(?: to (?:give|serve))?(?: (?:to )?(?:your )?(?:(?:current|present) )?{_ORG})?"), unit="days"),
     "join_in": _r("duration", "notice_days",
-                  ("sentence", rf"how (?:soon|quickly|fast|early) (?:(?:can|could|would|will) you (?:be (?:able|available|ready) to )?|are you (?:able|available|ready) to )(?:join|start)(?: us| our (?:team|company|organi[sz]ation)| work(?:ing)?)?{_IF_HIRED}|(?:in|within) how many (?P<unit>days|weeks|months) (?:can|could|will|would) you (?:join|start)(?: us)?{_IF_HIRED}|"
-                               r"how many (?P<unit>days|weeks|months) (?:do|will|would) you (?:need|require|take) to (?:join|start)(?: us)?"),
+                  ("sentence", rf"how (?:soon|quickly|fast|early) (?:(?:can|could|would|will) you (?:be (?:able|available|ready) to )?|are you (?:able|available|ready) to ){_ONBOARD}{_IF_HIRED}|(?:in|within) how many (?P<unit>days|weeks|months) (?:can|could|will|would) you (?:join|start)(?: us)?{_IF_HIRED}|"
+                               r"how many (?P<unit>days|weeks|months) (?:do|will|would) you (?:need|require|take) to (?:join|start)(?: us)?|"
+                               rf"how (?:much (?:time|notice)|long) (?:do|will|would) you (?:need|require|take) (?:to|before you (?:can|could|will|would|are able to)|until you (?:can|could|will)) {_ONBOARD}{_UNIT}{_IF_HIRED}"),
                   ("noun", r"(?:number of )?(?P<unit>days|weeks) (?:required|needed) to join|(?:available|availability) to join in (?P<unit>days|weeks)|time (?:needed|required|taken) to join(?: (?:in )?(?P<unit>days|weeks))?|joining (?:time|period)(?: in (?P<unit>days|weeks|months))?"), unit="days"),
     "start": _r("date", "earliest_start_date",
                 ("noun", r"(?:(?:earliest|desired|preferred|expected|available|possible|potential|tentative)(?: (?:possible|available))? )?(?:start|starting|joining) date|date of joining|(?:earliest )?date you (?:can|could) (?:start|join)|available from|earliest availability(?: date)?|earliest available date|(?:earliest|soonest) date (?:that )?you (?:can|could|would be able to) (?:start|join)|date of availability|availability (?:date|to (?:start|join))"),
-                ("sentence", rf"when (?:(?:can|could|would|will) you (?:be (?:able|available|ready|free) to )?|are you (?:able|available|ready|free) to )(?:start|join)(?: us| our (?:team|company|organi[sz]ation)| work(?:ing)?)?(?: (?:on a )?full time(?: basis)?)?{_IF_HIRED}|(?:from (?:which|what) date|from when) (?:can|could|would|will) you (?:be (?:able|available|ready|free) to )?(?:start|join)")),
+                ("sentence", rf"when (?:(?:can|could|would|will) you (?:be (?:able|available|ready|free) to )?|are you (?:able|available|ready|free) to ){_ONBOARD}(?: (?:on a )?full time(?: basis)?)?{_IF_HIRED}|(?:from (?:which|what) date|from when) (?:can|could|would|will) you (?:be (?:able|available|ready|free) to )?(?:start|join|begin)")),
     "last_day": _r("date", "last_working_day", ("noun", rf"(?:(?:official|expected|confirmed) )?last work(?:ing)? (?:day|date)(?: (?:at|with|in) (?:your )?(?:current|present) (?:{_ORG}|job|role))?"),
-                   ("sentence", r"when (?:is|was|will be) your (?:official )?last work(?:ing)? (?:day|date)")),
+                   ("sentence", r"when (?:is|was|will be) your (?:official )?last work(?:ing)? (?:day|date)"),
+                   ("sentence", r"when (?:does|will) your (?:current|present) (?:employment|job|position|employment contract)(?: contract)? (?:end|finish|stop)")),
     "serving_notice": _r("yesno", "serving_notice", ("be", rf"(?:serving|on) (?:(?:a|the|your) )?notice(?: period)?{_NOW}")),
     "has_notice": _r("yesno", "notice_days", ("have", r"notice period(?: to serve)?"), ("sentence", r"do you (?:have|need) to (?:serve|give) (?:(?:a|any|your) )?notice(?: period)?")),
     "notice_limit": _r("yesno", "notice_days", ("sentence", r"is your (?:(?:current|official) )?notice period (?P<sign>more than|over|longer than|less than(?: or equal to)?|under|at least|up to|within|at most) (?P<limit>\d+ (?:days?|weeks?|months?))|"
@@ -335,8 +354,9 @@ _RULES: dict[str, _Rule] = {
     # The fixed part is not the whole CTC: it has a fact of its own.
     "current_fixed_ctc": _r("money", "current_fixed_ctc", ("noun", rf"(?:current|present|existing|last drawn|latest) (?:(?:annual|yearly|monthly|total) )*(?:fixed|base) {_PAY}{_MONEY_TAIL}|(?:current|present|existing|last drawn) {_PAY} fixed(?: (?:part|component))?{_MONEY_TAIL}"), unit="INR/year", slots=("currency",)),
     "expected_ctc": _r("money", "expected_ctc", ("noun", rf"(?:expected|desired|target) {_PAY}(?: expectations?)?{_MONEY_TAIL}|{_PAY} (?:expectations?|expected){_MONEY_TAIL}|expectations? (?:of|on|for|regarding) {_PAY}{_MONEY_TAIL}|{_PAY} requirements?{_MONEY_TAIL}"),
-                       ("sentence", rf"(?:what|how much) {_PAY} (?:are you (?:expecting|looking for|seeking)|(?:do|would) you (?:expect|require|want)){_MONEY_TAIL}"), unit="INR/year", slots=("currency",)),
-    "min_ctc": _r("money", "min_ctc", ("noun", rf"(?:min|minimum|lowest)(?: (?:expected|acceptable|desired|required))? {_PAY}(?: expectations?)?{_MONEY_TAIL}"), unit="INR/year", slots=("currency",)),
+                       ("sentence", rf"(?:what|how much) {_PAY} (?:are you (?:expecting|looking for|seeking)|(?:do|would) you (?:expect|require|want|seek|desire|like|wish for|ask for|have in mind|like to (?:earn|have|receive|get))){_MONEY_TAIL}"), unit="INR/year", slots=("currency",)),
+    "min_ctc": _r("money", "min_ctc", ("noun", rf"(?:min|minimum|lowest)(?: (?:expected|acceptable|desired|required))? {_PAY}(?: expectations?)?(?: (?:that )?(?:you (?:would|will|could|can) (?:accept|consider|agree to|take)|(?:is )?acceptable (?:to|for) you))?{_MONEY_TAIL}"),
+                  ("sentence", rf"what is the (?:min|minimum|lowest|least) {_PAY} (?:that )?you (?:would|will|could|can) (?:accept|consider|agree to|take){_MONEY_TAIL}"), unit="INR/year", slots=("currency",)),
     # ---- legal
     "work_auth": _r("yesno", "work_auth", ("be", rf"{_AUTH} to work(?: (?:in|within) (?P<country>.+?))??(?: (?:on a )?full time(?: basis)?)?{_NOW}"),
                     ("have", r"(?:(?:legal|valid) )?(?:(?:right|authori[sz]ation|permission) to work|work authori[sz]ation)(?: (?:in|for) (?P<country>.+))?"),
@@ -344,12 +364,14 @@ _RULES: dict[str, _Rule] = {
     "auth_no_sponsorship": _r("yesno", "work_auth", ("be", rf"(?:{_AUTH}|able) to work(?: in (?P<country>.+?))? without (?:(?:the need for|requiring|needing|any) )?{_SPONSOR}{_FUTURE}"),
                               ("sentence", rf"(?:can|could) you (?:legally )?work(?: in (?P<country>.+?))? without (?:(?:the need for|requiring|needing|any) )?{_SPONSOR}{_FUTURE}"), slots=("country",)),
     "sponsorship": _r("yesno", "sponsorship", ("sentence", rf"(?:(?:do|will|would) (?:you|i)|you|i)(?: do| will)?{_FUTURE}(?: (?:will|do|would) (?:you|i){_FUTURE})? (?:require|need)(?: (?:a|an|any|the))? {_SPONSOR}(?: for (?:an? |your )?(?:(?:employment|work) visa(?: status)?|work|employment))?{_FUTURE}{_TO_WORK}(?: in (?P<country>.+?))??{_FUTURE}(?: or will you (?:need|require) it{_FUTURE})?"),
-                      ("sentence", rf"(?:do|will|would) (?:you|i){_FUTURE} (?:require|need) (?:us|(?:our|this|the) company|(?:an|any|your) employer|your future employer) to sponsor (?:you(?: for (?:(?:a|an) )?{_VISA_NAME})?|(?:(?:a|an|any|your) )?{_VISA_NAME}(?: for you)?){_FUTURE}{_TO_WORK}(?: in (?P<country>.+?))??{_FUTURE}"), slots=("country",)),
+                      ("sentence", rf"(?:do|will|would) (?:you|i){_FUTURE} (?:require|need) (?:us|(?:our|this|the) company|(?:an|any|your) employer|your future employer) to sponsor (?:you(?: for (?:(?:a|an) )?{_VISA_NAME})?|(?:(?:a|an|any|your) )?{_VISA_NAME}(?: for you)?){_FUTURE}{_TO_WORK}(?: in (?P<country>.+?))??{_FUTURE}"),
+                      ("sentence", rf"(?:would|will|do|does) (?:we|(?:our|this|the) (?:company|organi[sz]ation|firm)) {_FUTURE}\s?(?:have|need) to sponsor (?:you(?: for (?:(?:a|an|your) )?{_VISA_NAME})?|(?:(?:a|an|any|your) )?{_VISA_NAME}(?: for you)?){_FUTURE}{_TO_WORK}(?: in (?P<country>.+?))??{_FUTURE}"),
+                      ("sentence", rf"(?:would|will|do|does) (?:we|(?:our|this|the) (?:company|organi[sz]ation|firm)) (?:have|need) to sponsor (?:your|a|an) (?P<country>[a-z]+(?: kingdom| states)?) {_VISA_NAME}(?: for you)?{_FUTURE}"), slots=("country",)),
     "adult": _r("yesno", "adult", ("be", rf"(?:(?:at least|over|above) (?:the age of )?{_18}(?: (?:or|and) (?:older|over|above))?|{_18} (?:or|and|/) (?:older|over|above)|18 \+(?: years?)?(?: old| of age)?|{_18} \+)"),
                 ("sentence", rf"(?:at least {_18}|{_18} or (?:older|over|above))|have you (?:attained|reached|completed) (?:the age of )?{_18}"), slots=("limit",)),
     "citizen": _r("yesno", "nationality", ("be", r"(?:an? )?(?P<nation>[a-z]+) (?:citizen|national)")),
     "passport": _r("yesno", "has_valid_passport", ("have", r"(?:(?:valid|current)(?: ,)? )*(?:(?P<nation>[a-z]+) )?(?:(?:valid|current) )*passport")),
-    "driving_licence": _r("yesno", "driving_licence", ("have", r"(?:(?:valid|current|full) )*(?:driving|driver|driver 's|drivers) licen[cs]e")),
+    "driving_licence": _r("yesno", "driving_licence", ("have", r"(?:(?:valid|current|full) )*(?:driving|driver|driver 's|drivers|car|car driving|car driver 's) licen[cs]e|(?:valid )?licen[cs]e to drive(?: a car)?")),
     "prev_employee": _r("yesno", "past_employers", ("sentence", r"(?:(?:have you|i have)(?: (?:ever|previously|formerly))*(?: been)? (?:worked|employed|an employee)|did you (?:ever|previously) work)(?: (?:ever|previously))? (?P<how>for|at|by|with|in|of) (?P<employer>.+?)(?: (?:before|previously|in the past|earlier))?"),
                         ("be", r"(?:previously|ever|formerly) employed (?P<how>by|at|with) (?P<employer>.+?)(?: (?:before|previously|in the past))?|(?:an? )?(?:former|previous|ex) employee (?P<how>of|at) (?P<employer>.+)|(?:an? )?(?:former|previous|ex) (?P<employer>.+) employee"), slots=("employer",)),
     "current_employee": _r("yesno", "company", ("be", r"(?:a |an )?(?:current(?:ly)? )?(?:a |an )?(?:employee|employed|working) (?:of|at|by|for|with) (?P<employer>.+)"), slots=("employer",)),
@@ -366,17 +388,18 @@ _RULES: dict[str, _Rule] = {
     "has_degree": _r("yesno", "degree_level", ("have", r"(?P<limit>(?:bachelor|master|doctorate|diploma)(?: 's|s)?(?: degree)?(?: or (?:higher|above))?)"),
                      ("sentence", r"have you (?:already )?(?:completed|obtained|earned|received|attained|achieved|finished) (?:(?:the following|this) (?:level of education|education level|degree|qualification) )?(?:(?:a|an|your) )?(?P<limit>(?:bachelor|master|doctorate|diploma)(?: 's|s)?(?: degree)?(?: or (?:higher|above))?)"), slots=("limit",)),
     "degree": _r("name", "degree", ("noun", r"degree(?: (?:name|obtained|type|title))?|name of (?:the )?degree"), ("sentence", r"(?:what|which) degree do you (?:have|hold)")),
-    "branch": _r("name", "branch", ("noun", r"branch|stream|(?:academic )?discipline|speciali[sz]ation|major|(?:field|area) of study")),
+    "branch": _r("name", "branch", ("noun", r"branch|stream|(?:academic )?discipline|speciali[sz]ation|major|(?:field|area) of study|(?:(?:main|major|primary) )?(?:subject|field|area) of (?:(?:your|the) )?(?:study|studies|degree)"),
+                 ("sentence", r"(?:what|which) (?:(?:main|major|primary) )?(?:subject|field|major) did you (?:study|major in|graduate in)|what did you (?:study|major in)")),
     "university": _r("name", "university", ("noun", rf"{_SCHOOL}(?: (?:/|or) {_SCHOOL})?(?: (?:name|attended))?|name of (?:(?:the|your) )?{_SCHOOL}|{_SCHOOL} (?:that )?you (?:graduated from|attended|studied (?:at|in))"),
                      ("noun", rf"(?:name of (?:(?:the|your) )?)?{_SCHOOL}(?: name)? (?:(?:of|for|at) )?(?:your )?graduation"),
                      ("sentence", rf"(?:which|what) {_SCHOOL} did you (?:attend|graduate from|study (?:at|in))")),
-    "grad_year": _r("year", "grad_year", ("noun", r"(?:graduation|passing|passout|completion) year|year of (?:graduation|passing|completion|passout)(?: out)?(?: of (?:your )?(?:degree|graduation))?"), ("sentence", r"(?:in )?(?:which|what) year did you graduate|when did you graduate")),
+    "grad_year": _r("year", "grad_year", ("noun", r"(?:graduation|passing|passout|completion) year|year of (?:graduation|passing|completion|passout)(?: out)?(?: of (?:your )?(?:degree|graduation))?"), ("sentence", r"(?:in )?(?:which|what) year did you graduate(?: in)?|when did you graduate")),
     "graduated": _r("yesno", "grad_year", ("sentence", r"(?:have|are) you (?:already )?graduated|did you graduate|have you (?:already )?(?:completed|finished) your (?:graduation|degree)")),
     "gpa": _r("number", "gpa", ("noun", r"(?:cumulative )?c?gpa(?: score)?(?: (?:/|or) percentage)?(?: (?P<limit>out of 10))?|percentage (?:/|or) c?gpa|(?P<unit>percentage)(?: (?:/|or) marks)?")),
     # ---- languages
     "languages": _r("list", "languages", ("noun", r"language known|languages(?: (?:spoken|known|(?:that )?you (?:can |are able to )?(?:speak|know)))?"), ("sentence", r"(?:which|what) languages? (?:do|can) you (?:speak|know)")),
     "language_level": _r("level", "languages", ("noun", r"(?:level of )?(?P<skill>[a-z]+) (?:language )?(?:proficiency|fluency|skills?|level)(?: level)?|level of (?P<skill>[a-z]+)|(?:level of )?(?:proficiency|fluency|skill level) (?:in|of) (?P<skill>[a-z]+)(?: language)?|language (?:skills?|proficiency|level)(?: in)? (?P<skill>[a-z]+)"),
-                         ("sentence", r"(?:please |how (?:would|do) you )?rate your (?:level of )?(?P<skill>[a-z]+) (?:language )?(?:proficiency|skills?)|how (?:fluent|proficient) are you in (?P<skill>[a-z]+)"), slots=("skill",)),
+                         ("sentence", r"(?:please |how (?:would|do) you )?rate your (?:level of )?(?P<skill>[a-z]+) (?:language )?(?:proficiency|skills?)|how (?:fluent|proficient) are you in (?P<skill>[a-z]+)|how (?:well|good|fluently) (?:do|can) you (?:speak|know|use|write|understand) (?P<skill>[a-z]+)|how good is your (?:(?:spoken|written) )?(?P<skill>[a-z]+)"), slots=("skill",)),
     "speaks": _r("yesno", "languages", ("sentence", r"(?:do|can) you speak (?P<skill>[a-z]+)"), slots=("skill",)),
     # ---- the application
     "hear": _r("choice", "how_did_you_hear", ("sentence", rf"(?:how|where) did you (?:(?:first|originally) )?(?:hear|find out|learn|come to know|get to know|find)(?: (?:about|of))? (?:{_THIS_JOB}|us)"), ("noun", r"(?:application|job|referral) source")),
@@ -744,7 +767,7 @@ def _slots(topic: str, groups: dict, plain: str, english: str, job: dict) -> _Re
     if topic == "notice_limit":
         sign = {"more than": ">", "over": ">", "longer than": ">", "less than": "<", "under": "<", "at least": ">=", "more": ">="}.get(groups["sign"], "<=")
         scope = replace(scope, limit=sign + groups["limit"])
-    if topic in ("join_within", "travel_ok", "work_mode_ok", "has_degree", "gpa") and groups.get("limit"):
+    if topic in ("join_within", "travel_ok", "work_mode_ok", "work_mode_wish", "has_degree", "gpa") and groups.get("limit"):
         limit = groups["limit"]
         limit = {"join_within": f"<={limit}", "travel_ok": f"<={limit} %", "gpa": limit}.get(topic) or (limit if topic == "has_degree" else _mode(limit))
         scope = replace(scope, limit=limit)
@@ -1301,7 +1324,7 @@ def always_asked(a: Asked) -> bool:
     saved answer and no model may fill it, whatever stands around it."""
     if a.topic in ALWAYS_ASKED or any(p.topic in ALWAYS_ASKED for p in a.parts) or qc.names_an_id(a.english):
         return True
-    unread = bool(a.rest or not a.topic and not a.parts) and a.topic not in ("name", "first", "last", "phone")  # "Mobile number linked to Aadhaar"
+    unread = bool(a.rest or not a.topic and not a.parts) and a.topic not in ("name", "first", "middle", "last", "phone")  # "Mobile number linked to Aadhaar"
     said = _plain(a.english)
     if _AS_ON_A_DOCUMENT.fullmatch(said):
         return False
@@ -2021,9 +2044,14 @@ def _is_note(text: str) -> bool:
 
 
 def _same_company(a, b) -> bool | None:
-    """True for one employer, False for clearly different names, None when they only share words."""
-    a, b = set(_company(a).split()), set(_company(b).split())
-    return None if not a or not b or a != b and a & b else a == b
+    """True for one employer, False for clearly different names, None when they only share words. "Harbour Bank" and "Meadow
+    Bank" share only what kind of business they are: two employers. A shared proper name ("Harbour Foods") is not settled."""
+    a, b = _company(a).split(), _company(b).split()
+    shared = set(a) & set(b)
+    if not a or not b or set(a) == set(b) or not shared:
+        return None if not a or not b else set(a) == set(b)
+    own = [[w for w in x if w not in shared and w not in qc.data.WORDS] for x in (a, b)]
+    return False if a[0] not in shared and b[0] not in shared and all(own) and all(w in qc.data.WORDS for w in shared) else None
 
 
 def _limit(limit: str) -> tuple[str, float, str]:
@@ -2082,6 +2110,9 @@ def _permission(F: dict, countries: set) -> tuple[bool | None, bool | None]:
         elif _rule(F, RULE_SPONSOR):
             allowed = False if allowed is None and _outside(F, country) else allowed
             needs = None if allowed is None else not allowed
+        said = (F.get("sponsorship_in") or {}).get(country)
+        if stored is None and said is not None:
+            needs = said  # what he wrote for this very country counts before any rule
         both.append((allowed, needs))
     allowed, needs = ({x[i] for x in both} for i in (0, 1))
     return (allowed.pop() if len(allowed) == 1 else None), (needs.pop() if len(needs) == 1 else None)
@@ -2170,6 +2201,11 @@ def fact_for(a: Asked, F: dict, job: dict) -> Fact | None:
         return fact("yesno", stored if stored is not None else None if days is None else days == 0)
     if a.topic == "start":
         day, days = _date(F.get(key)), _notice(F)
+        later = number(F.get("start_after_days"), 730)
+        if later is not None and days is not None:
+            days = max(days, later)  # "two months after an offer": never earlier than his notice period allows
+        elif not day and (later is not None or F.get("start_unclear")):
+            return None  # he wrote something about his start that nobody here can work out
         if day and day < date.today():
             day = None  # a date that has passed says nothing about the next start
         if day and _yes(F.get("serving_notice")) is True and days is not None and (day - date.today()).days < days:
@@ -2213,10 +2249,12 @@ def fact_for(a: Asked, F: dict, job: dict) -> Fact | None:
             return fact("yesno", True)
         # "No" only between two cities known to be different; "Mumbai" and "Navi Mumbai" are too close to call.
         return fact("yesno", False) if place in CITY_COUNTRY and city in CITY_COUNTRY and not set(place.split()) & set(city.split()) else None
-    if a.topic in ("work_mode", "work_mode_ok"):
+    if a.topic in ("work_mode", "work_mode_ok", "work_mode_wish"):
         mode = _mode(F.get(key))
         if not mode:
             return None
+        if a.topic == "work_mode_wish":  # what he would like is what he named himself; "any" is no wish
+            return fact("yesno", True) if mode == s.limit else None
         if a.topic == "work_mode":
             order = [m for m in (_mode(job.get("work_mode")), "remote", "hybrid", "onsite") if m and m != "any"]
             return fact("list", tuple(dict.fromkeys(("any", *order))) if mode == "any" else (mode,))

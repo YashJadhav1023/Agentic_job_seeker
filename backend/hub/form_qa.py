@@ -53,7 +53,7 @@ _SENSITIVE = re.compile(r"\b(?:visa\w*|sponsor\w*|work (?:permit|authori[sz]atio
                         r"gdpr|privacy|policy|terms|certif\w*|decl\w*|background|criminal|disclos\w*|"
                         r"conflict|non.?compete|salary|salaries|ctc|compensation|pay|wage\w*|remuneration|"
                         r"hispanic|latin[oax]|lgbt\w*|pregnan\w*|green card|h-?1b|permanent resident|signature|permission|i understand|"
-                        r"(?:can|may) we|subscribe|(?:keep|store) your|previous\w* employ\w*|former employ\w*|(?:previously|ever|formerly) (?:been )?(?:employed|worked)|"
+                        r"(?:can|may) we|subscribe|(?:keep|store) your|previous\w* employ\w*|former employ\w*|(?:previously|ever|formerly) (?:been )?(?:employed|worked)(?! (?:as|in|on|inside|within) (?!.*\b(?:our|us|here|this|company|group)\b))|"
                         r"current(?:ly)? (?:an? )?(?:employ\w*|working)|legal age|at least 18|over 18|"
                         r"\bf2f\b|face[\s-]to[\s-]face|in[\s-]person.{0,30}interview)\b", re.I)
 
@@ -146,6 +146,7 @@ def is_location_dependent(question: str) -> bool:
 def is_sensitive(question: str, intent_name: str = "") -> bool:
     from career_apply_fields import CONSENT_RX, DECLINE_RX, DEMOGRAPHIC_RX, GENDER_RX, intent, is_captcha_text
     inferred = intent({"kind": "text", "label": question})
+    question = re.sub(r"\b(?:currently|presently) (?:employed|working|in (?:employment|work))(?=\W*$)", "in work", str(question or ""), flags=re.I)  # no employer is meant
     return bool(intent_name in _SENSITIVE_INTENTS or inferred in _SENSITIVE_INTENTS or
                 is_captcha_text(question) or inferred == "captcha" or
                 _SENSITIVE.search(question) or CONSENT_RX.search(question) or GENDER_RX.search(question) or
@@ -270,7 +271,7 @@ def _topic_form(question: str) -> str:
 
 _DATE_HINT_RX = re.compile(r"\(?\b(?:dd|tt|gg|jj|mm)[./-](?:mm|dd)[./-](?:yy|yyyy|jjjj|aaaa|rrrr)\b\)?", re.I)
 _LANGUAGE_LEVEL_RX = re.compile(
-    r"(?:what is |how would you rate |rate )?(?:your )?(?:level of )?([a-z]+) (?:language )?(?:skills?|proficiency|level|skill level|proficiency level|language level)|(?:what is )?(?:your )?level of ([a-z]+)")
+    r"(?:what is |how would you rate |rate )?(?:your )?(?:level of )?([a-z]+) (?:language )?(?:skills?|proficiency|level|skill level|proficiency level|language level)|(?:what is )?(?:your )?level of ([a-z]+)|how (?:well|fluently) (?:do|can) you (?:speak|know) ([a-z]+)")
 # One side has such a word and the other does not: never the same question, whatever a model says. See also _model_may_not.
 _TELLING = [re.compile(rf"\b(?:{words})\b") for words in (
     r"birth|born", r"maiden", r"need", r"like|love|prefer\w*|favou?rite", r"expert\w*|advanced|senior|strong|extensive|deep", r"latest", r"earliest|soonest",
@@ -359,6 +360,8 @@ def _plain_question(question: str) -> str:
     question = re.sub(r"\((?:[dmyjtgar]{2,4}[./-]){2}[dmyjtgar]{2,4}\)", " ", str(question or ""), flags=re.I)  # "(DD/MM/YYYY)"
     question = re.sub(r"\bat ?least\b", "at least", re.sub(r"\bwhat'?s\b", "what is", question, flags=re.I), flags=re.I)
     question = re.sub(r"^(please )?tell us about\b", "describe", question.strip(), flags=re.I)
+    question = re.sub(r"^(?:the |total )*number of (.+?) (?:(?:that|which|whom) )?you have (?=\w+)", r"How many \1 have you ", question, flags=re.I)
+    question = re.sub(r"\bphysically (?=able\b|capable\b)", "", re.sub(r"\bbeen (?:directly )?responsible for managing\b", "managed", question, flags=re.I), flags=re.I)
     return re.sub(r"^(?:please )?(?:confirm (?:that |if )?|state (?:if |whether |the |your )?)?", "",
                   fold(_signs_as_words(_asked_part(question))).replace("18+", "18 or older")).strip()
 
@@ -435,10 +438,10 @@ def canonical_question(question: str) -> tuple | None:
     for name, rx in _OTHER_FORMS:
         if rx.fullmatch(plain):
             return (name,)
-    level = _LANGUAGE_LEVEL_RX.fullmatch(plain)
+    level = _LANGUAGE_LEVEL_RX.fullmatch(re.sub(r" cefr(?: (?:level|scale))?$", "", plain))
     if level:
         from profile_promote import language_names
-        if len(named := language_names(level[1] or level[2])) == 1:
+        if len(named := language_names(level[1] or level[2] or level[3])) == 1:
             return ("language_level", next(iter(named)))
     if place := based_in_place(text):
         return ("based_in", place)
@@ -843,13 +846,27 @@ def _same_as_row(question: str, row, opts: list, kind: str, company: str, locati
     return _same(question, row["question"], tuple(str(o.get("text") or "") for o in opts), offered, kind, company, row["company"] or "", location, row["location"] or "")
 
 
+_AMOUNT_OF_TIME_RX = re.compile(r"(\d+(?:\.\d+)?) ?(day|week|month)s?\.?", re.I)
+
+
+def _unit_in_question(row) -> dict:
+    """A notice period of "3 months" as the 3 of "Notice period (in months)": the unit he wrote belongs to the question."""
+    from question_meaning import understand
+    said = _AMOUNT_OF_TIME_RX.fullmatch(str(row["answer"]).strip())
+    if said and (asked := understand({"label": row["question"]})).topic in ("notice", "join_in") and not asked.scope.period:
+        return {**dict(row), "question": f"{str(row['question']).rstrip(' :*?')} (in {said[2].lower()}s)", "answer": said[1]}
+    return dict(row)
+
+
 def _understood_answer(question: str, company: str, location: str, opts: list, kind: str) -> tuple[str, str] | None:
     """The answer to a saved question whose every part was read and is equal to this one's."""
     import question_guard
+    from question_meaning import understand
     here = scope_for(question, company, location)
     if "__unknown_location__" in here:
         return None
     portable = "@" not in here and _reads_portable(question, company)
+    in_units = (asked := understand({"label": question})).topic in ("notice", "join_in") and bool(asked.scope.period)
     own, other = [], []
     for row in _saved_rows():  # newest first
         mine = key(row["company"]) == key(company) and not _hidden_employer(company)
@@ -860,12 +877,13 @@ def _understood_answer(question: str, company: str, location: str, opts: list, k
                 continue  # permission to work and the like: one employer and one country
         elif not mine and not is_portable(row["question"], row["company"], row["answer"]):
             continue
+        row = _unit_in_question(row) if in_units else row
         if _same_as_row(question, row, opts, kind, company, location) != "same":
             continue
-        answer = _fits_question(canonical_question(question) or ("text",), row["answer"], opts, kind)
-        if answer is not None and kind != "checkbox":  # in the words and the language of this form, or not at all
+        answer = row["answer"]
+        if kind != "checkbox":  # in the words and the language of this form, or not at all
             answer = question_guard._written(answer, row["question"], row["company"] or "", question, company, [str(o.get("text") or "") for o in opts])
-        if answer is None:
+        if answer is None or (answer := _fits_question(canonical_question(question) or ("text",), answer, opts, kind)) is None:
             continue
         (own if mine else other).append((answer, row["question"]))
     return own[0] if own else _agree(other)
@@ -963,6 +981,8 @@ def _canonical_answer(canon: tuple | None, question: str, company: str, opts: li
         if canon[0] == "text" and not is_portable(row["question"], row["company"], row["answer"]):
             continue
         answer = _fits_question(canon, row["answer"], opts, kind)
+        if canon[0] == "language_level" and re.search(r"\bcefr\b", question, re.I) and not re.search(r"\b[ABC][12]\b", str(answer)):
+            continue  # "Fluent" is no level of that scale
         if answer is not None:
             (own if same else other).append((answer, row["asked"]))
     if own:
@@ -1128,19 +1148,22 @@ def semantic_match(question: str, company: str = "", options: list | None = None
             return None
         opts = [o if isinstance(o, dict) else {"text": str(o)} for o in (options or [])]
         # The index is optional and may be stale. SQLite is the authority for answer, scope and deletion.
-        rows = {}
+        rows, english = {}, {}  # english: the saved question as it is compared, for one that was asked in another language
         for r in _saved_rows():
+            as_read = _english(r["question"], r["company"] or "")
             if r["scope"] == scope and scope != "__unknown_company__":
                 row_scope = scope
             elif (portable and "@" not in (r["scope"] or "") and not r["context"]
-                  and is_portable(r["question"], r["company"], r["answer"])):
+                  and is_portable(r["question"], r["company"], r["answer"]) and (as_read == r["question"] or is_portable(as_read, r["company"], r["answer"]))):
                 row_scope = scope  # a fact about the candidate, whoever asked for it
             else:
                 continue
-            if not guards_pass(question, r["question"], row_scope if row_scope != "__unknown_company__" else "",
+            if not guards_pass(question, as_read, row_scope if row_scope != "__unknown_company__" else "",
                                row_scope if row_scope != "__unknown_company__" else ""):
                 continue
             answer = r["answer"]
+            if as_read != r["question"] and (answer := question_guard._written(answer, r["question"], r["company"] or "", question, company, [str(o.get("text") or "") for o in opts])) is None:
+                continue  # his words of another language are not put into this form
             if _DATE_HINT_RX.search(question) and not _parse_date(answer):
                 continue  # the field wants a date
             if (str(answer).startswith("[") or (skill_question(question) and number(answer, 50) is None)
@@ -1149,7 +1172,7 @@ def semantic_match(question: str, company: str = "", options: list | None = None
                 continue
             if question_guard.rejected(question, r["question"], company):
                 continue  # the owner said that this saved answer does not belong here
-            rows[r["qkey"]] = r
+            rows[r["qkey"]], english[r["qkey"]] = {**dict(r), "answer": answer}, as_read
         if not rows:
             return None
         import smart_memory
@@ -1159,15 +1182,15 @@ def semantic_match(question: str, company: str = "", options: list | None = None
                                            min_score=min(score, .6) if allow_model else score, limit=20, profile=profile)
         named = lambda text: (canonical_question(text) or ("text",))[0] != "text"
         if named(question):  # two known forms were compared before; an answer that did not fit must not return by likeness
-            rows = {q: r for q, r in rows.items() if not named(r["question"])}
+            rows = {q: r for q, r in rows.items() if not named(english[q])}
         ranked = [(h.get("score", 0), rows[q]) for h in hits if (q := (h.get("metadata") or {}).get("qkey")) in rows]
         for value, row in ranked:
-            if value >= score and _text_form(question, near=True) == _text_form(row["question"], near=True):
+            if value >= score and _text_form(question, near=True) == _text_form(english[row["qkey"]], near=True):
                 return row["answer"], row["question"]
         if allow_model:
             words = set(_text_form(question, near=True)[1])
             if not ranked:  # no index on this server: the closest wording is enough to propose candidates
-                ranked = sorted(((len(words & (w := set(_text_form(r["question"], near=True)[1]))) / max(1, len(words | w)), r)
+                ranked = sorted(((len(words & (w := set(_text_form(english[r["qkey"]], near=True)[1]))) / max(1, len(words | w)), r)
                                  for r in rows.values()), key=lambda item: -item[0])
                 ranked = [item for item in ranked if item[0] >= .25]
             # A Yes to "Do you ...?" is never the answer to "Which ...?".
@@ -1179,11 +1202,11 @@ def semantic_match(question: str, company: str = "", options: list | None = None
             if any(ch.isalpha() and not ch.isascii() for ch in question):
                 return None  # decide() asks again with the English reading, whose words can be checked
             ranked = [item for item in ranked if _same_as_row(question, item[1], opts, kind, company, location) != "different"]
-            shortlist = [row for _, row in ranked if _text_form(row["question"])[0] == polar
-                         and exact(plain) == exact(_plain_question(row["question"])) and row["question"].isascii() and not any(
-                bool(rx.search(plain)) != bool(rx.search(_plain_question(row["question"]))) for rx in question_guard._DECISIVE)
+            shortlist = [row for _, row in ranked if (asked := english[row["qkey"]]).isascii() and _text_form(asked)[0] == polar
+                         and exact(plain) == exact(_plain_question(asked)) and not any(
+                bool(rx.search(plain)) != bool(rx.search(_plain_question(asked))) for rx in question_guard._DECISIVE)
                 and (_same_as_row(said, row, opts, kind, company, location) == "same"
-                     or not _model_may_not(plain, _plain_question(row["question"]), said, row["question"]))][:8]
+                     or not _model_may_not(plain, _plain_question(asked), said, asked))][:8]
             pick = _model_picks(question, [r["question"] for r in shortlist]) if shortlist else None
             if pick is not None:
                 return shortlist[pick]["answer"], shortlist[pick]["question"]

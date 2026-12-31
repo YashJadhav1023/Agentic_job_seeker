@@ -453,27 +453,9 @@ def is_job_site(url: str, company: str = "") -> bool:
 
 
 def workday_posting(url: str, body) -> dict:
-    """The exact Workday posting of this address, or {}. Workday's own answer proves the number: the address ends in its
-    jobReqId (which may hold an underscore, 'JR_15321'), a repost only adds '-1', and the address it publishes ends alike."""
+    """The exact Workday posting of this address, or {} (one rule for the preflight and the resolver)."""
     import ats_preflight
-    from urllib.parse import unquote, urlsplit
-    info = body.get("jobPostingInfo") if isinstance(body, dict) else None
-    if not isinstance(info, dict) or not isinstance(info.get("title"), str) or not info["title"].strip():
-        return {}
-
-    def last(value):
-        path = re.sub(r"/apply(?:/[^/]*)?/?$", "", unquote(urlsplit(str(value or "")).path).rstrip("/"), flags=re.I)
-        return path.rsplit("/", 1)[-1].casefold()
-
-    mine, req = last(url), str(info.get("jobReqId") or "").strip().casefold()
-    published, path = last(info.get("externalUrl")), info.get("externalPath")
-    number = ats_preflight.WORKDAY_REQ_RX.search(mine)
-    if not number or req and not re.search(rf"_{re.escape(req)}(?:-\d{{1,2}})?$", mine) or published and published != mine:
-        return {}
-    listed = ats_preflight.WORKDAY_REQ_RX.search(last(path)) if isinstance(path, str) else None
-    if listed and listed[1] != number[1] or not (req or listed or published):
-        return {}
-    return info
+    return ats_preflight.workday_posting(url, body)
 
 
 def workday_open(url: str, title: str = "", http=None) -> bool | None:
@@ -638,7 +620,7 @@ def verify_explicit_route(job: dict, value: str, http=None, detail: dict | None 
         return ""
 
     target = _web_url(value)
-    if not target or not career_apply.is_company_page(target) or is_job_site(target, job.get("company") or ""):
+    if not target or not career_apply.is_company_page(target, job.get("company") or ""):
         return fail("not_company_page")
     if detail is not None:
         detail["target"] = target
@@ -770,7 +752,7 @@ def search_role(company: str, title: str, location: str = "", search=None) -> di
         cands = []
         for h in hits:
             url, name = h.get("href") or "", (h.get("title") or "").split(" | ")[0].split(" - ")[0]
-            if not url or not career_apply.is_company_page(url) or not JOBPAGE_RX.search(url) or not owned_by(url, company):
+            if not url or not career_apply.is_company_page(url, company) or not JOBPAGE_RX.search(url) or not owned_by(url, company):
                 continue
             cands.append({"title": h.get("title") or name, "url": url, "location": h.get("body") or ""})
         hit = best_match(title, cands, location)
@@ -783,7 +765,7 @@ def search_role(company: str, title: str, location: str = "", search=None) -> di
 def _employer_link(job: dict, key: str) -> bool:
     import career_apply
     link = job.get(key) or ""
-    return career_apply.is_company_page(link) and not is_job_site(link, job.get("company") or "")
+    return career_apply.is_company_page(link, job.get("company") or "")
 
 
 def _one_proven(job: dict, listed: list, http=None) -> str:

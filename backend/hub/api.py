@@ -926,6 +926,11 @@ def create_app() -> FastAPI:
             return p, None
         return await run_in_threadpool(_change_profile, change, version)
 
+    import answer_sources
+    import guided_questions
+    answer_sources.routes(app, auth)
+    guided_questions.routes(app, auth)
+
     @app.get("/api/v1/form-questions", dependencies=auth)
     def get_form_questions(all: bool = False):
         import form_qa

@@ -81,24 +81,24 @@ def ashby_posting(url: str, body: dict) -> dict:
     return {}
 
 
-def workday_posting(url: str, body: dict) -> dict:
-    """Return the exact Workday posting, or nothing if identity is not proven."""
-    if not isinstance(body, dict):
-        return {}
-    info = body.get("jobPostingInfo")
+def workday_posting(url: str, body) -> dict:
+    """The exact Workday posting of this address, or {}. Workday's own answer proves the number: the address ends in its
+    jobReqId (which may hold an underscore, 'JR_15321'), a repost only adds '-1', and the address it publishes ends alike."""
+    info = body.get("jobPostingInfo") if isinstance(body, dict) else None
     if not isinstance(info, dict) or not isinstance(info.get("title"), str) or not info["title"].strip():
         return {}
-    expected = WORKDAY_REQ_RX.search(unquote(urlsplit(url).path))
-    if not expected:
+
+    def last(value):
+        path = re.sub(r"/apply(?:/[^/]*)?/?$", "", unquote(urlsplit(str(value or "")).path).rstrip("/"), flags=re.I)
+        return path.rsplit("/", 1)[-1].casefold()
+
+    mine, req = last(url), str(info.get("jobReqId") or "").strip().casefold()
+    published, path = last(info.get("externalUrl")), info.get("externalPath")
+    number = WORKDAY_REQ_RX.search(mine)
+    if not number or req and not re.search(rf"_{re.escape(req)}(?:-\d{{1,2}})?$", mine) or published and published != mine:
         return {}
-    req_id = info.get("jobReqId")
-    external_path = info.get("externalPath")
-    external_id = WORKDAY_REQ_RX.search(unquote(external_path)) if isinstance(external_path, str) else None
-    if req_id and str(req_id) != expected[1]:
-        return {}
-    if external_id and external_id[1] != expected[1]:
-        return {}
-    if not req_id and not external_id:
+    listed = WORKDAY_REQ_RX.search(last(path)) if isinstance(path, str) else None
+    if listed and listed[1] != number[1] or not (req or listed or published):
         return {}
     return info
 

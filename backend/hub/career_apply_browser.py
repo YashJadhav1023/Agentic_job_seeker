@@ -12,7 +12,7 @@ from contextlib import ExitStack
 from pathlib import Path
 from urllib.parse import urlparse
 
-from career_apply_decide import MAX_USER_QUESTIONS, _ask_missing, _with_group_saved_yes, decide
+from career_apply_decide import MAX_USER_QUESTIONS, _ask_missing, _with_group_saved_yes, decide, prepare_asker
 from career_apply_fields import (APPLY_RX, CLOSED_RX, COOKIE_RX, LOGIN_WALL_RX, NEXT_RX, SUBMIT_RX, SUCCESS_RX, ALREADY_APPLIED_RX,
                                  digits, intent, is_form_host, title_matches, norm)
 from career_apply_js import (BLOCKERS_JS, BUTTONS_JS, COLLECT_JS, FIELD_ERRORS_JS, SALARY_CONTEXT_JS,
@@ -1805,6 +1805,7 @@ def _navigate_initial(page, url, res):
     return False
 
 
+_AMOUNT_IN_WORDS_RX = re.compile(r"[\d,. ]*\d (?:[A-Z]{3} )?per (?:year|month|week|day|hour)|[A-Z]{3} [\d,. ]*\d.* per (?:year|month|week|day|hour)")  # an answer of _pay_with_currency
 _LOGIN_PATH_RX = re.compile(r"/(?:authwall|checkpoint|login|signin|nlogin)(?:[/.]|$)", re.I)
 _HARD_LOGIN_WALL_RX = re.compile(
     r"you (?:must|need to) (?:be )?(?:logged|signed) ?in|"
@@ -3967,7 +3968,14 @@ def _reach_form(ctx, page, job: dict, res: dict, check_title: bool = True, drawe
     drawer(page, before) -> naukri_questions.answer_drawer result: answers Naukri's question drawer after its Apply."""
     mark = on_stage or (lambda stage: _report_stage(job, stage))
     press: dict = {}
-    page, scope, descs = _open_form(ctx, page, job, res, check_title, drawer, mark, press)
+    try:
+        page, scope, descs = _open_form(ctx, page, job, res, check_title, drawer, mark, press)
+    except BaseException:  # the job's time limit, or a page that broke: a request that left after the press was judged still counts
+        import career_apply_blanks as blanks
+        traffic = blanks.traffic_of(page) if press.get("proof") and not res["submission_attempted"] and not res.get("dry_run") else None
+        if traffic is not None and (traffic.asks_to_apply(sockets=False) or press["proof"] == "silent" and not traffic.silent()):
+            res["submission_attempted"] = True
+        raise
     _settle_press(page, res, scope, press)
     return page, scope, descs
 
@@ -5107,6 +5115,7 @@ def apply_one(ctx, job: dict, F: dict, dry: bool, ask=None, shot_dir: Path = SHO
     the ats adapter fills that site's custom widgets each step; every other site keeps the generic behaviour.
     """
     import account_step
+    import answer_sources
     import ats
     if platform not in {"career", "linkedin", "naukri"}:
         raise ValueError("unsupported application platform")
@@ -5410,6 +5419,7 @@ def apply_one(ctx, job: dict, F: dict, dry: bool, ask=None, shot_dir: Path = SHO
         step = 0
         replans, plans, seen_questions = 0, 0, set()
         list_answers: dict = {}  # text box -> the entry of the site's own list the owner chose
+        digits_only: set = set()  # text boxes that threw the words of an amount away
         dropped: set = set()     # text boxes whose typed answer the page threw away: they wait for an entry of a list
 
         def plan_anew(fields: list[dict], when: str) -> bool:
@@ -5642,12 +5652,16 @@ def apply_one(ctx, job: dict, F: dict, dry: bool, ask=None, shot_dir: Path = SHO
             F_plan = _with_group_saved_yes(F, descs)
             if ask is not None:
                 _read_foreign_labels(descs, job)
+                prepare_asker([d for d in descs if d.get("kind") != "file"], F_plan, job_ctx, ask)
             for d in descs:
                 if platform == "career" and career_apply_upload.is_file_choice(d) and (resume_sent or keep_resume):
                     continue  # which saved file is sent was settled in the resume slot
                 if resume_step and d.get("linkedin_resume") or platform != "career" and d.get("widget") == "popup_list":
                     continue
+                if _question_key(d) in digits_only:
+                    d["type"] = "number"  # seen while filling: this box throws letters away
                 act, val, note = decide(d, F_plan, job_ctx, ask)
+                d["said_by"] = (note, getattr(ask, "source", ""))
                 if act == "fill" and _question_key(d) in list_answers:
                     val = list_answers[_question_key(d)]
                 if _question_key(d) in dropped:
@@ -5866,6 +5880,8 @@ def apply_one(ctx, job: dict, F: dict, dry: bool, ask=None, shot_dir: Path = SHO
                     break
                 if done:
                     res["filled"] += 1
+                    if not dry:
+                        answer_sources.filled(d, act, F, job)
                     vmode = ("sibling_count" if d.get("widget") == "chip_list"
                              else "upload" if act == "upload"
                              else "checked" if act in ("check", "radio")
@@ -5886,6 +5902,15 @@ def apply_one(ctx, job: dict, F: dict, dry: bool, ask=None, shot_dir: Path = SHO
                         if not why.get("error"):  # a slow page is no site that replaces values
                             why.setdefault("reason", "the site shows another value than your answer")
                         form_state.remember(d, act, val, failed=True)  # an optional one is tried again, and never sent like this
+                    if platform == "career" and act == "fill" and _AMOUNT_IN_WORDS_RX.fullmatch(str(val)) and _question_key(d) not in digits_only:
+                        digits_only.add(_question_key(d))  # "1800000 INR per year" became "1800000": a bare number is his to give
+                        try:
+                            scope.locator(f'[data-ajs="{d["i"]}"]').first.fill("", timeout=3000)
+                        except Exception:  # noqa: BLE001 - the box is read again anyway
+                            pass
+                        form_state.forget(d)
+                        plan_again = True
+                        break
                     choices = why.pop("options", None)
                     res.setdefault("field_failure_detail", []).append(why)
                     print("FIELD_FAIL " + " ".join(f"{k}={v}" for k, v in why.items()), flush=True)  # never the answer
@@ -6273,13 +6298,13 @@ def apply_one(ctx, job: dict, F: dict, dry: bool, ask=None, shot_dir: Path = SHO
                         return res
                     missing_line = press.says_missing(errs) if nothing_left and platform == "career" else ""
                     if missing_line:
-                        res.update(status="unresolved", reason_code="unsupported_control", submission_attempted=False,
+                        res.update(status="unresolved", reason_code="unsupported_control", submission_attempted=False, site_message=missing_line,
                                    reason=f'The site did not accept the form: "{missing_line}". Nothing was sent. Open the form and complete it yourself.')
                         res["refused_submits"] = refusals.count + 1
                         return res
                     if nothing_left and platform == "career" and refusal:
                         # The site's own words, and the proof that no request took the form away.
-                        res.update(status="unresolved", reason_code="site_refused", submission_attempted=False,
+                        res.update(status="unresolved", reason_code="site_refused", submission_attempted=False, site_message=sentence,
                                    reason=f'The site said: "{sentence}". Nothing was sent.' + (" The job is probably closed." if refusal == "closed" else ""))
                         res["refused_submits"] = refusals.count + 1
                         return res
@@ -6308,6 +6333,7 @@ def apply_one(ctx, job: dict, F: dict, dry: bool, ask=None, shot_dir: Path = SHO
                     reason = f'no confirmation after Submit: the site says "{known.group(0)[:80]}"'
                 elif refusal:
                     reason = f'no confirmation after Submit: the site said "{sentence[:160]}"'
+                    res["site_message"] = sentence
                 elif _blockers(page)["challenge"]:
                     reason = "no confirmation after Submit: the site then showed a human check"
                 elif native.messages:
@@ -6523,14 +6549,6 @@ def apply_one(ctx, job: dict, F: dict, dry: bool, ask=None, shot_dir: Path = SHO
         res["model_answered"] = getattr(ask, "answered", False) is True
         res["model_available"] = ask is not None
         res["model_attempted"] = getattr(ask, "attempted", False) is True or res["model_answered"]
-        if res["status"] == "no_form" and not res["screenshot"] and page is not None:
-            try:  # why no form was found is seen on the page only
-                Path(shot_dir).mkdir(parents=True, exist_ok=True)
-                shot = Path(shot_dir) / f"stop-{digits(job.get('id')) or 'job'}-{int(time.time())}.png"
-                page.screenshot(path=str(shot), full_page=True, timeout=8000)
-                res["screenshot"] = str(shot)
-            except Exception:  # noqa: BLE001 - a picture is evidence only
-                pass
         if itself is not None and not res["submission_attempted"]:
             try:
                 itself()
@@ -6545,9 +6563,8 @@ def apply_one(ctx, job: dict, F: dict, dry: bool, ask=None, shot_dir: Path = SHO
                                     [str(q)[:120] for q in res.get("missing_questions") or []]
         if F.get("_answers_read_at"):
             res["answers_read_at"] = F["_answers_read_at"]
-        if not dry and not res["screenshot"] and (res["status"] in ("login", "captcha") or res.get("account_issue") or res.get("resume_action")
-                                                  and res["status"] == "no_form"):
-            _stop_picture(page, shot_dir, job, res, F)
+        if not res["screenshot"] and (res["status"] == "no_form" or not dry and (res["status"] in ("login", "captcha") or res.get("account_issue"))):
+            _stop_picture(page, shot_dir, job, res, F)  # why it stopped is seen on the page only
         traffic.close()
         held.close()
         for p in list(opened_pages):
@@ -6560,7 +6577,7 @@ _HIDE_SECRETS_JS = r"""() => { for (const e of document.querySelectorAll('input'
 
 
 def _stop_picture(page, shot_dir: Path, job: dict, res: dict, F: dict) -> None:
-    """What the page showed when a sign-in, a sign-up or the resume step stopped. Passwords and codes are covered."""
+    """What the page showed when no form was found, or a sign-in, a sign-up or the resume step stopped. Passwords and codes are covered."""
     try:
         if page is None or page.is_closed():
             return
@@ -6568,7 +6585,7 @@ def _stop_picture(page, shot_dir: Path, job: dict, res: dict, F: dict) -> None:
         for frame in page.frames:
             frame.evaluate(_HIDE_SECRETS_JS)  # an error here means no picture
         shot_dir.mkdir(parents=True, exist_ok=True)
-        shot = shot_dir / f"sign-in-stop-{digits(job.get('id')) or 'job'}-{int(time.time())}.png"
+        shot = shot_dir / f"{'stop' if res['status'] == 'no_form' and not res.get('account_issue') else 'sign-in-stop'}-{digits(job.get('id')) or 'job'}-{int(time.time())}.png"
         _picture(page, shot, {"_only_here": {**(F.get("_only_here") or {}), **{f"_{n}": p for n, p in enumerate(site_accounts.passwords())}}})
         res["screenshot"] = str(shot)
     except Exception as exc:  # noqa: BLE001 - evidence only

@@ -57,10 +57,12 @@ _NO_JOB = re.compile(r"(?:i (?:have|am) )?(?:no (?:current )?job (?:now|at the m
 _HAS_JOB = re.compile(r"(?:currently )?employed(?: now)?\s*:\s*yes", re.I)
 _PAY_LINE = re.compile(r"(current|expected|minimum|min) (?:annual )?(?:salary|pay|ctc|compensation)(?: in (?P<country>.+)| (?P<open>when a form names no currency))?")
 _CURRENCIES = {"\u20ac": "EUR", "euro": "EUR", "euros": "EUR", "\u00a3": "GBP", "\u20b9": "INR", **{c: c.upper() for c in
-               "inr eur gbp usd cad aud nzd sgd hkd aed sar qar chf sek nok dkk pln czk huf ron jpy cny krw zar myr thb php idr brl mxn try ils".split()}}
+               "inr eur gbp usd cad aud nzd sgd hkd aed sar qar chf sek nok dkk pln czk huf ron jpy cny krw zar myr thb php idr brl mxn try ils ngn kes ghs egp mad tnd tzs ugx zmw etb pkr bdt lkr npr vnd twd khr clp cop pen ars uyu bgn rsd isk uah gel amd azn kzt bhd kwd omr jod mur".split()}}
 _COUNTRY_MONEY = {**dict.fromkeys("DE FR ES IT NL BE AT IE PT FI GR LU SK SI EE LV LT MT CY HR".split(), "EUR"), "IN": "INR", "GB": "GBP", "US": "USD", "CA": "CAD", "AU": "AUD", "NZ": "NZD",
                   "SG": "SGD", "HK": "HKD", "AE": "AED", "SA": "SAR", "QA": "QAR", "CH": "CHF", "SE": "SEK", "NO": "NOK", "DK": "DKK", "PL": "PLN", "CZ": "CZK", "HU": "HUF", "RO": "RON", "JP": "JPY",
-                  "CN": "CNY", "KR": "KRW", "ZA": "ZAR", "MY": "MYR", "TH": "THB", "PH": "PHP", "ID": "IDR", "BR": "BRL", "MX": "MXN", "TR": "TRY", "IL": "ILS"}
+                  "CN": "CNY", "KR": "KRW", "ZA": "ZAR", "MY": "MYR", "TH": "THB", "PH": "PHP", "ID": "IDR", "BR": "BRL", "MX": "MXN", "TR": "TRY", "IL": "ILS",
+                  "NG": "NGN", "KE": "KES", "GH": "GHS", "EG": "EGP", "MA": "MAD", "TN": "TND", "TZ": "TZS", "UG": "UGX", "ZM": "ZMW", "ET": "ETB", "PK": "PKR", "BD": "BDT", "LK": "LKR", "NP": "NPR",
+                  "VN": "VND", "TW": "TWD", "CL": "CLP", "CO": "COP", "PE": "PEN", "AR": "ARS", "BG": "BGN", "RS": "RSD", "IS": "ISK", "UA": "UAH", "BH": "BHD", "KW": "KWD", "OM": "OMR", "JO": "JOD"}
 _PERIODS = {"year": "year", "annum": "year", "yearly": "year", "annually": "year", "annual": "year", "month": "month", "monthly": "month", "week": "week", "weekly": "week", "day": "day", "hour": "hour", "hourly": "hour"}
 _BASIS = ("gross", "net", "base", "fixed", "part time")
 _SKILL_HEADING = re.compile(r"\b(?:skills?|technolog\w+|tools?|tech stack|competenc\w+|expertise)\b", re.I)
@@ -462,13 +464,20 @@ def _name_parts(facts: dict, new: bool) -> None:
         facts.update(first=parts[0], last=" ".join(parts[1 + len(middle):]))
 
 
+_PAY_TOPICS = {"current_ctc": "current", "expected_ctc": "expected", "min_ctc": "min"}
+
+
 def pay_answer(question: str, facts: dict, job: dict | None, *, kind: str = "text") -> str | None:
     """His pay in the currency he gave it, written with currency and period, or None: he is asked. Nothing is converted.
     An amount in rupees a year stands in the profile and is answered by question_meaning.fact_for."""
     import question_meaning as qm
     job = job or {}
     asked = qm.understand({"label": question, "kind": "text"}, job)
-    which = {"current_ctc": "current", "expected_ctc": "expected", "min_ctc": "min"}.get(asked.topic)
+    if asked.topic not in _PAY_TOPICS or asked.rest:  # "Expected gross monthly salary (NGN)": currency and basis are read below, word by word
+        aside = "|".join(sorted((re.escape(w) for w in (*_CURRENCIES, *_BASIS) if w.isalpha()), key=len, reverse=True))
+        plain = re.sub(rf"\(\s*(?:(?:in|as)\s*)?\)|\bin(?=\s*(?:[?.*)]|$))", " ", re.sub(rf"\b(?:{aside})\b", " ", question, flags=re.I))
+        asked = qm.understand({"label": " ".join(plain.split()), "kind": "text"}, job)
+    which = _PAY_TOPICS.get(asked.topic)
     if not which or asked.shape != "question" or asked.subject != "me" or asked.negated is not False or asked.parts or set(asked.rest) - {*_BASIS, "part", "time"} or asked.wants != "money":
         return None
     words = re.findall(r"[^\W\d_]+|[\u20ac\u00a3\u20b9$]", question.lower())
@@ -483,7 +492,7 @@ def pay_answer(question: str, facts: dict, job: dict | None, *, kind: str = "tex
         found = next((x for x in (by_country, general, rule) if x and x["currency"] in money), None)
     else:
         at_home = general if general and place and _COUNTRY_MONEY.get(place) == general["currency"] else None
-        found = by_country or at_home or (rule if not place else None)
+        found = by_country or at_home or rule
     if not found or period and found["period"] not in period or any(b not in found["basis"] for b in basis):
         return None
     if kind == "number":  # the box itself has to say currency and period

@@ -1828,13 +1828,13 @@ def cleanup_and_retry_phase(profile: dict, c: dict, dry: bool, *, max_check: int
                 continue
             resume = row["state"] == "requires_input" and row["method"] == "linkedin" and code == "resume_not_selected"
             if row["state"] == "requires_input" and not resume and code not in (
-                    "ats_unanswered", "answer_pending", "step_stuck", "unsupported_control"):
+                    "ats_unanswered", "answer_pending", "step_stuck", "unsupported_control", "site_refused"):
                 # Other information holds already know if the owner has since answered a question.
                 continue
             queue["deferred_ids"].append(row["id"])
             if (not safe or row["dry_run"] or len(queue["retry_ids"]) >= max_retry
                     or not (row["state"] == "retryable" or resume)
-                    or code in ("access_denied", "rate_limited", "human_verification", "restricted", "step_stuck",
+                    or code in ("access_denied", "rate_limited", "human_verification", "restricted", "step_stuck", "site_refused",
                                 "ats_unanswered", "answer_pending") or code in selected_apply.EXTERNAL_ROUTES):
                 continue
             job = dict(row)

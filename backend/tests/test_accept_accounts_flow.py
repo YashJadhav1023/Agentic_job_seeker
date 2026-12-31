@@ -274,7 +274,7 @@ def test_a_slow_resume_step_is_waited_for_and_the_application_is_sent(world, bro
 
 def test_a_resume_step_that_does_not_move_uses_upload_later_and_attaches_my_resume_there(world, browser):
     w = world()
-    seen, answer = _resume_first(w, "", more="<p>Without resume</p><a href='YourInformation?jobId=4711'>Upload CV later</a>")
+    seen, answer = _resume_first(w, "", more="<p>No file at hand?</p><a href='YourInformation?jobId=4711'>Go on without a resume and add it later</a>")
     res = _apply_resume_first(w, browser, answer)
     assert res["status"] == "applied", (res["status"], res["reason"], seen["steps"])
     assert seen["sent"][0][1].get("resume") == "resume.pdf" and seen["sent"][0][1]["pw"] == seen["sent"][0][1]["pw2"]

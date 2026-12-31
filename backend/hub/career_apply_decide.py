@@ -15,7 +15,7 @@ from career_apply_fields import (PHONE_CODE_RX, branch_of, has_calling_code_auto
                                  DATA_CONSENT_RX, NO_LLM, SALARY_INTENTS, SCREENING_BOOLEAN_INTENTS, _EXPLICIT_INR_UNIT_RX,
                                  _FOREIGN_CURRENCY_RX, intent, norm)
 from locale_options import _NAMES, CITY_ALIAS, CITY_COUNTRY
-from screening_answers import NEGATION_RX, number, skill_question, skill_threshold, total_threshold, verified_skills
+from screening_answers import NEGATION_RX, number, skill_key, skill_question, skill_threshold, total_threshold, verified_skills
 
 
 MAX_LLM_QUESTIONS = 40  # a long form has more open questions than 16; the same question is asked once
@@ -326,6 +326,9 @@ def _with_group_saved_yes(F: dict, descs: list) -> dict:
         out["_shared_group_options"] = shared
     if saved_yes:
         out["_group_saved_yes"] = saved_yes
+    tools = {grp for grp, members in groups.items() if any(_tools_he_used(grp, _checkbox_option_text(m), F) for m in members)}
+    if tools:
+        out["_group_tools"] = tools  # one of these boxes is ticked, so the group needs no other answer
     return out
 
 
@@ -375,8 +378,8 @@ def decide(d: dict, F: dict, job: dict, ask=None) -> tuple:
         english = _in_english(empty, job, allow_model=ask is not None)
         again = _decide_english(english, F, job, ask) if english else out
         if again[0] == "unresolved" and ask is not None and _translate_saved():
-            out = _decide(empty, F, job, None)  # saved questions in another language can be compared now
-            again = _decide_english(english, F, job, None) if out[0] == "unresolved" and english else out
+            out = _decide(empty, F, job, None if foreign else comparing)  # saved questions in another language can be compared now
+            again = _decide_english(english, F, job, comparing) if out[0] == "unresolved" and english else out
         out = again if again[0] != "unresolved" else out
     if out[0] == "fill" and foreign and out[1] in ("Yes", "No") and out[2] != "saved answer":
         out = _in_form_language(d, out, job)
@@ -649,7 +652,10 @@ def _answered(d: dict, F: dict, job: dict, ask=None) -> tuple:
         own = None  # his address is kept in the profile; a copy saved from an older form may be out of date
     if own is not None and a.topic == "skill_years" and (listed := _listed_years(a, F)) is not None:
         own = format(listed, "g")
-    ruled = question_standing.read(d, job) if own is None else None
+    ruled = question_standing.read(d, job) if own is None or F.get("asked_each_time") else None
+    if ruled and ruled.rule in F.get("asked_each_time", ()):  # "ask me" in his profile: a reply to another employer decides nothing here
+        return _standing(d, ruled, F, job) or _open(d, "you want to be asked about this every time", a)
+    ruled = ruled if own is None else None
     if ruled and (settled := _standing(d, ruled, F, job)) is not None:
         return settled
     ask = None if ruled else ask  # what he has not decided is asked; a model may not decide it for him
@@ -673,9 +679,10 @@ def _answered(d: dict, F: dict, job: dict, ask=None) -> tuple:
         return role
     if (written := _from_model(d, a, it, F, job, ask)) is not None:
         return written
-    return _open(d, _why_open(d, a, it, F), a)
+    return _open(d, AI_DOWN if "AI provider" in str(getattr(ask, "why", "")) else _why_open(d, a, it, F), a)
 
 
+AI_DOWN = "the AI provider was not available, so your Master Prompt could not be searched"
 _PROFILE_FIRST = {"postal_code"}
 
 
@@ -831,6 +838,8 @@ def _from_profile(d: dict, a, F: dict, job: dict) -> tuple | None:
     own = _with_nationality(F)
     if not own.get("branch") and own.get("degree"):
         own = dict(own, branch=branch_of(str(own["degree"])))  # "B.Tech Computer Science" names it
+    if a.topic == "expected_ctc" and not a.scope.currency and F.get("pay_without_currency") and (pay := _pay_he_wrote(d, F, job)) is not None:
+        return pay  # he wrote down what a form gets that names no currency
     for view, asked, only, posting in views:
         fact = qm.fact_for(asked, own, paid if asked.wants == "money" else where if posting is job else posting)
         if fact is not None and asked.wants == "money":
@@ -844,6 +853,8 @@ def _from_profile(d: dict, a, F: dict, job: dict) -> tuple | None:
         out = _shown_as(view, asked, fact, note) or _source_kind(view, asked, fact, note) or _branch_choice(view, asked, fact, note)
         if out is not None:
             return out
+    if (pay := _pay_he_wrote(d, F, job)) is not None:
+        return pay
     if (pay := _pay_with_currency(d, [asked for _, asked, _, _ in views], F, job)) is not None:
         return pay
     if not d.get("options") and d.get("kind") in ("text", "textarea") and F.get("cover_note") and a.subject == "me" and _ABOUT_HIM_RX.fullmatch(
@@ -853,11 +864,32 @@ def _from_profile(d: dict, a, F: dict, job: dict) -> tuple | None:
     return None
 
 
+_DIGITS_ONLY_RX = re.compile(r"\b(?:numbers?|digits?|numeric(?: values?)?|figures?|numerals?) only\b|\bonly (?:enter |use |type )?(?:numbers?|digits?|numeric|figures?)\b|\bwithout (?:any )?(?:currency|symbols?|letters?|text)\b", re.I)
+
+
+def _digits_only(d: dict) -> bool:
+    """The box, or the text at it, says that it takes nothing but digits."""
+    said = " ".join(str(d.get(k) or "") for k in ("label", "hint", "placeholder", "description", "help", "title"))
+    pattern = str(d.get("pattern") or "")
+    return d.get("type") == "number" or str(d.get("inputmode") or "") in ("numeric", "decimal") or bool(_DIGITS_ONLY_RX.search(said)) \
+        or bool(pattern) and re.fullmatch(r"\^?(?:\\d|\[0-9.,\\d ]+\])[*+{},\d]*\$?", pattern) is not None
+
+
+def _pay_he_wrote(d: dict, F: dict, job: dict) -> tuple | None:
+    """His pay in the currency he wrote himself in the Master Prompt, with currency and period. Never converted."""
+    import master_profile_facts
+    if d.get("options") or d.get("kind") not in ("text", "textarea") or d.get("type") not in (None, "", "text", "textarea", "number") or _role_of(d):
+        return None
+    label = str(d.get("label") or "").split("|")[0]
+    text = master_profile_facts.pay_answer(f"{label} ({d['unit']})" if d.get("unit") else label, F, job, kind="number" if _digits_only(d) else "text")
+    return ("fill", text, "expected pay with its currency") if text and (not _maxlength(d) or len(text) <= _maxlength(d)) else None
+
+
 def _pay_with_currency(d: dict, readings: list, F: dict, job: dict) -> tuple | None:
     """The saved expected pay for a form outside India that names no currency: never a bare number, always with its currency
     and period, and only when he decided so (qm.RULE_SALARY). A box for digits, another currency or another period is his to answer."""
     amount = number(F.get("expected_ctc"), 10**10)
-    if amount is None or not qm._rule(F, qm.RULE_SALARY) or d.get("options") or d.get("unit") or d.get("kind") not in ("text", "textarea") or d.get("type") not in (None, "", "text", "textarea") or _role_of(d):
+    if amount is None or not qm._rule(F, qm.RULE_SALARY) or d.get("options") or d.get("unit") or d.get("kind") not in ("text", "textarea") or d.get("type") not in (None, "", "text", "textarea") or _digits_only(d) or _role_of(d):
         return None
     asked = next((x for x in readings if x.topic == "expected_ctc" and not x.rest and x.shape == "question" and x.subject == "me" and x.negated is False), None)
     if not asked or asked.unit != "INR/year" or asked.scope.currency not in ("", "ctc") or qm._job_country(job) == "IN":
@@ -1206,11 +1238,45 @@ def _from_role(d: dict, a, F: dict) -> tuple | None:
     return None if years is None else _said(d, replace(a, wants="number", unit=a.unit or "years"), format(years, "g"), "years")
 
 
+def prepare_asker(descs: list, F: dict, job: dict, ask) -> None:
+    """The questions of a page that only a model can answer go to it together: one call for twelve, not twelve calls."""
+    prepare = getattr(ask, "prepare", None)
+    if prepare is None:
+        return
+    open_ = []
+
+    def note_down(question, options, kind):
+        open_.append((question, options, kind))
+        return None
+    note_down.master_prompt = getattr(ask, "master_prompt", False)
+    for d in descs:
+        try:
+            decide(d, F, job, note_down)
+        except Exception:  # noqa: BLE001 - the box is decided again on its own
+            continue
+    if len(open_) > 1:
+        try:
+            prepare(open_)
+        except Exception:  # noqa: BLE001 - then each box asks for itself
+            pass
+
+
+def comparing(question: str, options: list, kind: str) -> str:
+    """An asker for decide() that writes nothing: a model may translate the question and say which saved question is the same
+    one, never answer it. The answer is still his own saved one."""
+    return ""
+
+
+comparing.writes = False
+
+
 def _from_model(d: dict, a, it, F: dict, job: dict, ask) -> tuple | None:
     """A model may answer only what the text of the profile can prove (answer_proof), and only a real question."""
     import answer_proof
     label, opts, kind = str(d.get("label") or ""), d.get("options") or [], d.get("kind")
-    if (ask is None or not label.strip() or _not_for_a_model(label, kind, it, ask) or it in ("consent", "marketing") or need_of(d) != "yes" and not _real_question(d, a)
+    if getattr(ask, "why", ""):
+        ask.why = ""  # that was about another question
+    if (ask is None or not getattr(ask, "writes", True) or not label.strip() or _not_for_a_model(label, kind, it, ask) or it in ("consent", "marketing") or need_of(d) != "yes" and not _real_question(d, a)
             or not answer_proof.may_ask_model(a, kind)):
         return None
     reply = str(ask(label, [o.get("text", "") for o in opts if not o.get("placeholder")], kind) or "").strip()
@@ -1219,6 +1285,8 @@ def _from_model(d: dict, a, it, F: dict, job: dict, ask) -> tuple | None:
     if opts:
         hits = [i for i, o in enumerate(opts) if not o.get("placeholder") and norm(o.get("text")) == norm(reply)]
         return _put(d, hits[0], "llm") if len(hits) == 1 else None
+    if kind == "checkbox":  # a statement: ticked when the profile proves it, else it stays as it is
+        return ("check", None, "llm") if reply == "Yes" else None
     text = _fit(reply, _maxlength(d))
     return ("fill", text, "llm") if text else None
 
@@ -1360,7 +1428,30 @@ def _group_box(d: dict, a, it, F: dict, job: dict) -> tuple:
             return out
     elif it in SCREENING_BOOLEAN_INTENTS and (known := _from_profile(d, a, F, job)) is not None:
         return known
+    elif (used := _tools_he_used(grp, opt_text, F)) is not None:
+        if used:
+            return ("check", None, "skill of his profile")
+        if need_of(d) != "yes" or grp in (F.get("_group_tools") or ()):
+            return ("skip", None, "not among the skills of his profile")
     return ("unresolved", None, "checkbox group requires owner choice") if need_of(d) == "yes" else ("skip", None, "optional checkbox")
+
+
+_TOOLS_USED_RX = re.compile(r"(?:please )?(?:(?:select|tick|check|choose|mark|indicate) )?(?:all )?(?:(?:which|what) )?(?:of )?(?:(?:the|these|those|following|any|all) )*(?:of )?(?:(?:the|these|following) )*"
+                            r"(?:(?:cloud|programming|devops|technical|software|monitoring|relevant) )*(?:tools?|technologies|technology|skills?|languages?|platforms?|frameworks?|databases?|libraries)"
+                            r"(?: and (?:tools?|technologies|platforms?|frameworks?|libraries))?(?: (?:that|which))?(?: (?:do|have) you| you(?: have|'ve)?| apply to you)?"
+                            r"(?: (?:currently |personally |already |professionally )?(?:used?|worked with|work with|know|have experience (?:with|in)|experience (?:with|in)|are (?:experienced|familiar|proficient) (?:with|in)|had experience (?:with|in)))?"
+                            r"(?: (?:before|at work|professionally|in production|so far))?")
+
+
+def _tools_he_used(group: str, option: str, F: dict) -> bool | None:
+    """"Which of these tools have you used?": is this one among his? None: the group asks something else, or this is no tool."""
+    import answer_proof
+    if not str(F.get("master_prompt") or "").strip() or not _TOOLS_USED_RX.fullmatch(" ".join(norm(group).strip(" *:?.").replace("(select all that apply)", "").split())):
+        return None
+    if not qm._known_skill(skill_key(option)):
+        return None
+    said = answer_proof.used(skill_key(option), "\n".join(str(x) for x in (F.get("master_prompt"), F.get("resume_text"), "Skills: " + ", ".join(verified_skills(F))) if x))
+    return bool(said)
 
 
 _TWINS = "several boxes with the same unclear label"

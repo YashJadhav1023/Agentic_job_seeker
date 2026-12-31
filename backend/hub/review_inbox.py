@@ -59,6 +59,10 @@ _PLAIN_REASONS = {
     "value_replaced": "The site keeps changing one of your answers to its own value, so the bot did not send the form.",
     "unstable_form": "The form kept changing while the bot was filling it.",
     "step_stuck": "The form got stuck on a step. Open it to see why.",
+    "site_refused": "The site did not accept the application. Nothing was sent.",
+    "job_site": "This is a job site, not the employer's own page.",
+    "apply_unclear": "After Apply it is not clear whether something was sent. Check with the employer.",
+    "signup_in_progress": "Another application is creating the account on this site right now. This job can be tried again. Nothing was sent.",
     "job_timeout": "The application took too long and timed out before finishing.",
     "manual_review": "This application needs you to review and finish it yourself.",
     "no_form": "The bot could not find an application form on this page.",
@@ -137,6 +141,8 @@ def _plain_reason(state: str, result: dict, questions: list[dict], detail: str) 
                 "Check your mail, then choose Not sent to try again.")
     if _need_for(state, result) == "check_sent" and code == "unsupported_control":
         return "The bot hit an unsupported control and may have submitted — check on the employer site."
+    if code == "site_refused" and str(result.get("reason") or "").strip():
+        return f"The site did not accept the application. {result['reason']}"  # its own sentence, quoted by the form filler
     if code == "route_unverified" and (why := _route_reason(result)):
         return why
     for key in (code, status, state):

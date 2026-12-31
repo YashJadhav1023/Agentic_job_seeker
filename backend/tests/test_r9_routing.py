@@ -381,7 +381,7 @@ def test_fresh_preview_keeps_missing_information_hold(candidate):
 
 def test_apply_to_jobs_passes_fresh_preview_and_defaults_false(candidate, monkeypatch):
     seen = []
-    monkeypatch.setattr(selected_apply, "enqueue", lambda p, ids, dry, fresh_preview=False: seen.append((ids, dry, fresh_preview)) or {})
+    monkeypatch.setattr(selected_apply, "enqueue", lambda p, ids, dry, fresh_preview=False, by_owner=False: seen.append((ids, dry, fresh_preview)) or {} if by_owner else 1 / 0)
     server_apply.apply_to_jobs({"job_ids": [1], "dry_run": True, "fresh_preview": True})
     server_apply.apply_to_jobs({"job_ids": [1], "dry_run": True})
     assert seen == [([1], True, True), ([1], True, False)]

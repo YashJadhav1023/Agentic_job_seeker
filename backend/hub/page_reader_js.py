@@ -36,6 +36,23 @@ SEEN = r"""
     const cs = getComputedStyle(e);
     return cs.visibility === 'visible' && (e.getClientRects().length > 0 || cs.display === 'contents' && drawn(up(e)));
   };
+  // Letters nobody can read: without a size, transparent, or in the colour of the ground they stand on. Where that ground can
+  // not be told (a picture, a box laid under the text, a dark or see-through page) they count as seen.
+  const faintCache = new WeakMap(), CLEAR = /^(?:transparent|rgba\(.*, ?0\))$/;
+  const faint = e => { if (!e || e.nodeType !== 1) return false; if (!faintCache.has(e)) faintCache.set(e, faintNow(e)); return faintCache.get(e); };
+  const faintNow = e => {
+    const cs = getComputedStyle(e), rgb = c => (c.match(/[\d.]+/g) || []).slice(0, 3).map(Number);
+    if (parseFloat(cs.fontSize) < 1.5) return true;
+    if (cs.textShadow !== 'none' || cs.webkitTextFillColor && cs.webkitTextFillColor !== cs.color) return false;
+    const same = ground => { const a = rgb(ground), b = rgb(cs.color); return a.length === 3 && b.length === 3 && a.every((v, i) => Math.abs(v - b[i]) <= 6); };
+    for (let p = e; p && p.nodeType === 1; p = up(p)) {
+      const s = getComputedStyle(p);
+      if (s.backgroundImage !== 'none') return false;
+      if (p !== e && !CLEAR.test(cs.color) && [...p.children].some(x => !x.contains(e) && /absolute|fixed/.test(getComputedStyle(x).position))) return false;
+      if (!CLEAR.test(s.backgroundColor)) return CLEAR.test(cs.color) || same(s.backgroundColor);
+    }
+    return CLEAR.test(cs.color) || window === window.top && !/dark/.test(getComputedStyle(document.documentElement).colorScheme) && same('rgb(255, 255, 255)');
+  };
   // Drawn, of a real size and offered to every reader: the test for buttons, headings and lists.
   const vis = el => {
     if (!el || el.closest('[hidden],[aria-hidden=true],[inert]') || !drawn(el) || parseFloat(getComputedStyle(el).opacity) === 0) return false;
@@ -217,7 +234,9 @@ const RD = (() => {
   const LOOSE = /^(?:(?:if|in case)\b.*|(?:falls|wenn|si|se|als|hvis)\b.*|(?:please )?(?:specify|explain|elaborate|describe|(?:provide|give|add|enter) (?:(?:more|further|the|any) )*(?:details?|reasons?|information))|(?:others?|details?|comments?|remarks?|reasons?|notes?|explanation|specification)(?:[ ,(-]+(?:please )?(?:specify|explain|describe|state)\)?)?|which one|which ones|how so|why(?: not)?)[\s.:?*\u2731]*$/i;
   const LEAVE = /\b(?:leave|keep) (?:this|it|the)\b[^.]{0,30}\b(?:blank|empty)\b(?!,? (?:if|when|unless) (?!you(?:'re| are) (?:a )?(?:human|person|real)))|\b(?:do not|don't|dont) (?:fill|complete|enter|write|type|use)\b[^.]{0,30}\b(?:this|the) (?:field|box|input)\b(?!,? (?:if|when|unless))|\b(?:do not|don't|dont) fill (?:this|it)(?: in| out)?[\s.!]*$|\bif you(?:'re| are) (?:a )?(?:human|not a (?:ro)?bot)\b|\bnicht ausf\u00fcllen\b|\b(?:feld|frei|leer) lassen\b|\bne (?:pas remplir|remplissez pas)\b|\blaiss\w+ (?:ce champ )?vide\b|\bno (?:rellen\w+|complet\w+) este\b|\bdej\w+ (?:este campo )?en blanco\b|\bn\u00e3o preench\w+\b|\bdeix\w+ (?:este campo )?em branco\b/i;
   const UNIT_WORD = '(?:rs\\.?|inr|usd|eur|gbp|aed|sgd|aud|cad|chf|jpy|sek|nok|dkk|pln|zar|sar|qar|myr|php|idr|thb|hkd|nzd|brl|mxn|[\u20b9$\u20ac\u00a3\u00a5]|rupees?|dollars?|euros?|lakhs?|lacs?|lpa|crores?|cr|thousands?|k|%|percent|years?|yrs?|months?|mths?|weeks?|wks?|days?|hours?|hrs?|annum|annually|yearly|monthly|jahre?|monate?|tage?|wochen?|ans?|mois|jours?)';
-  const UNIT = new RegExp('^\\(?(?:in )?(?:(?:per|a|/|p\\.?) ?)?' + UNIT_WORD + '(?:(?: ?/ ?| per | an? | p\\.? ?| |\\.)(?:' + UNIT_WORD + '|a\\.?|m\\.?|pa|pm))*\\)?\\.?$|^\\+\\d{1,4}$', 'i');
+  // "linkedin.com/in/" before a box: the box takes only the rest of the address.
+  const ADDRESS_START = /^(?:https?:\/\/)?(?:[a-z0-9-]+\.)+[a-z]{2,}\/(?:[\w.~-]+\/)*@?$|^https?:\/\/(?:www\.)?$/i;
+  const UNIT = new RegExp('^\\(?(?:in )?(?:(?:per|a|/|p\\.?) ?)?' + UNIT_WORD + '(?:(?: ?/ ?| per | an? | p\\.? ?| |\\.)(?:' + UNIT_WORD + '|a\\.?|m\\.?|pa|pm))*\\)?\\.?$|^\\+\\d{1,4}$|' + ADDRESS_START.source, 'i');
   const MASK = /(?<![\p{L}\d])(?:(?:DD?|TT|JJ|GG)[\s./-]+(?:MMM?)[\s./-]+(?:YYYY|YY|JJJJ|AAAA)|(?:YYYY|JJJJ|AAAA)[\s./-]+MMM?(?:[\s./-]+(?:DD?|TT|JJ))?|MMM?[\s./-]+(?:(?:DD?|TT|JJ)[\s./-]+)?(?:YYYY|YY|JJJJ|AAAA))(?![\p{L}\d])/iu;
   const ERROR_BOX = '[role=alert],[role=status],[aria-live]:not([aria-live=off]),[class*=error i],[class*=invalid i],[class*=validation-message i]';
   const ASIDE = 'small,sub,sup,[class*=help i],[class*=hint i],[class*=desc i],[class*=counter i],[class*=tooltip i],[class*=note i],[class*=caption i],[class*=sublabel i],[class*=sub-label i]';
@@ -231,20 +250,35 @@ const RD = (() => {
   const holds = (w, e) => { for (let x = e; x; x = up(x)) if (x === w) return true; return false; };
   const byId = (el, id) => { const r = el.getRootNode(); return r.getElementById && r.getElementById(id) || document.getElementById(id); };
   const refs = (el, a) => attr(el, a).split(/\s+/).filter(Boolean).map(id => byId(el, id)).filter(Boolean);
-  // The text of a label without what its own controls show ("Country" and not "Country Select India France").
+  // The text of a label without what its own controls show ("Country" and not "Country Select India France"), without a
+  // tooltip in it and without letters nobody can see. "Current company<span>Required</span>" is "Current company (Required)".
+  const STEPS = 'nav,[role=navigation],[role=tablist],[aria-label*=step i]:not(input):not(select):not(textarea):not(form),[class*=stepper i],[class*=breadcrumb i],[class*=progress-step i],[class*=progressbar i]';   // where he is on the way through the form
+  const TIP = '[role=tooltip],[class*=tooltip i]';
+  const markIn = (n, before) => { const t = clean(n.textContent || ''); return t.length <= 30 && (ONLY_REQ.test(t) || ONLY_OPT.test(t)) && /\S/.test(before) && (/\S$/.test(before) && !/^\s/.test(n.textContent) || boxed(n)); };
   const say = node => {
     if (!node) return '';
-    if (!node.querySelector || !node.querySelector(NO_TEXT)) return txt(node);
-    const was = drawn(node), parts = [];
-    const walk = n => {
-      if (n.nodeType === 3) { parts.push(n.nodeValue); return; }
-      if (n.nodeType !== 1 || n.matches(NO_TEXT) || was && getComputedStyle(n).display === 'none') return;
-      if (n.tagName === 'BR' || !/^inline/.test(getComputedStyle(n).display)) parts.push(' ');
-      n.childNodes.forEach(walk);
-      if (!/^inline/.test(getComputedStyle(n).display)) parts.push(' ');
+    const inner = node.querySelectorAll ? [...node.querySelectorAll('*')] : [];
+    if (!inner.some(n => n.matches(NO_TEXT + ',' + TIP) || ONLY_REQ.test(clean(n.textContent || '')) || ONLY_OPT.test(clean(n.textContent || '')) || (n.textContent || '').trim() && faint(n))) return txt(node) || pictureName(node);
+    const was = drawn(node), read = all => {
+      const parts = [];
+      const walk = n => {
+        if (n.nodeType === 3) { if (all || !faint(n.parentElement)) parts.push(n.nodeValue); return; }
+        if (n.nodeType !== 1 || n.matches(NO_TEXT) || !all && n.matches(TIP) || was && getComputedStyle(n).display === 'none') return;
+        if (markIn(n, parts.join(''))) { parts.push(' (' + clean(n.textContent).replace(/^\(|\)$/g, '') + ') '); return; }
+        if (n.tagName === 'BR' || !/^inline/.test(getComputedStyle(n).display)) parts.push(' ');
+        n.childNodes.forEach(walk);
+        if (!/^inline/.test(getComputedStyle(n).display)) parts.push(' ');
+      };
+      node.childNodes.forEach(walk);
+      return parts.join('').replace(INVISIBLE, '').replace(/\s+/g, ' ').trim();
     };
-    node.childNodes.forEach(walk);
-    return parts.join('').replace(INVISIBLE, '').replace(/\s+/g, ' ').trim();
+    return read(false) || read(true) || pictureName(node);
+  };
+  // A picture says in its description what a person sees on it.
+  const pictureName = node => {
+    const all = node && node.querySelectorAll ? [node, ...node.querySelectorAll('img,svg,[role=img]')] : [];
+    const said = all.filter(n => n.matches('img,svg,[role=img]') && !n.closest('[aria-hidden=true]')).map(n => clean(attr(n, 'alt') || attr(n, 'aria-label') || attr(n, 'title') || (n.tagName === 'svg' ? n.querySelector('title')?.textContent : '')));
+    return [...new Set(said)].filter(t => /[\p{L}\p{N}]/u.test(t) && !ONLY_REQ.test(t) && !/\.(?:png|jpe?g|gif|svg|webp)$/i.test(t)).join(' ');
   };
   // A star (or the word) drawn by CSS, or a "required" class on the label (Ashby, Workday, MUI and many others).
   // An empty box for the message "this is required" is no mark.
@@ -304,7 +338,7 @@ const RD = (() => {
         if (n.nodeType === 3) {
           if (!n.nodeValue.replace(INVISIBLE, '').trim()) { if (run) run.raw.push(' '); return; }
           const p = n.parentElement || n.getRootNode().host;
-          if (!drawn(p)) return;
+          if (!drawn(p) || faint(p)) return;
           run = run || {raw: [], nodes: [], el: p, css: false};
           run.raw.push(n.nodeValue); run.nodes.push(n);
           return;
@@ -319,7 +353,7 @@ const RD = (() => {
           if (cs.display === 'none') return;
           // A star in a flex row is laid out as a box of its own and still belongs to the text before it.
           const star = ONLY_STAR.test(n.textContent || '');
-          const block = !star && n.matches('br,label,legend,[class*=addon i],[class*=prefix i],[class*=suffix i],[class*=unit i]') || !star && !/^inline|^contents|^ruby/.test(cs.display) || SHOWS_NOTHING.test((n.textContent || '').slice(0, 40));
+          const block = !star && n.matches('br,label,legend,[role=tooltip],[class*=addon i],[class*=prefix i],[class*=suffix i],[class*=unit i]') || !star && !/^inline|^contents|^ruby/.test(cs.display) || SHOWS_NOTHING.test((n.textContent || '').slice(0, 40));
           const badge = !block && !!run && pill(n, run);
           if (block || badge) flush();
           if (cssStar(n) && (run || n.childNodes.length || !n.children.length)) { run = run || {raw: [], nodes: [], el: n, css: false}; run.css = true; run.cssEl = n; }
@@ -485,6 +519,17 @@ const RD = (() => {
     return !!b && !m.within(b).size && x.t.length <= 60 && x.nodes.every(t => b.contains(t));
   };
 
+  // aria-labelledby="g1 l1": the parts together are one name. A part that another box points at as well is the title of their
+  // block (over); a help text or a whole paragraph is a note.
+  const namedBy = el => {
+    const all = refs(el, 'aria-labelledby').filter(x => x !== el && !el.contains(x) && say(x)), home = el.getRootNode(), several = all.length > 1;
+    const CONTROL = FIELD + ',button,[role=combobox],[role=radiogroup],[role=slider],[role=spinbutton],[role=textbox],[role=switch],[contenteditable]';
+    const wide = several ? all.filter(x => x.id && [...home.querySelectorAll('[aria-labelledby~="' + CSS.escape(x.id) + '"]')].some(o => o !== el && o.matches(CONTROL) && !o.contains(el) && !el.contains(o))) : [];
+    const over = wide.length < all.length ? wide : [], own = all.filter(x => !over.includes(x));
+    const note = own.filter((x, i) => i && (x.closest(ASIDE + ',' + ERROR_BOX) || say(x).split(' ').length > 8));
+    return {over, notes: note, own: own.filter(x => !note.includes(x)), t: own.filter(x => !note.includes(x)).map(say).join(' ')};
+  };
+
   // ---------------------------------------------------------------- the texts tied to a control
   // -> [{t, from, node}] in the order the scanner always joined them.
   const tied = el => {
@@ -509,7 +554,9 @@ const RD = (() => {
     }
     const w = el.closest('label');
     if (w && !p.some(x => x.node === w)) add(say(w), 'wrap', w);
-    for (const x of refs(el, 'aria-labelledby')) if (x !== el && !el.contains(x)) add(say(x), 'labelledby', x);
+    const by = namedBy(el);
+    if (by.t) p.push({t: by.t, from: 'labelledby', node: by.own[0], nodes: by.own});
+    for (const x of by.notes) add(say(x), 'labelledby', x);
     add(txt({textContent: attr(el, 'aria-label')}), 'aria', null);
     add(txt({textContent: el.placeholder || attr(el, 'placeholder') || attr(el, 'data-placeholder')}), 'placeholder', null);
     add(txt({textContent: attr(el, 'title')}), 'title', null);
@@ -527,12 +574,12 @@ const RD = (() => {
   const groupName = g => {
     if (!g) return null;
     const lg = g.matches('fieldset') ? [...g.children].find(x => x.tagName === 'LEGEND') || g.querySelector('legend') : g.querySelector('legend');
-    if (lg && txt(lg)) return {t: txt(lg), node: lg, from: 'group'};
+    if (lg && say(lg)) return {t: say(lg), node: lg, from: 'group'};
     const a = attr(g, 'aria-label');
     if (a) return {t: txt({textContent: a}), node: null, from: 'group'};
-    const ab = refs(g, 'aria-labelledby').filter(x => x !== g), t = ab.map(txt).filter(Boolean).join(' ');
-    if (t) return {t, node: ab.find(x => txt(x)), from: 'group'};
-    if (g.id) { const gl = g.getRootNode().querySelector('label[for="' + CSS.escape(g.id) + '"]'); if (gl && txt(gl)) return {t: txt(gl), node: gl, from: 'group'}; }
+    const by = namedBy(g);
+    if (by.t) return {t: [by.t, ...by.notes.map(say)].join(' '), node: by.own[0], nodes: [...by.own, ...by.notes], from: 'group'};
+    if (g.id) { const gl = g.getRootNode().querySelector('label[for="' + CSS.escape(g.id) + '"]'); if (gl && say(gl)) return {t: say(gl), node: gl, from: 'group'}; }
     return null;
   };
 
@@ -595,7 +642,7 @@ const RD = (() => {
   const MONTHS = /^(?:jan|feb|mar|m\u00e4r|apr|may|mai|jun|jul|aug|sep|oct|okt|nov|dec|dez|ene|abr|ago|dic|f\u00e9v|avr|ao\u00fbt|d\u00e9c)/i;
   const part = c => {
     const el = c.el, own = [attr(el, 'aria-label'), attr(el, 'placeholder'), c.question || '', attr(el, 'name').replace(/([a-z])([A-Z])/g, '$1 $2').replace(/[^a-z]+/gi, ' ')].map(norm);
-    const os = c.el.tagName === 'SELECT' ? [...el.options].map(o => txt(o)).filter(t => t && !GENERIC.test(t) && !/^[-\u2013\u2014. ]*$/.test(t)) : [];
+    const os = c.el.tagName === 'SELECT' ? [...el.options].map(o => txt(o)).filter(t => t && !GENERIC.test(t) && !/^[-\u2013\u2014. ]*$|^(?:dd?|mm?m?|yyyy|yy|tt?|jjjj|jj|aaaa)$/i.test(t)) : [];
     const most = rx => os.length > 1 && os.filter(t => rx.test(t)).length >= os.length * 0.8;
     const is = rx => own.some(t => rx.test(t));
     if (c.lead || DURATION.test(norm(c.question))) return '';   // an amount of time, not a date
@@ -634,7 +681,7 @@ const RD = (() => {
       const g = c.group;
       const hit = c.members ? (g && (m.within(g).size === 1 || g.matches('[role=radiogroup]')) ? groupName(g) : null) || c.tied.find(real) : c.tied.find(real);
       c.src = hit || null;
-      if (hit) { c.question = hit.t; if (hit.node) m.claim(hit.node, c); }
+      if (hit) { c.question = hit.t; for (const n of hit.nodes || [hit.node]) if (n) m.claim(n, c); }
     }
     const ticks = controls.filter(c => c.d.kind === 'checkbox');
     near(ticks, m, root);
@@ -645,6 +692,8 @@ const RD = (() => {
     lonely(m, root);
     for (const c of controls) about(c, m, root);
     durations(controls, m, root);
+    pieces(controls, m, root);
+    titled(controls, m, root);
     const over = new Map(controls.map(c => [c, c.heads]));
     for (const c of controls) {
       // A heading over the whole form is its title, unless it says that the page is about somebody or something else.
@@ -754,12 +803,14 @@ const RD = (() => {
     for (const o of open) mark(o.x, (votes.p !== votes.n ? votes.p > votes.n : o.d <= 0) ? o.P : o.N);
   };
   // "Total experience *  [ ] Years  [ ] Months": the caption is a unit, the question stands above.
-  const DURATION = /^(?:in )?(?:years|yrs|months|mths|weeks|wks|days|hours|hrs|jahre|monate|ann\u00e9es|mois|a\u00f1os|meses|anni|mesi)$/i;
+  // The same for an amount in lakhs and thousands, and for the two ends of a range.
+  const DURATION = /^(?:in )?(?:years|yrs|months|mths|weeks|wks|days|hours|hrs|jahre|monate|ann\u00e9es|mois|a\u00f1os|meses|anni|mesi|crores?|lakhs?|lacs?|thousands?|min(?:imum)?|max(?:imum)?)$/i;
+  const END_OF_RANGE = /^m(?:in|ax)/;
   // Beside a box for years, the box for months asks for the months left over: 2 years are "2" and "0", never "2" and "24".
-  const LONGER = [/^(?:years|yrs|jahre|ann|a\u00f1os|anni)/, /^(?:mo|mths|mesi|meses)/, /^(?:weeks|wks)/, /^days/, /^(?:hours|hrs)/];
+  const LONGER = [/^(?:years|yrs|jahre|ann|a\u00f1os|anni)/, /^(?:mo|mths|mesi|meses)/, /^(?:weeks|wks)/, /^days/, /^(?:hours|hrs)/, /^crore/, /^(?:lakh|lac)/, /^thousand/];
   const durations = (controls, m, root) => {
     for (const c of controls) {
-      if (c.lead || !['text', 'select'].includes(c.d.kind) || !DURATION.test(norm(c.question))) continue;
+      if (c.lead || !['text', 'select', 'unknown'].includes(c.d.kind) || !DURATION.test(norm(c.question))) continue;
       let in1 = c.box || c.el;
       for (let w = up(c.box || c.el), i = 0; w && w !== document.body && i < 6; w = up(w), i++) {
         const all = [...m.within(w)];
@@ -771,14 +822,26 @@ const RD = (() => {
         for (const [at, x] of all.entries()) {
           if (x.lead) continue;
           const more = units.filter(u => size(u) >= 0 && size(u) < size(units[at])).pop();
-          x.lead = lead; x.d.unit = units[at];
+          x.lead = lead; x.d.unit = END_OF_RANGE.test(units[at]) ? '' : units[at];
           x.mark = x.mark || starred(lead.t) || lead.css; if (OPTIONAL.test(lead.t) && !x.mark) x.optional = true;
-          x.question = x.d.question = `${clean(lead.t).replace(/[\s*:\u2731]+$/, '')} (${x.d.unit}${more ? ` beyond the full ${more}` : ''})`;
+          x.question = x.d.question = `${clean(lead.t).replace(/[\s*:\u2731]+$/, '')} (${units[at]}${more ? ` beyond the full ${more}` : ''})`;
           x.src = {t: x.question, from: 'compound', node: null, marks: []};
         }
         m.claimRun(lead, c);
         break;
       }
+    }
+  };
+  // A text with a mark above several boxes of one block that have no mark themselves: all of them must be answered.
+  const titled = (controls, m, root) => {
+    for (const x of m.seq(root)) {
+      if (x.c || !x.nodes.length || !(starred(x.t) || x.css) || x.t.length > 120 || !/\p{L}/u.test(x.t) || errorish(x) || remark(x.t) || FOOTNOTE.test(x.t) || x.nodes.some(t => m.claims.has(t)) || x.el.closest(HEAD + ',caption,legend,button,[role=button],a[href]')) continue;
+      let w = up(x.el);
+      for (let i = 0; w && w !== root && w.tagName !== 'FORM' && i < 3 && !m.within(w).size; i++) w = up(w);
+      const all = w && w !== root && w.tagName !== 'FORM' ? [...m.within(w)] : [], list = all.length ? m.seq(w) : [];
+      if (all.length < 2 || all.length > 6 || all.length === controls.length || all.some(c => c.mark || c.optional) || list.findIndex(y => !y.c && y.nodes.includes(x.nodes[0])) > list.findIndex(y => y.c)) continue;
+      for (const c of all) { c.mark = true; if (!c.heads.some(h => norm(h.t) === norm(x.t))) c.heads.unshift({t: clean(x.t), node: x.el, l: 7}); }
+      m.claimRun(x, all[0]);
     }
   };
   const before = (a, b) => {
@@ -817,8 +880,11 @@ const RD = (() => {
     const r = (c.box || el).getBoundingClientRect(), list = [];
     for (let w = up(c.box || el), i = 0; w && i < 4 && w !== document.body; w = up(w), i++) { list.push(...m.seq(w).filter(x => x.nodes && UNIT.test(x.t))); if (w.tagName === 'FORM' || w === root) break; }
     const beside = b => Math.min(b.bottom, r.bottom) - Math.max(b.top, r.top) > 0 && (Math.abs(b.left - r.right) <= 40 || Math.abs(r.left - b.right) <= 40 || b.left >= r.left - 2 && b.right <= r.right + 2);
+    // On a narrow screen the box falls below the printed start of its address: they are still one line of the page.
+    const inline = e => /^inline/.test(getComputedStyle(e).display);
+    const begins = x => { const b = m.rect(x), box = c.box || el, near = box.previousElementSibling; return b.left <= r.left && beside(b) || b.bottom <= r.top + 2 && r.top - b.bottom < 24 && inline(box) && (x.el === box.parentElement || x.el === near && inline(near)); };
     const digits = d.kind === 'select' && d.options.length > 1 && d.options.every(o => o.placeholder || /^\d+\+?$/.test(o.text));
-    const printed = ['text', 'textarea'].includes(d.kind) || digits ? list.find(x => m.free(x, c) && beside(m.rect(x))) : null;
+    const printed = ['text', 'textarea'].includes(d.kind) || digits ? list.find(x => m.free(x, c) && (ADDRESS_START.test(x.t) ? begins(x) : beside(m.rect(x)))) : null;
     d.unit = printed ? clean(printed.t).replace(/^\((.*)\)$/, '$1') : '';
     if (!d.unit && d.kind === 'text') {
       const box = up(up(el) || el) && up(up(up(el) || el)) || up(el);
@@ -826,7 +892,8 @@ const RD = (() => {
       if (still) d.unit = clean(still.value);
     }
     for (const x of refs(el, 'aria-describedby')) if (!x.closest(ERROR_BOX) && !/error/i.test(x.id) && !holds(x, el)) { if (!own.includes(x) && drawn(x)) tell(say(x)); }
-    for (const x of rest) if (m.free(x, c) && !x.el.closest(HEAD + ',th,[role=columnheader]') && human(x.el) && !errorish(x) && !markOnly(x) && !(printed && x.t === printed.t) && !FOOTNOTE.test(x.t) && !(c.options && c.options.includes(norm(x.t))) && !['checkbox', 'file'].includes(d.kind)) tell(x.t);
+    for (const l of own) for (const x of l.querySelectorAll ? l.querySelectorAll(TIP) : []) if (drawn(x) && !faint(x) && !norm(c.question).includes(norm(txt(x)))) tell(txt(x));
+    for (const x of rest) if (m.free(x, c) && !x.el.closest(HEAD + ',th,[role=columnheader],' + STEPS) && human(x.el) && !errorish(x) && !markOnly(x) && !(printed && x.t === printed.t) && !FOOTNOTE.test(x.t) && !(c.options && c.options.includes(norm(x.t))) && !['checkbox', 'file'].includes(d.kind)) tell(x.t);
     d.hint = said.join(' | ').slice(0, 400);
     // Under a field the site has just refused the same sentence is its complaint.
     if (attr(c.el, 'aria-invalid') !== 'true' && said.some(t => /\b(?:this|the) (?:field|question|answer|information) is (?:required|mandatory)\b|^(?:required|mandatory) (?:field|question)\b/i.test(t))) c.star = true;
@@ -855,6 +922,7 @@ const RD = (() => {
     if (!c.mark && !c.optional && fe && m.within(fe).size === 1) c.mark = [...fe.querySelectorAll(':scope > label,:scope > legend,:scope > [class*=question-title]')].some(cssStar);
     // ---- the place on the page
     const heads = sections(c, m, root);
+    for (const x of namedBy(c.members && c.group || el).over) { const t = clean(say(x)); if (!heads.some(h => norm(h.t) === norm(t))) heads.unshift({t, node: x, l: 7}); }
     c.heads = heads;
     if (!c.mark && !c.optional && heads[0] && heads[0].l !== 1 && (starred(heads[0].t) || heads[0].node && cssStar(heads[0].node))) c.mark = true;
     d.parent = ''; d.peers = []; d.parts = d.parts || [];
@@ -870,11 +938,40 @@ const RD = (() => {
     }
     return null;
   };
+  // The text above a row of boxes: the name of their group, or the last line before the first of them.
+  const titleOf = (w, all, m, root) => {
+    const g = groupName(w.closest('fieldset,[role=group]'));
+    let lead = null;
+    for (let u = w; u && !lead && u !== document.body && u.tagName !== 'FORM' && m.within(u).size === m.within(w).size; u = up(u)) {
+      const list = m.seq(u), first = list.findIndex(x => x.c);
+      lead = list.slice(0, Math.max(first, 0)).filter(x => x.nodes.length && !errorish(x) && !markOnly(x) && !aside(x)).pop() || null;
+    }
+    return {g, lead: lead || lineAbove(m, w, all[0], root)};
+  };
+  // "Mobile number  [987] [654] [3210]": boxes without a name that say how many signs each takes. They are one question, and
+  // every box takes its own signs of the answer.
+  const pieces = (controls, m, root) => {
+    const bare = c => !c.src && !c.question && c.d.kind === 'text' && c.d.maxlength > 0 && c.d.maxlength <= 6;
+    for (const c of controls) {
+      if (!bare(c) || c.d.parts.length) continue;
+      let w = up(c.box || c.el);
+      while (w && w !== document.body && m.within(w).size < 2) w = up(w);
+      const all = w ? [...m.within(w)] : [];
+      if (all.length < 2 || all.length > 8 || !all.every(bare)) continue;
+      const {g, lead} = titleOf(w, all, m, root), title = g && m.within(w.closest('fieldset,[role=group]')).size === all.length ? g.t : lead ? lead.t : '';
+      if (!title) continue;
+      if (lead && title === lead.t) m.claimRun(lead, all[0]);
+      const sum = all.reduce((n, x) => n + x.d.maxlength, 0);
+      let at = 0;
+      const parts = all.map(x => ({role: `digits ${at + 1}-${at += x.d.maxlength} of ${sum}`, i: x.d.i}));
+      all.forEach((x, k) => { x.role = parts[k].role; x.d.parts = parts; x.question = x.d.question = clean(title); x.src = {t: x.question, from: 'compound', node: null, marks: []}; x.mark = x.mark || starred(title) || !g && !!lead && lead.css; });
+    }
+  };
   // Boxes that together hold one answer.
   const BARE = document.createElement('i');   // read a caption alone, without the box it stands on
   const compound = (controls, m, root) => {
     const FAMILY = [['day', 'month', 'year'], ['amount', 'currency', 'period'], ['code', 'number']];
-    for (const c of controls) if (['text', 'select'].includes(c.d.kind)) c.role = part(c);
+    for (const c of controls) if (['text', 'select'].includes(c.d.kind) && !c.d.parts.length) c.role = part(c);
     for (const c of controls) {
       if (!c.role || c.role === 'extension' || c.d.parts.length) continue;
       const fam = FAMILY.find(f => f.includes(c.role));
@@ -889,23 +986,18 @@ const RD = (() => {
           const parts = all.map(x => ({role: x.role, i: x.d.i}));
           all.forEach(x => { x.d.parts = parts; });
           // A box without a name of its own ("DD") is a piece of the question above all of them.
-          const g = groupName(w.closest('fieldset,[role=group]')), named = all.find(x => x.question && !part({...x, question: ''}) || x.role === 'amount' || x.role === 'number');
-          let lead = null;   // the text above all of them
-          for (let u = w; u && !lead && u !== document.body && u.tagName !== 'FORM' && m.within(u).size === m.within(w).size; u = up(u)) {
-            const list = m.seq(u), first = list.findIndex(x => x.c);
-            lead = list.slice(0, Math.max(first, 0)).filter(x => x.nodes.length && !errorish(x) && !markOnly(x) && !aside(x)).pop() || null;
-          }
-          lead = lead || lineAbove(m, w, all[0], root);
+          const {g, lead} = titleOf(w, all, m, root), named = all.find(x => x.question && !part({...x, question: ''}) || x.role === 'amount' || x.role === 'number');
           const title = g ? g.t : lead && !UNIT.test(lead.t) ? lead.t : named ? named.question : '';
           if (!g && lead && title === lead.t) m.claimRun(lead, all[0]);
-          const CAPTION = {code: 'country code', currency: 'currency', period: 'period'};
+          const CAPTION = {code: 'country code', currency: 'currency', period: 'period'}, PIECE = {day: 'Day', month: 'Month', year: 'Year'};
           for (const x of all) {
             const side = CAPTION[x.role], weak = !x.src || fam === FAMILY[0] && lead && part({...x, el: BARE}) !== '' || x.src.from === 'placeholder' || x.src.from === 'title' || side && norm(x.question) === norm(title);
             if (!weak || !title) continue;
             // The small list beside the number asks something else than the number: it says so.
             x.question = clean(side ? `${title.replace(/[\s*:\u2731]+$/, '')} (${side})` : title);
             x.d.question = x.question; x.mark = x.mark || starred(title) || !!lead && lead.css;
-            if (fam !== FAMILY[0]) x.src = {t: x.question, from: 'compound', node: x.src && x.src.node, marks: []};
+            if (fam === FAMILY[0]) x.src = x.src || {t: PIECE[x.role], from: 'compound', node: null, marks: []};
+            else x.src = {t: x.question, from: 'compound', node: x.src && x.src.node, marks: []};
           }
           if (all.some(x => x.mark && x.role !== 'currency' && x.role !== 'period' && x.role !== 'code')) all.forEach(x => { if (!x.optional) x.mark = true; });
         } else if (open.length === 1) open[0].role = '';
@@ -1007,7 +1099,7 @@ const RD = (() => {
     return {id: top.ids[0], ids: top.ids.filter(id => !top.loose || top.ids.length === 1 || groups.find(g => g.id === id).score > 0).concat(more), tie, scores: groups.map(g => ({id: g.id, score: g.score}))};
   };
   const noSubmit = b => !!b.closest('nav,[role=search]') || /^(?:cancel|close|back|reset)$/i.test(txt(b));
-  return {INVISIBLE, clean, txt, up, drawn, vis, human, shown, queryDeep, norm, holds, tied, real, join, groupName, APPLY, remark, starred, cssStar, errorish, describe, sections, origin, wrote, chosenForm, LEAVE, ONLY_STAR, UNIT, HEAD, FIELD};
+  return {INVISIBLE, clean, txt, up, drawn, vis, human, faint, say, shown, queryDeep, norm, holds, tied, real, join, groupName, APPLY, remark, starred, cssStar, errorish, describe, sections, origin, wrote, chosenForm, LEAVE, ONLY_STAR, UNIT, HEAD, FIELD};
 })();
 """
 
@@ -1176,12 +1268,12 @@ _SCAN = r"""
       const column = r => { const cell = r.closest('td,th'), tr = cell && cell.parentElement, first = tr && tr.closest('table')?.querySelector('tr');
         return first && first !== tr && first.children.length === tr.children.length ? txt(first.children[[...tr.children].indexOf(cell)]) : ''; };
       const optText = r => {
-        const t = txt(r.closest('label') || [...(r.labels || [])].find(l => txt(l)) || null) || (r.parentElement?.querySelectorAll('input,select,textarea').length === 1 ? txt(r.parentElement) : '');
+        const t = RD.say(r.closest('label') || [...(r.labels || [])].find(l => RD.say(l)) || null) || (r.parentElement?.querySelectorAll('input,select,textarea').length === 1 ? txt(r.parentElement) : '');
         if (t) return t;
         // LinkedIn 2026: an empty <label> and the option text in a sibling box; use the nearest box holding only this radio
         for (let w = r.parentElement, i = 0; i < 4 && w && w !== document.body; i++, w = w.parentElement) {
           if (w.querySelectorAll('input,select,textarea').length !== 1) break;
-          const x = txt(w); if (x) return x;
+          const x = RD.say(w); if (x) return x;
         }
         const aria = (r.getAttribute('aria-label') || '').split(',')[0].trim();
         if (column(r) || aria) return column(r) || aria;
@@ -1269,7 +1361,7 @@ _SCAN = r"""
     if (!vis(group) || group.querySelector('input[type=radio]') || group.closest('[data-ajs-skip]') || unrelated(group)) continue;
     const radios = [...group.querySelectorAll('[role=radio]')].filter(r => vis(r) && r.getAttribute('aria-disabled') !== 'true');
     if (!radios.length) continue;
-    const options = radios.map(r => ({i: tag(r, 'o'), text: txt(r) || r.getAttribute('aria-label') || '', value: r.getAttribute('data-value') || txt(r),
+    const options = radios.map(r => ({i: tag(r, 'o'), text: txt(r) || r.getAttribute('aria-label') || RD.say(r), value: r.getAttribute('data-value') || txt(r),
       checked: r.getAttribute('aria-checked') === 'true'}));
     add({el: group, box: group, members: radios, group, options: options.map(o => fold(o.text)), tags: radios.map((r, k) => [r, options[k].i]),
       d: {kind:'radio', type:'radio', label:'', options, i:options[0].i, checked:options.some(o => o.checked), required:false, value:'', name:group.id || '',

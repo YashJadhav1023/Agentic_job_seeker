@@ -3135,14 +3135,16 @@ def _choose_suggestion(scope, loc, d, val, F, why) -> bool | None:
 
 
 # The entry stands as a tag beside the emptied box: an element of its own with these words (and perhaps its own "remove"),
-# never the list itself, its entries, a label or a line that was there before the choice.
+# never the list itself, its entries, a label or a button that could only add it.
 _CHIP_JS = r"""(e, t) => {
   const clean = s => (s || '').replace(/[\u200b\u00a0]/g, ' ').replace(/\s+/g, ' ').trim().toLowerCase(), want = clean(t);
   const seen = x => x.getClientRects().length > 0 && getComputedStyle(x).visibility !== 'hidden' && !x.closest('[hidden],[aria-hidden=true]');
   for (let w = e.parentElement, i = 0; want && i < 3 && w && w.tagName !== 'FORM' && w !== document.body; i++, w = w.parentElement) {
     if (i && [...w.querySelectorAll('input,select,textarea,[role=combobox]')].some(x => x !== e && x.type !== 'hidden' && seen(x))) break;  // another question
     for (const x of w.querySelectorAll('*')) {
-      if (x.contains(e) || !seen(x) || x.closest('[role=listbox],[role=option],[role=menu],[data-ajs-pick],label,legend,button,[aria-live],[role=status],[role=alert]')) continue;
+      if (x.contains(e) || !seen(x) || x.closest('[role=listbox],[role=option],[role=menu],[data-ajs-pick],label,legend,[aria-live],[role=status],[role=alert]')) continue;
+      const b = x.closest('button');
+      if (b && !/remove|delete|clear|(?:^|\s)[x\u00d7\u2715\u2716]\s*$/i.test((b.getAttribute('aria-label') || '') + ' ' + b.innerText)) continue;
       const s = clean(x.innerText);
       if (s === want || s.startsWith(want) && /^\W*(?:x|remove|delete|clear)?\W*$/.test(s.slice(want.length))) return true;
     }

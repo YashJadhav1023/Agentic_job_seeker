@@ -16,7 +16,7 @@ import re
 import time
 import unicodedata
 from dataclasses import dataclass, replace
-from functools import lru_cache
+from functools import lru_cache, wraps
 
 import core
 import question_canonical_data as data
@@ -1225,6 +1225,19 @@ _READY: set[str] = set()
 
 
 TRANSLATED = [0]  # how many translations this process has added: a reading made before may be better now
+
+
+def cached_reading(maxsize: int):
+    """lru_cache for a function that reads questions: what was read before a new translation came is not used after it."""
+    def around(read):
+        held = lru_cache(maxsize=maxsize)(lambda _translated, *a, **k: read(*a, **k))
+
+        @wraps(read)
+        def reader(*a, **k):
+            return held(TRANSLATED[0], *a, **k)
+        reader.cache_clear, reader.cache_info = held.cache_clear, held.cache_info
+        return reader
+    return around
 
 
 def _store():

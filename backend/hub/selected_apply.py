@@ -1322,7 +1322,7 @@ def review_reason(result, method, url):
                                      "Sign in with an email and password, or choose to create an account.",
             "signup_question": "The sign-up form asks something the app has no answer for.",
             "password_rule": "The site did not accept the passwords the app made.",
-            "still_signup_form": "The site showed the sign-up form again.",
+            "still_signup_form": "The site showed the sign-up form again." + (f' It said: "{result["site_message"]}".' if result.get("site_message") else ""),
             "mail_timeout": "The confirmation mail did not arrive in time. Confirm it, then retry.",
             "sign_in_unavailable": "The site could not sign in at this moment. Try again later.",
             "no_password_field": "The sign-in form was not found on this page.",

@@ -197,7 +197,8 @@ JOB = {"location": "Berlin, Germany"}
     ("Current salary", JOB, "text", "EUR 52000 gross per year"), ("Expected salary", {"location": "Remote"}, "text", "EUR 60000 gross per year"),
     ("Expected salary", {"location": "Zurich, Switzerland"}, "text", "CHF 7000 per month"), ("Expected monthly salary in CHF", {"location": "Zurich, Switzerland"}, "number", "7000"),
     ("Expected monthly salary in EUR", JOB, "number", None), ("Expected salary in USD", JOB, "text", None), ("Expected salary", {"location": "Remote"}, "number", None),
-    ("Expected salary", JOB, "number", None), ("Expected net salary in EUR per year", JOB, "text", None), ("Expected salary", {"location": "Austin, Texas, USA"}, "text", None),
+    ("Expected salary", JOB, "number", None), ("Expected net salary in EUR per year", JOB, "text", None), ("Expected salary", {"location": "Austin, Texas, USA"}, "text", "EUR 60000 gross per year"),  # his own line for forms that name no currency
+   
     ("Current salary", {"location": "Remote"}, "text", None), ("Salary of your manager", JOB, "text", None), ("Is an annual salary of EUR 40000 fine?", JOB, "text", None)])
 def test_pay_in_any_currency_is_said_with_its_currency_or_asked(question, job, kind, answer):
     assert mpf.pay_answer(question, person(GERMANY), job, kind=kind) == answer

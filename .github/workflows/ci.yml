@@ -12,10 +12,11 @@ permissions:
 jobs:
   backend:
     runs-on: ubuntu-latest
-    # The browser tests need far more than one machine; each part takes every sixth test file.
+    # The browser tests need far more than one machine; parts 0-13 share the test files,
+    # the two longest files (hundreds of whole pages) get a machine each and are spread over all its cores.
     strategy:
       fail-fast: false
-      matrix: {part: [0, 1, 2, 3, 4, 5]}
+      matrix: {part: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, platform_layouts, unusual_layouts]}
     defaults: {run: {working-directory: backend}}
     env:
       PLAYWRIGHT_BROWSERS_PATH: ${{ github.workspace }}/backend/.browsers
@@ -32,8 +33,12 @@ jobs:
       - run: python -c "from fastembed import TextEmbedding; TextEmbedding(model_name='BAAI/bge-small-en-v1.5', cache_dir='$HOME/.cache/job-seeker/fastembed')"
       # A hung browser test must fail in minutes, with its stack, not block CI for hours (seen on main, 16 Dec 2026).
       - run: |
-          files=$(ls tests/test_*.py | awk -v p=${{ matrix.part }} 'NR % 6 == p')
-          python -m pytest -q -rs -n auto --dist=loadfile --timeout=240 --timeout-method=thread $files
+          case ${{ matrix.part }} in
+            *_layouts) files=tests/test_${{ matrix.part }}.py; dist=worksteal ;;
+            *) files=$(ls tests/test_*.py | grep -vE 'test_(platform|unusual)_layouts' | awk -v p=${{ matrix.part }} 'NR % 14 == p'); dist=loadfile ;;
+          esac
+          # -v names every finished test, so a hang shows which file it is in.
+          timeout -k 30 1500 python -m pytest -v -rs -n auto --dist=$dist --timeout=240 --timeout-method=thread $files
 
   docker:
     runs-on: ubuntu-latest

@@ -1,0 +1,261 @@
+# An answer given to one employer, and the same question in other words, spelling, language or choices at the next one.
+# Invented people and answers. "@ person | saved question | answer | saved question in English (when it is not English)"
+# kind | the question at the next employer | choices, "-" for a text box | right answers | the question in English
+@ ira | How many years of experience do you have with Tableau? | 3
+wording | Tableau experience (in years) | - | 3
+wording | For how many years have you worked with Tableau? | - | 3
+spelling | How many yrs of experince do you have with Tableau? | - | 3
+options | Years of experience with Tableau | Less than 1 year;1-2 years;3-5 years;More than 5 years | 3-5 years
+hinglish | Tableau mein kitne saal ka experience hai? | - | 3 | How many years of experience do you have with Tableau?
+german | Wie viele Jahre Erfahrung haben Sie mit Tableau? | - | 3 | How many years of experience do you have with Tableau?
+
+@ ira | What is your notice period in days? | 60
+wording | How many days of notice do you have to give? | - | 60;60 days
+wording | Notice period (days) | - | 60;60 days
+wording | How long is your notice period? | - | 60 days;2 months
+spelling | Notise period in days | - | 60;60 days
+options | What is your notice period? | Immediate;30 days;60 days;90 days | 60 days
+options | Notice period | 0-15 days;16-30 days;31-60 days;More than 60 days | 31-60 days
+hinglish | Aapka notice period kitne din ka hai? | - | 60;60 days | How many days is your notice period?
+
+@ ira | Do you have your own laptop? | Yes
+wording | Do you own a laptop? | Yes;No | Yes
+wording | Do you have a laptop of your own? | Yes;No | Yes
+spelling | Do you have your own labtop? | Yes;No | Yes
+options | Do you have your own laptop? | - | Yes
+hinglish | Kya aapke paas apna laptop hai? | Yes;No | Yes | Do you have your own laptop?
+hinglish | Kya aapke paas khud ka laptop hai? | Haan;Nahi | Haan | Do you have your own laptop?
+
+@ ira | What is your highest qualification? | Master's degree
+wording | What is the highest level of education you have completed? | High school;Bachelor's degree;Master's degree;Doctorate | Master's degree
+wording | Highest educational qualification | - | Master's degree
+wording | What is your highest level of education? | - | Master's degree
+options | Highest qualification | Bachelor's degree;Master's degree;Doctorate | Master's degree
+hinglish | Aapki highest qualification kya hai? | - | Master's degree | What is your highest qualification?
+
+@ ira | In which year did you graduate? | 2019
+wording | Year of graduation | - | 2019
+wording | What year did you graduate in? | - | 2019
+spelling | Year of gradution | - | 2019
+options | Graduation year | 2017;2018;2019;2020 | 2019
+hinglish | Aapka graduation year kya hai? | - | 2019 | What is your graduation year?
+hinglish | Aapne kis saal graduation ki? | - | 2019 | In which year did you graduate?
+
+@ ira | Do you have any gaps in your employment history? | No
+wording | Are there any gaps in your employment history? | Yes;No | No
+wording | Is there any gap in your employment history? | Yes;No | No
+spelling | Do you have any gaps in your employement history? | Yes;No | No
+hinglish | Kya aapki employment history mein koi gap hai? | Yes;No | No | Do you have any gaps in your employment history?
+
+@ ira | Do you have a stable internet connection at home? | Yes
+wording | Is your internet connection at home stable? | Yes;No | Yes
+wording | Do you have stable internet at home? | Yes;No | Yes
+spelling | Do you have a stable internet conection at home? | Yes;No | Yes
+hinglish | Kya aapke ghar par stable internet connection hai? | Yes;No | Yes | Do you have a stable internet connection at home?
+
+@ ira | What is your mother tongue? | Bengali
+wording | What is your native language? | - | Bengali
+wording | Mother tongue | - | Bengali
+options | What is your mother tongue? | Hindi;Bengali;Tamil;English | Bengali
+options | Native language | Hindi;Bengali;Tamil;English | Bengali
+hinglish | Aapki mother tongue kya hai? | - | Bengali | What is your mother tongue?
+
+@ ira | Why are you leaving your current job? | I want to work on larger data products.
+wording | What is your reason for leaving your current job? | - | I want to work on larger data products.
+wording | Why do you want to leave your current job? | - | I want to work on larger data products.
+wording | Reason for leaving your current role | - | I want to work on larger data products.
+spelling | What is your reson for leaving your current job? | - | I want to work on larger data products.
+hinglish | Aap apni current job kyun chhod rahe hain? | - | I want to work on larger data products. | Why are you leaving your current job?
+
+@ lukas | Do you have a valid driving licence? | Yes
+wording | Do you hold a valid driver's license? | Yes;No | Yes
+wording | Are you in possession of a valid driving licence? | Yes;No | Yes
+spelling | Do you have a valid drivng licence? | Yes;No | Yes
+german | Haben Sie einen gültigen Führerschein? | Ja;Nein | Ja | Do you have a valid driving licence?
+german | Besitzen Sie eine gültige Fahrerlaubnis? | Ja;Nein | Ja | Do you have a valid driving licence?
+german | Sind Sie im Besitz eines gültigen Führerscheins? | Ja;Nein | Ja | Do you have a valid driving licence?
+german | Haben Sie einen gueltigen Fuehrerschein? | Ja;Nein | Ja | Do you have a valid driving licence?
+german | Haben Sie einen gültigen Führerschein? | - | Ja | Do you have a valid driving licence?
+french | Avez-vous un permis de conduire valide ? | Oui;Non | Oui | Do you have a valid driving licence?
+spanish | ¿Tiene un permiso de conducir válido? | Sí;No | Sí | Do you have a valid driving licence?
+
+@ lukas | How many years of experience do you have with SolidWorks? | 5
+wording | SolidWorks experience in years | - | 5
+wording | How many years have you been working with SolidWorks? | - | 5
+german | Wie viele Jahre Erfahrung haben Sie mit SolidWorks? | - | 5 | How many years of experience do you have with SolidWorks?
+german | Seit wie vielen Jahren arbeiten Sie mit SolidWorks? | - | 5 | How many years have you been working with SolidWorks?
+german | Wie viele Jahre Erfahrung haben Sie mit SolidWorks? | 0-2 Jahre;3-5 Jahre;6-10 Jahre | 3-5 Jahre | How many years of experience do you have with SolidWorks?
+
+@ lukas | What is your level of German? | Native
+wording | German language proficiency | Beginner;Intermediate;Fluent;Native | Native
+wording | How well do you speak German? | Basic;Conversational;Fluent;Native | Native
+german | Deutschkenntnisse | Grundkenntnisse;Fließend;Muttersprache | Muttersprache | German language skills
+german | Wie gut sprechen Sie Deutsch? | Grundkenntnisse;Fließend;Muttersprache | Muttersprache | How well do you speak German?
+
+@ lukas | What is your level of English? | Fluent
+wording | English proficiency | Beginner;Intermediate;Fluent;Native | Fluent
+wording | How well do you speak English? | Basic;Conversational;Fluent;Native | Fluent
+german | Englischkenntnisse | Grundkenntnisse;Gute Kenntnisse;Fließend;Muttersprache | Fließend | English language skills
+german | Wie gut sprechen Sie Englisch? | Grundkenntnisse;Gute Kenntnisse;Fließend;Muttersprache | Fließend | How well do you speak English?
+french | Niveau d'anglais | Débutant;Intermédiaire;Courant;Langue maternelle | Courant | Level of English
+spanish | Nivel de inglés | Básico;Intermedio;Fluido;Nativo | Fluido | Level of English
+
+@ lukas | What is your notice period? | 3 months
+wording | How long is your notice period? | - | 3 months;90 days
+wording | Notice period (in months) | - | 3;3 months
+options | Notice period | 1 month;2 months;3 months;6 months | 3 months
+german | Wie lang ist Ihre Kündigungsfrist? | - | 3 Monate;3 months;90 Tage;90 days | How long is your notice period?
+german | Kündigungsfrist | 1 Monat;2 Monate;3 Monate;6 Monate | 3 Monate | Notice period
+
+@ lukas | Are you able to lift 20 kg? | Yes
+wording | Can you lift 20 kg? | Yes;No | Yes
+wording | Are you physically able to lift 20 kg? | Yes;No | Yes
+german | Können Sie 20 kg heben? | Ja;Nein | Ja | Can you lift 20 kg?
+german | Sind Sie in der Lage, 20 kg zu heben? | Ja;Nein | Ja | Are you able to lift 20 kg?
+
+@ lukas | Do you own a car? | Yes
+wording | Do you have your own car? | Yes;No | Yes
+wording | Do you have a car of your own? | Yes;No | Yes
+german | Besitzen Sie ein eigenes Auto? | Ja;Nein | Ja | Do you own a car?
+german | Haben Sie ein eigenes Auto? | Ja;Nein | Ja | Do you have your own car?
+french | Avez-vous votre propre voiture ? | Oui;Non | Oui | Do you have your own car?
+spanish | ¿Tiene coche propio? | Sí;No | Sí | Do you have your own car?
+
+@ camille | Avez-vous le permis B ? | Oui | Do you have a category B driving licence?
+french | Êtes-vous titulaire du permis B ? | Oui;Non | Oui | Do you hold a category B driving licence?
+french | Possédez-vous le permis B ? | Oui;Non | Oui | Do you have a category B driving licence?
+wording | Do you have a category B driving licence? | Yes;No | Yes
+german | Haben Sie einen Führerschein der Klasse B? | Ja;Nein | Ja | Do you have a category B driving licence?
+spanish | ¿Tiene permiso de conducir de la clase B? | Sí;No | Sí | Do you have a category B driving licence?
+
+@ camille | Combien d'années d'expérience avez-vous avec Excel ? | 6 | How many years of experience do you have with Excel?
+french | Nombre d'années d'expérience avec Excel | - | 6 | Number of years of experience with Excel
+french | Depuis combien d'années travaillez-vous avec Excel ? | - | 6 | How many years have you been working with Excel?
+french | Combien d'années d'expérience avez-vous avec Excel ? | Moins de 2 ans;2 à 4 ans;5 à 7 ans;Plus de 7 ans | 5 à 7 ans | How many years of experience do you have with Excel?
+wording | How many years of experience do you have with Excel? | - | 6
+wording | Excel experience (years) | 0-2 years;3-5 years;6-8 years;9+ years | 6-8 years
+spanish | ¿Cuántos años de experiencia tiene con Excel? | - | 6 | How many years of experience do you have with Excel?
+german | Wie viele Jahre Erfahrung haben Sie mit Excel? | - | 6 | How many years of experience do you have with Excel?
+
+@ camille | Quelle est votre langue maternelle ? | Français | What is your native language?
+french | Langue maternelle | - | Français | Native language
+wording | What is your native language? | English;French;German;Spanish | French
+wording | Mother tongue | English;French;German;Spanish | French
+spanish | ¿Cuál es su lengua materna? | Inglés;Francés;Alemán | Francés | What is your native language?
+german | Was ist Ihre Muttersprache? | Deutsch;Englisch;Französisch | Französisch | What is your native language?
+
+@ camille | Avez-vous un véhicule personnel ? | Non | Do you have your own vehicle?
+french | Disposez-vous de votre propre véhicule ? | Oui;Non | Non | Do you have your own vehicle?
+french | Possédez-vous un véhicule personnel ? | Oui;Non | Non | Do you own a vehicle?
+wording | Do you have your own vehicle? | Yes;No | No
+wording | Do you own a vehicle? | Yes;No | No
+german | Haben Sie ein eigenes Fahrzeug? | Ja;Nein | Nein | Do you have your own vehicle?
+spanish | ¿Dispone de vehículo propio? | Sí;No | No | Do you have your own vehicle?
+
+@ camille | En quelle année avez-vous obtenu votre diplôme ? | 2016 | In which year did you graduate?
+french | Année d'obtention du diplôme | - | 2016 | Year of graduation
+wording | Graduation year | - | 2016
+options | In which year did you graduate? | 2014;2015;2016;2017 | 2016
+german | In welchem Jahr haben Sie Ihren Abschluss gemacht? | - | 2016 | In which year did you graduate?
+spanish | ¿En qué año se graduó? | - | 2016 | In which year did you graduate?
+
+@ camille | Êtes-vous actuellement en poste ? | Oui | Are you currently employed?
+french | Avez-vous actuellement un emploi ? | Oui;Non | Oui | Do you currently have a job?
+wording | Are you currently employed? | Yes;No | Yes
+wording | Are you employed at the moment? | Yes;No | Yes
+german | Sind Sie derzeit beschäftigt? | Ja;Nein | Ja | Are you currently employed?
+spanish | ¿Está empleado actualmente? | Sí;No | Sí | Are you currently employed?
+
+@ camille | Fumez-vous ? | Non | Do you smoke?
+french | Êtes-vous fumeuse ? | Oui;Non | Non | Are you a smoker?
+wording | Do you smoke? | Yes;No | No
+wording | Are you a smoker? | Yes;No | No
+german | Rauchen Sie? | Ja;Nein | Nein | Do you smoke?
+spanish | ¿Fuma usted? | Sí;No | No | Do you smoke?
+
+@ mateo | ¿Cuántos años de experiencia tiene con SAP? | 4 | How many years of experience do you have with SAP?
+spanish | Años de experiencia con SAP | - | 4 | Years of experience with SAP
+spanish | ¿Cuántos años de experiencia tiene con SAP? | Menos de 1 año;1 a 3 años;4 a 6 años;Más de 6 años | 4 a 6 años | How many years of experience do you have with SAP?
+wording | SAP experience (years) | - | 4
+wording | How many years have you worked with SAP? | - | 4
+french | Combien d'années d'expérience avez-vous avec SAP ? | - | 4 | How many years of experience do you have with SAP?
+german | Wie viele Jahre Erfahrung haben Sie mit SAP? | - | 4 | How many years of experience do you have with SAP?
+
+@ mateo | ¿Tiene carné de carretillero? | Sí | Do you have a forklift licence?
+spanish | ¿Dispone de carné de carretillero? | Sí;No | Sí | Do you have a forklift licence?
+wording | Do you have a forklift licence? | Yes;No | Yes
+wording | Do you hold a forklift license? | Yes;No | Yes
+german | Haben Sie einen Staplerschein? | Ja;Nein | Ja | Do you have a forklift licence?
+
+@ mateo | ¿Cuál es su nivel de inglés? | B2 | What is your level of English?
+spanish | Nivel de inglés | A1;A2;B1;B2;C1;C2 | B2 | Level of English
+wording | English level (CEFR) | A1;A2;B1;B2;C1;C2 | B2
+wording | What is your level of English? | - | B2
+french | Niveau d'anglais | A1;A2;B1;B2;C1;C2 | B2 | Level of English
+german | Englischniveau | A1;A2;B1;B2;C1;C2 | B2 | Level of English
+
+@ mateo | ¿Cuántas personas ha tenido a su cargo? | 12 | How many people have you managed?
+spanish | Número de personas que ha tenido a su cargo | - | 12 | Number of people you have managed
+wording | How many people have you managed? | - | 12
+wording | How many people have you supervised? | - | 12
+french | Combien de personnes avez-vous encadrées ? | - | 12 | How many people have you managed?
+german | Wie viele Personen haben Sie geführt? | - | 12 | How many people have you managed?
+
+@ mateo | ¿Dispone de vehículo propio? | Sí | Do you have your own vehicle?
+spanish | ¿Tiene vehículo propio? | Sí;No | Sí | Do you have your own vehicle?
+wording | Do you have a vehicle of your own? | Yes;No | Yes
+french | Avez-vous votre propre véhicule ? | Oui;Non | Oui | Do you have your own vehicle?
+german | Besitzen Sie ein eigenes Fahrzeug? | Ja;Nein | Ja | Do you own a vehicle?
+
+@ grace | Are you a Chartered Professional Accountant? | Yes
+wording | Are you a chartered professional accountant (CPA)? | Yes;No | Yes
+spelling | Are you a charterd professional accountant? | Yes;No | Yes
+
+@ grace | Which accounting software do you know best? | QuickBooks
+wording | What accounting software do you know best? | - | QuickBooks
+wording | What is the accounting software you know best? | - | QuickBooks
+spelling | Which acounting software do you know best? | - | QuickBooks
+options | Which accounting software do you know best? | Sage;QuickBooks;Xero | QuickBooks
+french | Quel logiciel de comptabilité connaissez-vous le mieux ? | - | QuickBooks | Which accounting software do you know best?
+
+@ grace | What motivates you at work? | Clear books and a calm month end.
+wording | What drives you at work? | - | Clear books and a calm month end.
+wording | What is it that motivates you at work? | - | Clear books and a calm month end.
+spelling | What motivates you at wrok? | - | Clear books and a calm month end.
+
+@ grace | Are you at least 18 years old? | Yes
+wording | Are you 18 years of age or older? | Yes;No | Yes
+wording | Are you 18 or older? | Yes;No | Yes
+french | Avez-vous au moins 18 ans ? | Oui;Non | Oui | Are you at least 18 years old?
+german | Sind Sie mindestens 18 Jahre alt? | Ja;Nein | Ja | Are you at least 18 years old?
+spanish | ¿Tiene al menos 18 años? | Sí;No | Sí | Are you at least 18 years old?
+
+@ grace | Are you legally authorized to work in Canada? | Yes
+wording | Do you have the legal right to work in Canada? | Yes;No | Yes
+wording | Are you legally entitled to work in Canada? | Yes;No | Yes
+spelling | Are you legaly authorised to work in Canada? | Yes;No | Yes
+french | Êtes-vous légalement autorisé à travailler au Canada ? | Oui;Non | Oui | Are you legally authorized to work in Canada?
+
+@ grace | How many years of total work experience do you have? | 9
+wording | Total years of experience | - | 9
+wording | Overall work experience in years | - | 9
+spelling | Total yeras of experience | - | 9
+options | Total work experience | 0-2 years;3-5 years;6-8 years;9-12 years | 9-12 years
+french | Nombre total d'années d'expérience professionnelle | - | 9 | Total years of professional experience
+
+@ grace | Do you have a valid passport? | Yes
+wording | Do you hold a valid passport? | Yes;No | Yes
+wording | Do you currently have a valid passport? | Yes;No | Yes
+french | Avez-vous un passeport valide ? | Oui;Non | Oui | Do you have a valid passport?
+german | Haben Sie einen gültigen Reisepass? | Ja;Nein | Ja | Do you have a valid passport?
+spanish | ¿Tiene un pasaporte válido? | Sí;No | Sí | Do you have a valid passport?
+
+@ grace | What is your biggest achievement? | I cut the month end close from nine days to four.
+wording | What is your greatest achievement? | - | I cut the month end close from nine days to four.
+wording | What accomplishment are you most proud of? | - | I cut the month end close from nine days to four.
+wording | What is your biggest accomplishment? | - | I cut the month end close from nine days to four.
+
+@ grace | Have you ever managed a budget? | Yes
+wording | Have you managed a budget before? | Yes;No | Yes
+wording | Have you ever been responsible for managing a budget? | Yes;No | Yes
+french | Avez-vous déjà géré un budget ? | Oui;Non | Oui | Have you ever managed a budget?

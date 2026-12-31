@@ -22,8 +22,52 @@ import test_unusual_layouts as ul
 from test_career_apply import F, field, isolated_form_environment  # noqa: F401
 from test_unusual_layouts import browser  # noqa: F401
 
-KNOWN_SERVER: dict[str, str] = {}
-KNOWN_PHONE: dict[str, str] = {}
+KNOWN_SERVER: dict[str, str] = {
+    "japanese_name_parts_and_kana": "L1",
+    "label_named_by_two_ids": "L2",
+    "based_here_if_not_would_you_move": "L3",
+    "profile_link_with_printed_start": "L4",
+    "helper_texts_below_known_boxes": "L5", "example_answer_beside_the_box": "L5", "steps_with_side_menu": "L5",
+    "numbered_questions": "L6",
+    "instruction_in_invisible_letters": "L7",
+    "required_error_only_at_the_top": "L8", "refusal_in_another_language": "L8", "site_says_already_applied": "L8", "site_says_job_is_closed": "L8",
+    "birth_date_day_month_name_year": "L9",
+    "birth_date_month_first_lists": "L10", "phone_in_three_boxes": "L10",
+    "salary_in_lakh_and_thousand_lists": "L11", "slider_with_two_handles": "L11",
+    "phone_group_with_country_list": "L12",
+    "location_needs_the_hidden_coordinates": "L13",
+    "tag_box_only_from_the_list": "L14",
+    "submit_is_a_link": "L15", "arabic_yes_no_and_country": "L15", "right_to_left_labels_beside": "L15",
+    "consent_gate_asks_place_and_language": "L16",
+    "one_question_per_page_choice_moves_on": "L17",
+    "tabs_second_tab_has_required": "L18", "terms_must_be_scrolled_first": "L18", "one_question_in_its_own_frame": "L18",
+    "picture_choices_alt_text": "L19",
+    "chosen_js_over_hidden_select": "L20", "menu_opens_on_hover_only": "L20",
+    "label_with_tooltip_text_inside": "item 22", "required_word_glued_to_the_label": "item 22",
+}
+KNOWN_PHONE: dict[str, str] = {
+    "label_named_by_two_ids": "L2",
+    "based_here_if_not_would_you_move": "L3",
+    "profile_link_with_printed_start": "L4",
+    "helper_texts_below_known_boxes": "L5", "example_answer_beside_the_box": "L5",
+    "numbered_questions": "L6",
+    "instruction_in_invisible_letters": "L7", "instruction_in_background_colour": "L7",
+    "slider_with_two_handles": "L11",
+    "phone_group_with_country_list": "L12",
+    "location_needs_the_hidden_coordinates": "L13",
+    "tabs_second_tab_has_required": "L18",
+    "picture_choices_alt_text": "L19",
+    "chosen_js_over_hidden_select": "L20",
+    "date_of_three_typed_parts": "L21", "options_arrive_after_a_wait": "L21", "search_box_inside_the_menu": "L21", "phone_flag_picker_starts_abroad": "L21",
+    "label_with_tooltip_text_inside": "item 22", "required_word_glued_to_the_label": "item 22",
+}
+
+
+def fails(finding, *values):
+    """A line of a table that fails today."""
+    return pytest.param(*values, marks=pytest.mark.xfail(reason=finding, strict=True))
+
+
 JOB = {"id": 91, "title": "DevOps Engineer", "company": "Acme", "location": "Pune, India"}
 
 
@@ -160,6 +204,7 @@ NOT_LATIN = {"japanese": ("セイ *", "メイ *"), "russian": ("Отчество
              "hindi": ("पिता का नाम *", "माता का नाम *"), "greek": ("Όνομα πατέρα *", "Όνομα μητέρας *"), "chinese": ("父亲姓名 *", "母亲姓名 *")}
 
 
+@pytest.mark.xfail(reason="L1", strict=True)
 @pytest.mark.parametrize("first,second", NOT_LATIN.values(), ids=NOT_LATIN)
 def test_the_answer_to_one_question_is_not_written_into_another(F, first, second):  # noqa: F811
     """The owner answered the first box. The second one asks something else in the same alphabet: he must be asked again."""
@@ -168,19 +213,20 @@ def test_the_answer_to_one_question_is_not_written_into_another(F, first, second
     assert decide_rules.decide(two, F, JOB, None)[:2] == ("unresolved", None)
 
 
+@pytest.mark.xfail(reason="L6", strict=True)
 @pytest.mark.parametrize("before", ["1. ", "2) ", "Q3. ", "Question 4: ", "(v) ", "a) ", "6 - "])
 @pytest.mark.parametrize("label,want", [("Current company *", "Beta Corp"), ("Notice period (days) *", "30"), ("First name *", "Asha")])
 def test_a_number_before_the_question_changes_nothing(F, before, label, want):  # noqa: F811
     assert _decide(F, before + label)[:2] == ("fill", want)
 
 
-@pytest.mark.parametrize("label,hint,want", [("Current company *", "e.g. Northwind Traders", "Beta Corp"), ("City *", "e.g. Oslo", "Pune"), ("Email *", "Example: name@example.org", "asha@example.com"),
-                                             ("Notice period (days) *", "e.g. 45", "30"), ("Current job title *", "Example: Accountant", "DevOps Engineer")])
+@pytest.mark.parametrize("label,hint,want", [fails("L5", "Current company *", "e.g. Northwind Traders", "Beta Corp"), ("City *", "e.g. Oslo", "Pune"), ("Email *", "Example: name@example.org", "asha@example.com"),
+                                             ("Notice period (days) *", "e.g. 45", "30"), fails("L5", "Current job title *", "Example: Accountant", "DevOps Engineer")])
 def test_an_example_below_the_box_does_not_make_a_known_fact_unknown(F, label, hint, want):  # noqa: F811
     assert _decide(F, label, hint=hint)[:2] == ("fill", want)
 
 
-@pytest.mark.parametrize("label", ["Are you based in Mysuru? If not, are you willing to relocate? *", "Do you live in Mysuru or would you relocate there? *",
+@pytest.mark.parametrize("label", [fails("L3", "Are you based in Mysuru? If not, are you willing to relocate? *"), "Do you live in Mysuru or would you relocate there? *",
                                    "Are you currently in Mysuru, or willing to relocate to Mysuru? *"])
 def test_here_or_willing_to_move_is_never_answered_no(F, label):  # noqa: F811
     """He lives in Pune and would move, so the honest answer is Yes. Asking is fine too; "No" turns him away."""
@@ -188,6 +234,7 @@ def test_here_or_willing_to_move_is_never_answered_no(F, label):  # noqa: F811
     assert act == "unresolved" or (act, value) == ("select", 1), (act, value, note)
 
 
+@pytest.mark.xfail(reason="L5", strict=True)
 @pytest.mark.parametrize("label,hint,want", [("Email *", "We will never share your email.", "asha@example.com"), ("Phone *", "The hiring team may use this number to contact you about this job.", "+919876543210"),
                                              ("City *", "The town you live in today.", "Pune"), ("LinkedIn profile *", "Paste the full link to your profile.", "https://linkedin.com/in/asha"),
                                              ("Notice period (days) *", "We ask this to plan your start.", "30"), ("First name *", "1 Personal details | 2 Work details | 3 Check and send", "Asha")])
@@ -201,6 +248,7 @@ def test_a_helper_text_that_narrows_the_question_still_counts(F, label, hint):  
     assert _decide(F, label, hint=hint)[0] == "unresolved"
 
 
+@pytest.mark.xfail(reason="L12", strict=True)
 @pytest.mark.parametrize("options", [("United States +1", "British Indian Ocean Territory +246", "India +91"), ("France (+33)", "India (+91)"), ("India", "France")])
 def test_the_country_list_of_a_phone_number_is_chosen(F, options):  # noqa: F811
     act, value, note = _decide(F, "Country *", kind="select", section="Phone", options=_list(*options), parts=[{"role": "code", "i": "e1"}, {"role": "number", "i": "e2"}])

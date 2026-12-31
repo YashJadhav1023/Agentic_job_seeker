@@ -379,6 +379,8 @@ def resume_pending(now=time.time) -> dict:
         if not selected_apply.dry_mode(None, profile):
             # The owner's autopilot limit for this board holds here too: 0 = none, null = no limit.
             ids = _stopped_jobs(platform, waiting)[:core.run_limit(autopilot.cfg(profile)["apply_limits"].get(platform))]
+            if plan.get("ids"):  # the ones that a limit kept back last time
+                ids = [i for i in ids if i in plan["ids"]]
             if ids:
                 try:
                     out[platform] = selected_apply.enqueue(profile, ids, False)
@@ -388,6 +390,12 @@ def resume_pending(now=time.time) -> dict:
                     if int(plan["tries"]) + 1 < RESUME_TRIES:
                         continue
                 else:
+                    kept = selected_apply.limited_jobs(out[platform]) or (ids if out[platform].get("error") and not out[platform].get("skipped") else [])
+                    if kept:  # a limit, or a refusal of the whole selection: it passes, so the jobs keep their place
+                        later = json.dumps({"tries": int(plan["tries"]), "after": now() + selected_apply.CONTINUE_PAUSE_SEC, "ids": kept})
+                        with core.db() as c:
+                            c.execute("UPDATE kv SET value=? WHERE key=? AND value=?", (later, key, mine))
+                        continue
                     print(f"{platform}: continuing {len(ids)} application(s) after the sign-in", flush=True)
         _note(platform, waiting=0)
         with core.db() as c:

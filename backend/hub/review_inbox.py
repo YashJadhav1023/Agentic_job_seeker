@@ -205,7 +205,7 @@ def live_questions() -> list[dict]:
         choices = [str(c) for c in (expect.get("choices") or [])] if isinstance(expect, dict) else []
         out.append({"id": -r["id"], "live": True, "attention_id": r["id"], "question": r["reason"], "original_question": r.get("qkey") or r["reason"], "options": choices,
                     "company": job.rpartition(" @ ")[2] or r.get("site") or "", "answer": None, "scope": "", "location": "",
-                    "context": "", "multi": bool(r.get("multi")), "qtype": r.get("qtype") or "",
+                    "context": "", "multi": bool(r.get("multi")), "qtype": r.get("qtype") or "", "max_chars": attention.MAX_ANSWER,
                     "seconds_left": max(0, int(float(r["expires"]) - time.time()))})
     return out
 
@@ -227,7 +227,7 @@ def answer_live(rid: int, value: str) -> dict:
         raise ValueError("id must be a positive integer")
     res = attention.answer_or_remember(rid, value)
     if res.get("invalid"):
-        raise ValueError("This answer does not fit the question.")
+        raise ValueError(res.get("message") or "This answer does not fit the question.")
     return {**res, "saved": bool(res.get("closed") or res.get("saved_for_next_time") or res.get("already_answered"))}
 
 

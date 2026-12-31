@@ -104,8 +104,10 @@ def _retention(now: datetime, out: dict) -> None:
 
 def _disk(p: dict, now: datetime) -> None:
     if _due("disk", 1, now):
+        import resume
         import services
         services.check_disk(p)
+        resume.tell_damage(p)
         core.kv_set("scheduler:disk:last", now.isoformat())
 
 
@@ -113,29 +115,64 @@ def tick(now: datetime | None = None) -> dict:
     """One scheduler pass. Returns {job: result} for jobs that were due. Safe to call from tests."""
     now = now or datetime.now()
     out = {}
-    _isolated("backup", lambda: _backup(now, out), now, out)  # first, and without the profile: it protects all the rest
-    try:
-        p = core.load_profile()
-    except Exception:  # noqa: BLE001 - a broken profile must not kill the thread
-        return out
-    _isolated("alarms", lambda: _alarms(now, out), now, out)
+    if _backup_at(now) <= now <= _backup_at(now) + timedelta(minutes=CATCH_UP_MIN):  # not called at other times: nothing to do is no success
+        _isolated("backup", lambda: _backup(now, out), now, out)  # first, and without the profile: it protects all the rest
+    p, damage = _profile()
+    if not damage:  # what starts a run waits for a readable profile: it says what may be sent
+        _isolated("alarms", lambda: _alarms(now, out), now, out)
     _isolated("disk", lambda: _disk(p, now), now, out)
-    for key in JOBS:
+    for key in JOBS if not damage else ():
         _isolated(key, lambda key=key: _interval(key, p, now, out), now, out)
     _isolated("inbox_scan", lambda: _inbox(p, now, out), now, out)
     _isolated("apply_confirm", lambda: _confirm(p, now, out), now, out)
-    _isolated("selected_jobs", lambda: _selected(p, out), now, out)
+    if not damage:
+        _isolated("selected_jobs", lambda: _selected(p, out), now, out)
     _isolated("retention", lambda: _retention(now, out), now, out)
-    _isolated("sign_in_check", lambda: _sign_ins(out), now, out)
+    if not damage:
+        _isolated("sign_in_check", lambda: _sign_ins(out), now, out)
     _isolated("alerts", lambda: _alerts(p), now, out)
     return out
+
+
+_good_profile: dict | None = None
+
+
+def _profile() -> tuple[dict, str]:
+    """-> (profile, what is wrong with the file). A damaged file is told once; the timers that only read, and the alert itself, go
+    on with the last good copy: the one of this process, else the newest backup."""
+    global _good_profile
+    import services
+    try:
+        p = core.load_profile()
+        if not isinstance(p, dict):
+            raise ValueError("it is empty")
+    except Exception as e:  # noqa: BLE001 - a broken profile must not kill the thread
+        p = _good_profile
+        if p is None:
+            import yaml
+            for old in sorted((core.DB_PATH.parent / "backups").glob("profile-*.yaml"), reverse=True):
+                try:
+                    p = yaml.safe_load(old.read_text(encoding="utf-8"))
+                except Exception:  # noqa: BLE001 - an older one may be readable
+                    continue
+                if isinstance(p, dict):
+                    break
+        p = p if isinstance(p, dict) else {}
+        services.down("Your profile file", f"The profile on the server can not be read ({type(e).__name__}). Searches, alarms and "
+                      "applications wait until it is repaired or restored from a backup.", p, after=2)
+        return p, type(e).__name__
+    _good_profile = p
+    services.up("Your profile file")
+    return p, ""
 
 
 def _alerts(p: dict) -> None:
     import alerts
     import unsure
-    unsure.settle()
-    alerts.deliver(p)
+    try:
+        unsure.settle()
+    finally:  # one message that can not be settled holds back no alert; its error still reaches _isolated
+        alerts.deliver(p)
 
 
 def _alarms(now: datetime, out: dict) -> None:
@@ -216,23 +253,29 @@ def _sign_ins(out: dict) -> None:
         out["sign_in_check"] = {"error": type(e).__name__}
 
 
+def _backup_at(now: datetime) -> datetime:
+    return now.replace(hour=BACKUP_TIME[0], minute=BACKUP_TIME[1], second=0, microsecond=0)
+
+
 def _backup(now: datetime, out: dict) -> None:
-    backup_at = now.replace(hour=BACKUP_TIME[0], minute=BACKUP_TIME[1], second=0, microsecond=0)
+    backup_at = _backup_at(now)
     if not (backup_at <= now <= backup_at + timedelta(minutes=CATCH_UP_MIN)
             and core.kv_get("scheduler:backup:last") != now.date().isoformat()):
         return
-    core.kv_set("scheduler:backup:last", now.date().isoformat())  # once per day, even if backup fails
     try:
         import backup
         res = backup.make_backup()
-    except Exception as e:  # noqa: BLE001 - backup trouble must not stop the scheduler
-        print(f"daily backup failed: {type(e).__name__}: {e}", flush=True)
+        if not res.get("ok", True):
+            raise RuntimeError(str(res.get("error") or res.get("integrity") or "the backup is not usable")[:160])
+    except Exception as e:  # noqa: BLE001 - kept for the status screen, then _isolated tries again and tells the owner
         res = {"time": now.isoformat(timespec="seconds"), "ok": False, "size_bytes": 0,
                "integrity": "", "error": f"{type(e).__name__}: {e}"}
         try:
             core.kv_set("backup:last", res)
         except Exception:  # noqa: BLE001
             pass
+        raise
+    core.kv_set("scheduler:backup:last", now.date().isoformat())  # done for today; a failed one is tried again
     out["backup"] = res
 
 

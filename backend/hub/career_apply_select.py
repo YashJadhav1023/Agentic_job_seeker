@@ -46,6 +46,9 @@ def eligible(profile: dict, ids: list | None = None, limit: int | None = None, d
     rp = (profile.get("applicant") or {}).get("resume_path", "")
     if not rp or not Path(rp).exists():
         return [], "no resume file: upload one in the app first"
+    import resume
+    if why := resume.problem(rp):
+        return [], f"the saved resume {why}: upload it again in the app"
     budget = int(limit or c["career_apply_max_per_run"])
     if not dry:
         ok, why = core.live_apply_allowed(profile)

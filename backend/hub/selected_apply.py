@@ -16,6 +16,7 @@ import os
 from pathlib import Path
 import re
 import signal
+import sqlite3
 import sys
 import threading
 import time
@@ -1982,6 +1983,11 @@ CONTINUE_LIMIT = 3  # runs that may die on one selected job in a day before it w
 CONTINUE_PAUSE_SEC = 1800
 
 
+def limited_jobs(started: dict) -> list[int]:
+    """The jobs enqueue() refused only because a limit is used up: later they may start."""
+    return [s["job_id"] for s in started.get("skipped") or [] if "limit" in str(s.get("reason")) or "daily cap" in str(s.get("reason"))]
+
+
 def continue_selected(profile: dict, now=time.time) -> dict:
     """Go on with the jobs the owner selected whose run died before they were opened, in his order. STOP, Skip, every limit
     and every duplicate check apply as for a new selection; an attempt that may have been sent is never in this list."""
@@ -2008,7 +2014,7 @@ def continue_selected(profile: dict, now=time.time) -> dict:
         return {}
     out = enqueue(profile, ids, False)
     accepted = {r["job_id"] for r in out.get("routes") or []}
-    waits = {s["job_id"] for s in out.get("skipped") or [] if "limit" in str(s.get("reason")) or "daily cap" in str(s.get("reason"))}
+    waits = set(limited_jobs(out))
     refused = {s["job_id"] for s in out.get("skipped") or []} - waits
     if waits or not accepted and not refused:  # a limit or a pause: later, not every minute
         core.kv_set("continue_selected:after", now() + CONTINUE_PAUSE_SEC)
@@ -2047,6 +2053,9 @@ def enqueue(profile: dict, ids: list[int], dry: bool, fresh_preview: bool = Fals
         return {"error": "Applications are paused. Resume them before starting another run."}
     if not Path((profile.get("applicant") or {}).get("resume_path") or "__missing_resume__").is_file():
         return {"error": "Upload your resume before preparing applications."}
+    import resume
+    if why := resume.problem(profile["applicant"]["resume_path"]):
+        return {"error": f"Your saved resume {why}. Upload it again before applying."}
     if not dry:
         allowed, reason = core.live_apply_allowed(profile)
         if not allowed:
@@ -3023,16 +3032,21 @@ def run(task_id: str, *, profile: dict | None = None, execute=None, emit=print, 
                     result = {"status": "unresolved", "reason": reason}
                 else:
                     max_total = core.apply_limits(profile)[0]
-                    with _cap_guard():
-                        core.sync_applications()
-                        with core.db() as db:
-                            used, _ = _cap_usage(db, exclude_run_id=this_run_id, exclude_batch_id=task_id)
-                            if used >= max_total:
-                                db.execute(
-                                    "UPDATE application_tasks SET state='cancelled',updated_at=? WHERE id=? AND state='running'",
-                                    (core.now_iso(), task["id"]),
-                                )
-                                result = {"status": "cancelled", "reason": "The daily application cap has been reached."}
+                    try:
+                        with _cap_guard():
+                            core.sync_applications()
+                            with core.db() as db:
+                                used, _ = _cap_usage(db, exclude_run_id=this_run_id, exclude_batch_id=task_id)
+                                if used >= max_total:
+                                    db.execute(
+                                        "UPDATE application_tasks SET state='cancelled',updated_at=? WHERE id=? AND state='running'",
+                                        (core.now_iso(), task["id"]),
+                                    )
+                                    result = {"status": "cancelled", "reason": "The daily application cap has been reached."}
+                    except (TimeoutError, sqlite3.OperationalError):  # another process holds it: this job waits, the others go on
+                        result = {"status": "cancelled", "reason_code": "limit_check_busy", "submission_attempted": False,
+                                  "submission_confirmed": False, "continue": bool(task.get("by_owner")),
+                                  "reason": "The daily limit could not be checked just now, so this job was not opened. Nothing was sent."}
             if result is None:
                 # Another serialized worker may have recorded an outcome while
                 # this batch was waiting, or while pacing between selected jobs.

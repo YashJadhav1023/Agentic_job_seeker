@@ -1826,13 +1826,18 @@ def _ignored(row) -> bool:
     return bool(str(row["answer"] or "").strip()) and owner_only(row["question"], row["answer"], row["context"])
 
 
-def _row_given_once(row) -> str:
-    """given_once() for a row of the owner's list."""
-    asked = str(row["qkey"] or "").partition("\x1f")[0]
+def _rows_given_once(rows) -> set:
+    """The ids of the rows of the owner's list whose answer was given once (given_once), read in one query for the whole list."""
+    if not rows:
+        return set()
     with _once_db() as c:
-        found = c.execute("SELECT id FROM form_once WHERE asked=? AND expires>=? AND (employer<>'' AND employer=? OR form<>'' AND form=?)",
-                          (asked, time.time(), key(row["company"]), _form_of(row["source_job_url"]) if row["source_job_url"] else "")).fetchone()
-    return f"given once {found[0]}" if found else ""
+        held = c.execute("SELECT asked,employer,form FROM form_once WHERE expires>=?", (time.time(),)).fetchall()
+    out = set()
+    for row in rows if held else ():
+        asked, form = str(row["qkey"] or "").partition("\x1f")[0], _form_of(row["source_job_url"]) if row["source_job_url"] else ""
+        if any(h["asked"] == asked and (h["employer"] and h["employer"] == key(row["company"]) or h["form"] and h["form"] == form) for h in held):
+            out.add(row["id"])
+    return out
 
 
 def _public_question(row, waiting: dict | None = None) -> dict:
@@ -1853,7 +1858,8 @@ def pending() -> list:
     with _db() as c:
         rows = c.execute("SELECT * FROM form_qa WHERE answer IS NULL OR answer='' OR asked_at>answered_at ORDER BY seen DESC, id").fetchall()
         waiting = _waiters(c)
-    rows = [r for r in rows if (not r["answer"] or _ignored(r)) and not _row_given_once(r)]
+    once = _rows_given_once(rows)
+    rows = [r for r in rows if (not r["answer"] or _ignored(r)) and r["id"] not in once]
     return [_public_question(r, waiting) for r in rows]
 
 
@@ -1905,8 +1911,9 @@ def all_questions_for_display() -> list:
     """Render English alongside saved/pending prompts for UI display only."""
     import question_guard
     rows = all_questions()
+    once = _rows_given_once(rows)
     for row in rows:
-        if not row.get("answer") and _row_given_once(row):
+        if not row.get("answer") and row["id"] in once:
             row["answer"] = GIVEN_ONCE
     return question_guard.for_display(_attach_english(rows))
 

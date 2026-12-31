@@ -103,7 +103,7 @@ def test_an_entry_that_only_stands_in_the_open_list_is_no_tag(browser):  # noqa:
         page.set_content("""<label for=i>Tools</label><div><input id=i role=combobox><ul role=listbox><li role=option>Python</li></ul><p>Python and more</p></div>
           <div><input id=j role=combobox><span>Python x</span></div><div><div><input id=k role=combobox></div><div><span>Go</span><input></div></div>
           <div><input id=l role=combobox><button>Linux</button></div><div><input id=m role=combobox><button aria-label="Remove Linux">Linux</button></div>""")
-        assert [page.locator(s).evaluate(cb._CHIP_JS, t) for s, t in (("#i", "Python"), ("#j", "Python"), ("#k", "Go"), ("#l", "Linux"), ("#m", "Linux"))] == [False, True, False, False, True]
+        assert [bool(page.locator(s).evaluate(cb._CHIP_JS, t)) for s, t in (("#i", "Python"), ("#j", "Python"), ("#k", "Go"), ("#l", "Linux"), ("#m", "Linux"))] == [False, True, False, False, True]
     finally:
         page.close()
 

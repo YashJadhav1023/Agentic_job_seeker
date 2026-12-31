@@ -1386,6 +1386,7 @@ def _external_route(page, job, buttons, ctx=None, platform="", res=None, dry=Tru
         prior_attempt = bool(res.get("submission_attempted")) if res is not None else False
         if res is not None:
             res["submission_attempted"] = True
+            _report_stage(job, "apply_click")
         import career_apply_blanks as blanks
         traffic = blanks.traffic_of(page)
         if traffic is not None:
@@ -1413,6 +1414,7 @@ def _external_route(page, job, buttons, ctx=None, platform="", res=None, dry=Tru
         else:
             if res is not None:
                 res["submission_attempted"] = prior_attempt
+                _report_stage(job, "form_scan")
             if dest:
                 record("external_source", "popup")
                 return dest
@@ -2455,6 +2457,16 @@ def _matching_listing(page, job, cands):
     return matches if len(matches) == 1 else []
 
 
+def _same_number(page_url: str, target: str) -> bool:
+    """/jobs/4711/engineer and /apply/4711: the address carries the number of this posting and no other one. A year is no number."""
+    def numbers(url):
+        u = urlparse(_strip_tracking(url))
+        return {x.casefold() for x in [*u.path.split("/"), *(v for _, v in parse_qsl(u.query))] if re.search(r"\d", x)}
+    from urllib.parse import parse_qsl
+    named = numbers(target)
+    return named <= numbers(page_url) and any(len(re.sub(r"\D", "", x)) >= 3 and not re.fullmatch(r"(?:19|20)\d\d", x) for x in named)
+
+
 def _page_apply(page, job, cands):
     """The page's own Apply on a single-posting page: similar-job cards are left out and copies of one control collapse.
     Needs the exact title as a page heading (a label such as "Job title:" may stand before it), or as the name of a page
@@ -2478,7 +2490,7 @@ def _page_apply(page, job, cands):
             continue
         if b.get("href"):
             target = urljoin(page.url, b["href"]).split("#")[0]
-            if career_resolve.names_one_posting(target) and not target.split("?")[0].startswith(here):
+            if career_resolve.names_one_posting(target) and not target.split("?")[0].startswith(here) and not _same_number(page.url, target):
                 continue  # another posting's Apply
         own.append(b)
     if len(own) == 1:
@@ -3136,49 +3148,62 @@ def _choose_suggestion(scope, loc, d, val, F, why) -> bool | None:
         page.keyboard.press("Tab")
         return False
     picked = shown[hits[0]]
+    had = _tags(loc, picked)
     scope.locator(f'[data-ajs-pick="{hits[0]}"]').first.click(timeout=3000)
     page.wait_for_timeout(250)
     now = loc.input_value(timeout=2000)
     if norm(now) in (norm(picked), norm(str(val))):
         d["verified_text"] = now
         return True
-    chip = not now.strip() and _became_chip(loc, d, picked)
+    chip = not now.strip() and _became_chip(loc, d, picked, had)
     if not chip and why is not None:
         why["reason"] = "the site did not take the entry chosen from its list"
     return bool(chip)
 
 
 # The entry stands as a tag beside the emptied box: an element of its own with these words (and perhaps its own "remove"),
-# never the list itself, its entries, a label or a button that could only add it.
+# never the list itself, its entries, a label or a button that could only add it. -> how many stand there; one that can be
+# removed again is a chosen one for certain and counts 1000.
 _CHIP_JS = r"""(e, t) => {
   const clean = s => (s || '').replace(/[\u200b\u00a0]/g, ' ').replace(/\s+/g, ' ').trim().toLowerCase(), want = clean(t);
   const seen = x => x.getClientRects().length > 0 && getComputedStyle(x).visibility !== 'hidden' && !x.closest('[hidden],[aria-hidden=true]');
+  let n = 0, all = null;
   for (let w = e.parentElement, i = 0; want && i < 3 && w && w.tagName !== 'FORM' && w !== document.body; i++, w = w.parentElement) {
     if (i && [...w.querySelectorAll('input,select,textarea,[role=combobox]')].some(x => x !== e && x.type !== 'hidden' && seen(x))) break;  // another question
-    for (const x of w.querySelectorAll('*')) {
+    all = w;
+  }
+  if (all) {
+    for (const x of all.querySelectorAll('*')) {
       if (x.contains(e) || !seen(x) || x.closest('[role=listbox],[role=option],[role=menu],[data-ajs-pick],label,legend,[aria-live],[role=status],[role=alert]')) continue;
       const b = x.closest('button');
       if (b && !/remove|delete|clear|(?:^|\s)[x\u00d7\u2715\u2716]\s*$/i.test((b.getAttribute('aria-label') || '') + ' ' + b.innerText)) continue;
       const s = clean(x.innerText);
-      if (s === want || s.startsWith(want) && /^\W*(?:x|remove|delete|clear)?\W*$/.test(s.slice(want.length))) return true;
+      if (s === want) n += b || [...(x.parentElement || x).querySelectorAll('button,[role=button],[aria-label]')].some(y => !y.contains(e) && /remove|delete|clear/i.test(y.getAttribute('aria-label') || '')) ? 1000 : 1;
+      else if (s.startsWith(want) && /^\W*(?:x|remove|delete|clear)?\W*$/.test(s.slice(want.length))) n += 1000;
     }
   }
-  return false; }"""
+  return n; }"""
 
 
-def _became_chip(loc, d, picked: str) -> bool:
-    """The chosen entry became a tag beside the emptied box: from now on an empty box is the right state."""
-    d["became_chip"] = bool(loc.evaluate(_CHIP_JS, picked, timeout=2000))
+def _tags(loc, text: str) -> int:
+    return int(loc.evaluate(_CHIP_JS, text, timeout=2000) or 0)
+
+
+def _became_chip(loc, d, picked: str, had: int) -> bool:
+    """The chosen entry became a tag beside the emptied box: from now on an empty box is the right state. had: how many such words
+    stood there before the choice ("Popular: Python"); they prove nothing."""
+    now = _tags(loc, picked)
+    d["became_chip"] = now > had or now >= 1000
     return d["became_chip"]
 
 
-def _chosen_text(loc, d, picked: str) -> str:
+def _chosen_text(loc, d, picked: str, had: int) -> str:
     """What a searchable list shows after an entry was clicked: its own text, or the entry that became a tag."""
     for _ in range(4):
         shown = _combobox_value(loc)
         if shown.strip():
             return shown
-        if _became_chip(loc, d, picked):
+        if _became_chip(loc, d, picked, had):
             return picked
         loc.page.wait_for_timeout(150)
     return shown
@@ -3288,9 +3313,10 @@ def _combobox_entry(scope, loc, d, val, F: dict, options: list, why: dict | None
                     F.setdefault("_list_query", {})[norm(t)] = query
         hit = _own_entry(val, texts, F, place) if texts else None
         if hit is not None:
+            had = _tags(loc, texts[hit])
             _safe_click(page, options[hit], timeout=3000)
             page.wait_for_timeout(200)
-            actual = d["verified_text"] = _chosen_text(loc, d, texts[hit])
+            actual = d["verified_text"] = _chosen_text(loc, d, texts[hit], had)
             return bool(actual.strip()) and norm(actual) in (norm(texts[hit]), norm(str(val)))
         if query and len(texts) > 1:
             break
@@ -3405,18 +3431,20 @@ def _apply_control(scope, d, act, val, F=None, why: dict | None = None) -> bool:
                         if hits:
                             if len(hits) != 1:
                                 return False  # ambiguous: never guess
-                            _safe_click(getattr(loc, "page", None), visible[hits[0]], timeout=3000)
                             chosen = texts[hits[0]]
-                            actual = d["verified_text"] = _chosen_text(loc, d, chosen)
+                            had = _tags(loc, chosen)
+                            _safe_click(getattr(loc, "page", None), visible[hits[0]], timeout=3000)
+                            actual = d["verified_text"] = _chosen_text(loc, d, chosen, had)
                             return bool(actual.strip()) and (norm(actual) in (norm(val), norm(chosen))
                                                              or any(re.search(p2, actual, re.I) for p2 in pats))
                     return _combobox_entry(scope, loc, d, val, F or {}, vis_opts, why)
                 if len(matches) != 1:
                     return _combobox_entry(scope, loc, d, val, F or {}, vis_opts, why)
                 picked = matches[0].inner_text()
+                had = _tags(loc, picked)
                 _safe_click(getattr(loc, "page", None), matches[0], timeout=3000)
             # The text this check reads is what later looks compare with. A second reading could be the site's own value already.
-            actual = d["verified_text"] = _chosen_text(loc, d, picked) if d.get("role") == "combobox" else loc.input_value()
+            actual = d["verified_text"] = _chosen_text(loc, d, picked, had) if d.get("role") == "combobox" else loc.input_value()
             if intent(d) == "phone" and actual.strip() and digits(actual) != digits(val):
                 return _iti_phone_ok(loc, actual, val)
             matches_value = digits(actual) == digits(val) if intent(d) == "phone" else norm(actual) == norm(val)
@@ -3668,8 +3696,9 @@ def _last_look(page, scope, platform: str, form_state) -> tuple[list[dict], list
 
 # A number that is never stored (a government id) must not stay in a picture of the filled form either.
 _HIDE_NUMBERS_JS = """([values, on]) => { for (const e of document.querySelectorAll('input,textarea')) {
-  if (on && values.includes(e.value)) { e.dataset.nrCover = e.style.webkitTextSecurity || ''; e.style.webkitTextSecurity = 'disc'; }
-  else if (!on && 'nrCover' in e.dataset) { e.style.webkitTextSecurity = e.dataset.nrCover; delete e.dataset.nrCover; } } }"""
+  if (on && values.includes(e.value)) { e.dataset.nrCover = e.style.webkitTextSecurity || ''; e.dataset.nrInk = e.style.webkitTextFillColor || '';
+    e.style.webkitTextSecurity = 'disc'; e.style.webkitTextFillColor = '#666'; }
+  else if (!on && 'nrCover' in e.dataset) { e.style.webkitTextSecurity = e.dataset.nrCover; e.style.webkitTextFillColor = e.dataset.nrInk; delete e.dataset.nrCover; delete e.dataset.nrInk; } } }"""
 
 
 def _picture(page, path, F: dict) -> None:
@@ -4438,6 +4467,8 @@ def _open_form(ctx, page, job: dict, res: dict, check_title, drawer, mark, press
             traffic = blanks.traffic_of(page)
             if traffic is not None:
                 traffic.start(entry_url)
+            if res.get("ats") and not res.get("dry_run"):  # when the time runs out during this press, its requests decide (_reach_form)
+                press.update(before=before_apply, kind="entry", proof="known_portal")
             try:
                 nxt = _open_apply(ctx, page, cands, holder)
             finally:
@@ -4647,7 +4678,7 @@ def _open_form(ctx, page, job: dict, res: dict, check_title, drawer, mark, press
                 hints = _aria_fallback_hints(page)
                 if hints:
                     res["aria_hints"] = hints
-                res.update(status="no_form", reason="no application form found")
+                res.update(status="no_form", reason_code="unsupported_control", reason="no application form found")
     elif _route_changed(job, res, page, scope, after_click=entry_click):
         return page, None, []
     elif platform == "career" and hops > 0 and entry_hash:
@@ -5297,6 +5328,9 @@ def apply_one(ctx, job: dict, F: dict, dry: bool, ask=None, shot_dir: Path = SHO
             issue = getattr(account, "last_issue", None)
             if outcome == "failed" and isinstance(issue, str) and issue:
                 res["account_issue"] = issue
+            res.pop("site_message", None)
+            if outcome == "failed" and isinstance(said := getattr(account, "last_said", None), str) and said:
+                res["site_message"] = said
             return outcome
         except Exception:  # noqa: BLE001 - a broken sign-up page falls back to the user
             return "failed"
@@ -6476,6 +6510,10 @@ def apply_one(ctx, job: dict, F: dict, dry: bool, ask=None, shot_dir: Path = SHO
                     return res
                 continue
             if signature in advanced:
+                if form_account.said:  # the step that makes the account came back, and the site says why
+                    res["site_message"] = form_account.said
+                    res.update(status="unresolved", reason=f'The site showed its account step again and said: "{form_account.said}". Open the form and complete it yourself.')
+                    return res
                 res.update(status="unresolved", reason="application returned to a previously visited step; stopped to avoid repeated clicks")
                 return res
             advanced.add(signature)
@@ -6750,9 +6788,11 @@ def make_account(profile: dict, F: dict, job: dict):
 
     def account(page):
         host = urlparse(page.url).hostname or ""
-        account.last_issue = ""
+        account.last_issue = account.last_said = ""
 
         def account_log(message):
+            if words := re.search(r"account step: the site said: (.+)$", message):
+                account.last_said = words[1]
             match = re.search(r"\(([a-z_]{3,50})\)$", message)
             if match:
                 account.last_issue = match[1]

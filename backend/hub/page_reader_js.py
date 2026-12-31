@@ -40,16 +40,43 @@ SEEN = r"""
   // not be told (a picture, a box laid under the text, a dark or see-through page) they count as seen.
   const faintCache = new WeakMap(), CLEAR = /^(?:transparent|rgba\(.*, ?0\))$/;
   const faint = e => { if (!e || e.nodeType !== 1) return false; if (!faintCache.has(e)) faintCache.set(e, faintNow(e)); return faintCache.get(e); };
+  // Any CSS colour as [red, green, blue, opacity]; one written as oklch(), lab() or color() is painted once and read back.
+  const inks = new Map();
+  const ink = c => {
+    if (inks.has(c)) return inks.get(c);
+    let v = null;
+    if (/^rgba?\(/.test(c)) { v = (c.match(/[\d.]+/g) || []).map(Number); if (v.length === 3) v.push(1); }
+    else try {
+      const g = document.createElement('canvas').getContext('2d', {willReadFrequently: true});
+      g.fillStyle = c; g.fillRect(0, 0, 1, 1);
+      v = [...g.getImageData(0, 0, 1, 1).data]; v[3] /= 255;
+    } catch (_) {}
+    inks.set(c, v && v.length === 4 ? v : null);
+    return inks.get(c);
+  };
+  const over = (top, ground) => [0, 1, 2].map(i => top[i] * top[3] + ground[i] * (1 - top[3])).concat(1);
   const faintNow = e => {
-    const cs = getComputedStyle(e), rgb = c => (c.match(/[\d.]+/g) || []).slice(0, 3).map(Number);
+    const cs = getComputedStyle(e), veils = [];   // veils: the see-through grounds between the text and the first full one
     if (parseFloat(cs.fontSize) < 1.5) return true;
-    if (cs.textShadow !== 'none' || cs.webkitTextFillColor && cs.webkitTextFillColor !== cs.color) return false;
-    const same = ground => { const a = rgb(ground), b = rgb(cs.color); return a.length === 3 && b.length === 3 && a.every((v, i) => Math.abs(v - b[i]) <= 6); };
+    if (cs.textShadow !== 'none' || cs.webkitTextFillColor && cs.webkitTextFillColor !== cs.color || parseFloat(cs.webkitTextStrokeWidth) > 0) return false;
+    const same = ground => {
+      const text = ink(cs.color);
+      let a = ink(ground);
+      if (!text || !a || veils.includes(null)) return false;
+      for (const v of veils.reverse()) a = over(v, a);
+      const b = over(text, a);
+      return [0, 1, 2].every(i => Math.abs(a[i] - b[i]) <= 6);
+    };
+    const painted = (p, which) => { const s = getComputedStyle(p, which); return !/^(?:none|normal)$/.test(s.content) && s.display !== 'none' && (s.backgroundImage !== 'none' || !CLEAR.test(s.backgroundColor)); };
     for (let p = e; p && p.nodeType === 1; p = up(p)) {
       const s = getComputedStyle(p);
       if (s.backgroundImage !== 'none') return false;
       if (p !== e && !CLEAR.test(cs.color) && [...p.children].some(x => !x.contains(e) && /absolute|fixed/.test(getComputedStyle(x).position))) return false;
-      if (!CLEAR.test(s.backgroundColor)) return CLEAR.test(cs.color) || same(s.backgroundColor);
+      if (!CLEAR.test(cs.color) && (/inset/.test(s.boxShadow) || s.mixBlendMode !== 'normal' || painted(p, '::before') || painted(p, '::after'))) return false;
+      if (CLEAR.test(s.backgroundColor)) continue;
+      const ground = ink(s.backgroundColor);
+      if (!ground || ground[3] >= 1) return CLEAR.test(cs.color) || same(s.backgroundColor);
+      veils.push(ground);
     }
     return CLEAR.test(cs.color) || window === window.top && !/dark/.test(getComputedStyle(document.documentElement).colorScheme) && same('rgb(255, 255, 255)');
   };

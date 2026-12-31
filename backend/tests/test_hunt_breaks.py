@@ -88,12 +88,15 @@ def test_a_busy_limit_check_costs_one_job_not_the_whole_run(prof, spawned, monke
     assert ids[1] in done
 
 
-def test_time_runs_out_on_a_form_whose_presses_are_not_all_announced(prof, spawned):
-    """Guard. "form_scan" with "nothing attempted" is no proof: some presses are not announced before they happen (see
-    test_every_click_that_can_send_is_announced_first), so the job stays "check if sent" until every one of them is."""
-    j = {"_last_stage": "form_scan", "_apply_progress": {"submission_attempted": False}}
+@pytest.mark.parametrize("progress, sent", [({"submission_attempted": False}, False), ({"submission_attempted": True}, True), ({}, True)])
+def test_time_runs_out_before_the_form(prof, spawned, progress, sent):
+    """Guard. Until every press was announced before it happens, "nothing attempted" at "form_scan" was no proof. Now every one is
+    (test_every_click_that_can_send_is_announced_first), so the filler's own "no" counts, and nothing else does."""
+    j = {"_last_stage": "form_scan", "_apply_progress": progress}
     out = sa.normalize_outcome(sa.timeout_outcome(j, 360, False, "career"), False)
-    assert sa.result_state(out) == "form_unconfirmed"
+    assert (sa.result_state(out) == "form_unconfirmed") == sent, out
+    j = {"_last_stage": "form_scan", "_apply_progress": progress}
+    assert (sa.broken_off(j, RuntimeError("x"), False)["status"] == "unconfirmed") == sent
 
 
 # ---------------------------------------------------------------- resume

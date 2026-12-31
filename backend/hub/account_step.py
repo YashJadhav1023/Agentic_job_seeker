@@ -531,7 +531,7 @@ class FormAccount:
     open sign-up before the form is sent on, and confirmed only by what the site shows then."""
 
     def __init__(self):
-        self.key = self.password = self.issue = ""
+        self.key = self.password = self.issue = self.said = ""  # said: what the page wrote when it showed the same step again
         self.tries = 0
 
     def fill(self, page, F: dict) -> str:
@@ -565,9 +565,11 @@ class FormAccount:
 
     def after(self, page, before: str) -> str:
         """What the site answered: 'exists', 'rule' (a new password is ready to be typed), 'failed' or ''."""
+        self.said = ""
         if not self.password or not application_sign_up(page):
             return ""
         said = _new_text(before, _blockers(page)["body"])
+        self.said = _site_words(said, self.password)
         if _says(EXISTS_RX, said):
             claim = site_accounts.open_claim(self.key) or {}
             if claim.get("tested") or claim.get("sign_ups", 0) < 2:  # else an earlier, cut-off run may have made it: tested first
@@ -631,6 +633,12 @@ def _next_password(key: str, said: str, old: str) -> str:
 def _new_text(before: str, after: str) -> str:
     import career_apply as ca
     return ca._new_text(before, after)
+
+
+def _site_words(said: str, secret: str) -> str:
+    """The first new line of the page that is a sentence, for the owner. A line that repeats the password is never told."""
+    lines = (" ".join(line.split()) for line in str(said or "").splitlines())
+    return next((x for x in lines if 12 <= len(x) <= 200 and x.count(" ") >= 2 and not x.endswith("?") and not (secret and secret in x)), "")
 
 
 def _follow_link(page, rx) -> bool:
@@ -773,6 +781,8 @@ def _sign_up(page, F: dict, host: str, log) -> str:
         if not _says(PW_RULE_RX, said):
             if _says(FORM_ERROR_RX, said):
                 site_accounts.mark_refused(key, pw)
+            if words := _site_words(said, pw):
+                log(f"  account step: the site said: {words}")
             log(f"  account step: sign-up stopped on {host} (still_signup_form)")
             return "failed"  # still the sign-up form (a field the site rejected): no account was made
         site_accounts.mark_refused(key, pw)

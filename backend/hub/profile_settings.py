@@ -18,10 +18,11 @@ SAMPLE_EXCLUDE = r"senior|\bsr\b|\blead\b|manager|architect|principal|\bhead\b|\
 
 # name: (kind, value that counts when it is empty or wrong, lowest, highest). None = "not set" is a value of its own.
 # The two daily limits for applications are not here: a missing or wrong one blocks real applications (core.apply_limits).
-_NUMBER, _WHOLE = "number", "whole number"
+# A switch: (kind, value when it is not set, value when nobody can tell what is meant). What acts on its own is then off.
+_NUMBER, _WHOLE, _SWITCH = "number", "whole number", "switch"
 TABLE = {
     "search": {"keywords": ("list", []), "locations": ("list", []), "skills": ("list", []),
-               "title_include": ("pattern", ""), "title_exclude": ("pattern", "")},
+               "title_include": ("pattern", ""), "title_exclude": ("pattern", ""), "auto_from_resume": (_SWITCH, False, False)},
     "autopilot": {"min_score": (_NUMBER, 45, 0, 100), "alert_score": (_NUMBER, None, 0, 1000), "max_years_tolerance": (_NUMBER, 1, 0, 30),
                   "per_query": (_WHOLE, 8, 1, 100), "max_search_queries": (_WHOLE, 6, 1, 1000), "job_age_days": (_WHOLE, 1, 0, 365),
                   "max_emails_per_run": ("count", 8, 0, 1000), "max_lookups": (_WHOLE, 15, 0, 1000),
@@ -30,16 +31,25 @@ TABLE = {
                   "careerops_companies": (_WHOLE, 8, 0, 1000), "platform_apply_minutes": (_NUMBER, 20, 0, 120),
                   "platform_cooldown_hours": (_NUMBER, 24, 0, 168), "schedule_every_hours": (_NUMBER, 0, 0, 8760),
                   "company_blocklist": ("list", []), "jobspy_sites": ("list", []),
+                  "career_apply": (_SWITCH, True, False), "career_resolve": (_SWITCH, True, False), "career_resolve_firecrawl": (_SWITCH, True, False),
+                  "scan_posts": (_SWITCH, False, False), "use_jobspy": (_SWITCH, False, False),
                   "send_window": ("hours", [9, 18]), "send_days": ("days", list(DAYS[:5]))},
     "hr_outreach": {"min_confidence": ("choice", "medium"), "max_emails_per_day": ("count", 20, 0, 100000),
                     "one_email_per_company_days": (_WHOLE, 60, 0, 3650), "send_delay_sec": ("range", [45, 90], 0, 3600),
                     "gmail_user": ("text", "")},
     "limits": {"delay_between_jobs_sec": (_NUMBER, 8, 0, 3600), "delay_between_searches_sec": (_NUMBER, 5, 0, 3600),
                "apply_job_timeout_sec": (_NUMBER, None, 0, 3600), "naukri_job_timeout_sec": (_NUMBER, None, 0, 3600)},
-    "post_scan": {"schedule_every_hours": (_NUMBER, 0, 0, 8760), "max_queries": (_WHOLE, 12, 1, 1000)},
-    "human_help": {"wait_minutes": (_NUMBER, 15, 0, 1440)},
+    "post_scan": {"schedule_every_hours": (_NUMBER, 0, 0, 8760), "max_queries": (_WHOLE, 12, 1, 1000), "scrolls": (_WHOLE, 30, 1, 1000),
+                  "max_posts_per_query": (_WHOLE, 80, 1, 10000), "feed_scrolls": (_WHOLE, 12, 0, 1000), "companies": ("list", ["all"]),
+                  "extra_queries": ("list", []), "include_feed": (_SWITCH, False, False), "alert_telegram": (_SWITCH, True, True)},
+    "human_help": {"wait_minutes": (_NUMBER, 15, 0, 1440), "enabled": (_SWITCH, True, True)},
+    "browser": {"headless": (_SWITCH, True, True)},
+    "applicant": {"resume_path": ("text", "")},
+    "notifications": {"alert_posts": (_SWITCH, False, False)},
+    "llm": {"timeout_sec": (_WHOLE, 60, 1, 3600), "batch_size": (_WHOLE, 8, 1, 1000)},
 }
 _FILLED = ("search", "hr_outreach")  # read by name in many places: here a missing setting is put in as well
+_SAID = {**dict.fromkeys(("true", "yes", "on", "1"), True), **dict.fromkeys(("false", "no", "off", "0"), False)}
 _WRONG = object()
 
 
@@ -63,6 +73,8 @@ def _read(value, kind: str, low=None, high=None):
         if number is None or not low <= number <= high or (kind != _NUMBER and not number.is_integer()):
             return _WRONG
         return int(number) if number.is_integer() else number
+    if kind == _SWITCH:
+        return _SAID.get(str(value).strip().lower(), _WRONG)  # "false" in quotes is a no
     if kind == "list":
         value = [value] if isinstance(value, str) else value
         if not isinstance(value, (list, tuple)) or any(isinstance(x, (dict, list)) for x in value):
@@ -93,7 +105,7 @@ def _read(value, kind: str, low=None, high=None):
 _WORDS = {"list": "must be a list of texts", "choice": "must be low, medium or high",
           "range": "must be two numbers of seconds, the smaller one first, e.g. [45, 90]",
           "hours": "must be two full hours from 0 to 24, e.g. [9, 19], or null for any time",
-          "days": "must be a list of days, e.g. [mon, tue], or null for every day", "text": "must be a text"}
+          _SWITCH: "must be true or false", "days": "must be a list of days, e.g. [mon, tue], or null for every day", "text": "must be a text"}
 
 
 def problem(profile: dict, stored: dict | None = None) -> str:
@@ -135,7 +147,7 @@ def section(profile: dict, name: str) -> dict:
         elif kind == "pattern":
             part[key] = _pattern(value)
         elif (value := _read(value, kind, *limits)) is _WRONG:
-            part[key] = list(default) if isinstance(default, list) else default
+            part[key] = list(default) if isinstance(default, list) else limits[0] if kind == _SWITCH else default
         else:
             part[key] = value
     return part

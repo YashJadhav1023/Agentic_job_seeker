@@ -934,13 +934,15 @@ _QUOTED_ORDER = re.compile(r"\b(?:choose|select|pick|type|write|enter|answer(?: 
 _PLACEHOLDER = re.compile(r"(?:please )?(?:select|choose|pick)(?: (?:an?|one|the|your))?(?: (?:option|value|answer|one|item))?(?: from the list)?|(?:please )?(?:type|enter|write)(?: (?:here|(?:an?|your|the) (?:value|answer|text|response)))|"
                           r"(?:your )?(?:answer|response)|no selection|search|n / a|none selected|start typing")
 _CONSENT = re.compile(r"\b(?:i|we|you|and|hereby) (?:(?:hereby|also) )?(?:agree|consent|acknowledge|accept|authori[sz]e|certify|declare|undertake)\b|\b(?:consent|gdpr)\b|\bprivacy\b|\bterms (?:and|of)\b|\bdata protection\b|^(?:may|can) we (?:keep|store|contact|share|use)\b|\bprocess(?:ing)? (?:of )?my\b")
+# "Would you accept a contract that has an end date?" asks what he wants; "Would you accept our terms?" is a consent.
+_WOULD_TAKE = re.compile(r"^(?:would|could|will|can|do) you accept (?=(?:an?|any) (?:[^\W\d_]+ ){0,3}(?:contract|job|role|position|offer|shift|assignment|internship|salary)\b)")
 _DEPENDENT = re.compile(r"^(?:if|in case) |\bif (?:yes|no|so|not|other|applicable|any)\b|^(?:please )?(?:specify|explain|elaborate|describe|(?:provide|give|add|enter) (?:(?:more|further|the|any) )*(?:details?|reasons?|information))$|^(?:other|others)(?: please)?(?: specify)?$|^details?$")
 # "If you have worked abroad, please mention the countries" names its own condition and hangs on no other field.
 _OWN_CONDITION = re.compile(r"^if (?:you (?:have |had )?)?(?:ever )?(?:worked|lived|studied|travelled|traveled|been) (?:on|in|to|at|with|for|abroad|outside)\b(?: \S+)* , (?:please |kindly )?(?:mention|list|state|specify|name|describe|give|share|provide) \S+ \S+")
 # "Have you written code in any language? If yes, which one?" is complete before the "if".
 _WITH_FOLLOW_UP = re.compile(rf"^((?:{_AUX}) you(?: \S+){{4,}}?) \. if (?:yes|so)\b.*$")
 _EMPTY_WORDS = _SMALL | set("other others comments comment details detail specify explain provide give describe elaborate if yes no above below reason more further any additional information notes note remarks so not".split())
-_PEOPLE = (r"references?|referees?|referrers?|referral|emergency|father|mother|parents?|guardian|spouse|partner|wife|husband|brother|sister|sibling|child|children|dependents?|dependants?|relatives?|"
+_PEOPLE = (r"references?|referees?|referrers?|referral|emergency|father|mother(?! tongue\b)|parents?|guardian|spouse|partner|wife|husband|brother|sister|sibling|child|children|dependents?|dependants?|relatives?|"
            r"nominee|next of kin|friend|colleague|managers?|supervisor|boss|recruiter|client|interviewer|employee 's|teammate")
 _PERSON_IN_LABEL = re.compile(rf"\b(?:{_PEOPLE})\b(?: \d)?(?: 's)? (?:.*\b)?(?:names?|email|phone|mobile|number|company|employer|address|title|designation|relationship|visa|sponsorship|details)\b|"
                               rf"\b(?:name|email|phone|number|address|details|company|title) of (?:(?:your|the|a|any) )?(?:\w+ )?(?:{_PEOPLE}|employee)\b|\b(?:does|is|has|did) your (?:{_PEOPLE})\b")
@@ -1136,6 +1138,8 @@ def after_printed_start(start, value) -> str | None:
     def bare(text):
         return re.sub(r"^(?:https?://)?(?:www\.)?", "", clean(text), flags=re.I)
     begins, whole = bare(start), bare(value)
+    if not begins and "." not in whole:
+        return None  # "https://" stands there: a bare name behind it would be no address
     if whole.casefold().startswith(begins.casefold()):
         return whole[len(begins):].strip("/") or None
     return None if re.search(r"[/\s]|\w\.\w+$", whole) else whole
@@ -1146,6 +1150,9 @@ _VISAS = r"h ?1 ?b|h ?4|l ?1|o ?1|e ?3|f ?1|tn|opt|cpt|ead|stem opt|green card|v
 
 _EXAMPLE_OF = re.compile(r"\(?(?:e\.? ?g\b\.?|examples?\b|for example\b|ex\b\.?|such as\b)[:,]? *(.+?)[ .)]*", re.I)
 _NAMED_FREELY = {"company", "title", "university", "degree", "branch", "name", "first", "last"}
+# "e.g. The Company You Apply To" is no name of a firm, "e.g. Mr" and "e.g. Acme Ltd" are no names of a person.
+_NO_SAMPLE = re.compile(r"\b(?:you|your|we|our|last|past|apply|applying|applied|desired|target|dream|ideal|wanted|employers|companies)\b")
+_NO_PERSON = re.compile(r"\b(?:inc|ltd|llc|llp|plc|gmbh|corp|corporation|pvt|limited|company|bank|university|college)\b|(?:\W*\b(?:mrs?|ms|mx|miss|dr|prof|sir)\b\W*)+")
 
 
 def _sample(topic: str, text: str) -> bool:
@@ -1153,7 +1160,8 @@ def _sample(topic: str, text: str) -> bool:
     if topic in _NAMED_FREELY and (named := _EXAMPLE_OF.fullmatch(clean(text))):
         words, plain = re.findall(r"[^\W\d_][^\s,/&-]*", named[1]), _plain(named[1])
         if 0 < len(words) <= 8 and all(w[:1].isupper() or w in ("and", "or", "of", "the", "in", "for", "de", "von") for w in words) and not re.search(rf"\b(?:{_PEOPLE})\b", plain) \
-                and not _NARROWS.search(plain) and not _readings(plain):
+                and not _NARROWS.search(plain) and not _NO_SAMPLE.search(plain) and not _readings(plain) \
+                and not (topic in ("name", "first", "last") and (_NO_PERSON.fullmatch(plain) or re.search(_NO_PERSON.pattern.split("|(?:")[0], plain))):
             return True
     text = re.sub(r"^(?:e\.? ?g\.?|example|for example|ex\.?|such as|like)[:,]? ", "", text.strip(" ()."), flags=re.I)
     parts = [p for p in re.split(r"\s*(?:,|/|\band\b)\s*", text) if p]
@@ -1169,14 +1177,21 @@ def _sample(topic: str, text: str) -> bool:
 
 
 # What the employer does with an answer. It says nothing about what is asked, unless it speaks of somebody else, of a condition or
-# of another kind of the same thing ("your work email").
+# of another kind of the same thing ("your work email"). Every word of the purpose must be a known one: "for the company you want
+# to join", "for students only" and "as your last working day" change the question.
 _WE = r"(?:we|(?:the|our) (?:[^\W\d_]+ ){0,2}(?:team|recruiters?|company|employer|hr))"
 _WHAT_FOR = re.compile(rf"{_WE} (?:(?:will|may|can|might|would|do|does|never|not|only|also|always|just) )*(?:(?:asks?|uses?|needs?|requires?|collects?|requests?|stores?|keeps?)(?: for)? (?:this|it|these|your (?:data|information|details|answers?))|"
-                       r"share|sell|disclose|publish|spam|contact|call|reach|notify|send you|get in touch with you|reply)\b.*|"
-                       r"(?:this|it|your|the|all) (?:[^\W\d_]+ ){0,2}(?:will|is|are|may|can) (?:(?:never|not|only|always|also|be|strictly) )*(?:shared|used|kept|stored|sold|disclosed|treated|published|processed|handled|confidential|private)\b.*|"
-                       r"(?:this|it) (?:helps?|allows?|lets?|enables?) us\b.*")
+                       r"share|sell|disclose|publish|spam|contact|call|reach|notify|send you|get in touch with you|reply)\b|"
+                       r"(?:this|it|your|the|all) (?:[^\W\d_]+ ){0,2}(?:will|is|are|may|can) (?:(?:never|not|only|always|also|be|strictly) )*(?:shared|used|kept|stored|sold|disclosed|treated|published|processed|handled|confidential|private)\b|"
+                       r"(?:this|it) (?:helps?|allows?|lets?|enables?) us\b")
+_PURPOSE = frozenset("""we our us you your this it that these them the a an to for about of in with and or by as on at from be is are will may can not never only just any all also s
+    data information details answer answers number email mail address phone mobile name link profile contact call reach send share sell disclose publish notify reply process store keep treat handle use used
+    update updates message messages sms text confirm confirmation know see check review verify plan prepare arrange schedule start match improve understand complete consider assess create help speed up get back touch
+    application applications job jobs role roles position positions opening openings opportunity opportunities vacancy vacancies interview interviews offer offers hiring recruiting recruitment selection purpose purposes decision stage step steps
+    confidential confidentially private privately safe safely secure securely anonymous anonymously strictly third party parties anyone anybody else outside public website marketing advertising spam law laws policy policies privacy regulations gdpr team recruiter recruiters hr""".split())
 _ANOTHER_KIND = re.compile(r"\b(?:work|office|company|business|school|college|university|institutional|official|personal|permanent|temporary|alternat\w+|secondary|second|other|another|home|birth|native) (?:e ?mail|phone|mobile|number|address|city|town|state|country|name|link|profile|company|employer|date)\b")
-_NOT_HERE = re.compile(r"(?:please )?(?:do not|never) (?:enter|write|type|put|use|include|add|mention|give|provide|paste) (.+)")
+_WRITE = r"(?:enter|write|type|put|use|include|add|mention|give|provide|paste|prefix|start with)"
+_NOT_HERE = re.compile(rf"(?:please )?(?:do not|never) {_WRITE} (.+)")
 _LEGAL_NAME = re.compile(rf"(?:{_POLITE})(?:the |your |its )?(?=(?:[a-z]+ )*(?:legal|registered|official)\b)(?:(?:full|legal|registered|official|complete|exact) )+name(?: of (?:the|your) (?:{_ORG}|college|university))?")
 
 
@@ -1184,7 +1199,7 @@ def _says_nothing_new(topic: str, plain: str, yes_no: bool) -> bool:
     """A sentence that leaves the question as it is: what the answer is for, how a firm's name is written, what does not belong here."""
     if re.search(rf"\b(?:{_PEOPLE.replace('recruiter|', '')}|if|unless|except|instead|when|where|which|whose|previous|past|former)\b", plain) or _ANOTHER_KIND.search(plain):
         return False
-    if _WHAT_FOR.fullmatch(plain):
+    if (told := _WHAT_FOR.match(plain)) and all(w in _PURPOSE for w in re.findall(r"[^\W_]+", plain[told.end():])):
         return True
     if topic in ("company", "university") and _LEGAL_NAME.fullmatch(plain):
         return True
@@ -1192,13 +1207,16 @@ def _says_nothing_new(topic: str, plain: str, yes_no: bool) -> bool:
     if not other or "only" in plain.split():
         return False
     named = {t for t, rx in _namings() if rx.search(other[1])}  # a thing with another name, never a word nobody knows: "Do not enter Beta Corp"
+    if topic == "name" and named & {"first", "middle", "last"}:
+        return False  # "Name | Do not include your surname": a part of what the box takes otherwise
     return topic not in named and (bool(named) or bool(re.fullmatch(r"(?:(?:na|n ?/ ?a|nil|none|abbreviations?|initials|acronyms|short forms?|here|an?|or|and|any|in|this|box|field) ?)+", other[1])))
 
 
 def _hint_disagrees(topic: str, label: str, hint: str, yes_no: bool, job: dict) -> bool:
     """The helper text asks something else than the label, narrows it, or says something nobody understood."""
     listed = [re.match(r"(\d{1,2})[.)]? [^\W\d_]", p) for p in re.split(r"\s\|\s", hint)]
-    if len(listed) > 1 and all(listed) and [int(m[1]) for m in listed] == list(range(1, len(listed) + 1)):
+    if len(listed) > 1 and all(listed) and [int(m[1]) for m in listed] == list(range(1, len(listed) + 1)) \
+            and all(len(p.split()) <= 5 and not re.search(rf"\b(?:{_PEOPLE})\b|\b(?:give|write|enter|type|use|put|state|name|in|per)\b", _plain(p)) and not _NARROWS.search(_plain(p)) for p in re.split(r"\s\|\s", hint)):
         return False  # "1 Personal details | 2 Work details": the steps of the form
     for sentence in re.split(r"(?<=[.?!])(?<!\be\.g\.)(?<!\bE\.g\.)(?<!\b[Ee]x\.)\s+(?=[A-Z])|\n|\s\|\s", hint):
         plain = _plain(_FORMAT_RX.sub(" ", sentence))
@@ -1280,7 +1298,7 @@ def understand(d: dict, job: dict | None = None) -> Asked:
     asks_yes_no = {"yes", "no"} <= {_fold(o.get("text")) for o in options}
     if asks_yes_no and (follow := re.search(r" \. if (yes|no|so|not)\b[ ,]*(.*)$", plain)):
         first = plain[:follow.start()]
-        if re.match(rf"(?:{_POLITE})(?:{_AUX}) (?:you|i|we)\b|(?:whether|if) you\b|{_READY} (?:to|for)\b", follow[2]):
+        if re.match(rf"(?:{_POLITE})(?:{_AUX}) (?:you|i|we|your|the|it|this|that|he|she|they|an?|any|there|someone|anyone)\b|(?:whether|if) you\b|{_READY} (?:to|for)\b", follow[2]):
             # "Are you based in Mysuru? If not, are you willing to relocate?": the same Yes and No answer both, so both are read.
             both = _one(_clause(first, english, job)), _one(_clause(follow[2], english, job))
             if None in both or any((r.wants or _topic_wants(r.topic)) != "yesno" for r in both):
@@ -1352,7 +1370,7 @@ def understand(d: dict, job: dict | None = None) -> Asked:
         printed = _plain(d.get("unit") or "")
         if printed and re.search(r"[^\W\d]", printed) and not (_MONEY_UNIT if wants == "money" else _BOX_UNIT).fullmatch(printed) and not (topic in ("phone", "phone_code") and _iso(clean(d["unit"]))) and not (wants == "url" and ADDRESS_START.fullmatch(clean(d["unit"]))):
             return result(topic=topic, wants=wants, subject=subject, rest=tuple(printed.split()))  # "hours", "per day"
-        if topic == "phone" and re.search(r"\b(?:10 digits?|(?:without|no|not include|exclude|excluding|omit) (?:the |your |any )?country code)\b", _plain(hint)):
+        if topic == "phone" and re.search(rf"\b(?:10 digits?|(?:without|no|exclude|excluding|omit|(?:not|never) {_WRITE}) (?:the |your |any |a )?country code)\b", _plain(hint)):
             unit, hint = "national", re.sub(r"(?i)\b(?:do not include|exclude|omit)\b", "without", hint)
         if hint and topic in TOPICS and _hint_disagrees(topic, plain, hint, wants == "yesno", job):
             return result(topic=topic, wants=wants, subject=subject, rest=tuple(w for w in _plain(hint).split() if w not in _SMALL) or ("hint",))
@@ -1363,7 +1381,7 @@ def understand(d: dict, job: dict | None = None) -> Asked:
     topic, rest = (readings[0].topic, readings[0].rest) if readings and readings[0].rest else _leftover(plain)
     if len({r.topic for r in complete}) > 1:
         topic, rest = "", tuple(plain.split())
-    shape = "consent" if _CONSENT.search(plain) or category == "consent" else "dependent" if parent or _DEPENDENT.search(_WITH_FOLLOW_UP.sub(r"\1", plain)) and not _OWN_CONDITION.match(plain) else "question"
+    shape = "consent" if _CONSENT.search(_WOULD_TAKE.sub("", plain)) or category == "consent" else "dependent" if parent or _DEPENDENT.search(_WITH_FOLLOW_UP.sub(r"\1", plain)) and not _OWN_CONDITION.match(plain) else "question"
     subject = "other" if _PERSON_IN_LABEL.search(plain) else "me_past" if _PAST_IN_LABEL.search(plain) else "company" if re.match(
         rf"(?:what|how|why|where) (?:does|do|did|is|are) (?:your|our|the) (?:current )?(?:{_ORG}|team|product)\b", plain) and topic else _whose("name", d, section, entry, job)
     return result(topic=topic, rest=rest, shape=shape, subject=subject, negated=negated(english), wants=_wants(plain, options))

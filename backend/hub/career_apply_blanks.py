@@ -521,15 +521,15 @@ class Traffic:
         except Exception:  # noqa: BLE001 - what nobody can read proves nothing
             return False
 
-    def asks_to_apply(self, sockets: bool = True) -> bool:
+    def asks_to_apply(self, sockets: bool = True, refused: bool = True) -> bool:
         """Any request since the press, page or script, whose address or content asks for an application or its Submit.
-        `sockets`: a socket frame, which nobody can read, counts as one too."""
+        `sockets`: a socket frame, which nobody can read, counts as one too. `refused`: so does one the site answered with 400 or 422."""
         if not self.on or self.writes is None or sockets and self.sockets:
             return True
         for r in self.log:
             try:
                 url = urlsplit(r.url)
-                if _FILE_RX.search(url.path.casefold()) or r.is_navigation_request() and r.method == "GET" or self._noise(r) and not self._own(r.url):
+                if not refused and self.status.get(r) in _REFUSED_STATUS or _FILE_RX.search(url.path.casefold()) or r.is_navigation_request() and r.method == "GET" or self._noise(r) and not self._own(r.url):
                     continue
                 text = self._text(r)
                 if says_apply(r.url) or r.method not in ("GET", "HEAD", "OPTIONS") and (text is None or re.search(r"submit(?:job)?application|\b(?:apply|submit)\b(?!-)", text)):
@@ -766,14 +766,15 @@ class Submission:
 
     def new_message(self, lines) -> str:
         """What the page shows since the press, whatever its language or wording, "" unless it is certain that nothing was
-        sent: the same document, every filled answer still in the form and no request that can have carried it. A page that is
-        still at work, or that says its own sending broke, proves nothing."""
+        sent: the same document, every filled answer still in the form and no request that can have carried it or that speaks
+        of a submit itself (an address like "/collect" alone does not make it statistics).
+        A page that is still at work, or that says its own sending broke, proves nothing."""
         lines = [t for t in (" ".join(str(x).split()) for x in lines) if re.search(r"[^\W\d_]{2}", t)]
         try:
             same = (self.token and self.page.url.split("#", 1)[0] == self.url and self.scope.evaluate("() => window.__ajsPressed || ''") == self.token)
         except Exception:  # noqa: BLE001
             return ""
-        if not lines or not same or not self.traffic.silent() or self.maybe_sent() or not self.untouched() or any(_WAIT_RX.search(x) or _BROKE_RX.search(x) for x in lines):
+        if not lines or not same or not self.traffic.silent() or self.traffic.asks_to_apply(refused=False) or self.maybe_sent() or not self.untouched() or any(_WAIT_RX.search(x) or _BROKE_RX.search(x) for x in lines):
             return ""
         return " ".join(dict.fromkeys(lines))[:240].strip()
 

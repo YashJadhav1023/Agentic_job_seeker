@@ -846,7 +846,7 @@ def _in_asked_unit(answer: str, asked: str, a, job: dict) -> str | None:
 def _letters(text) -> str:
     """Every letter and digit of every alphabet, without case and punctuation. fold() keeps a-z only: all Japanese or Arabic labels
     would be one and the same."""
-    return " ".join("".join(c if c == "+" or unicodedata.category(c)[0] in "LMN" else " " for c in qm.clean(text).casefold()).split())
+    return " ".join("".join(c if c in "+#" or unicodedata.category(c)[0] in "LMN" else " " for c in qm.clean(text).casefold()).split())
 
 
 def _once_key(d: dict) -> tuple:

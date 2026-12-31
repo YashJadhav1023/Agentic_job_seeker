@@ -186,8 +186,11 @@ def guards_pass(query: str, candidate_question: str, query_scope: str, candidate
     if not qs and any(re.search(r"\b(?:years?|yrs?|months?)\b", q, re.I) for q in (query, candidate_question)):
         return key(query) == key(candidate_question)
     # If a language question names no recognized language, do not equate two unknown languages.
-    if not language_names(query) and any(re.search(r"\b(?:language|proficiency|fluency)\b", q, re.I)
-                                          for q in (query, candidate_question)):
+    # His own first language is one and the same, however it is called: "Mother tongue", "What is your native language?".
+    own, other = (re.subn(r"\b(?:mother tongue|native language)\b", " ", q, flags=re.I) for q in (query, candidate_question))
+    if own[1] != other[1]:
+        return False
+    if not language_names(query) and any(re.search(r"\b(?:language|proficiency|fluency)\b", q, re.I) for q in (own[0], other[0])):
         return key(query) == key(candidate_question)
     return True
 
@@ -363,7 +366,7 @@ def _plain_question(question: str) -> str:
     question = re.sub(r"^(?:the |total )*number of (.+?) (?:(?:that|which|whom) )?you have (?=\w+)", r"How many \1 have you ", question, flags=re.I)
     question = re.sub(r"\bphysically (?=able\b|capable\b)", "", re.sub(r"\bbeen (?:directly )?responsible for managing\b", "managed", question, flags=re.I), flags=re.I)
     return re.sub(r"^(?:please )?(?:confirm (?:that |if )?|state (?:if |whether |the |your )?)?", "",
-                  fold(_signs_as_words(_asked_part(question))).replace("18+", "18 or older")).strip()
+                  fold(_signs_as_words(_asked_part(question))).replace("18+", "18 or older").replace("mother tongue", "native language")).strip()
 
 
 def _asking_text(question: str) -> str:
@@ -2016,9 +2019,12 @@ def delete_question(qid: int) -> bool:
 
 def save_answer(qid: int, answer: str, *, country: str = "") -> bool:
     from career_apply_fields import is_captcha_text
-    answer = str(answer or "").strip()[:1000]
+    answer = str(answer or "").strip()
     if not answer:
         raise ValueError("answer is empty")
+    import attention
+    if long := attention.too_long(answer):
+        raise ValueError(long)
     if answer == GIVEN_ONCE:
         raise ValueError("Type the number itself. It is used for one application and not saved.")
     with _db() as c:
@@ -2141,8 +2147,8 @@ def remember(question: str, answer: str, company: str = "", location: str = "", 
     if not skill and (group or multi) and context.startswith(_ONCE):
         context = ""  # an option of a named group is told apart by its group
     k, scope = _storage_key(asked, company, location, context)
-    answer = str(answer or "").strip()[:1000]
-    if len(key(asked)) < 3 or not answer:
+    answer = str(answer or "").strip()
+    if len(key(asked)) < 3 or not answer or len(answer) > 1000:  # a text cut in the middle is no answer
         return
     choices = json.dumps([str(o)[:120] for o in (options or [])][:30] if not skill else [])
     import question_guard

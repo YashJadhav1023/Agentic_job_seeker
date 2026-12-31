@@ -119,10 +119,41 @@ def fold(s) -> str:
     """Accent-, case- and punctuation-insensitive form of an option or answer: 'États-Unis d’Amérique' -> 'etats unis d amerique'."""
     s = unicodedata.normalize("NFKD", _unmojibake(str(s or "")))
     s = "".join(c for c in s if not unicodedata.combining(c)).casefold()
-    return re.sub(r"[^a-z0-9+]+", " ", s).strip()
+    return re.sub(r"[^a-z0-9+#]+", " ", re.sub(r"(?<![a-z])#", " ", s)).strip()  # "C#" is not "C"; the sign of "#4711" says nothing
+
+
+_LETTER_SIGNS = re.compile(r"(?<![^\W_])([a-z]{1,3})([+#]{1,2}|-)(?![^\W_])", re.I)
+_COMPARED = re.compile(r"([<>\u2264\u2265])\s*=?\s*(?=\d)")
+
+
+def _signs_differ(answer: str, option: str) -> bool:
+    """"C#" is not "C", "A-" is not "A" and "< 5 years" is not "> 5 years"."""
+    def signs(text):
+        return {(m[1].lower(), m[2]) for m in _LETTER_SIGNS.finditer(text)}
+    his, theirs = signs(answer), signs(option)
+    if his - theirs or any(re.search(rf"(?<![^\W_]){re.escape(word)}(?![^\W_+#-])", answer, re.I) is not None for word, _ in theirs - his):
+        return True
+    way = [{"<" if m[1] in "<\u2264" else ">" for m in _COMPARED.finditer(text)} for text in (answer, option)]
+    return bool(way[0]) and bool(way[1]) and way[0] != way[1]
+
+
+_PLAIN_TAIL = re.compile(r"(?:i|we)? ?(?:am|do|have|can|could|will|would|did|was|need|want|agree|accept|consent|confirm|understand|require|don ?t|haven ?t|can ?t|won ?t)\b", re.I)
+_CONDITION_RX = re.compile(r"\b(?:but|only|if|unless|except|until|when|after|before|because|since|though|however|sometimes|occasionally|partly|partially|provided|depend\w*|with|for|from|within|in|as)\b", re.I)
+
+
+def _adds_nothing(tail: str) -> bool:
+    """What stands behind the Yes or No of an option: "I can attend" repeats it, "but only online" and "I failed the exam" say more."""
+    tail = tail.strip(" ,.;:!()-\u2013\u2014")
+    return not tail or bool(_PLAIN_TAIL.match(tail)) and not _CONDITION_RX.search(tail)
 
 
 def match_option(options: list, answer: str):
+    """The option of _match_option, unless a sign that carries meaning differs."""
+    i = _match_option(options, answer)
+    return None if i is None or _signs_differ(str(answer or ""), str(options[i].get("text") or "")) else i
+
+
+def _match_option(options: list, answer: str):
     """The one option that says the same as a saved or typed answer, or None (never a guess, never the first of several):
     '+91'/'91' -> 'Inde (+91)', 'India' -> 'Inde', "Bachelor's degree" -> 'Bachelor'; accents and mojibake are ignored."""
     answer = str(answer or "").strip()
@@ -160,7 +191,9 @@ def match_option(options: list, answer: str):
     if not re.search(r"[^\W\d_]", word):
         return None  # "5" is not "1-5": a number belongs to a range only by its unit
     i = one(lambda t: re.match(re.escape(word) + r"(?: |,|-)", t) is not None)  # two that start alike do not say which
-    if i is not None or word in ("yes", "no"):
+    if word in ("yes", "no"):
+        return i if i is not None and _adds_nothing(texts[i][len(word):]) else None
+    if i is not None:
         return i
     if any(re.match(re.escape(word) + r"(?: |,|-)", t) for t in texts.values()):
         return None
@@ -679,7 +712,7 @@ def _typed_here(d: dict, F: dict) -> str:
     group = d.get("kind") == "checkbox" and (d.get("group") or "").strip()
     chosen = (F.get("_group_answers") or {}).get((group, _checkbox_option_text(d))) if group else None
     here, box = F.get("_only_here") or {}, _once_key(d)
-    return str(chosen or box[-1] and here.get(box) or here.get(_anywhere_key(d)) or "")
+    return str(chosen or box[-1] and here.get(box) or (anywhere := _anywhere_key(d)) and here.get(anywhere) or "")
 
 
 def _for_this_form_only(d: dict, job: dict) -> bool:
@@ -735,6 +768,7 @@ def _answered(d: dict, F: dict, job: dict, ask=None) -> tuple:
     if ruled and ruled.rule in F.get("asked_each_time", ()):  # "ask me" in his profile: a reply to another employer decides nothing here
         return _standing(d, ruled, F, job) or _open(d, "you want to be asked about this every time", a)
     ruled = ruled if own is None else None
+    undecided = own is None and question_standing.left_open(d, F, job)  # in known words or not: no reply to another employer, no model
     if ruled and (settled := _standing(d, ruled, F, job)) is not None:
         return settled
     ask = None if ruled else ask  # what he has not decided is asked; a model may not decide it for him
@@ -745,13 +779,15 @@ def _answered(d: dict, F: dict, job: dict, ask=None) -> tuple:
         return _open(d, "saved answer declined this required consent" if consent else "your saved answer does not fit this field", a)
     if consent:
         # "Are you subject to a non-compete agreement?" is a question all the same: his answer to it in other words counts.
-        if kind != "checkbox" and (same := _from_other_words(d, a, it, F, job)) is not None:
+        if kind != "checkbox" and not undecided and (same := _from_other_words(d, a, it, F, job)) is not None:
             return same
         return _consent(d, it, F, job, a)
     if kind == "unknown" or a.shape in ("placeholder", "ai_instruction", "instruction"):
         return _open(d, "this field can not be read safely", a)
     if (known := _from_profile(d, a, F, job)) is not None:
         return known
+    if undecided:
+        return _open(d, "you want to be asked about this every time", a)
     if (same := _from_other_words(d, a, it, F, job, ask)) is not None:
         return same
     if (role := _from_role(d, a, F)) is not None:
@@ -795,6 +831,8 @@ def _told_this_employer(ruled, job: dict) -> tuple[tuple[str, str] | None, set]:
         there = str(row["scope"] or "")
         if "@" in there and there != form_qa.scope_for(row["question"], company, place):
             continue  # office days in another country
+        if ruled.rule == "office_days_in_my_cities" and question_standing._places({"location": row["location"]}) != question_standing._places(job):
+            continue  # ... or in another city
         same = question_standing.read({"label": row["question"], "kind": "radio", "options": [{"text": "Yes"}, {"text": "No"}]}, job)
         if same and question_standing.alike(same, ruled, job):
             return (str(row["answer"]), row["question"]), near
@@ -862,7 +900,7 @@ def _anywhere_key(d: dict) -> tuple | None:
         return None
     if not (label := _letters(d.get("twice") or d.get("label"))):
         return None
-    return "anywhere", label, _letters(d.get("unit")), tuple(norm(o.get("text")) for o in d.get("options") or [])
+    return "anywhere", label, *(_letters(d.get(k)) for k in ("unit", "hint", "placeholder", "type", "pattern")), tuple(norm(o.get("text")) for o in d.get("options") or [])
 
 
 def _said(d: dict, a, answer, note: str, F: dict | None = None) -> tuple | None:
@@ -973,8 +1011,9 @@ def _pay_he_wrote(d: dict, F: dict, job: dict) -> tuple | None:
     import master_profile_facts
     if d.get("options") or d.get("kind") not in ("text", "textarea") or d.get("type") not in (None, "", "text", "textarea", "number") or _role_of(d):
         return None
-    label = str(d.get("label") or "").split("|")[0]
-    text = master_profile_facts.pay_answer(f"{label} ({d['unit']})" if d.get("unit") else label, F, job, kind="number" if _digits_only(d) else "text")
+    label, _, beside = str(d.get("label") or "").partition("|")
+    text = master_profile_facts.pay_answer(f"{label.strip()} ({d['unit']})" if d.get("unit") else label.strip(), F, job, kind="number" if _digits_only(d) else "text",
+                                           hint=" ".join(str(x) for x in (beside, d.get("hint"), d.get("placeholder"), d.get("description")) if x))
     return ("fill", text, "expected pay with its currency") if text and (not _maxlength(d) or len(text) <= _maxlength(d)) else None
 
 

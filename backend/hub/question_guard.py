@@ -362,14 +362,14 @@ def _dicts(options) -> list[dict]:
 
 def _as_option(options, answer: str) -> str | None:
     """`answer` as this form writes it: the option it means, or the text itself without options."""
-    from career_apply_decide import match_option
+    from career_apply_decide import _signs_differ, match_option
     opts = _dicts(options)
     if not opts:
         return answer
     i = match_option(opts, answer)
     if i is None:
         i = _option_meaning(opts, answer)
-    return None if i is None else str(opts[i].get("text") or "")
+    return None if i is None or _signs_differ(str(answer or ""), str(opts[i].get("text") or "")) else str(opts[i].get("text") or "")
 
 
 def _option_meaning(opts: list[dict], answer: str) -> int | None:

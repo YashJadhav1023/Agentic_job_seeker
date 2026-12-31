@@ -160,7 +160,7 @@ _REWRITE = [(re.compile(p), r) for p, r in (
     (r",(?!\d)|(?<!\d),", " , "), (r"/", " / "), (r"(?<=\d)\s*\+", " + "), (r"[?!;]|\.(?=\s|$)", " . "), (r"[\"'\u201c\u201d\u2018()\[\]:_|]+(?!s\b)", " "),
     (r"([$\u20ac\u00a3\u00a5\u20b9%])", r" \1 "),
     (r"\b(one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|an?)(?= (?:day|week|month|year)s?\b)", lambda m: _NUMBER_WORDS.get(m[1], "1")),
-    (r"\beighteen\b", "18"), (r"\bphysically (?=able\b|capable\b)", ""),
+    (r"\beighteen\b", "18"), (r"\bphysically (?=(?:able to|capable of) (?:lift|carry|stand|sit|climb|move|push|pull|bend|kneel|drive)\w*\b)", ""),
     (r"\bbeen (?:directly )?responsible for managing\b", "managed"),
     (r"\s+", " "),
 )]
@@ -1940,6 +1940,16 @@ def _compared_once(parts: tuple, options: tuple, entry: int, peers: tuple, kind:
     return _Compared(a, raw, plain, asks, thing, said, note, choices, None if odd > 1 or a.negated is None else bool(odd), here)
 
 
+_RATES = re.compile(r"\b(?:rate|rating|scale|score|how (?:good|well|confident|satisfied|likely))\b", re.I)
+
+
+def _scale(d: dict) -> tuple | None:
+    """The ends of the scale a question wants a number of: "(1-5)", "from 1 (best) to 10"."""
+    text = str(d.get("label") or "")
+    ends = re.search(r"(?<![\d.,])(\d{1,3})\s*(?:\([^()]{1,20}\)\s*)?(?:-|\u2013|\u2014|to|/|out of)\s*(\d{1,3})(?![\d.,]*\d)", text) if _RATES.search(text) else None
+    return (ends[1], ends[2]) if ends else None
+
+
 def same_question(one: "dict | str", other: "dict | str", job: dict | None = None, other_job: dict | None = None) -> str:
     """Do two questions ask the same? SAME, DIFFERENT or UNKNOWN. one, other: a field descriptor (label, options, section,
     hint ...) or a plain label; job, other_job: the postings they stood in (company, title, location, country).
@@ -1954,6 +1964,8 @@ def same_question(one: "dict | str", other: "dict | str", job: dict | None = Non
     a, b = x.asked, y.asked
     if a.shape not in ("question", "consent") or b.shape not in ("question", "consent"):
         return UNKNOWN
+    if (scales := [_scale(q) for q in (one, other)])[0] != scales[1]:
+        return DIFFERENT if all(scales) else UNKNOWN  # a 4 of 5 is no 4 of 10
     if (x.here or y.here) and job.get("company") and other_job.get("company") and _same_company(job["company"], other_job["company"]) is not True:
         return DIFFERENT  # "Have you worked for us?" on the form of somebody else
     if a.context != b.context or max(a.entry, 1) != max(b.entry, 1):
@@ -2690,9 +2702,21 @@ def _match_yes_no(texts: dict, value: bool, a: Asked | None, fact: Fact | None, 
     hits = []
     for i, text in texts.items():
         m = re.match(rf"{word}\b[\s,.:;-]*(.+)", text, re.I)
-        if m and _repeats(m[1], value, a, fact):
+        if m and (_repeats(m[1], value, a, fact) or (said := _I_DO.fullmatch(_fold(m[1]))) and bool(said[1]) is not value):
             hits.append(i)
+        elif not m and a and re.match(r"i (?:am|do|have|will|can|need|require)\b", _fold(text)) and _states(text, value, a):
+            hits.append(i)  # "I am authorized to work in India"
     return hits[0] if len(hits) == 1 else None
+
+
+_I_DO = re.compile(r"(?:i|we) (?:do|am|have|can|will|would|did|was|could)( not| n t|n t)?")
+
+
+def _states(text: str, value: bool, a: Asked) -> bool:
+    """Is this sentence the Yes (or the No) to the question, with every word of it read?"""
+    read = understand({"label": text})
+    return bool(read.topic) and read.topic == a.topic and not read.rest and not read.parts and read.negated is not None and a.negated is not None and all(
+        getattr(read.scope, k) in ("", getattr(a.scope, k)) for k in ("place", "country", "skill", "limit", "employer")) and bool(read.negated) != (value != bool(a.negated))
 
 
 def _repeats(extra: str, value: bool, a: Asked | None, fact: Fact | None) -> bool:

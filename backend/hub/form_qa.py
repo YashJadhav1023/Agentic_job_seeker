@@ -54,7 +54,7 @@ _SENSITIVE = re.compile(r"\b(?:visa\w*|sponsor\w*|work (?:permit|authori[sz]atio
                         r"gdpr|privacy|policy|terms|certif\w*|decl\w*|background|criminal|disclos\w*|"
                         r"conflict|non.?compete|salary|salaries|ctc|compensation|pay|wage\w*|remuneration|"
                         r"hispanic|latin[oax]|lgbt\w*|pregnan\w*|green card|h-?1b|permanent resident|signature|permission|i understand|"
-                        r"(?:can|may) we|subscribe|(?:keep|store) your|previous\w* employ\w*|former employ\w*|(?:previously|ever|formerly) (?:been )?(?:employed|worked)(?! (?:as|in|on|inside|within) (?!.*\b(?:our|us|here|this|company|group)\b))|"
+                        r"(?:can|may) we|subscribe|(?:keep|store) your|previous\w* employ\w*|former employ\w*|(?:previously|ever|formerly) (?:been )?(?:employed|worked)(?! (?:as|in|on|inside|within) (?!.*\b(?:our|us|here|this|company|group|(?:the|your) (?:organi[sz]ation|firm|institution|agency|business|employer))\b))|"
                         r"current(?:ly)? (?:an? )?(?:employ\w*|working)|legal age|at least 18|over 18|"
                         r"\bf2f\b|face[\s-]to[\s-]face|in[\s-]person.{0,30}interview)\b", re.I)
 
@@ -216,6 +216,9 @@ _POSTING_RX = re.compile(r"\b(?:this|these|those|here|team|offer|offered|opportu
                          r"above|below|following|previous question|if yes|if no|acknowledge|submit\w*|apply\w*|"
                          r"date|datum|today|race|gender|religio\w*|age|birth|nationality|marital|caste|pronouns?|"
                          r"clearance|relatives?|related to|\w*solicit\w*|bound by|contact you|whatsapp|sms|alerts?|hourly|earn\w*|"
+                         r"ours|the (?:organi[sz]ation|firm|institution|agency)|returning|re ?hire\w*|alumn\w*|"
+                         r"(?:employee|staff|personn?el|candidate|applicant|application|reference|requisition|badge|customer|client|member(?:ship)?|referral|vacancy|payroll|user|account) (?:id|ids|number|no|nr|code|reference)|"
+                         r"you (?:already |currently |now |also |been )*(?:an? )?(?:existing |current |regular |registered )?(?:customer|user|subscriber|shareholder|stockholder|investor|supplier|vendor)|"
                          r"accommodations?|protected|password|pin|otp|aadhaar|pan|ssn|passport|health|medical|disabilit\w*|military|veteran|convict\w*|felon\w*|misdemeanou?rs?|arrest\w*)\b")
 _MONEY_RX = re.compile(r"[$€£₹]|\b(?:usd|inr|eur|gbp|lpa|lakhs?|rate|budget|package|bonus|equity)\b|\d,\d{2,3}", re.I)
 _ADULT_RX = re.compile(r"(?:have you attained the age of 18(?: years)?|"
@@ -362,7 +365,7 @@ def _plain_question(question: str) -> str:
     question = re.sub(r"\bat ?least\b", "at least", re.sub(r"\bwhat'?s\b", "what is", question, flags=re.I), flags=re.I)
     question = re.sub(r"^(please )?tell us about\b", "describe", question.strip(), flags=re.I)
     question = re.sub(r"^(?:the |total )*number of (.+?) (?:(?:that|which|whom) )?you have (?=\w+)", r"How many \1 have you ", question, flags=re.I)
-    question = re.sub(r"\bphysically (?=able\b|capable\b)", "", re.sub(r"\bbeen (?:directly )?responsible for managing\b", "managed", question, flags=re.I), flags=re.I)
+    question = re.sub(r"\bphysically (?=(?:able to|capable of) (?:lift|carry|stand|sit|climb|move|push|pull|bend|kneel|drive)\w*\b)", "", re.sub(r"\bbeen (?:directly )?responsible for managing\b", "managed", question, flags=re.I), flags=re.I)
     return re.sub(r"^(?:please )?(?:confirm (?:that |if )?|state (?:if |whether |the |your )?)?", "",
                   fold(_signs_as_words(_asked_part(question))).replace("18+", "18 or older").replace("mother tongue", "native language")).strip()
 
@@ -382,6 +385,7 @@ def based_in_place(question: str) -> str:
     return _CITY_NAMES.get(place, place)
 
 
+_SCALE_RX = re.compile(r"\b(?:rat(?:e|ing)|scale|score|level|grade|proficien\w*|how (?:good|well|confident|satisfied|happy|likely))\b.*?\b(\d{1,3})(?: (?:best|worst|low|lowest|high|highest|poor|excellent|basic|expert|beginner))? (?:to |and |out of |of )?(\d{1,3})\b")
 _PAST_RX = re.compile(r"\b(?:was|were)\b")
 # What is over for good is asked for in both tenses: "What was your major?".
 _DONE_RX = re.compile(r"\b(?:major|minor|degree|gpa|cgpa|grades?|percentage|marks?|score|school|college|university|graduat\w*|specializ\w*|specialis\w*|"
@@ -398,6 +402,8 @@ def _text_form(question: str, near: bool = False) -> tuple:
         words = list(dict.fromkeys(words))
     if _PAST_RX.search(plain) and not _DONE_RX.search(plain):
         words.append("(past)")  # "What was your job title?" does not ask for the present one
+    if scale := _SCALE_RX.search(_plain_question(question)):
+        words.append(f"({scale[1]} to {scale[2]})")  # a 4 of 5 is no 4 of 10
     you = [i for i, w in enumerate(plain.split()) if w == "you"]
     # A closing "you" is the object of the question ("... manage you"), not filler.
     tail = ("you",) if you and you[-1] == len(plain.split()) - 1 else ()
@@ -819,7 +825,7 @@ def _own_employer_answer(question: str, company: str, location: str, opts: list,
         # Asked for a job in another country? Only some wordings store the country, so each is compared with itself.
         there = row["scope"] or ""
         if ("@" in there and there != scope_for(row["question"], company, location)
-                or "@" in here and here != scope_for(question, company, row["location"] or "")):
+                or "@" in here and here != scope_for(question, company, row["location"] or "") or _other_office(row, location)):
             continue
         answer = str(_said_in_english(row)["answer"]).strip()
         if form[0] == "salary":
@@ -874,8 +880,8 @@ def _understood_answer(question: str, company: str, location: str, opts: list, k
         if row["context"] or row["multi"] or str(row["answer"]).startswith("[") or not (mine or portable):
             continue
         if "@" in here or "@" in (row["scope"] or ""):
-            if here != row["scope"]:
-                continue  # permission to work and the like: one employer and one country
+            if here != row["scope"] or _other_office(row, location):
+                continue  # permission to work and the like: one employer and one country, office days one city
         elif not mine and not is_portable(row["question"], row["company"], row["answer"]):
             continue
         row = _unit_in_question(row) if in_units else row
@@ -1152,6 +1158,8 @@ def semantic_match(question: str, company: str = "", options: list | None = None
         rows, english = {}, {}  # english: the saved question as it is compared, for one that was asked in another language
         for r in _saved_rows():
             as_read = _english(r["question"], r["company"] or "")
+            if _other_office(r, location):
+                continue
             if r["scope"] == scope and scope != "__unknown_company__":
                 row_scope = scope
             elif (portable and "@" not in (r["scope"] or "") and not r["context"]
@@ -1650,10 +1658,10 @@ def answers(company: str = "", aliases: tuple[str, ...] = (), location: str = ""
     with _db() as c:
         if scopes:
             placeholders = ",".join("?" for _ in scopes)
-            rows = c.execute("SELECT id,qkey,question,answer,scope,answered_at,context,multi FROM form_qa WHERE answer IS NOT NULL AND answer<>'' "
+            rows = c.execute("SELECT id,qkey,question,answer,scope,answered_at,context,multi,location FROM form_qa WHERE answer IS NOT NULL AND answer<>'' "
                              f"AND (scope='' OR scope IN ({placeholders})) ORDER BY scope", scopes)
         else:
-            rows = c.execute("SELECT id,qkey,question,answer,scope,answered_at,context,multi FROM form_qa WHERE answer IS NOT NULL AND answer<>'' "
+            rows = c.execute("SELECT id,qkey,question,answer,scope,answered_at,context,multi,location FROM form_qa WHERE answer IS NOT NULL AND answer<>'' "
                              "AND scope='' ORDER BY scope")
         # Two rows can hold one question when an older version stored it under another key: the owner's newest answer wins.
         rows = sorted(rows, key=lambda r: (rank.get(r["scope"] or "", 0), r["answered_at"] or "", r["id"]))
@@ -1663,8 +1671,21 @@ def answers(company: str = "", aliases: tuple[str, ...] = (), location: str = ""
                 if (_in_context(r) or r["context"] or r["multi"] or _read_place(r["question"])[2])
                 and (r["scope"] or intent({"kind": "text", "label": r["question"]}) not in SALARY_INTENTS)
                 and not (r["scope"] and "@" not in r["scope"] and is_location_dependent(r["question"]))
+                and not _other_office(r, location)
                 and (not skill_question(r["question"]) or number(r["answer"], 50) is not None)
                 and not owner_only(r["question"], r["answer"], r["context"])}
+
+
+_OFFICE_RX = re.compile(r"\b(?:offices?|on.?site|hybrid|commut\w*|in.person)\b", re.I)
+
+
+def _other_office(row, location: str) -> bool:
+    """He said that he comes to the office in Pune; the same employer's job is in Bangalore now, and the question names no city."""
+    if not _OFFICE_RX.search(row["question"]):
+        return False
+    from question_standing import _places
+    there, here = _places({"location": row["location"]}), _places({"location": location})
+    return bool(there and here) and there != here
 
 
 def answer_contexts(company: str = "", aliases: tuple[str, ...] = (), location: str = "") -> dict:

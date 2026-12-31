@@ -23,10 +23,8 @@ import test_unusual_layouts as ul
 from test_career_apply import F, field, isolated_form_environment  # noqa: F401
 from test_unusual_layouts import browser  # noqa: F401
 
-KNOWN_SERVER: dict[str, str] = {
-}
-KNOWN_PHONE: dict[str, str] = {
-}
+KNOWN_SERVER: dict[str, str] = {}
+KNOWN_PHONE: dict[str, str] = {}
 
 
 JOB = {"id": 91, "title": "DevOps Engineer", "company": "Acme", "location": "Pune, India"}

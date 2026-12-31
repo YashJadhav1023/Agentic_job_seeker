@@ -462,15 +462,20 @@ _HIS_OWN_RX = re.compile(
     rf"travel(?:l?ing)? for (?:work|business)\b(?! (?:to|with|at)\b)|(?:who is your|name of(?: your)?) (?:current|present|previous) (?:employer|company|organi[sz]ation)\b|"
     r"(?:company|organi[sz]ation) (?:do you currently work|you (?:currently )?work for at present)\b|"
     r"(?:why (?:are you looking for|do you (?:want|wish) to)|reason for(?: your)?) (?:a )?(?:job change|change (?:of |your )?job|leaving your (?:current|present) job)\b|"
-    r"(?:lead|leading|led|managed|managing) an? team\b|team lead(?:er)?\b|"
+    r"(?:lead|leading|led|managed|managing) an? team\b|team lead(?:er)?\b|(?:worked|working|experience) (?:in|on|with) an? [\w-]+ team\b|"
+    r"resign(?:ed)? from your (?:current|present) (?:employer|company|job|role|position|organi[sz]ation)\b|"
     r"manag(?:e|ed|ing) (?:a |the |any |your )?budgets?\b|earned (?=(?:a|an|any|your) [\w' ]{0,30}degree))", re.I)
 _CREDENTIAL_RX = re.compile(r"\b(?:certified|certifications?|certificates?)\b", re.I)
 _CREDENTIAL_ASKED_RX = re.compile(r"^(?:are you|(?:do|did) you (?:have|hold|possess|earn|obtain)|have you (?:earned|obtained|completed)|what|which|please (?:list|name)|list|name|(?:your )?(?:professional )?certifications?\b)"
                                   r"(?!.*\b(?:that|to work|we|us|our|this|these|required|true|correct|accurate|complete)\b)", re.I)
 
 
+# What stands behind a complete question and does not change it: the follow-up to a Yes, and why the form asks.
+_BEHIND_RX = re.compile(r"(?<=[?.!]) *(?:if (?:yes|so)\b,? *(?:which|what|how|please|kindly|where|when)\b[^?.!]*[?.!]*|we (?:need|ask(?: for)?|require|collect|use) (?:this|it)\b[^?.!]*[?.!]*)", re.I)
+
+
 def _without_own_matters(question: str) -> str:
-    text = _HIS_OWN_RX.sub(" own ", str(question or ""))
+    text = _HIS_OWN_RX.sub(" own ", _BEHIND_RX.sub(" ", str(question or "")))
     return _CREDENTIAL_RX.sub("credential", text) if _CREDENTIAL_ASKED_RX.search(text.strip()) else text
 
 
@@ -887,6 +892,8 @@ def equivalent_answer(question: str, company: str = "", options: list | None = N
         return own_answer
     canon = canonical_question(question)
     found = _canonical_answer(canon, question, company, opts, kind)
+    if not found and (canon is None or canon[0] in ("text", "skill_has")):
+        found = _word_for_word(question, company, location, opts, kind)
     if found or (canonical_question(_english(question, company)) or canon or ("text",))[0] != "text":
         return found  # a dedicated form is compared completely, the kind of answer included
     try:
@@ -897,6 +904,20 @@ def equivalent_answer(question: str, company: str = "", options: list | None = N
     except Exception:  # noqa: BLE001 - optional: the caller asks instead
         logging.getLogger(__name__).warning("Could not compare the parts of two questions")
         return None
+
+
+def _word_for_word(question: str, company: str, location: str, opts: list, kind: str) -> tuple[str, str] | None:
+    """The same words at another employer, for a question about himself whose sentence no rule can take apart ("Do you smoke?")."""
+    if kind == "checkbox" or "@" in scope_for(question, company, location) or not _reads_portable(question, company):
+        return None
+    found = []
+    for row in _saved_rows():
+        if key(row["question"]) != key(question) or row["context"] or row["multi"] or not is_portable(row["question"], row["company"], row["answer"]):
+            continue
+        answer = _fits_question(("text",), row["answer"], opts, kind)
+        if answer is not None:
+            found.append((answer, row["question"]))
+    return _agree(found)
 
 
 def _canonical_answer(canon: tuple | None, question: str, company: str, opts: list, kind: str) -> tuple[str, str] | None:
@@ -1891,7 +1912,8 @@ def verified_additions(company: str = "", location: str = "", *, global_only: bo
 
     SQLite remains the single authority for edits and deletions. Company- and country-scoped rows
     are returned ONLY when they match `company` (and `location` country when location-scoped),
-    never across employers or countries.
+    never across employers or countries. What he told any employer about himself alone (is_portable) is a fact for
+    all of them and is returned as global, unless he told two employers different things.
     """
     from career_apply_fields import is_captcha_text
 
@@ -1903,19 +1925,23 @@ def verified_additions(company: str = "", location: str = "", *, global_only: bo
         allowed_scopes.add(comp_key)
         if country_key and country_key != "__unknown_location__":
             allowed_scopes.add(f"{comp_key}@{country_key}")
-    placeholders = ",".join("?" for _ in allowed_scopes)
     with _db() as c:
         rows = c.execute(
-            f"SELECT id, qkey, question, answer, scope, company, location, answered_at, context "
-            f"FROM form_qa WHERE answer IS NOT NULL AND TRIM(answer)<>'' AND scope IN ({placeholders}) "
-            f"ORDER BY CASE WHEN scope='' THEN 1 ELSE 0 END, answered_at DESC, id DESC LIMIT ?",
-            (*sorted(allowed_scopes), cap),
-        ).fetchall()
+            "SELECT id, qkey, question, answer, scope, company, location, answered_at, context, multi "
+            "FROM form_qa WHERE answer IS NOT NULL AND TRIM(answer)<>'' ORDER BY answered_at DESC, id DESC").fetchall()
+    known = [r for r in rows if (r["scope"] or "") in allowed_scopes]
+    answered, told = {key(r["question"]) for r in known}, {}
+    for r in rows:  # about himself, told to another employer
+        if (r["scope"] or "") not in allowed_scopes and "@" not in r["scope"] and not r["context"] and not r["multi"] and key(r["question"]) not in answered \
+                and is_portable(r["question"], r["company"], r["answer"]) and _reads_portable(r["question"], r["company"]):
+            told.setdefault(key(r["question"]), []).append(r)
+    shared = {same[0]["id"]: same[0] for same in told.values() if len({key(r["answer"]) or r["answer"] for r in same}) == 1}
+    known = sorted((*known, *shared.values()), key=lambda r: not r["scope"] or r["id"] in shared)[:cap]
     out: list[dict] = []
-    for row in rows:
+    for row in known:
         q = str(row["question"] or "").strip()
         a = str(row["answer"] or "").strip()
-        scope = str(row["scope"] or "")
+        scope = "" if row["id"] in shared else str(row["scope"] or "")
         if not q or not a or is_captcha_text(q) or _in_context(row) or not _read_place(q)[2] or owner_only(q, a, row["context"]):
             continue  # "Please specify: Kafka" says nothing about the owner without its place
         if global_only and is_sensitive(q):

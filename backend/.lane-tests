@@ -1,2 +1,2 @@
 tests/test_more_layouts.py::test_server
-tests/test_more_layouts.py::test_phone tests/test_more_layouts.py::test_every_page_has_its_own_name
+tests/test_more_layouts.py --deselect tests/test_more_layouts.py::test_server

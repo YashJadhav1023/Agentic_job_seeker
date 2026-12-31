@@ -766,13 +766,14 @@ class Submission:
 
     def new_message(self, lines) -> str:
         """What the page shows since the press, whatever its language or wording, "" unless it is certain that nothing was
-        sent: the same document, every filled answer still in the form and no request that can have carried it."""
+        sent: the same document, every filled answer still in the form and no request that can have carried it. A page that is
+        still at work, or that says its own sending broke, proves nothing."""
         lines = [t for t in (" ".join(str(x).split()) for x in lines) if re.search(r"[^\W\d_]{2}", t)]
         try:
             same = (self.token and self.page.url.split("#", 1)[0] == self.url and self.scope.evaluate("() => window.__ajsPressed || ''") == self.token)
         except Exception:  # noqa: BLE001
             return ""
-        if not lines or not same or not self.traffic.silent() or self.maybe_sent() or not self.untouched() or any(_WAIT_RX.search(x) for x in lines):
+        if not lines or not same or not self.traffic.silent() or self.maybe_sent() or not self.untouched() or any(_WAIT_RX.search(x) or _BROKE_RX.search(x) for x in lines):
             return ""
         return " ".join(dict.fromkeys(lines))[:240].strip()
 
@@ -847,6 +848,8 @@ MISSING_RX = re.compile(r"\b(?:required|mandatory|missing)\b[^.\n]{0,40}\b(?:fie
 # The page is still at work, so it may send later: no word about a refusal.
 _WAIT_RX = re.compile(r"\b(?:submitting|sending|processing|uploading|loading|saving|please wait|one moment|in progress|working on|bitte warten|wird (?:gesendet|\u00fcbermittelt|verarbeitet)|veuillez patienter|"
                       r"envoi en cours|un momento|espere|aguarde|enviando|attendere|invio in corso|een ogenblik|even geduld)\b|(?:\.\.\.|\u2026)\s*$", re.I)
+_BROKE_RX = re.compile(r"\b(?:try again|went wrong|errors? (?:has |have )?occurred|failed|timed? ?out|erneut versuchen|fehlgeschlagen|schiefgegangen|fehler (?:ist )?aufgetreten|r[e\u00e9]essayer|"
+                       r"erreur (?:est survenue|s['\u2019]est produite)|(?:se produjo|ha ocurrido) un error|ocorreu um erro|si \u00e8 verificato un errore|opnieuw proberen|er ging iets mis)\b", re.I)
 _ERROR_RX = re.compile(r"\b(?:required|invalid|missing|correct|error|must|please)\b", re.I)
 
 

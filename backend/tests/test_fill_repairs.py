@@ -92,8 +92,8 @@ PLACE = """<div class=row><label for=lo>Location *</label><input id=lo name=loc 
 
 
 def test_a_late_list_without_his_place_is_asked(run):
-    r, asked, kinds, _ = run(PLACE, {"loc": "Pune", "lat": "18.5"}, req=["loc", "lat"], script=place_list(["Pune, Somewhere Else, Narnia", "Punette, Fujian, China"]))
-    assert sent_nothing(r, kinds) and any("Punette, Fujian, China" in o for _, o in asked), (r, asked)
+    r, asked, kinds, _ = run(PLACE, {"loc": "Pune", "lat": "18.5"}, req=["loc", "lat"], script=place_list(["Pune, Somewhere Else, Narnia", "Pune, Fujian, China"]))
+    assert sent_nothing(r, kinds) and any("Pune, Fujian, China" in o for _, o in asked), (r, asked)
 
 
 def test_an_entry_that_only_stands_in_the_open_list_is_no_tag(browser):  # noqa: F811
@@ -124,6 +124,7 @@ def test_two_ways_to_give_the_resume_are_no_steps(browser):  # noqa: F811
             page.set_content(f"<form><label>Name *<input data-ajs=e1 name=n value=x></label>{TABS.format(a='First', b='Second', one=one, two='<label>Paste it here *<textarea name=t></textarea></label>')}</form>")
             assert page.evaluate(blanks._OPEN_TAB_JS, []) == opened and bool(page.evaluate("() => window.opened2")) == bool(opened)
             page.evaluate("() => { window.opened2 = 0; }")
+        page.locator("[name=c]").evaluate("e => { e.value = 'Pune'; }")
         assert page.evaluate(blanks._OPEN_TAB_JS, ["Second"]) == ""
     finally:
         page.close()
@@ -180,8 +181,8 @@ def phone(browser, monkeypatch):  # noqa: F811
 
 
 def test_phone_a_late_list_without_his_place_is_asked_and_the_box_is_empty(phone):
-    seen = phone(PLACE, {"loc": "Pune", "lat": "18.5"}, req=["loc", "lat"], script=place_list(["Pune, Somewhere Else, Narnia", "Punette, Fujian, China"]))
-    assert seen["held"]["loc"] == "" and any("Punette, Fujian, China" in o for _, o in seen["asked"]), seen
+    seen = phone(PLACE, {"loc": "Pune", "lat": "18.5"}, req=["loc", "lat"], script=place_list(["Pune, Somewhere Else, Narnia", "Pune, Fujian, China"]))
+    assert seen["held"]["loc"] == "" and any("Pune, Fujian, China" in o for _, o in seen["asked"]), seen
 
 
 def test_phone_a_place_box_without_a_list_keeps_its_text(phone):

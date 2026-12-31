@@ -110,6 +110,18 @@ def test_the_made_filter_is_shown_but_never_written_into_the_file(client):
     assert "nurse" in client.get("/api/v1/profile", headers=H).json()["title_filter"]["include"]
 
 
+def test_the_guided_questions_can_be_saved_while_the_filter_follows_the_titles(client, fresh):
+    import guided_questions
+    fresh["search"]["keywords"] = ["Registered Nurse"]
+    fresh["autopilot"]["min_score"] = "high"  # repaired when it is read, too
+    core.PROFILE_PATH.write_text(yaml.safe_dump(fresh, sort_keys=False), encoding="utf-8")
+    once = core.load_profile()
+    assert profile_settings.effective(once) == once != core.stored_profile()
+    answers = {"years": 4}
+    assert guided_questions.save(answers, guided_questions.preview(once, answers)["review"])["saved"]
+    assert _saved()["search"]["title_include"] == profile_settings.SAMPLE_INCLUDE and _saved()["autopilot"]["min_score"] == "high"
+
+
 @pytest.mark.parametrize("section,name,value", [
     ("search", "title_include", "c++ (senior"), ("search", "title_exclude", "senior|"), ("search", "locations", {"city": "Pune"}),
     ("autopilot", "min_score", "high"), ("autopilot", "min_score", 400), ("autopilot", "send_window", "9 to 5"), ("autopilot", "send_days", ["someday"]),

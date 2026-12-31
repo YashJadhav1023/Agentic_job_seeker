@@ -693,7 +693,9 @@ FILL = r"""(() => {
     const el = it.el, typable = el.tagName === 'INPUT' && !el.readOnly, was = el.tagName === 'INPUT' ? el.value : '';
     if (!safeClick(el)) return false;
     const before = new Set(find('[role=option],[role=listbox] li').filter(vis)), drawn = new Set(find(LEAF).filter(vis));
-    const read = () => optionsNow(el, before, drawn);
+    const read = () => optionsNow(el, before, drawn), since = Date.now();
+    // He tapped or typed while the script worked, and the cursor stands in this very box: his next letter must land in it.
+    const here = () => typable && (owner.at || 0) >= since && cursor() === el;
     // A list in a dialog of its own: while it is open the page reader sees that dialog only, and a search box in it.
     const popup = () => byIds(el, 'aria-controls').filter(b => vis(b) && !b.contains(el)), asks = () => [...(el.labels || []), ...byIds(el, 'aria-labelledby').filter(x => x !== el)].map(x => clean(x.innerText)).join('|'), asked0 = asks();
     enter(el);
@@ -729,7 +731,7 @@ FILL = r"""(() => {
     const consent = opts.some(o => I_AGREE.test(fold(o.text)));
     if (consent) hit = null;
     const search = typable ? el : popup().flatMap(b => [...b.querySelectorAll('input')]).find(x => vis(x) && /^(?:text|search)$/.test(x.type) && !x.readOnly);
-    if (a && !hit && search && !consent && !kept(it) && String(a.value).length <= 80) {
+    if (a && !hit && search && !consent && !kept(it) && !here() && String(a.value).length <= 80) {
       const old = opts.map(x => x.text).join('|');
       write(search, String(a.value));
       const now = await settle(read, 1800, old);
@@ -748,7 +750,8 @@ FILL = r"""(() => {
     }
     if (kept(it)) return false;
     if (typable && el.value !== was) write(el, was);
-    else if (!typable && search && search.value) write(search, '');
+    if (here()) return false;
+    if (!typable && search && search.value) write(search, '');
     if (isOpen(el) && !typable) press(el);  // the same control closes its own list; Escape could close the whole dialog
     else if (!typable && read().length && !el.hasAttribute('aria-expanded')) press(el);
     leave(el);

@@ -5,6 +5,7 @@ import pytest
 import career_apply_blanks as blanks
 import career_apply_browser as cb
 import career_apply_js as js
+import copilot
 import more_layout_pages as pages
 import test_more_layouts as more
 import test_unusual_layouts as ul
@@ -196,3 +197,20 @@ def test_phone_a_list_that_never_arrives_is_named(phone):
                  {"lv": "Intermediate"}, LEVEL, req=["lv"], script="G.lv = () => ''; $('b1').onclick = () => { m1.hidden = !m1.hidden; $('b1').setAttribute('aria-expanded', String(!m1.hidden)); };")
     names = [q for q, _ in seen["asked"]] + [m["label"] for m in seen["manual"]]
     assert "lv" in seen["empty"] and any("Linux level" in n for n in names) and not any("Loading..." in o for _, o in seen["asked"]), seen
+
+
+def test_phone_the_cursor_stays_where_the_owner_put_it_while_a_list_is_awaited(browser):  # noqa: F811
+    """He taps the box while the script waits for its list, and types a moment later: nothing of his text may be lost."""
+    page = browser.new_page()
+    try:
+        page.set_content("""<form><label for=n>Full name *</label><input id=n><label for=m>Email *</label><input id=m type=email>
+          <label for=x>City *</label><input id=x role=combobox aria-expanded=false aria-controls=l><ul id=l role=listbox hidden></ul><button>Submit application</button></form>""")
+        page.evaluate(copilot._build_autofill_js({}, []))
+        page.wait_for_timeout(400)
+        page.click("#x")
+        page.wait_for_timeout(1500)
+        page.keyboard.type("Nagpur")
+        page.wait_for_timeout(300)
+        assert page.input_value("#x") == "Nagpur"
+    finally:
+        page.close()

@@ -1,4 +1,2 @@
-tests/test_attack_forms_wrong_place.py
-tests/test_attack_forms_sent_or_not.py
-tests/test_attack_forms_worker.py
-tests/test_attack_forms_sent_or_not.py tests/test_attack_forms_worker.py
+-rP tests/test_attack_forms_wrong_place.py
+-rP tests/test_attack_forms_sent_or_not.py

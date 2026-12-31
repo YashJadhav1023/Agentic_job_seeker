@@ -4851,6 +4851,27 @@ def apply_one(ctx, job: dict, F: dict, dry: bool, ask=None, shot_dir: Path = SHO
                 res.pop("reason_code", None)
                 res.update(status="login", reason="needs an account / login")
 
+        def form_from_here():
+            """The form after a sign-in: from the page it ended on, else from the posting. Career portals often end a
+            sign-in on their own home page (Candidate Home), or on another host. -> (page, scope, descs)"""
+            now, found, fields = _reach_form(ctx, page, job, res, check_title=False, drawer=drawer, on_stage=mark)
+            opened_pages.add(now)
+            if (found is None and platform == "career" and not res["submission_attempted"]
+                    and res.get("status") not in ("login", "captcha", "already_applied", "applied")
+                    and not _stop_requested() and now.url.split("#", 1)[0] != entry.split("#", 1)[0]
+                    and not res.get("resume_action") and not _blockers(now).get("password")):
+                try:
+                    now.goto(entry, wait_until="domcontentloaded", timeout=NAVIGATION_TIMEOUT_MS)
+                    settle(now, 6000, 700)
+                    _dismiss_cookies(now)
+                    res.pop("reason_code", None)
+                    res.update(status="error", reason="")
+                    now, found, fields = _reach_form(ctx, now, job, res, check_title=False, drawer=drawer, on_stage=mark)
+                    opened_pages.add(now)
+                except Exception:  # noqa: BLE001 - the stop below says where it ended
+                    pass
+            return now, found, fields
+
         if scope is None and res["status"] in ("login", "captcha") and not res["submission_attempted"]:
             # Validate the destination before any automated account action. A manual-only
             # handoff can also be requested when the initial navigation did not complete.
@@ -4864,32 +4885,14 @@ def apply_one(ctx, job: dict, F: dict, dry: bool, ask=None, shot_dir: Path = SHO
                 if res.get("reason_code") == "human_verification":
                     res.pop("reason_code")
                 res.update(status="error", reason="")
-                page, scope, descs = _reach_form(ctx, page, job, res, check_title=False, drawer=drawer, on_stage=mark)
-                if page not in opened_pages:
-                    opened_pages.add(page)
-                if (scope is None and platform == "career" and not res["submission_attempted"]
-                        and res.get("status") not in ("login", "captcha", "already_applied", "applied")
-                        and not _stop_requested()
-                        and page.url.split("#", 1)[0] != entry.split("#", 1)[0]
-                        and not res.get("resume_action") and not _blockers(page).get("password")):
-                    # Career portals (Workday, SuccessFactors, iCIMS, etc.) often redirect to Candidate Home after sign-in; return to the posting once.
-                    try:
-                        page.goto(entry, wait_until="domcontentloaded", timeout=NAVIGATION_TIMEOUT_MS)
-                        settle(page, 6000, 700)
-                        _dismiss_cookies(page)
-                        res.update(status="error", reason="")
-                        page, scope, descs = _reach_form(ctx, page, job, res, check_title=False, drawer=drawer, on_stage=mark)
-                        opened_pages.add(page)
-                        # A sign-up that ends on "now sign in": the posting asks again, and the saved login is there now.
-                        if (scope is None and res.get("status") == "login" and ok == "account" and not res["submission_attempted"]
-                                and not _stop_requested() and own_account() == "ok"):
-                            settle(page, 6000, 700)
-                            res.pop("account_issue", None)
-                            res.update(status="error", reason="")
-                            page, scope, descs = _reach_form(ctx, page, job, res, check_title=False, drawer=drawer, on_stage=mark)
-                            opened_pages.add(page)
-                    except Exception:  # noqa: BLE001
-                        pass
+                page, scope, descs = form_from_here()
+                # A sign-up that ends on "now sign in": the posting asks again, and the saved login is there now.
+                if (scope is None and res.get("status") == "login" and ok == "account" and not res["submission_attempted"]
+                        and not res.get("resume_action") and not _stop_requested() and own_account() == "ok"):
+                    settle(page, 6000, 700)
+                    res.pop("account_issue", None)
+                    res.update(status="error", reason="")
+                    page, scope, descs = form_from_here()
                 if scope is None:
                     b_after = _blockers(page)
                     if res.get("status") == "login":
@@ -5031,17 +5034,7 @@ def apply_one(ctx, job: dict, F: dict, dry: bool, ask=None, shot_dir: Path = SHO
                 if how == "account":  # the bot signed up / in: the page moved on, find the form again
                     settle(page, 6000, 700)
                     res.update(status="error", reason="")
-                    page, scope, descs = _reach_form(ctx, page, job, res, check_title=False, drawer=drawer, on_stage=mark)
-                    if page not in opened_pages:
-                        opened_pages.add(page)
-                    if (scope is None and platform == "career" and res.get("status") not in ("login", "captcha", "already_applied", "applied")
-                            and not res["submission_attempted"] and not _stop_requested() and page.url.split("#", 1)[0] != entry.split("#", 1)[0]):
-                        page.goto(entry, wait_until="domcontentloaded", timeout=NAVIGATION_TIMEOUT_MS)  # the sign-in ended on the portal's own home page
-                        settle(page, 6000, 700)
-                        _dismiss_cookies(page)
-                        res.update(status="error", reason="")
-                        page, scope, descs = _reach_form(ctx, page, job, res, check_title=False, drawer=drawer, on_stage=mark)
-                        opened_pages.add(page)
+                    page, scope, descs = form_from_here()
                     if scope is None:
                         b_after = _blockers(page)
                         print(

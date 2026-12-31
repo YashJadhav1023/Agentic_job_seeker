@@ -42,7 +42,7 @@ def settle(minutes: float = STALE_MIN) -> int:
         for m in _rows(db):
             new += alerts.queue(f"unsure:{m['kind']}:{m['id']}", "Was this message sent?",
                                 f"The connection ended while a message to {m['to']} was going out. It is not sent again by itself. "
-                                f"{m['check']} Then answer under Tools, 'decide message'.", db=db, kind="message_unknown")
+                                f"{m['check']} Then open the app and tap Sent or Not sent.", db=db, kind="message_unknown")
     return new
 
 

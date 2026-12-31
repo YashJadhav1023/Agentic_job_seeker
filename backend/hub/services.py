@@ -36,7 +36,7 @@ def down(name: str, reason: str, profile: dict | None = None, *, after: int = 1)
     try:
         cur = state(name)
         cur = {"since": cur.get("since") or core.now_iso(), "reason": str(reason)[:200],
-               "failures": int(cur.get("failures") or 0) + 1}
+               "failures": int(cur.get("failures") or 0) + 1, "after": after}
         core.kv_set(_key(name), cur)
         if cur["failures"] >= after:
             title, meaning = TEXTS.get(name, (f"{name} is not working", ""))
@@ -76,5 +76,5 @@ def check_disk(profile: dict | None = None) -> None:
 
 
 def down_now() -> dict:
-    """{name: state} of every service that does not work, for the status screen."""
-    return {n: s for n in TEXTS if (s := state(n))}
+    """{name: state} of every service the owner was told about, for the status screen: one failure of a site is no outage yet."""
+    return {n: s for n in TEXTS if (s := state(n)) and int(s.get("failures") or 0) >= int(s.get("after") or 1)}

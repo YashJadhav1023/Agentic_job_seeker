@@ -229,21 +229,41 @@ def _maybe(cands: list, mail: dict) -> list:
     return out
 
 
+def _mail_key(mail: dict) -> str:
+    subject = " ".join(str(mail["subject"]).split())[:120]
+    return hashlib.sha256((mail["message_id"] or f"{subject}|{mail['sent_at']}").encode()).hexdigest()[:16]
+
+
 def _ask(c: dict, mail: dict, profile: dict) -> None:
     """Keep the mail with the attempt: the review card then asks 'Is this for this job?', answered with one tap."""
     import alerts
     subject = " ".join(str(mail["subject"]).split())[:120]
-    key = hashlib.sha256((mail["message_id"] or f"{subject}|{mail['sent_at']}").encode()).hexdigest()[:16]
-    receipt = {"subject": subject, "from": parseaddr(mail["sender"])[1][:120],
+    key = _mail_key(mail)
+    receipt = {"key": key, "subject": subject, "from": parseaddr(mail["sender"])[1][:120],
                "at": datetime.fromtimestamp(mail["sent_at"], timezone.utc).isoformat(timespec="seconds")}
     with core.db() as db:
         changed = db.execute("UPDATE application_tasks SET result=? WHERE id=? AND state=?",
                              (json.dumps({**c["result"], "maybe_receipt": receipt}), c["task_id"], c["state"])).rowcount
         if changed:
             alerts.queue(f"maybe_receipt:{c['task_id']}:{key}", "Is this for this job?",
-                         f"{c['company']}: \"{subject}\" may confirm your application for {c['title']}. Open Review and tap Applied or Not sent.",
+                         f"{c['company']}: \"{subject}\" may confirm your application for {c['title']}. Open the job and tap Yes or No.",
                          db=db, kind="review", job_id=c["job_id"])
     c["result"]["maybe_receipt"] = receipt
+
+
+def refuse_receipt(db, job_id: int) -> bool:
+    """The owner says the offered mail is not for this job: the attempt stays open and this mail is not offered for it again."""
+    row = db.execute("SELECT id,result FROM application_tasks WHERE job_id=? ORDER BY id DESC LIMIT 1", (job_id,)).fetchone()
+    try:
+        result = json.loads((row["result"] if row else "") or "{}")
+    except ValueError:
+        return False
+    receipt = result.pop("maybe_receipt", None) if isinstance(result, dict) else None
+    if not receipt:
+        return False
+    result["not_receipts"] = [*result.get("not_receipts", []), receipt.get("key") or receipt.get("at")][-50:]
+    db.execute("UPDATE application_tasks SET result=? WHERE id=?", (json.dumps(result), row["id"]))
+    return True
 
 
 OPEN_STATES = ("form_unconfirmed", "needs_review")
@@ -329,7 +349,7 @@ def reconcile(profile: dict, days: int = 14, imap_factory=None, now=time.time) -
             out["confirmed"].append(c["job_id"])
         elif not c:
             for maybe in _maybe(everyone, mail):
-                if not maybe["result"].get("maybe_receipt"):
+                if not maybe["result"].get("maybe_receipt") and _mail_key(mail) not in maybe["result"].get("not_receipts", []):
                     _ask(maybe, mail, profile)
     out["skipped"] = len(cands) - len(out["confirmed"])
     return out

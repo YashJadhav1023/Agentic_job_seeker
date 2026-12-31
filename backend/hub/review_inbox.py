@@ -570,9 +570,9 @@ def _platform_for(job: dict, task: dict | None) -> str:
 
 
 def act(action: str, job_ids, dry_run: bool | None = None, *, task_ids: dict | None = None) -> dict:
-    """Apply an owner review action (retry, skip, mark_applied, not_applied) to up to 100 job IDs."""
-    if action not in ("retry", "skip", "mark_applied", "not_applied"):
-        raise ValueError("action must be retry, skip, mark_applied, or not_applied")
+    """Apply an owner review action to up to 100 job IDs. not_this_mail: the offered receipt mail belongs to another job."""
+    if action not in ("retry", "skip", "mark_applied", "not_applied", "not_this_mail"):
+        raise ValueError("action must be retry, skip, mark_applied, not_applied, or not_this_mail")
     ids = selected_apply.job_ids(job_ids)
     placeholders = ",".join("?" for _ in ids)
     with core.db() as db:
@@ -594,6 +594,17 @@ def act(action: str, job_ids, dry_run: bool | None = None, *, task_ids: dict | N
             skipped.append({"job_id": jid, "reason": "unknown job"})
         else:
             known_ids.append(jid)
+
+    if action == "not_this_mail":
+        import apply_confirm
+        with core.db() as db:
+            db.execute("BEGIN IMMEDIATE")
+            for jid in known_ids:
+                if apply_confirm.refuse_receipt(db, jid):
+                    done.append(jid)
+                else:
+                    skipped.append({"job_id": jid, "reason": "no mail is waiting for an answer"})
+        return {"done": done, "skipped": skipped, "run_id": None}
 
     if action == "skip":
         now = core.now_iso()

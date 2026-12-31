@@ -89,12 +89,16 @@ class FakeModel:
         return {"match": -1}
 
 
+# Built once from the constant word tables in the code, never from an answer: building them again for each case took minutes.
+FIXED = {"_phrases", "_phrase_words", "_identity_table", "_identity_around", "_patterns"}
+
+
 def _forget():
     """Drop per-process caches, so that no case or mode sees what an earlier one learned."""
     for module in list(sys.modules.values()):
         if str(getattr(module, "__file__", None) or "").startswith(HUB):
-            for value in list(vars(module).values()):
-                if callable(getattr(value, "cache_clear", None)):
+            for name, value in list(vars(module).items()):
+                if name not in FIXED and callable(getattr(value, "cache_clear", None)):
                     value.cache_clear()
     getattr(form_qa, "_LLM_CHECKS", {}).clear()
 

@@ -177,7 +177,7 @@ def apply_limits(p: dict):
 def daily_cap_message(cap: int) -> str:
     """Owner-facing notice when the profile's daily total application cap is reached."""
     noun = "application" if cap == 1 else "applications"
-    return f"Daily cap reached: {cap} {noun} today. Sending resumes tomorrow. Change the cap in Profile > Limits."
+    return f"Daily cap reached: {cap} {noun} today. Sending resumes tomorrow. Change the limit in Profile > Daily limit."
 
 
 def _claim_daily_kv(c: sqlite3.Connection, key: str, today: str) -> bool:

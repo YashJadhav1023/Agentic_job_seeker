@@ -99,12 +99,32 @@ class _World {
     this.runningCalm = false,
     this.practice = false,
     this.noQueue = false,
+    this.decide = false,
+    this.servicesDown = false,
+    this.noLimit = false,
+    this.waits = false,
+    this.oldServer = false,
   });
 
   final bool noRuns;
   final bool runningCalm;
   final bool practice;
   final bool noQueue;
+
+  /// Messages of unknown delivery, old jobs of an outage, a likely receipt.
+  final bool decide;
+
+  /// Gmail, the AI and the disk of the server.
+  final bool servicesDown;
+
+  /// The owner turned the limit on applications off.
+  final bool noLimit;
+
+  /// LinkedIn has a break, so a saved answer is not used at once.
+  final bool waits;
+
+  /// A server without the parts that came with the no-limit switch.
+  final bool oldServer;
 
   final _Net net;
 
@@ -255,6 +275,99 @@ final _shots = <_Shot>[
   const _Shot('job-unconfirmed', '/jobs?stage=review&job_id=203'),
   const _Shot('job-company-site', '/jobs?stage=review&job_id=204'),
   const _Shot('job-error', '/jobs?stage=review&job_id=207'),
+
+  // What only the owner can decide, and what is paused
+  const _Shot('decide-home', '/', world: _World(decide: true, noQueue: true)),
+  const _Shot(
+    'decide-home-calm',
+    '/',
+    world: _World(decide: true, quiet: true),
+  ),
+  _Shot(
+    'decide-home-bell',
+    '/',
+    world: const _World(decide: true, servicesDown: true),
+    steps: (t) => _tap(t, _key('home-bell')),
+  ),
+  const _Shot('decide-page', '/decisions', world: _World(decide: true)),
+  _Shot(
+    'decide-not-sent',
+    '/decisions',
+    world: const _World(decide: true),
+    steps: (t) => _tap(t, _key('not-sent-email-31')),
+  ),
+  _Shot(
+    'decide-retry-all',
+    '/decisions',
+    world: const _World(decide: true),
+    steps: (t) => _tap(t, _key('outage-retry-all')),
+  ),
+  _Shot(
+    'decide-retry-maybe',
+    '/decisions',
+    world: const _World(decide: true),
+    steps: (t) => _tap(t, _key('outage-retry-409')),
+  ),
+  const _Shot(
+    'receipt-jobs',
+    '/jobs?stage=review',
+    world: _World(decide: true),
+  ),
+  const _Shot(
+    'receipt-job',
+    '/jobs?stage=review&job_id=203',
+    world: _World(decide: true),
+  ),
+  _Shot(
+    'receipt-mail',
+    '/jobs?stage=review',
+    world: const _World(decide: true),
+    steps: (t) => _tap(t, _key('receipt-look')),
+  ),
+  const _Shot(
+    'service-home',
+    '/',
+    world: _World(servicesDown: true, quiet: true),
+  ),
+  const _Shot('limit-profile', '/settings/profile?section=limits'),
+  const _Shot(
+    'limit-profile-none',
+    '/settings/profile?section=limits',
+    world: _World(noLimit: true),
+  ),
+  const _Shot(
+    'limit-profile-old',
+    '/settings/profile?section=limits',
+    world: _World(oldServer: true),
+  ),
+  const _Shot(
+    'limit-home-none',
+    '/',
+    world: _World(noLimit: true, quiet: true),
+  ),
+  const _Shot(
+    'limit-schedule-none',
+    '/runs?view=schedule',
+    world: _World(noLimit: true),
+  ),
+  const _Shot('limit-report-none', '/status', world: _World(noLimit: true)),
+  _Shot(
+    'answer-saved',
+    '/jobs?stage=review&job_id=202',
+    world: const _World(waits: true),
+    steps: (t) async {
+      final field = _key('review-question-answer-3');
+      await _reveal(t, field);
+      await t.enterText(field, '4');
+      await _settle(t);
+      await _tap(t, _buttons<NrSheet>(RegExp('^Save')));
+    },
+  ),
+  _Shot(
+    'review-selected',
+    '/jobs?stage=review',
+    steps: (t) => _tap(t, _key('review-select-all:answer')),
+  ),
 
   // Activity
   const _Shot('runs', '/runs'),
@@ -2544,6 +2657,9 @@ class _FakeServer {
   final _World world;
   final _held = <Completer<http.Response>>[];
 
+  /// Questions that were answered in this picture.
+  final _answered = <Object?>{};
+
   late final client = MockClient((request) {
     switch (world.net) {
       case _Net.loading:
@@ -2636,11 +2752,25 @@ class _FakeServer {
                 },
                 'safety': {'confirmed_by_user': false},
               }
-            : _profile(),
+            : {
+                ..._profile(),
+                'limits': {
+                  'max_applies_per_day_total': world.noLimit ? null : 40,
+                },
+                'autopilot': {
+                  ..._profile()['autopilot'] as Map<String, dynamic>,
+                  'career_apply_max_per_day': world.noLimit ? null : 25,
+                },
+              },
         'yaml': 'applicant:\n  name: Asha Rao\n',
+        if (!world.oldServer) 'version': 'f1x7ure',
         'autopilot': _profile()['autopilot'],
       },
       '/form-questions' => {'questions': _questions(request.url)},
+      '/form-questions/answer' => () {
+        _answered.add((jsonDecode(request.body) as Map)['id']);
+        return {'saved': true};
+      }(),
       '/today' => _todayActivity(),
       '/accounts' => {'platforms': _sessions},
       '/resume' => {
@@ -2756,6 +2886,9 @@ class _FakeServer {
 
   dynamic _callTool(String name, Map<String, dynamic> args) => switch (name) {
     'hub_status' => _status(),
+    'waiting_decisions' => world.decide ? _decisions : const {},
+    'decide_message' => {'ok': true, ...args},
+    'retry_outage_jobs' => {'done': args['job_ids'], 'skipped': const []},
     'list_jobs' => _listJobs(args),
     'list_hr_contacts' => {'contacts': _empty ? const [] : _contacts},
     'alarm_list' =>
@@ -2829,7 +2962,7 @@ class _FakeServer {
     'today': {
       'applications': _empty || world.newUser ? 0 : (world.quiet ? 6 : 9),
       'emails_sent': _empty || world.newUser ? 0 : 14,
-      'caps': {'applications': 40, 'emails': 50},
+      'caps': {'applications': world.noLimit ? null : 40, 'emails': 50},
     },
     'autopilot': {
       'stopped': world.paused,
@@ -2867,6 +3000,31 @@ class _FakeServer {
       'model': 'example-model',
       'byok_provider': '',
       'byok_saved': false,
+      if (world.servicesDown)
+        'breaker': {
+          'state': 'open',
+          'failures': 5,
+          'open_until':
+              _now.add(const Duration(minutes: 12)).millisecondsSinceEpoch /
+              1000,
+          'last_kind': 'timeout',
+        },
+    },
+    if (!world.servicesDown && !world.oldServer) 'services_down': const {},
+    if (world.servicesDown) ...{
+      'disk_free_mb': 412,
+      'services_down': {
+        'mail': {
+          'since': _today(.9),
+          'reason': 'Gmail could not be reached (TimeoutError).',
+          'failures': 2,
+        },
+        'disk': {
+          'since': _today(.8),
+          'reason': '412 MB are free.',
+          'failures': 3,
+        },
+      },
     },
     'chromium_installed': true,
     'commit': 'f1x7ure00000',
@@ -2892,7 +3050,30 @@ class _FakeServer {
   };
 
   Map<String, dynamic> _reviewData() {
-    final items = _calm ? const <Map<String, dynamic>>[] : _reviewItems;
+    final items = _calm
+        ? const <Map<String, dynamic>>[]
+        : [
+            for (final item in _reviewItems)
+              {
+                ...item,
+                if (world.waits && item['id'] == 202) ...{
+                  'reason': 'Not sent: 1 answer missing.',
+                  'retry_blocked_reason':
+                      'LinkedIn asked for a break. You can retry later today.',
+                },
+                if (world.decide && item['id'] == 203) ...{
+                  'reason':
+                      'Is this for this job? careers@meridian.example wrote.',
+                  'maybe_receipt': {
+                    'subject': 'Thank you for applying to Meridian Bank',
+                    'from': 'careers@meridian.example',
+                    'at': DateTime.parse(_past(1, 16, 20))
+                        .toUtc()
+                        .toIso8601String(),
+                  },
+                },
+              },
+          ];
     final counts = <String, int>{};
     for (final item in items) {
       counts.update('${item['need']}', (n) => n + 1, ifAbsent: () => 1);
@@ -2901,7 +3082,11 @@ class _FakeServer {
   }
 
   List<Map<String, Object?>> _questions(Uri url) {
-    final pending = _calm ? const <Map<String, Object?>>[] : _pendingQuestions;
+    final pending = [
+      if (!_calm)
+        for (final q in _pendingQuestions)
+          if (!_answered.contains(q['id'])) q,
+    ];
     if (url.queryParameters['all'] != 'true') return pending;
     return [...pending, if (!_empty) ..._savedAnswers];
   }
@@ -2999,6 +3184,44 @@ class _FakeServer {
     };
   }
 }
+
+/// The answer of `waiting_decisions`.
+final _decisions = {
+  'messages': [
+    {
+      'kind': 'email',
+      'id': 31,
+      'to': 'meera@bluepeak.example',
+      'at': _past(1, 17, 42),
+      'subject': 'Platform engineer with 6 years on Kubernetes and AWS',
+      'check': 'Look in Gmail\'s Sent folder.',
+    },
+    {
+      'kind': 'whatsapp',
+      'id': 12,
+      'to': '+91 00000 00012',
+      'at': _past(1, 11, 5),
+      'subject': null,
+      'check': 'Look in the WhatsApp chat.',
+    },
+  ],
+  'outage_jobs': [
+    for (final (id, title, company, maybe) in const [
+      (409, 'Senior DevOps Engineer', 'Lumen Retail', true),
+      (408, 'Cloud Engineer', 'Halcyon Games', false),
+      (407, 'Site Reliability Engineer', 'Copperline', false),
+      (406, 'Platform Engineer', 'Fernhill Software', false),
+    ])
+      {
+        'job_id': id,
+        'title': title,
+        'company': company,
+        'to': 'jobs@example.com',
+        'at': _past(9, 14, 20),
+        'maybe_sent': maybe,
+      },
+  ],
+};
 
 final _attention = [
   {

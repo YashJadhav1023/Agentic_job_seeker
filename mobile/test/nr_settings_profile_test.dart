@@ -449,7 +449,7 @@ void main() {
       expect(first.hitTestable(), findsOne);
       expect(t.getRect(first).top, greaterThan(88), reason: 'below the header');
       expect(
-        find.text('Scheduled autopilot sends real applications'),
+        find.text('Scheduled runs send real applications'),
         findsOne,
       );
     });

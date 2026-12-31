@@ -45,6 +45,8 @@ class _PendingQuestionsScreenState
   /// The question a form waits for can also be in the saved list. It is shown
   /// once, where it can still reach the form.
   static bool _sameQuestion(Map<String, dynamic> live, Map<String, dynamic> q) {
+    // Newer servers put the live ones in both lists.
+    if (q['attention_id'] case final id?) return id == live['id'];
     String plain(Object? v) =>
         '${v ?? ''}'.toLowerCase().replaceAll(RegExp(r'[\s*:?]+'), ' ').trim();
     final key = '${live['qkey'] ?? ''}'.trim();

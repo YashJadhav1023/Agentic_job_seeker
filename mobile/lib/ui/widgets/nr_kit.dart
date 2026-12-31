@@ -3194,6 +3194,18 @@ class NrSheet extends StatelessWidget {
         ],
       ),
     );
+    final words = Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Semantics(
+          header: true,
+          child: Text(title, style: nrType(context, NrType.text, strong: true)),
+        ),
+        if (subtitle != null && !veryLarge) Text(subtitle!, style: small),
+      ],
+    );
+    // A very long title must leave room for the rest: it scrolls by itself.
+    final longTitle = title.length + (subtitle?.length ?? 0) > 100;
     return ConstrainedBox(
       constraints: BoxConstraints(
         maxHeight: MediaQuery.sizeOf(context).height - s56,
@@ -3224,20 +3236,15 @@ class NrSheet extends StatelessWidget {
                 child: Row(
                   children: [
                     Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Semantics(
-                            header: true,
-                            child: Text(
-                              title,
-                              style: nrType(context, NrType.text, strong: true),
-                            ),
-                          ),
-                          if (subtitle != null && !veryLarge)
-                            Text(subtitle!, style: small),
-                        ],
-                      ),
+                      child: longTitle
+                          ? ConstrainedBox(
+                              constraints: BoxConstraints(
+                                maxHeight:
+                                    MediaQuery.sizeOf(context).height * .25,
+                              ),
+                              child: SingleChildScrollView(child: words),
+                            )
+                          : words,
                     ),
                     NrIconButton(
                       icon: 'x',

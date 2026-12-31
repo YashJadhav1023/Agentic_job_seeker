@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
+import '../../state/decisions.dart';
 import '../../state/providers.dart';
 import '../theme.dart';
 import '../widgets/common.dart';
@@ -639,7 +640,11 @@ class StatusScreen extends ConsumerWidget {
     final unproven = checks.where((c) => c.ok && !c.proven).toList();
     final fine = checks.where((c) => c.ok && c.proven).toList();
     final slots = _n(runs['max_parallel']);
-    String? of(Object? cap) => cap is num ? 'of ${_n(cap)}' : null;
+    String? of(String key) => caps[key] is num
+        ? 'of ${_n(caps[key])}'
+        : hasNoLimit(s, key)
+        ? 'no limit'
+        : null;
     return [
       Text(
         problems.length > 1
@@ -667,9 +672,9 @@ class StatusScreen extends ConsumerWidget {
           (
             _n(today['applications']),
             'applied today',
-            of(caps['applications']),
+            of('applications'),
           ),
-          (_n(today['emails_sent']), 'emails today', of(caps['emails'])),
+          (_n(today['emails_sent']), 'emails today', of('emails')),
           (
             ((runs['running'] as List?) ?? const []).length,
             'running now',

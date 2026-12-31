@@ -3,10 +3,12 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
 import '../../models/automation_status.dart';
+import '../../state/decisions.dart';
 import '../../state/providers.dart';
 import '../theme.dart';
 import '../widgets/attention_banner.dart';
 import '../widgets/common.dart';
+import '../widgets/decision_widgets.dart';
 import '../widgets/direct_update.dart';
 import '../widgets/lucide_icon.dart';
 import '../widgets/nextrole.dart';
@@ -90,6 +92,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
     ref.invalidate(queueProvider);
     ref.invalidate(pendingQuestionsProvider);
     ref.invalidate(reviewProvider);
+    ref.invalidate(waitingDecisionsProvider);
     try {
       await ref.refresh(statusProvider.future).then<void>((_) {});
     } catch (_) {
@@ -196,6 +199,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
               ),
               ...old,
               _NeedsYouBlock(urgent: waiting.requests > 0),
+              _PausedServices(data),
               if (setup.incomplete) ...[
                 _BrokenStep(setup, filled: !waiting.any),
                 const SizedBox(height: nrBlockGap),
@@ -271,20 +275,23 @@ class _Waiting {
   _Waiting(WidgetRef ref)
     : requests = ref.watch(attentionProvider).value?.length ?? 0,
       jobs = reviewNeedsCount(ref.watch(reviewProvider).value) ?? 0,
-      questions = _openQuestions(ref);
+      questions = _openQuestions(ref),
+      messages =
+          ref.watch(waitingDecisionsProvider).value?.messages.length ?? 0;
   final int requests;
   final int jobs;
   final int questions;
 
-  int get total => requests + jobs + questions;
+  /// Messages that may or may not have gone out. Old jobs that can be tried
+  /// again are an offer and do not count.
+  final int messages;
+
+  int get total => requests + jobs + questions + messages;
   bool get any => total > 0;
 }
 
 /// Form questions still without an answer.
-int _openQuestions(WidgetRef ref) =>
-    (ref.watch(pendingQuestionsProvider).value ?? const [])
-        .where((q) => '${q['answer'] ?? ''}'.trim().isEmpty)
-        .length;
+int _openQuestions(WidgetRef ref) => openQuestionCount(ref) ?? 0;
 
 String _count(int n, String one, [String? many]) =>
     '$n ${n == 1 ? one : many ?? '${one}s'}';
@@ -379,6 +386,8 @@ class _NeedsYouBlock extends ConsumerWidget {
     final jobs = reviewNeedsCount(review.value) ?? 0;
     void openReview() => context.go('/jobs?stage=review');
     void openQuestions() => context.push('/questions');
+    final waiting = ref.watch(waitingDecisionsProvider);
+    final messages = waiting.value?.messages.length ?? 0;
     final jobsTitle = jobs == 1 ? '1 job needs you' : '$jobs jobs need you';
 
     final Widget? block;
@@ -439,9 +448,50 @@ class _NeedsYouBlock extends ConsumerWidget {
         actionKey: const ValueKey('home-answer'),
         onAction: openQuestions,
       );
+    } else if (messages > 0) {
+      block = NrNeedsYou(
+        key: const ValueKey('home-messages'),
+        title: unsureTitle(messages),
+        message:
+            'We don\'t know. Look where ${messages == 1 ? 'it' : 'they'} would be, then tell us.',
+        actionLabel: messages == 1 ? 'Check it' : 'Check them',
+        actionKey: const ValueKey('decide-messages'),
+        onAction: () => context.push('/decisions'),
+      );
     } else {
       block = null;
     }
+
+    final receipts = openReceipts(
+      review.value,
+      ref.watch(refusedReceiptsProvider),
+    );
+    final rows = [
+      if (receipts.isNotEmpty)
+        NrListRow(
+          key: const ValueKey('home-receipt'),
+          icon: 'mail',
+          tint: NrTint.needsYou,
+          title: receipts.length == 1
+              ? 'Is this mail for this job?'
+              : 'Are these ${receipts.length} mails for your jobs?',
+          subtitle: receipts.length == 1
+              ? [
+                  '${receipts.first['title'] ?? ''}'.trim(),
+                  '${receipts.first['company'] ?? ''}'.trim(),
+                ].where((s) => s.isNotEmpty).join(', ')
+              : 'A Yes marks the job as applied.',
+          onTap: receipts.length == 1
+              ? () => _askReceipt(context, receipts.first)
+              : openReview,
+        ),
+      ...decisionRows(
+        context,
+        waiting.value,
+        // Alone they are the orange block above.
+        withMessages: urgent || jobs > 0 || questions > 0,
+      ),
+    ];
 
     final failed = [
       if (review.hasError)
@@ -454,11 +504,20 @@ class _NeedsYouBlock extends ConsumerWidget {
           'Your open questions could not be loaded.',
           onRetry: () => ref.invalidate(pendingQuestionsProvider),
         ),
+      if (waiting.hasError)
+        NrPartError(
+          'Messages that may not have been sent could not be loaded.',
+          onRetry: () => ref.invalidate(waitingDecisionsProvider),
+        ),
     ];
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         if (block != null) ...[block, const SizedBox(height: nrBlockGap)],
+        if (rows.isNotEmpty) ...[
+          NrGroup(key: const ValueKey('home-decisions'), children: rows),
+          const SizedBox(height: nrBlockGap),
+        ],
         if (failed.isNotEmpty) ...[
           NrCard(
             padding: const EdgeInsets.symmetric(horizontal: s16, vertical: s8),
@@ -469,6 +528,22 @@ class _NeedsYouBlock extends ConsumerWidget {
       ],
     );
   }
+}
+
+void _askReceipt(BuildContext context, Map<String, dynamic> job) {
+  final messenger = ScaffoldMessenger.of(context);
+  showNrSheet<void>(
+    context,
+    builder: (context) => NrSheet(
+      title: 'One question',
+      card: false,
+      child: ReceiptQuestion(
+        job: job,
+        messenger: messenger,
+        onAnswered: () => Navigator.pop(context),
+      ),
+    ),
+  );
 }
 
 /// The orange block with both ways forward side by side, or one under the
@@ -549,6 +624,49 @@ class _JobsAndQuestions extends StatelessWidget {
   );
 }
 
+/// Shared services that are down or paused: what stands still, that it goes on
+/// by itself, and what the owner can do.
+class _PausedServices extends StatelessWidget {
+  const _PausedServices(this.data);
+  final Map<String, dynamic> data;
+
+  @override
+  Widget build(BuildContext context) {
+    final services = pausedServices(data);
+    if (services.isEmpty) return const SizedBox.shrink();
+    return Padding(
+      padding: const EdgeInsets.only(bottom: nrBlockGap),
+      child: NrGroup(
+        key: const ValueKey('home-paused'),
+        children: [
+          for (final service in services) _pausedRow(context, service),
+        ],
+      ),
+    );
+  }
+}
+
+Widget _pausedRow(
+  BuildContext context,
+  PausedService service, {
+  void Function(void Function() go)? leave,
+}) {
+  final route = service.route;
+  return NrListRow(
+    key: ValueKey('paused-${service.id}'),
+    icon: service.icon,
+    title: service.title,
+    subtitle: service.line,
+    onTap: route == null
+        ? null
+        : () {
+            final router = GoRouter.of(context);
+            void open() => router.push(route);
+            leave == null ? open() : leave(open);
+          },
+  );
+}
+
 /// Only when every list really loaded and is empty.
 class _CaughtUp extends ConsumerWidget {
   const _CaughtUp();
@@ -559,6 +677,7 @@ class _CaughtUp extends ConsumerWidget {
       ref.watch(reviewProvider),
       ref.watch(pendingQuestionsProvider),
       ref.watch(attentionProvider),
+      ref.watch(waitingDecisionsProvider),
     ];
     if (_Waiting(ref).any || lists.any((l) => l.hasError || !l.hasValue)) {
       return const SizedBox.shrink();
@@ -1033,13 +1152,14 @@ class _TodayTiles extends StatelessWidget {
       String key,
       String label,
       Object? value,
-      Object? cap,
       String icon,
       NrTint tint,
       int tab,
     ) {
       final count = value is num ? value.toInt() : null;
-      final limit = cap is num && cap > 0 ? cap : null;
+      final cap = caps[key];
+      final limit = cap is num && cap >= 0 ? cap : null;
+      final noLimit = hasNoLimit(data, key);
       final small = nrType(
         context,
         NrType.small,
@@ -1049,8 +1169,11 @@ class _TodayTiles extends StatelessWidget {
         key: ValueKey('cap:$key'),
         picture: nrLargeText(context)
             ? null
+            // Without a limit there is nothing to fill.
+            : limit == null || limit == 0
+            ? NrIconTile(icon, tint: tint)
             : NrRing(
-                value: count == null || limit == null ? null : count / limit,
+                value: count == null ? null : count / limit,
                 icon: icon,
                 tint: tint,
               ),
@@ -1069,7 +1192,10 @@ class _TodayTiles extends StatelessWidget {
                   semanticsLabel: count == null ? 'Not reported' : null,
                   style: nrType(context, NrType.text, strong: true),
                 ),
-                Text(limit == null ? 'no limit' : 'of $limit', style: small),
+                if (limit != null)
+                  Text('of $limit', style: small)
+                else if (noLimit)
+                  Text('no limit', style: small),
               ],
             ),
             Text(label, style: small),
@@ -1083,7 +1209,6 @@ class _TodayTiles extends StatelessWidget {
         'applications',
         'Applied today',
         today['applications'],
-        caps['applications'],
         'briefcase',
         NrTint.jobs,
         0,
@@ -1092,7 +1217,6 @@ class _TodayTiles extends StatelessWidget {
         'emails',
         'Emails today',
         today['emails_sent'],
-        caps['emails'],
         'mail',
         NrTint.people,
         1,
@@ -1957,7 +2081,8 @@ class _HomeAlertsSheet extends ConsumerWidget {
     final qCount = _openQuestions(ref);
     final review = ref.watch(reviewProvider);
     final pending = ref.watch(pendingQuestionsProvider);
-    final lists = [attention, review, pending];
+    final waiting = ref.watch(waitingDecisionsProvider);
+    final lists = [attention, review, pending, waiting];
     final unchecked = lists.any((l) => l.hasError);
     final checking = !unchecked && lists.any((l) => !l.hasValue);
     final reviewCount = reviewNeedsCount(review.value) ?? 0;
@@ -2010,8 +2135,12 @@ class _HomeAlertsSheet extends ConsumerWidget {
           subtitle: _reviewLine(review.value),
           onTap: () => open(() => router.go('/jobs?stage=review')),
         ),
+      ...decisionRows(context, waiting.value, before: navigator.pop),
     ];
     final paused = <Widget>[
+      if (status != null)
+        for (final service in pausedServices(status))
+          _pausedRow(context, service, leave: open),
       for (final entry in cooldowns.entries)
         NrListRow(
           key: ValueKey('alert-cooldown-${entry.key}'),
@@ -2041,6 +2170,7 @@ class _HomeAlertsSheet extends ConsumerWidget {
                   ref.invalidate(attentionProvider);
                   ref.invalidate(reviewProvider);
                   ref.invalidate(pendingQuestionsProvider);
+                  ref.invalidate(waitingDecisionsProvider);
                 },
               ),
             ),

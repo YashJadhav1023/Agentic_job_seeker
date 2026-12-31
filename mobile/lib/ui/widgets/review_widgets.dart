@@ -8,10 +8,12 @@ import 'package:go_router/go_router.dart';
 
 import '../../api/client.dart';
 import '../../models/application_launch.dart';
+import '../../state/decisions.dart';
 import '../../state/providers.dart';
 import '../theme.dart';
 import 'common.dart';
 import 'conversion.dart';
+import 'decision_widgets.dart';
 import 'job_widgets.dart';
 import 'lucide_icon.dart';
 import 'multi_item_input.dart';
@@ -20,6 +22,19 @@ import 'nextrole.dart';
 final reviewProvider = FutureProvider.autoDispose<Map<String, dynamic>>(
   (ref) => requireClient(ref).review(),
 );
+
+/// Every form question without an answer, the same number on Home and in the
+/// Jobs list. Null until the list has loaded, or when it did not. A question a
+/// form waits for right now is not one of them: it stands above as a request,
+/// and newer servers put it in both lists.
+int? openQuestionCount(WidgetRef ref) => ref
+    .watch(pendingQuestionsProvider)
+    .value
+    ?.where(
+      (q) =>
+          q['attention_id'] == null && '${q['answer'] ?? ''}'.trim().isEmpty,
+    )
+    .length;
 
 /// Single source of truth for "N jobs need you" on Home, Jobs tab and nav dot.
 int? reviewNeedsCount(Map<String, dynamic>? reviewData) {
@@ -118,24 +133,27 @@ String questionScopeLabel(Map<String, dynamic> q) {
   return scope;
 }
 
-/// One sentence telling the user exactly where the answers below are saved.
+/// One sentence telling the user exactly where the answers below are saved, or
+/// will be: before the server has them it never says "Saved".
 String answerScopeSummary(
   List<Map<String, dynamic>> questions,
-  Map<String, dynamic> job,
-) {
-  const mixed =
-      'Each answer is saved only for its matching company, country, or general field.';
+  Map<String, dynamic> job, {
+  bool saved = false,
+}) {
+  final verb = saved ? 'Saved' : 'Will be saved';
+  final mixed =
+      'Each answer ${saved ? 'is' : 'will be'} saved only for its matching company, country, or general field.';
   if (questions.isEmpty || !questions.every((q) => q.containsKey('scope'))) {
     return mixed;
   }
   final scopes = [for (final q in questions) '${q['scope'] ?? ''}'.trim()];
   final company = jobText(job, 'company', 'this company');
   if (scopes.every((s) => s.isEmpty)) {
-    return 'Saved for every later form that asks the same thing.';
+    return '$verb for every later form that asks the same thing.';
   }
   if (scopes.any((s) => s.isEmpty) || scopes.toSet().length != 1) return mixed;
   if (scopes.first.endsWith('@__unknown_location__')) {
-    return 'Saved for $company only — location unknown, so this answer will not be reused on other countries.';
+    return '$verb for $company only — location unknown, so this answer will not be reused on other countries.';
   }
   final scope = scopes.first;
   if (scope.contains('@')) {
@@ -144,10 +162,10 @@ String answerScopeSummary(
       'scope': scope,
       'company': qCompany.isNotEmpty ? qCompany : jobText(job, 'company'),
     });
-    return 'Saved only for $label.';
+    return '$verb only for $label.';
   }
   if (scope == '__unknown_company__') return mixed;
-  return 'Saved only for $company (not shared with other companies).';
+  return '$verb only for $company (not shared with other companies).';
 }
 
 String reviewNeedLabel(String need) => switch (need) {
@@ -337,6 +355,11 @@ class _ReviewWhatsNeededSectionState
   bool _confirmingNaukri = false;
   bool _confirmingCompanySite = false;
   bool _emailNotFound = false;
+
+  /// Questions the server has the answer of since this sheet is open. What the
+  /// job says about missing answers is older than that.
+  final Set<int> _saved = {};
+  final Map<int, String> _sent = {};
   Timer? _retryTimer;
 
   late final _drafts = ref.read(answerDraftsProvider);
@@ -429,7 +452,11 @@ class _ReviewWhatsNeededSectionState
 
   void _changed(int id, [VoidCallback? change]) {
     if (!mounted) return;
-    setState(change ?? () {});
+    setState(() {
+      change?.call();
+      // Moving the cursor is no new answer.
+      if (_sent[id] != _answerFor(id)) _saved.remove(id);
+    });
     _drafts.write(
       'review',
       id,
@@ -463,6 +490,10 @@ class _ReviewWhatsNeededSectionState
         });
         throw ApiException(answerStillOpen);
       }
+      setState(() {
+        _sent[id] = answer;
+        _saved.add(id);
+      });
       saved++;
     }
     return saved;
@@ -1010,6 +1041,10 @@ class _ReviewWhatsNeededSectionState
         main: NrButton(
           label: 'Check email',
           icon: 'mail',
+          // The question about the mail has the filled button.
+          kind: asksAboutReceipt(job, ref.read(refusedReceiptsProvider))
+              ? NrButtonKind.tonal
+              : NrButtonKind.primary,
           busy: _busy,
           onPressed: _checkEmails,
         ),
@@ -1109,6 +1144,9 @@ class _ReviewWhatsNeededSectionState
 
   Widget _rowLine(BuildContext context) =>
       Divider(indent: nrVeryLargeText(context) ? s16 : 72, endIndent: s16);
+
+  static bool _countsMissing(String reason) =>
+      RegExp(r'^Not sent: \d+ answers? missing\.$').hasMatch(reason);
 
   static bool _countOnly(String reason, int count) =>
       count > 0 &&
@@ -1228,7 +1266,7 @@ class _ReviewWhatsNeededSectionState
           ),
           c.needsYouText,
         ),
-      if (missing.length > n)
+      if (_saved.isEmpty && missing.length > n)
         _padded(
           Column(
             crossAxisAlignment: CrossAxisAlignment.start,
@@ -1251,7 +1289,8 @@ class _ReviewWhatsNeededSectionState
         if (next.hasValue) setState(_syncAnswerFields);
       });
     }
-    final job = widget.job;
+    final refused = ref.watch(refusedReceiptsProvider);
+    final job = withoutRefusedReceipt(widget.job, refused);
     final phoneUrl = phoneHandoffUrl(job);
     if (phoneUrl != null && otherListing(job) == null) {
       return widget.layout(
@@ -1287,6 +1326,8 @@ class _ReviewWhatsNeededSectionState
             need != 'check_sent' &&
             !(need == 'answer' && _questions.isNotEmpty));
     final questions = duplicate ? const <Map<String, dynamic>>[] : _questions;
+    final ids = questions.map((q) => int.tryParse('${q['id'] ?? ''}')).nonNulls;
+    final allSaved = ids.isNotEmpty && ids.every(_saved.contains);
     final parsedApplyUri = Uri.tryParse(applyUrl);
     final hasApplyUrl =
         !applyUrl.contains(RegExp(r'\s')) &&
@@ -1307,7 +1348,6 @@ class _ReviewWhatsNeededSectionState
     );
     final confirming = isCompanySite && _confirmingCompanySite && !duplicate;
     final showDetail = detail.isNotEmpty && !(need == 'answer' && !answering);
-    final ids = questions.map((q) => int.tryParse('${q['id'] ?? ''}')).nonNulls;
     final asked = ids.length;
     final open = ids.where((id) => _answerFor(id).isEmpty).length;
     Widget note(int open) => Text.rich(
@@ -1323,7 +1363,7 @@ class _ReviewWhatsNeededSectionState
                 color: NrColors.of(context).needsYouText,
               ),
             ),
-          TextSpan(text: answerScopeSummary(questions, job)),
+          TextSpan(text: answerScopeSummary(questions, job, saved: allSaved)),
         ],
       ),
       textAlign: nrVeryLargeText(context) ? null : TextAlign.center,
@@ -1337,8 +1377,25 @@ class _ReviewWhatsNeededSectionState
             context,
             questions: questions,
             open: open,
-            reason: reason,
+            // The job was read before these answers were saved.
+            reason: allSaved
+                ? canRetry
+                      ? 'Your answers are saved. Nothing was sent yet. Tap Save and apply to go on.'
+                      : 'Your answers are saved. Nothing was sent yet.'
+                : _saved.isNotEmpty && _countsMissing(reason)
+                ? ''
+                : reason,
             hasApplyUrl: hasApplyUrl,
+          )
+        else if (asksAboutReceipt(job, refused) && !duplicate)
+          Padding(
+            padding: const EdgeInsets.fromLTRB(s16, s16, s16, s8),
+            child: ReceiptQuestion(
+              job: job,
+              showJob: false,
+              messenger: widget.messenger,
+              onAnswered: widget.onActionDone,
+            ),
           )
         else
           ..._stopped(
@@ -1374,7 +1431,9 @@ class _ReviewWhatsNeededSectionState
               ],
             )
           : null,
-      main: asking
+      main: asking && allSaved && !canRetry
+          ? NrButton(label: 'Done', busy: _busy, onPressed: widget.onActionDone)
+          : asking
           ? NrButton(
               label: canRetry ? 'Save and apply' : 'Save answers',
               kind: open > 0

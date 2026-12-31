@@ -48,6 +48,10 @@ String reviewLocationFromAlertData(Map<String, dynamic> data) {
   if (kind == 'job_match') return '/jobs?stage=ready';
   if (kind == 'whatsapp_reply') return '/whatsapp';
   if (kind == 'key_alert') return '/settings';
+  // A message that may or may not have gone out: only the owner can tell.
+  if (kind == 'message_unknown') return '/decisions';
+  // A shared service is down: Home says what is paused.
+  if (kind == 'service') return '/';
   if (jobId != null) {
     return '/jobs?stage=review&job_id=$jobId';
   }

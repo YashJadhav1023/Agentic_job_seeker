@@ -196,6 +196,7 @@ class ApiClient {
     'search_results',
     'tracker_report',
     'whatsapp_status',
+    'waiting_decisions',
   };
 
   void close() {

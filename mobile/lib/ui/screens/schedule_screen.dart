@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../api/client.dart';
 import '../../models/automation_status.dart';
+import '../../state/decisions.dart';
 import '../../state/providers.dart';
 import '../theme.dart';
 import '../widgets/common.dart';
@@ -125,19 +126,19 @@ class _ScheduleSummary extends ConsumerWidget {
             Row(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                for (final (i, (label, done, cap)) in [
-                  (
-                    'applied today',
-                    today['applications'],
-                    caps['applications'],
-                  ),
-                  ('emails today', today['emails_sent'], caps['emails']),
+                for (final (i, (label, done, key)) in [
+                  ('applied today', today['applications'], 'applications'),
+                  ('emails today', today['emails_sent'], 'emails'),
                 ].indexed) ...[
                   if (i > 0) const SizedBox(width: s16),
                   Expanded(
                     child: NrStatFigure(
                       value: count(done),
-                      detail: count(cap) == null ? null : 'of ${count(cap)}',
+                      detail: count(caps[key]) != null
+                          ? 'of ${count(caps[key])}'
+                          : hasNoLimit(data, key)
+                          ? 'no limit'
+                          : null,
                       label: label,
                     ),
                   ),

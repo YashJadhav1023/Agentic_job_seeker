@@ -16,7 +16,7 @@ import 'profile_details_helper.dart';
 import 'ui_regression_test.dart' show testApp, testClient;
 import 'field_finder.dart';
 
-const _sendsLabel = 'Scheduled autopilot sends real applications';
+const _sendsLabel = 'Scheduled runs send real applications';
 
 Map<String, dynamic> _profile({
   required bool confirmed,
@@ -121,7 +121,7 @@ void main() {
       await tester.pumpAndSettle();
       expect(
         find.text(
-          'Full Autopilot will send real applications every 2 hours, up to your '
+          'Scheduled runs will send real applications every 2 hours, up to your '
           'daily limit of 12. This changes your shared default, so scheduled '
           'emails and scheduled application alarms that use the default also '
           'become real. You can stop it any time with the Automatic mode switch on Home.',

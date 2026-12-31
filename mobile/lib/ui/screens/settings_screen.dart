@@ -907,9 +907,12 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
           title: 'Alarms can differ',
           subtitle: 'Each alarm can use its own mode instead of the default.',
         ),
-        const NrListRow(
-          title: 'Daily limits',
-          subtitle: 'On applications and emails. Set them in your profile.',
+        NrListRow(
+          title: 'Daily limit',
+          subtitle: 'How many applications a day. Set it in your profile.',
+          onTap: status == null
+              ? null
+              : () => context.push('/settings/profile?section=limits'),
         ),
         const NrListRow(
           title: 'One email per company',

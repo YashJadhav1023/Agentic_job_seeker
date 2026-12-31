@@ -215,6 +215,8 @@ def _holds(matter: _Matter, parts: list, rule: str) -> str | None:
         rest = whole
     else:
         return None
+    if rule == "office_days_in_my_cities":  # who builds machines or runs a shop is asked for the plant or the branch, not for the office
+        rest = re.sub(r"\b(?:plants?|factory|workshop|warehouse|branch|facility|premises|headquarters|hq)\b", "office", rest)
     if rule == "interview_on_working_days":
         if not _WORKDAYS.search(rest):
             return None

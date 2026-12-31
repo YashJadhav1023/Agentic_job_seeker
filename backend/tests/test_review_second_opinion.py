@@ -304,7 +304,7 @@ def test_undo_of_an_old_answer_keeps_the_record_of_the_application(practice):
             row.update(batch_id="practice", dry_run=1, state="requires_input", result=json.dumps({"status": "unresolved", "submission_attempted": False}))
             db.execute(f"INSERT INTO application_tasks({','.join(row)}) VALUES({','.join('?' * len(row))})", tuple(row.values()))
         else:
-            db.execute("UPDATE applications SET status='applied'")
+            db.execute("UPDATE applications SET status='applied',at='2026-12-30T08:00:00+00:00'")  # the mail had confirmed it before he tapped
         before = [r[0] for r in db.execute("SELECT status FROM applications")]
     assert review_inbox.act("mark_applied", [jid])["done"] == [jid]
     with core.db() as db:

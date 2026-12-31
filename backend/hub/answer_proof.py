@@ -17,6 +17,7 @@ Pure functions: no page, no database, no model."""
 from __future__ import annotations
 
 import json
+from datetime import date
 import re
 from functools import lru_cache
 from typing import NamedTuple
@@ -674,12 +675,13 @@ def _had(line: _Line) -> bool:
     return any(re.search(r"\b(?:had|owned|used to (?:have|own))\b(?! to\b)", c.text, re.I) and not re.search(r"\b(?:have|has) had\b", c.text, re.I) for c in line.clauses)
 
 
-def _is_now(line: _Line) -> bool:
+def _is_now(line: _Line, need: frozenset = frozenset()) -> bool:
     """It is told as something he does today: "Leading a team", or any line under the job that runs to the present."""
     around = frozenset().union(*line.around)
     if any(re.fullmatch(r"#(?:19|20)\d\d", w) for w in around) or "present" in around:
         return "present" in around
-    past = any(_is_verb(c.body[v].raw) for c in line.clauses if (v := _first_verb(c.body)) is not None)
+    about = [c for c in line.clauses if need & c.says] or line.clauses  # "I passed the first part. I am no chartered accountant yet."
+    past = any(_is_verb(c.body[v].raw) and not any(w.raw.lower() in ("am", "are", "is") for w in c.body[max(0, v - 3):v]) for c in about if (v := _first_verb(c.body)) is not None)
     if line.label:  # "Work from home: Yes" holds today, "Note on work: I worked from home in 2021" does not
         return line.kind != "prose" or not past or bool(re.search(r"\b(?:have|has) .*\bsince\b|\b(?:currently|today|at present)\b", line.value, re.I))
     return not past
@@ -688,13 +690,14 @@ def _is_now(line: _Line) -> bool:
 # ------------------------------------------------------------------------------------------------ what a line says
 _OF_OTHERS = re.compile(r"(?:my|our|the) (?:\w+ )?(?:team|manager|company|employer|firm|colleagues?|group|lead|clients?|customers?|owner|landlord)\b|(?:our|his|her|their) (?!\w+ (?:is|are|was|were)\b)[a-z]+ (?:[a-z]+ )?[a-z]+(?:s|ed) \w"
                         r"|my [a-z]+ (?!(?:always|this|has been)\b)[a-z]+[^s\W]s (?!(?:is|are|was|were|include|for|with|of|in|at|and|to)\b)\w", re.I)
+_HE_DID = re.compile(r"i (?:\w+ly )?(?!was\b|were\b|am\b|got\b|have been\b|had been\b)[a-z]+ed\b", re.I)  # "I wired cabinets by circuit diagrams": how, not who
 _BEFORE_HIM = re.compile(r"\b(?:before|until|after) i (?:joined|came|started|arrived|was hired|left)\b", re.I)  # "We moved from SAP to Odoo before I joined"
 
 
 def _weak(clause: _Clause, allowed: frozenset) -> bool:
     told = clause.text.partition(": ")[2] if clause.topic else clause.text
-    return clause.doubt or bool((clause.says & _WEAK) - allowed) or bool(_OF_OTHERS.match(told) or _BEFORE_HIM.search(told)) or any(
-        two.raw.lower() == "by" and one.stem in allowed and not (three.stem.startswith("#") or three.raw.lower().endswith("ing"))
+    return clause.doubt or bool(((clause.says | clause.topic - {"not"}) & _WEAK) - allowed) or bool(_OF_OTHERS.match(told) or _BEFORE_HIM.search(told)) or any(
+        two.raw.lower() == "by" and one.stem in allowed and not _HE_DID.match(told) and not (three.stem.startswith("#") or three.raw.lower().endswith("ing"))
         for one, two, three in zip(clause.words, clause.words[1:], clause.words[2:]))  # "a team led by a colleague", not "costs cut by 20%"
 
 
@@ -758,10 +761,28 @@ def _is_used(name: str, line: _Line) -> bool | None:
     return _states(frozenset((name,)), True, (), line)
 
 
+_CERTIFICATE = re.compile(r"(?:certificat\w*|certified|licen[cs]e)", re.I)
+_CERTIFICATE_LINE = re.compile(r"(?:certificat\w*|certification) ?(\d*)(?: (?:name|title))?", re.I)
+_NOT_HELD = re.compile(r"\b(?:planned|in progress|ongoing|preparing|expired|lapsed|pending|foundation|not (?:yet )?(?:passed|completed)|failed|training|course|level)\b", re.I)
+
+
+def _certificate(need: frozenset, words, line: _Line) -> bool:
+    """"Certificate 1 name: Certified Kubernetes Administrator (CKA)" is the Yes to "Do you have the CKA certificate?": the whole
+    name, and nothing about it being planned or expired."""
+    if line.kind == "duration" or not _CERTIFICATE_LINE.fullmatch(line.label.strip()) or not _CERTIFICATE.search(" ".join(w.raw for w in words)) or _NOT_HELD.search(line.value):
+        return False
+    certain = {w.stem for w in _lex("certificate certificates certified certification work a at in the of")}
+    asked = need - certain
+    names = [re.sub(r"\([^)]*\)", " ", line.value), *re.findall(r"\(([^)]*)\)", line.value)]
+    return bool(asked) and any(asked == _hard(_lex(n, True)) - certain or asked == _hard(_lex(n)) - certain for n in names)
+
+
 def _states(need: frozenset, general: bool, words, line: _Line) -> bool | None:
     """True / False when the line says that / says that not, None when it does not say. general: the question only asks for use."""
     if not need:
         return None
+    if line.label and _certificate(need, words, line):
+        return True
     if line.label:
         own = _meaning(line.label, line.kind == "duration")
         if line.kind == "flag":
@@ -778,7 +799,10 @@ def _states(need: frozenset, general: bool, words, line: _Line) -> bool | None:
         if line.kind == "value":
             return None
     for clause in line.clauses:
-        if not need <= clause.says or not need & clause.says or _turned_round(words, clause) or not _same_counts(words, clause):
+        says = clause.says
+        if clause.topic and _negatives(clause) and any(w.raw.lower() in ("it", "one", "them", "this", "that") for w in clause.body):
+            says |= clause.topic  # "Note on Java: ... I have never used it": a No may point back to the topic, a Yes never does
+        if not need <= says or not need & says or _turned_round(words, clause) or not _same_counts(words, clause):
             continue
         if _negatives(clause) and not clause.doubt:
             if _denies(need, clause, line.label):
@@ -941,7 +965,7 @@ def _one_question(text: str, now: bool, lines: tuple) -> bool | None:
         for x in lines:
             if _HOLDING.match(variant) and _had(x):
                 continue
-            if now and (_asks_today(variant, words, need) or _asked_verb(words, need) is not None) and not _is_now(x):
+            if now and (_asks_today(variant, words, need) or _asked_verb(words, need) is not None) and not _is_now(x, need):
                 continue
             state = _states(need, general, words, x)
             if state and "product" in need and not any(_for_real_use(c) for c in x.clauses if need <= c.says):
@@ -1153,6 +1177,11 @@ def _check_yes_no(q: _Question, a, answer: str, lines: list, data: str) -> str:
     says = _polarity(answer)
     if says is None:
         return "The answer is neither yes nor no."
+    if _CERTIFICATE.search(q.text) and any(re.match(r"certificat\w* ?\d* (?:status|expir\w*|valid\w*|end)\b", x.label, re.I) and (
+            _NOT_HELD.search(x.value) or any(int(y) <= date.today().year for y in re.findall(r"\b20\d\d\b", x.value)))
+            or _CERTIFICATE.search(x.text) and re.search(r"\b(?:expired?|lapsed|invalid|not valid|no longer|not renewed)\b", x.text, re.I) and q.need & frozenset().union(*(c.says for c in x.clauses)) - _meaning("certificate certified licence license")
+            for x in _profile(data)):
+        return "A certificate of the profile may have expired."
     if re.match(r"\W*(?:have|has|had|did|do|does|are|is|was|were)\s+(?!you\b|not\b)", q.text, re.I):
         return "The question is not about what he did."
     why = _check_plain_yes_no(q, a, answer, says, lines, data)
@@ -1202,7 +1231,7 @@ def _check_plain_yes_no(q: _Question, a, answer: str, says: bool, lines: list, d
         if re.search(r"\bat work\b|\bprofessional", q.text, re.I):
             lines = [x for x in lines if not _SCHOOL.search(x.text)]
         if _asks_today(q.text, q.words, q.need):
-            lines = [x for x in lines if _is_now(x)]
+            lines = [x for x in lines if _is_now(x, q.need)]
         elif _HOLDING.match(q.text):
             lines = [x for x in lines if not _had(x)]
         here = {_states(q.need, general, q.words, x) for x in lines} - {None}

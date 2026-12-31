@@ -45,8 +45,9 @@ def _location(p) -> dict:
     }
 
 
-def apply_to_jobs(a):
-    """Route exact selections through the durable application runner."""
+def apply_to_jobs(a, by_owner=True):
+    """Route exact selections through the durable application runner. by_owner=False: the app's own scan or search chose
+    them, so a job whose answer he took back goes on waiting for him."""
     import selected_apply
     p = core.load_profile()
     try:
@@ -54,7 +55,7 @@ def apply_to_jobs(a):
         if type(fresh) is not bool:
             raise ValueError("fresh_preview must be true or false")
         return selected_apply.enqueue(p, selected_apply.job_ids(a.get("job_ids")),
-                                      selected_apply.dry_mode(a.get("dry_run"), p), fresh_preview=fresh, by_owner=True)
+                                      selected_apply.dry_mode(a.get("dry_run"), p), fresh_preview=fresh, by_owner=by_owner)
     except ValueError as exc:
         return {"error": str(exc)}
 
@@ -319,14 +320,14 @@ def _guard_blocked(snapshot: dict, job: dict, target: str, same_vacancy, vacancy
 
     if not job.get("company") or not job.get("title"):
         return None
-    if not (job.get("location") or "").strip() and not (job.get("description") or "").strip():
-        return None
+    from posting_identity import maybe_same_vacancy
     company, title, _, _ = vacancy_parts(job)
     job_id = job.get("id") or 0
     for copy in snapshot["vacancy_by_key"].get((company, title), ()):
         if copy["id"] == job_id:
             continue
-        if not same_vacancy(job, copy):
+        surely = same_vacancy(job, copy)
+        if not surely and not maybe_same_vacancy(job, copy):
             continue
         result = copy["_parsed_result"]
         confirmed = copy["status"] == "applied" or copy["task_state"] in ("applied", "already_applied")

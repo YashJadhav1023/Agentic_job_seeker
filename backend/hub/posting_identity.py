@@ -148,10 +148,58 @@ def description_fingerprint(description: str) -> str:
     return hashlib.sha256(normalized.encode("utf-8")).hexdigest()[:16]
 
 
+# The legal form behind a company's name: one board writes it, the next does not.
+_LEGAL_FORM_RX = re.compile(r"(?:-(?:private|pvt|pte|pty|limited|ltd|llp|llc|inc|incorporated|corp|corporation|plc|gmbh|mbh|ag|kg|co-kg|se|sa|sas|sarl|srl|spa|bv|nv|ab|oy|as|aps))+$")
+# The words around the number of a job in an employer's own address, and what may stand behind it.
+_JOB_WORD_RX = re.compile(r"^(?:jobs?|vacanc(?:y|ies)|positions?|postings?|openings?|requisitions?|reqs?|roles?|details?|job-?details?|jobopenings?|careers?|stellen?|stellenangebote?|offres?|empleos?|vagas?|ofertas?|lavor[oi]|vacatures?|view)$", re.I)
+_JOB_PARAM_RX = re.compile(r"^(?:job|jobs|job_?id|jobref|job_?req(?:uisition)?_?(?:id)?|jid|req|req_?id|requisition(?:_?id)?|vacancy(?:_?id)?|position(?:_?id)?|posting(?:_?id)?|opening(?:_?id)?|pid|id|ref)$", re.I)
+_NUMBER_RX = re.compile(r"^(?:[a-z]{1,5}[-_]?)?\d{3,}$|^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$", re.I)
+
+
+def site_number(url: str) -> str:
+    """The number of the job in an address that no known applicant system explains; '' when none is clear. A number behind a
+    job word counts first ("/org/1042/jobs/55555" is job 55555), and a year is none."""
+    try:
+        u = urlsplit(str(url or "").strip())
+        query = parse_qsl(u.query)
+    except ValueError:
+        return ""
+    asked = {v.strip().lower() for k, v in query if _JOB_PARAM_RX.match(k) and _NUMBER_RX.match(v.strip())}
+    named = {v.strip().lower() for k, v in query if _JOB_PARAM_RX.match(k) and k.lower() not in ("id", "ref", "pid") and _NUMBER_RX.match(v.strip())}
+    if len(named or asked) == 1:
+        return (named or asked).pop()
+    parts = [p for p in u.path.split("/") if p]
+    behind, others = "", ""
+    for i, part in enumerate(parts):
+        found = part if _NUMBER_RX.match(part) else ""
+        if not found and (m := re.search(r"(?:^|[-_])(\d{4,})$|^(\d{4,})[-_]", part)):  # "platform-engineer-4711", "4711-platform-engineer"
+            found = m[1] or m[2]
+        if not found or re.fullmatch(r"(?:19|20)\d\d", found) and not (i and _JOB_WORD_RX.match(parts[i - 1])):
+            continue
+        if i and _JOB_WORD_RX.match(parts[i - 1]):
+            behind = found
+        others = found
+    return (behind or others).lower()
+
+
+def site_job(url: str) -> tuple | None:
+    """("site", host, number): one job of a site that is no known applicant system, whatever the rest of its address says."""
+    number = site_number(url)
+    if not number or requisition(url):
+        return None
+    host = (urlsplit(str(url).strip()).hostname or "").lower().rstrip(".").removeprefix("www.")
+    return ("site", host, number) if host else None
+
+
+def _company_slug(name: str) -> str:
+    slug = _keys.slugify(name or "")
+    return _LEGAL_FORM_RX.sub("", slug) or slug
+
+
 def vacancy_parts(job: dict) -> tuple[str, str, str, str]:
     """Return normalized (company, title, location, description_fp) for conservative vacancy matching."""
     return (
-        _keys.slugify(job.get("company") or ""),
+        _company_slug(job.get("company") or ""),
         _keys.slugify(job.get("title") or ""),
         _keys.slugify(job.get("location") or ""),
         description_fingerprint(job.get("description") or ""),
@@ -190,6 +238,13 @@ def _same_place(left: str, right: str) -> bool:
     lp, rp = _place_tokens(left), _place_tokens(right)
     shared = lp & rp
     return bool(shared) and not ((lp - shared) and (rp - shared))
+
+
+def maybe_same_vacancy(left: dict, right: dict) -> bool:
+    """Same company and title, and nothing tells them apart because one of them names no place (and their texts do not differ)."""
+    lc, lt, ll, ld = vacancy_parts(left)
+    rc, rt, rl, rd = vacancy_parts(right)
+    return bool(lc and lt and lc == rc and lt == rt) and not (ll and rl) and not (ld and rd and ld != rd)
 
 
 def same_vacancy(left: dict, right: dict) -> bool:

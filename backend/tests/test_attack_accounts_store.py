@@ -201,7 +201,7 @@ def test_the_saved_account_is_found_on_the_employers_other_sign_in_host(secrets_
     acc.mark_sent("careers.nordwind.example", pw)
     acc.confirm("careers.nordwind.example", proven=True)
     assert acc.known_key("login.nordwind.example") == "careers.nordwind.example"
-    used = [p for p in Path(core.__file__).parent.glob("*.py") if p.name != "site_accounts.py" and "known_key(" in p.read_text(encoding="utf-8")]
+    used = [p for p in Path(core.__file__).parent.glob("*.py") if p.read_text(encoding="utf-8").count("known_key(") > (p.name == "site_accounts.py")]
     assert used, "known_key() is built and nobody calls it: the wall on login.nordwind.example starts a second sign-up"
 
 

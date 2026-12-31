@@ -737,8 +737,13 @@ def _same_application_origin(source, target):
             return False
         if not a.hostname or not b.hostname:
             return False
-        return (a.hostname.lower().removeprefix("www.") == b.hostname.lower().removeprefix("www.")
-                and a.port == b.port and (a.scheme == b.scheme or a.scheme == "http" and b.scheme == "https"))
+        if a.port != b.port or not (a.scheme == b.scheme or a.scheme == "http" and b.scheme == "https"):
+            return False
+        one, two = (h.hostname.lower().removeprefix("www.") for h in (a, b))
+        if one == two:
+            return True
+        import site_accounts  # careers.acme.com and login.acme.com: two service addresses of one employer's own domain
+        return b.scheme == "https" and site_accounts._same_employer(one, two, both=True)
     except (TypeError, ValueError):
         return False
 
@@ -907,9 +912,15 @@ def _on_job_site(page, job: dict) -> bool:
     if len(found) != 1 or not isinstance(found[0].get("hiringOrganization"), dict):
         return False
     org, u = found[0]["hiringOrganization"], urlparse(url)
-    home = _registrable_domain(urlparse(str(org.get("sameAs") or org.get("url") or "")).hostname or "")
+    links = [x for v in (org.get("sameAs"), org.get("url")) for x in (v if isinstance(v, list) else [v]) if isinstance(x, str) and x]
+    homes = {d for x in links if (d := _registrable_domain(urlparse(x).hostname or ""))} - _SOCIAL
     where = re.sub(r"[^a-z0-9]", "", ((u.hostname or "") + (u.path.split("/") + [""])[1]).lower())
-    return bool(home) and home != _registrable_domain(u.hostname or "") and not any(w in where for w in career_resolve._company_words(company))
+    return bool(homes) and _registrable_domain(u.hostname or "") not in homes and not any(w in where for w in career_resolve._company_words(company))
+
+
+# Profile pages that an organisation lists beside its website.
+_SOCIAL = {"linkedin.com", "facebook.com", "twitter.com", "x.com", "instagram.com", "youtube.com", "wikipedia.org", "wikidata.org", "xing.com",
+           "glassdoor.com", "crunchbase.com", "github.com", "tiktok.com"}
 
 
 def _comeet_destination(job, page, scope):
@@ -3026,7 +3037,8 @@ SLOW_LIST_MS = 3500  # a list fetched by the site after the last letter; only fo
 
 
 def _entry_words(text) -> list[str]:
-    return [_STREET_WORDS.get(w, w) for w in re.findall(r"\w+", str(text or "").casefold())]
+    """Words with the signs that belong to them: "C#" is not "C++", "3.5" not "3-5" and "21/4" not "4/21"."""
+    return [_STREET_WORDS.get(w, w) for w in re.findall(r"\d+(?:[./]\d+)+\w*|\w+(?:[+#]+(?!\w))?", str(text or "").casefold())]
 
 
 def _home_words(F: dict) -> set[str]:
@@ -3062,9 +3074,13 @@ def _own_entry(fact, entries: list, F: dict, place: bool = True) -> int | None:
                 break
             rest.remove(w)
         else:
+            numbers = [w for w in want if w[0].isdigit()]
+            if [w for w in words if w in numbers] != numbers:
+                continue  # "Flat 3, 14 Fern Road" is not "Flat 14, 3 Fern Road"
+            first = min(words.index(w) for w in want)  # a postcode stands behind the street, a house number before it
             # A postcode he never gave speaks neither for nor against the entry; one that differs from his does.
             open_code = place and not F.get("postal_code")
-            if all(w in may_add or open_code and re.fullmatch(r"\d{5,6}", w) for w in rest):
+            if all(w in may_add or open_code and re.fullmatch(r"\d{5,6}", w) and words.index(w) > first for w in rest):
                 hits.append(i)
     return hits[0] if len(hits) == 1 else None
 
@@ -6741,7 +6757,16 @@ def apply_one(ctx, job: dict, F: dict, dry: bool, ask=None, shot_dir: Path = SHO
             _close_page(p)
 
 
-_HIDE_SECRETS_JS = r"""() => { for (const e of document.querySelectorAll('input')) {
+_HIDE_SECRETS_JS = r"""(secrets) => {
+  const all = []; const walk = root => { for (const e of root.querySelectorAll('*')) { all.push(e); if (e.shadowRoot) walk(e.shadowRoot); } }; walk(document);
+  const hide = e => { e.style.setProperty('visibility', 'hidden', 'important'); for (const c of e.querySelectorAll('*')) c.style.setProperty('visibility', 'hidden', 'important'); };
+  const bare = t => String(t || '').replace(/\s+/g, '').toLowerCase();
+  for (const s of (secrets || []).map(bare).filter(s => s.length > 3)) for (const e of all) {   // a site that repeats the password in its own words
+    if (/^(?:script|style|html|head|body)$/i.test(e.tagName)) continue;
+    const has = x => bare(x.textContent).includes(s);
+    if (has(e) && ![...e.children].some(has) || [e.value, ...[...e.attributes].map(a => a.value)].some(v => typeof v === 'string' && bare(v).includes(s))) hide(e);
+  }
+  for (const e of document.querySelectorAll('input')) {
   const t = [e.name, e.id, e.autocomplete, e.getAttribute('aria-label'), e.placeholder, ...[...(e.labels || [])].map(l => l.innerText)].join(' ');
   if (e.type === 'password' || /passwor|passwort|kennwort|passcode|one.?time|\botp\b|verif|\bcode\b|\bpin\b/i.test(t)) {
     e.style.webkitTextSecurity = 'disc';
@@ -6756,7 +6781,7 @@ def _stop_picture(page, shot_dir: Path, job: dict, res: dict, F: dict) -> None:
             return
         import site_accounts
         for frame in page.frames:
-            frame.evaluate(_HIDE_SECRETS_JS)  # an error here means no picture
+            frame.evaluate(_HIDE_SECRETS_JS, site_accounts.passwords())  # an error here means no picture
         shot_dir.mkdir(parents=True, exist_ok=True)
         shot = shot_dir / f"{'stop' if res['status'] == 'no_form' and not res.get('account_issue') else 'sign-in-stop'}-{digits(job.get('id')) or 'job'}-{int(time.time())}.png"
         _picture(page, shot, {"_only_here": {**(F.get("_only_here") or {}), **{f"_{n}": p for n, p in enumerate(site_accounts.passwords())}}})

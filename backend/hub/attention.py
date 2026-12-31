@@ -651,6 +651,23 @@ def _still_unsent(r: dict) -> bool:
     return False
 
 
+def _bare_url(url: str) -> str:
+    """The address for the owner without what a form put into it: a sign-up form without a method sends the password there."""
+    from urllib.parse import parse_qsl, quote, urlsplit, urlunsplit
+    try:
+        parts = urlsplit(str(url or ""))
+        query = parse_qsl(parts.query, keep_blank_values=True)
+        import site_accounts
+        secret = set(site_accounts.passwords())
+    except Exception:  # noqa: BLE001 - what can not be read is not kept
+        return str(url or "").partition("?")[0][:500]
+    private = re.compile(r"passwor|^(?:pw|pwd|pass|otp|secret)$|e-?mail|phone", re.I)
+    kept = [(k, v) for k, v in query if v not in secret and not private.search(k)]
+    if len(kept) == len(query):
+        return str(url or "")[:500]
+    return urlunsplit((parts.scheme, parts.netloc, parts.path, "&".join(f"{quote(k)}={quote(v)}" for k, v in kept), ""))[:500]
+
+
 def request(kind: str, site: str, url: str, reason: str, job: str = "", profile: dict | None = None,
             run_id: str = "", location: str = "", image: bytes | None = None, qtype: str = "",
             notify: bool = True) -> int:
@@ -698,7 +715,7 @@ def request(kind: str, site: str, url: str, reason: str, job: str = "", profile:
                 raise _TurnLost
         rid = c.execute("INSERT INTO attention(kind,site,url,job,reason,created,expires,qkey,expect,run_id,location,qtype,ticket) "
                         "VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)",
-                        (kind, site, url[:500], job[:200], reason[:300], now, now + minutes * 60,
+                        (kind, site, _bare_url(url), job[:200], reason[:300], now, now + minutes * 60,
                          asked_key[:300], json.dumps(expect) if expect else "",
                          str(run_id or "")[:100], str(location or "").strip()[:120], effective_qtype, ticket or 0)).lastrowid
         if not notify:

@@ -877,11 +877,11 @@ def _understood_answer(question: str, company: str, location: str, opts: list, k
     own, other = [], []
     for row in _saved_rows():  # newest first
         mine = key(row["company"]) == key(company) and not _hidden_employer(company)
-        if row["context"] or row["multi"] or str(row["answer"]).startswith("[") or not (mine or portable):
+        if row["context"] or row["multi"] or str(row["answer"]).startswith("[") or not (mine or portable) or _other_office(row, location):
             continue
         if "@" in here or "@" in (row["scope"] or ""):
-            if here != row["scope"] or _other_office(row, location):
-                continue  # permission to work and the like: one employer and one country, office days one city
+            if here != row["scope"]:
+                continue  # permission to work and the like: one employer and one country
         elif not mine and not is_portable(row["question"], row["company"], row["answer"]):
             continue
         row = _unit_in_question(row) if in_units else row
@@ -921,7 +921,7 @@ def equivalent_answer(question: str, company: str = "", options: list | None = N
     if own_answer:
         return own_answer
     canon = canonical_question(question)
-    found = _canonical_answer(canon, question, company, opts, kind)
+    found = _canonical_answer(canon, question, company, opts, kind, location)
     if not found and (canon is None or canon[0] in ("text", "skill_has")):
         found = _word_for_word(question, company, location, opts, kind)
     if found or (canonical_question(_english(question, company)) or canon or ("text",))[0] != "text":
@@ -942,7 +942,7 @@ def _word_for_word(question: str, company: str, location: str, opts: list, kind:
         return None
     found = []
     for row in _saved_rows():
-        if key(row["question"]) != key(question) or row["context"] or row["multi"] or not is_portable(row["question"], row["company"], row["answer"]):
+        if key(row["question"]) != key(question) or row["context"] or row["multi"] or _other_office(row, location) or not is_portable(row["question"], row["company"], row["answer"]):
             continue
         answer = _fits_question(("text",), row["answer"], opts, kind)
         if answer is not None:
@@ -950,7 +950,7 @@ def _word_for_word(question: str, company: str, location: str, opts: list, kind:
     return _agree(found)
 
 
-def _canonical_answer(canon: tuple | None, question: str, company: str, opts: list, kind: str) -> tuple[str, str] | None:
+def _canonical_answer(canon: tuple | None, question: str, company: str, opts: list, kind: str, location: str = "") -> tuple[str, str] | None:
     """equivalent_answer for questions with one of the known canonical forms."""
     if canon is None or (canon[0] == "text" and not _reads_portable(question, company)):
         return None
@@ -980,7 +980,7 @@ def _canonical_answer(canon: tuple | None, question: str, company: str, opts: li
         return _saved_presence(canon, rows, opts, kind)
     own, other = [], []
     for row in rows:
-        if canonical_question(row["question"]) != canon or "@" in (row["scope"] or "") or row["context"]:
+        if canonical_question(row["question"]) != canon or "@" in (row["scope"] or "") or row["context"] or _other_office(row, location):
             continue
         same = key(row["company"]) == company_key and not _hidden_employer(company)
         if canon[0] == "worked_at" and not same:

@@ -298,7 +298,7 @@ _RULES: dict[str, _Rule] = {
     "relocate": _r("yesno", "relocate",
                    ("willing", rf"(?:relocate|relocating|move|moving|shift|shifting) (?:to|for) (?:a |an |some )?(?:another|other|different|new) (?:city|town|place|location)(?: for {_THIS_JOB})?{_IF_HIRED}"),
                    ("willing", rf"(?:relocate|relocating|relocation|(?:move|moving|shift|shifting)(?= to ))(?: (?:to|for|within) (?P<place>.+?))??(?: for {_THIS_JOB})?{_IF_HIRED}"), slots=("place",)),
-    "work_mode": _r("choice", "work_mode", ("noun", r"(?:(?:preferred|desired) )?(?:work|working) (?:mode|arrangement|model|set ?up|location type)(?: preference)?|preferred mode of work(?:ing)?"),
+    "work_mode": _r("choice", "work_mode", ("noun", r"(?:(?:preferred|desired) )?(?:work|working) (?:mode|arrangement|model|set ?up|location type)(?: preference)?|(?:preferred|desired) (?:mode|way) of work(?:ing)?"),
                     ("sentence", rf"(?:which|what|what kind of|what type of) {_WAY_OF_WORK} (?:do|would|will) you (?:prefer|like|want|choose|favou?r|wish for)(?: (?:the )?(?:most|best))?"),
                     ("sentence", r"how (?:do|would) you (?:prefer|like|want) to work (?:remote|onsite|hybrid)(?: ?(?:,|/|or) ?(?:or )?(?:remote|onsite|hybrid))+")),
     "work_mode_wish": _r("yesno", "work_mode",
@@ -346,7 +346,7 @@ _RULES: dict[str, _Rule] = {
                   ("sentence", rf"how (?:soon|quickly|fast|early) (?:(?:can|could|would|will) you (?:be (?:able|available|ready) to )?|are you (?:able|available|ready) to ){_ONBOARD}{_IF_HIRED}|(?:in|within) how many (?P<unit>days|weeks|months) (?:can|could|will|would) you (?:join|start)(?: us)?{_IF_HIRED}|"
                                r"how many (?P<unit>days|weeks|months) (?:do|will|would) you (?:need|require|take) to (?:join|start)(?: us)?|"
                                rf"how (?:much (?:time|notice)|long) (?:do|will|would) you (?:need|require|take) (?:to|before you (?:can|could|will|would|are able to)|until you (?:can|could|will)) {_ONBOARD}{_UNIT}{_IF_HIRED}"),
-                  ("noun", r"(?:number of )?(?P<unit>days|weeks) (?:required|needed) to join|(?:available|availability) to join in (?P<unit>days|weeks)|time (?:needed|required|taken) to join(?: (?:in )?(?P<unit>days|weeks))?|joining (?:time|period)(?: in (?P<unit>days|weeks|months))?"), unit="days"),
+                  ("noun", r"(?:number of )?(?P<unit>days|weeks) (?:required|needed) to join|(?:available|availability) to join in (?P<unit>days|weeks)|time (?:needed|required|taken) to join(?: (?:in )?(?P<unit>days|weeks))?|joining (?:time|period)(?: (?:in )?(?P<unit>days|weeks|months))?"), unit="days"),
     "start": _r("date", "earliest_start_date",
                 ("noun", r"(?:(?:earliest|desired|preferred|expected|available|possible|potential|tentative)(?: (?:possible|available))? )?(?:start|starting|joining) date|date of joining|(?:earliest )?date you (?:can|could) (?:start|join)|available from|earliest availability(?: date)?|earliest available date|(?:earliest|soonest) date (?:that )?you (?:can|could|would be able to) (?:start|join)|date of availability|availability (?:date|to (?:start|join))"),
                 ("sentence", rf"when (?:(?:can|could|would|will) you (?:be (?:able|available|ready|free) to )?|are you (?:able|available|ready|free) to ){_ONBOARD}(?: (?:on a )?full time(?: basis)?)?{_IF_HIRED}|(?:from (?:which|what) date|from when) (?:can|could|would|will) you (?:be (?:able|available|ready|free) to )?(?:start|join|begin)")),

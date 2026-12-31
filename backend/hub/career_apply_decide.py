@@ -779,7 +779,7 @@ def _answered(d: dict, F: dict, job: dict, ask=None) -> tuple:
         return _open(d, "saved answer declined this required consent" if consent else "your saved answer does not fit this field", a)
     if consent:
         # "Are you subject to a non-compete agreement?" is a question all the same: his answer to it in other words counts.
-        if kind != "checkbox" and not undecided and (same := _from_other_words(d, a, it, F, job)) is not None:
+        if kind != "checkbox" and (same := _from_other_words(d, a, it, F, job, here=undecided)) is not None:
             return same
         return _consent(d, it, F, job, a)
     if kind == "unknown" or a.shape in ("placeholder", "ai_instruction", "instruction"):
@@ -787,7 +787,7 @@ def _answered(d: dict, F: dict, job: dict, ask=None) -> tuple:
     if (known := _from_profile(d, a, F, job)) is not None:
         return known
     if undecided:
-        return _open(d, "you want to be asked about this every time", a)
+        return _from_other_words(d, a, it, F, job, here=True) or _open(d, "you want to be asked about this every time", a)
     if (same := _from_other_words(d, a, it, F, job, ask)) is not None:
         return same
     if (role := _from_role(d, a, F)) is not None:
@@ -831,7 +831,7 @@ def _told_this_employer(ruled, job: dict) -> tuple[tuple[str, str] | None, set]:
         there = str(row["scope"] or "")
         if "@" in there and there != form_qa.scope_for(row["question"], company, place):
             continue  # office days in another country
-        if ruled.rule == "office_days_in_my_cities" and question_standing._places({"location": row["location"]}) != question_standing._places(job):
+        if form_qa._other_office(row, place) or ruled.rule == "office_days_in_my_cities" and question_standing._places({"location": row["location"]}) != question_standing._places(job):
             continue  # ... or in another city
         same = question_standing.read({"label": row["question"], "kind": "radio", "options": [{"text": "Yes"}, {"text": "No"}]}, job)
         if same and question_standing.alike(same, ruled, job):
@@ -1342,8 +1342,8 @@ def _other_relation(one: str, other: str) -> bool:
     return bool(a and b) and a[2] == b[2] and a[1] != b[1]
 
 
-def _from_other_words(d: dict, a, it, F: dict, job: dict, ask=None) -> tuple | None:
-    """His saved answer to the same question in other words, also from another form."""
+def _from_other_words(d: dict, a, it, F: dict, job: dict, ask=None, here: bool = False) -> tuple | None:
+    """His saved answer to the same question in other words, also from another form. here: only what he told this employer."""
     import form_qa
     label, opts = str(d.get("label") or ""), d.get("options") or []
     question, context = form_qa.place(d, job)
@@ -1356,7 +1356,10 @@ def _from_other_words(d: dict, a, it, F: dict, job: dict, ask=None) -> tuple | N
                                        location=job.get("location", ""), context=context, **({"allow_model": True} if ask is not None else {}))
     if found and _other_relation(label, found[1]) and qm.same_question(dict(d, value=""), found[1], job) != "same":
         found = None
-    found = found or _from_his_life(d, a, job)
+    if found and here and (form_qa._hidden_employer(str(job.get("company") or "")) or not any(
+            r["question"] == found[1] and form_qa.key(r["company"]) == form_qa.key(job.get("company") or "") and str(r["answer"]) == str(found[0]) for r in form_qa._saved_rows())):
+        found = None
+    found = found or None if here else found or _from_his_life(d, a, job)
     if not found or a.wants == "money" and opts:
         return None
     if _outdated(found[0], a, d):

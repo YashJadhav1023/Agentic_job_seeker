@@ -130,6 +130,13 @@ def sign_in_request(reason: str, issue: str = "", offer: bool = False) -> str:
                                 "Keep this window open until the application appears.") if x)
 
 
+# A page that ends the way: the mailed link is used up, the site refuses or has an error. Nobody is signed in on it.
+DEAD_END_RX = re.compile(r"\b(?:link|code|token|url)\b[^.\n]{0,30}\b(?:(?:already |been )*used|expired|invalid|no longer (?:valid|active)|not valid)\b|\b(?:expired|invalid|used) (?:link|token|url)\b|\baccess (?:is )?denied\b|"
+                         r"\b(?:not have|no) permission\b|\bsession (?:has |is )?(?:expired|timed out)\b|\b(?:page|site) (?:was |is |could |can )?not (?:be )?(?:found|available)\b|\berror [45]\d\d\b|\bforbidden\b", re.I)
+WRONG_CODE_RX = re.compile(r"\b(?:wrong|incorrect|invalid|expired)\b[^.\n]{0,40}\b(?:code|otp|passcode|pin)\b|\b(?:code|otp|passcode|pin)\b[^.\n]{0,40}\b(?:wrong|incorrect|invalid|expired|not (?:correct|valid|match|recogni[sz]ed|accepted)|does ?n[o'\u2019]t match)\b|"
+                           r"\btry again\b", re.I)
+
+
 def _says(rx, text: str) -> bool:
     """A statement of the page matches. A question ("Already have an account?") states nothing."""
     return any(rx.search(part) and not part.rstrip().endswith("?")
@@ -556,6 +563,9 @@ class FormAccount:
             return ""
         sc, fields = _new_password_boxes(page)
         self.key = site_accounts.account_key(page.url, host)
+        if not self.key:
+            self.issue = "employer_unknown"
+            return "failed"
         if site_accounts.get(self.key) or site_accounts.owner_managed(page.url):
             return "sign_in"
         claim = site_accounts.open_claim(self.key)
@@ -792,7 +802,12 @@ def _sign_up(page, F: dict, host: str, log) -> str:
             log(f"  account step: sign-up paused on {host} (captcha)")
             return "captcha"  # not confirmed: after the user's CAPTCHA the sign-up runs again
         if _says(EXISTS_RX, said):
-            site_accounts.mark_exists(key, pw)  # this password was never set there
+            mine = site_accounts.open_claim(key) or {}
+            if mine.get("tested") or mine.get("sign_ups", 0) < 2:
+                site_accounts.mark_exists(key, pw)  # this password was never set there
+            elif _follow_link(page, SIGNIN_LINK_RX) and _wait_kind(page, "login") == "login":  # an earlier, cut-off run may have made it
+                log(f"  account step: the account on {host} may be the app's own; signing in with it")
+                return _sign_in(page, {"email": mine.get("email") or F["email"], "password": pw, "password_unproven": True}, host=host, log=log)
             log(f"  account step: sign-up stopped on {host} (account_exists)")
             return "failed"  # an account we do not know the password of: the user signs in
         verify = VERIFY_TEXT_RX.search(said) or _scope(page, "code")[0] is not None
@@ -865,6 +880,9 @@ def _sign_in(page, acct: dict, host: str = "", log=None) -> str:
     if not host or after.get("challenge"):
         return "ok"
     if not after.get("password"):
+        if after.get("denied") or _says(DEAD_END_RX, said) or _says(LATER_RX, said) or VERIFY_TEXT_RX.search(said) or _scope(page, "code")[0] is not None \
+                or _email_only_scope(page)[0] is not None:
+            return "ok"  # a code is asked, or the site has an error: that says nothing about the password
         _proven()
         site_accounts.confirm(_account(host), proven=True)
         site_accounts.prove_password(_account(host), acct["password"])
@@ -875,12 +893,15 @@ def _sign_in(page, acct: dict, host: str = "", log=None) -> str:
             log(f"  account step: sign-in not possible now on {host} (sign_in_unavailable)")
         return "failed"
     elif acct.get("password_unproven") or WRONG_PASSWORD_RX.search(after.get("body", "")):
+        if (urlsplit(page.url).hostname or "").removeprefix("www.") != _account(host).partition("/")[0] and _account(host) != host:
+            site_accounts.keep_apart(urlsplit(page.url).hostname or "")  # the login of the employer's other host stays as good as it was
+            return "ok"
         site_accounts.refuse_password(_account(host), acct["password"])  # one try only: never lock the owner's account
     return "ok"
 
 
 def _account(host: str) -> str:
-    return _account_key.get() or host
+    return _account_key.get() or ("" if site_accounts.shared_portal(host) else host)
 
 
 def _proven() -> None:
@@ -901,12 +922,13 @@ _SIGN_OUT_JS = r"""() => {
   const all = (root, out) => { for (const e of root.querySelectorAll('*')) { out.push(e); if (e.shadowRoot) all(e.shadowRoot, out); } return out; };
   const says = e => (e.innerText || e.textContent || e.value || e.getAttribute('aria-label') || '').replace(/\s+/g, ' ').trim();
   const out_ = /^(?:(?:sign|log)[ -]?(?:out|off)|abmelden|ausloggen|(?:se )?d[ée]connecter|d[ée]connexion|cerrar sesi[óo]n|salir|sair|terminar sess[ãa]o|esci|disconnetti|uitloggen|afmelden|wyloguj(?: si[ęe])?|logga ut|log ud|logg ut)$/i;
-  const in_ = /^(?:(?:sign|log)[ -]?in|anmelden|einloggen|se connecter|connexion|iniciar sesi[óo]n|entrar|accedi|inloggen|zaloguj(?: si[ęe])?|logga in|log ind|logg inn)$/i;
+  const in_ = /(?:^|[^\p{L}])(?:(?:sign|log)[ -]?in|anmelden|einloggen|registrieren|se connecter|connexion|iniciar sesi[óo]n|entrar|accedi|inloggen|zaloguj(?: si[ęe])?|logga in|log ind|logg inn|register|sign[ -]?up|create (?:an |your )?account)(?![\p{L}])/iu;
+  const about = /settings|details|history|security|preferences|activity|methods?|einstellungen|sicherheit/i;
   const controls = all(document, []).filter(e => e.matches('button,a,[role=button],[role=menuitem],input[type=submit],input[type=button]'));
   const shown = e => e.getClientRects().length && getComputedStyle(e).visibility !== 'hidden';
   if (controls.some(e => shown(e) && (out_.test(says(e)) || /^candidate home$/i.test(says(e))))) return true;
   // An account menu that is folded shut keeps the control hidden; a page that also holds a sign-in control proves nothing.
-  return controls.some(e => out_.test(says(e))) && !controls.some(e => in_.test(says(e)));
+  return controls.some(e => out_.test(says(e))) && !controls.some(e => in_.test(says(e)) && says(e).length < 80 && !about.test(says(e))) ? 'folded' : false;
 }"""
 
 
@@ -917,7 +939,9 @@ def signed_in_page(page) -> bool:
         b = _blockers(page)
         if b.get("password") or b.get("challenge") or b.get("denied") or _sign_in_offered(page):
             return False
-        return any(sc.evaluate(_SIGN_OUT_JS) is True for sc in ca._scopes(page) if sc is page or _same_site(page.url, sc.url))
+        seen = [sc.evaluate(_SIGN_OUT_JS) for sc in ca._scopes(page) if sc is page or _same_site(page.url, sc.url)]
+        # A hidden "Sign out" stands in the header of many pages for everybody: a page that wants an email address first is a sign-in page.
+        return True in seen or "folded" in seen and _email_only_scope(page)[0] is None and not VERIFY_TEXT_RX.search(b.get("body") or "")
     except Exception:  # noqa: BLE001 - the page moved on: not seen, so not proven
         return False
 
@@ -996,22 +1020,7 @@ def _verify(page, host: str, since: float, ask_value, wait_mail, log=None) -> st
         # Skip waiting 180s on Gmail IMAP when the site explicitly asks for an SMS/phone OTP.
         if log:
             log(f"  account step: requesting SMS/phone OTP in app for {host}")
-        code = ask_value("otp", host, page.url, f"Enter the SMS / phone OTP code {host} sent")
-        if not code:
-            if log:
-                log(f"  account step: verification stopped on {host} (sms_otp_empty)")
-            return "failed"
-        if _stopped():
-            return "skipped"
-        if not _account_origin(sc, host):
-            return "failed"
-        _fill(sc, next(f for f in fields if _role(f) == "code"), code)
-        if not _submit(sc, VERIFY_BTN_RX, next(f["i"] for f in fields if _role(f) == "code")):
-            return "failed"
-        _settle(page)
-        if signed_in_page(page):
-            _proven()
-        return "ok"
+        return _enter_code(page, host, "", ask_value, f"Enter the SMS / phone OTP code {host} sent", "sms_otp_empty", log)
     mail = wait_mail(host, since) or {}
     if _stopped():  # N1: STOP turned on during the mail wait (up to 180 s): no link is followed, no code typed
         return "skipped"
@@ -1027,22 +1036,39 @@ def _verify(page, host: str, since: float, ask_value, wait_mail, log=None) -> st
         if log:
             log(f"  account step: verification stopped on {host} (mail_timeout)")
         return "failed"  # "check your inbox" but no mail came
-    code = mail.get("code") or ask_value("otp", host, page.url, f"Enter the code {host} sent to your email or phone")
-    if not code:
-        if log:
-            log(f"  account step: verification stopped on {host} (otp_empty)")
-        return "failed"
-    if _stopped():  # N1: the owner's answer can arrive after STOP
-        return "skipped"
-    if not _account_origin(sc, host):
-        return "failed"
-    _fill(sc, next(f for f in fields if _role(f) == "code"), code)
-    if not _submit(sc, VERIFY_BTN_RX, next(f["i"] for f in fields if _role(f) == "code")):
-        return "failed"
-    _settle(page)
-    if signed_in_page(page):  # a code can also confirm the address only
-        _proven()
-    return "ok"
+    return _enter_code(page, host, mail.get("code") or "", ask_value, f"Enter the code {host} sent to your email or phone", "otp_empty", log)
+
+
+def _enter_code(page, host: str, code: str, ask_value, wanted: str, empty: str, log) -> str:
+    """Type the code of the mail, else the one he reads out. A refused code is not the end: he is asked for the newest one, once
+    more when he mistyped it, and is told when no code was accepted."""
+    for left in (2, 1, 0) if code else (1, 0):
+        sc, fields = _scope(page, "code")
+        code = code or ask_value("otp", host, page.url, wanted)
+        if not code:
+            if log:
+                log(f"  account step: verification stopped on {host} ({empty})")
+            return "failed"
+        if _stopped():  # N1: the owner's answer can arrive after STOP
+            return "skipped"
+        if sc is None or not _account_origin(sc, host):
+            return "failed"
+        before = _blockers(page).get("body", "")
+        _fill(sc, next(f for f in fields if _role(f) == "code"), code)
+        if not _submit(sc, VERIFY_BTN_RX, next(f["i"] for f in fields if _role(f) == "code")):
+            return "failed"
+        _settle(page)
+        body = _blockers(page).get("body", "")
+        said = _new_text(before, body)
+        if _scope(page, "code")[0] is None or not (_says(WRONG_CODE_RX, said) or not said.strip()):
+            if signed_in_page(page):  # a code can also confirm the address only
+                _proven()
+            return "ok"
+        if left:
+            code, wanted = "", f"{host} did not accept that code. Enter the newest code it sent to your email or phone"
+    if log:
+        log(f"  account step: verification stopped on {host} (wrong_code)")
+    return "failed"
 
 
 def _wait_kind(page, want: str, timeout_s: float = 3.0) -> str | None:
@@ -1122,6 +1148,9 @@ def _email_only_step(page, F: dict, host: str, since: float, acct: dict | None, 
         return st
     if _blockers(page)["password"] or _email_only_scope(page)[0] is not None or _scope(page, "code")[0] is not None:
         return "failed"
+    if _blockers(page).get("denied") or _says(DEAD_END_RX, _blockers(page)["body"]) or _says(LATER_RX, _blockers(page)["body"]):
+        log(f"  account step: sign-in stopped on {host} (sign_in_unavailable)")
+        return "failed"  # the link was used up or the site has an error
     _proven()  # the code or link of an email sign-in was accepted
     log(f"  signed in with email verification on {host}")
     return "ok"
@@ -1185,6 +1214,9 @@ def _run(page, F: dict, host: str, dry: bool, ask_value=None, wait_mail=None, lo
     since = time.time()
     k = kind(page)
     key = _account(host)
+    if not _account_key.get() and site_accounts.shared_portal(host):
+        log(f"  account step: {host} serves several employers and this page does not name the one it is for (employer_unknown)")
+        return "failed"  # another employer's password must not be typed here, and a new account could not be found again
     acct = site_accounts.get(key)
     if not acct and _account_origin(page, host) and site_accounts.other_lane_signing_up(key):
         log(f"  account step: another application is signing up on {host} right now (signup_in_progress)")

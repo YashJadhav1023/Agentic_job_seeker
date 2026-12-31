@@ -150,7 +150,8 @@ def _without_country(name: str) -> str:
     """'Acme in India' -> 'Acme': a branch written as a sentence. Only a real country counts, so 'Made in Pune' stays."""
     from locale_options import _country
     m = re.search(r"^(.*\S)\s+in\s+([\w .'-]+?)\s*$", str(name or ""), re.I)
-    return m[1] if m and _country(m[2]) else str(name or "")
+    # Two letters are a code only when they are the usual short name: "Leaders in AI" and "Partners in HR" name a trade.
+    return m[1] if m and (len(m[2].strip(". ")) > 2 or m[2].replace(".", "").upper() in ("UK", "US")) and _country(m[2]) else str(name or "")
 
 
 def _normalize_company_name(name: str) -> str:
@@ -415,7 +416,9 @@ def owned_registrable_domain(url: str, company: str) -> bool:
         candidates.add(norm_name)
     candidates = {c for c in candidates if len(c) >= 3 and c not in WORKDAY_GENERIC_COMPANY_WORDS}
     # acme.ai of "Acme AI": the ending is the last word of the name.
-    if re.sub(r"[^a-z0-9]", "", raw_lower) == reg_alnum + host.rsplit(".", 1)[-1] and reg_alnum not in WORKDAY_GENERIC_COMPANY_WORDS:
+    ending = host.rsplit(reg_label + ".", 1)[-1].split(".")
+    if (re.sub(r"[^a-z0-9]", "", raw_lower) == reg_alnum + ending[-1] and (len(ending) == 1 or ending[0] in ("co", "com"))  # acme.ac.uk is a university
+            and reg_alnum not in WORKDAY_GENERIC_COMPANY_WORDS):
         return True
     return reg_alnum in candidates or (len(reg_core) >= 3 and reg_core in candidates)
 
@@ -557,7 +560,9 @@ def _page_proves(job: dict, url: str, http=None) -> str:
     org = p.get("hiringOrganization")
     links = [org.get("sameAs"), org.get("url")] if isinstance(org, dict) else []
     links = [x for v in links for x in (v if isinstance(v, list) else [v]) if x]
-    if not names_company(p, job["company"]) or not (numbered or links and all(site(x) == site(url) for x in links)):
+    # A job site's own page about the company ("jobsite.com/company/acme") is no website of the company.
+    front = all(re.fullmatch(r"/?(?:[a-z]{2}(?:[-_][a-z]{2})?/?)?(?:(?:index|home)(?:\.\w+)?/?|careers?/?|jobs?/?)?", urlsplit(str(x)).path, re.I) for x in links)
+    if not names_company(p, job["company"]) or not (numbered or links and front and all(site(x) == site(url) for x in links)):
         return "not_public_ats"
     return "" if _locations_match(str(job.get("location") or ""), _posting_places(p)) else "location_mismatch"
 
@@ -880,6 +885,8 @@ def resolve_phase(job_ids: list | None = None, limit: int = 15, use_firecrawl: b
             # the selected runner. A job the employer's own board proves is one too.
             if r.get("proven") or r.get("how") in ("direct apply link from the job board", "already on the company site"):
                 upd["apply_url"] = r["apply_url"]
+                if r.get("proven"):
+                    upd["resolve_note"] = ("proven: " + str(r.get("how") or ""))[:200]  # selected_apply.route() goes there only with this word
             else:
                 upd["resolve_note"] = ("Review suggested employer URL: " + str(r["apply_url"]))[:200]
             out["found"] += 1

@@ -526,6 +526,7 @@ def pay_answer(question: str, facts: dict, job: dict | None, *, kind: str = "tex
     if asked.topic not in _PAY_TOPICS or asked.rest:  # "Expected gross monthly salary (NGN)": currency and basis are read below, word by word
         aside = "|".join(sorted((re.escape(w) for w in (*_CURRENCIES, *_BASIS) if w.isalpha()), key=len, reverse=True))
         plain = re.sub(rf"\(\s*(?:(?:in|as)\s*)?\)|\bin(?=\s*(?:[?.*)]|$))", " ", re.sub(rf"\b(?:{aside})\b", " ", question, flags=re.I))
+        plain = re.sub(r"\((?:[\s,;/]*)([^(),;/]*?)[\s,;/]*\)", r" \1 ", plain)  # "(gross, EUR, per year)" is left as "( , , per year)"
         asked = qm.understand({"label": " ".join(plain.split()), "kind": "text"}, job)
     which = _PAY_TOPICS.get(asked.topic)
     if not which or asked.shape != "question" or asked.subject != "me" or asked.negated is not False or asked.parts or set(asked.rest) - {*_BASIS, "part", "time"} or asked.wants != "money":

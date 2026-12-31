@@ -4,6 +4,7 @@ are called (selected_apply.run with career_apply.apply_one and its make_* helper
 
 Run as a program it is one worker process that dies in the middle of an application (restart tests)."""
 import functools
+import html
 import json
 import os
 import re
@@ -239,7 +240,7 @@ class Site:
         if self["down"]:
             page = self.sign_up_page(me, "We could not create your account right now.")
             if self["shows_typed"]:  # the refused form comes back with what was typed, in plain letters
-                page = PW_STYLE + re.sub(r"name=(pw2?) type=password", lambda m: f"name={m[1]} type=text class=pw value='{pw}'", page)
+                page = PW_STYLE + re.sub(r"name=(pw2?) type=password", lambda m: f"name={m[1]} type=text class=pw value='{html.escape(pw)}'", page)
             return page
         if email in self.s["accounts"]:
             return self.sign_up_page(me, "An account with this email address already exists.")

@@ -102,6 +102,8 @@ def _amount(value: str) -> dict | None:
     digits = numbers[0].strip(" .,'")
     if re.fullmatch(r"\d{1,3}(?:[,.' ]\d{2,3})*[,.' ]\d{3}", digits):
         digits = re.sub(r"\D", "", digits)
+    elif re.fullmatch(r"\d{1,3}(?:,\d{2,3})+\.\d{1,2}", digits):
+        digits = digits.replace(",", "")
     if not re.fullmatch(r"\d+(?:\.\d{1,2})?", digits):
         return None
     rest = text.replace(numbers[0], " ", 1).lower()
@@ -324,6 +326,8 @@ def parse_master_facts(prompt: str) -> tuple[dict, dict]:
         label, sep, value = line.partition(":")
         key = re.sub(r"['\u2019]", " ", skill_key(label.replace("_", " ")))
         value = value.strip()
+        if value.startswith("(") and value.endswith(")"):
+            continue  # a hint of the universal prompt that was never filled in
         plain = re.sub(r"[-\s]+", " ", label.strip().lower())
         others = _other_facts(line, plain, value) if not _MISSING.fullmatch(value) or _NO_JOB.fullmatch(line) else None
         if others is not None:

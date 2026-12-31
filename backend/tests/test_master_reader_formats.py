@@ -166,6 +166,19 @@ def test_an_amount_with_a_missing_part_or_a_condition_is_no_fact(text):
     assert "pay" not in mpf.parse_master_facts("Expected salary: " + text)[0]
 
 
+@pytest.mark.parametrize("text, amount, currency, period", [
+    ("USD 90,000.50 base per year", 90000.5, "USD", "year"), ("\u20ac4.500 gross per month", 4500, "EUR", "month"), ("45.50 EUR per hour", 45.5, "EUR", "hour"), ("CHF 7'000 per month", 7000, "CHF", "month"),
+    ("GBP 41 000 a year", 41000, "GBP", "year")])
+def test_amounts_as_people_write_them(text, amount, currency, period):
+    pay = mpf.parse_master_facts("Expected salary: " + text)[0]["pay"]["expected"]
+    assert (pay["amount"], pay["currency"], pay["period"]) == (amount, currency, period)
+
+
+@pytest.mark.parametrize("line", ["Full name: (as in my passport)", "Nationality: (one word)", "Skills: (all tools without a length of time)", "Relatives at the employer: (Yes or No)", "Job 1 employer: (name)"])
+def test_a_hint_that_was_never_filled_in_is_no_fact(line):
+    assert mpf.parse_master_facts(line) == ({}, {})
+
+
 def test_rupees_on_a_salary_line_fill_the_yearly_amount():
     assert person("Expected salary: INR 900000 per year")["expected_ctc"] == 900000
     assert not person("Expected salary: INR 75000 per month")["expected_ctc"]

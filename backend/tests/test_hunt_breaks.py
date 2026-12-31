@@ -88,12 +88,18 @@ def test_a_busy_limit_check_costs_one_job_not_the_whole_run(prof, spawned, monke
     assert ids[1] in done
 
 
-def test_time_runs_out_on_a_form_whose_presses_are_not_all_announced(prof, spawned):
-    """Guard. "form_scan" with "nothing attempted" is no proof: some presses are not announced before they happen (see
-    test_every_click_that_can_send_is_announced_first), so the job stays "check if sent" until every one of them is."""
-    j = {"_last_stage": "form_scan", "_apply_progress": {"submission_attempted": False}}
-    out = sa.normalize_outcome(sa.timeout_outcome(j, 360, False, "career"), False)
-    assert sa.result_state(out) == "form_unconfirmed"
+@pytest.mark.parametrize("job, state", [
+    ({"_last_stage": "form_scan", "_apply_progress": {"submission_attempted": False}}, "retryable"),
+    ({"_last_stage": "form_scan", "_apply_progress": {"submission_attempted": True}}, "form_unconfirmed"),
+    ({"_last_stage": "apply_click", "_apply_progress": {"submission_attempted": True}}, "form_unconfirmed"),
+    ({"_last_stage": "form_scan"}, "form_unconfirmed"), ({"_last_stage": "form_scan", "_apply_progress": {}}, "form_unconfirmed"),
+    ({"_last_stage": "drawer", "_apply_progress": {"submission_attempted": False}}, "form_unconfirmed"),
+    ({"_apply_progress": {"submission_attempted": False}}, "form_unconfirmed")])
+def test_time_runs_out_on_a_form(prof, spawned, job, state):
+    """Guard. "Nothing attempted" is proof only since every press is announced before it happens (no exception is left in
+    test_every_click_that_can_send_is_announced_first). Without the filler's own word the job stays "check if sent"."""
+    out = sa.normalize_outcome(sa.timeout_outcome(job, 360, False, "career"), False)
+    assert sa.result_state(out) == state
 
 
 # ---------------------------------------------------------------- resume
@@ -210,9 +216,10 @@ def _code_mail(date: str | None):
     return b"\r\n".join(x for x in ([f"Date: {date}".encode()] if date else []) + [x for x in lines if not x.startswith(b"Date:")])
 
 
-@pytest.mark.parametrize("date", [format_datetime(datetime.now(timezone.utc) + timedelta(seconds=5)), None, "Thu, 99 Foo 2026 99:99:99", format_datetime(datetime.now(timezone.utc) - timedelta(minutes=5))],
-                         ids=["right-date", "no-date", "bad-date", "sender-clock-5-min-slow"])
+@pytest.mark.parametrize("date", [5, None, "Thu, 99 Foo 2026 99:99:99", -300], ids=["right-date", "no-date", "bad-date", "sender-clock-5-min-slow"])
 def test_the_code_is_found_whatever_the_senders_clock_says(world, monkeypatch, date):
+    if isinstance(date, int):  # seconds from the moment of the sign-up, not from the start of the test run
+        date = format_datetime(datetime.now(timezone.utc) + timedelta(seconds=date))
     box = Imap([])
     use_imap(monkeypatch, box)
     since, clock = time.time(), [0.0]

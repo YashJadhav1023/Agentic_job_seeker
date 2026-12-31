@@ -179,7 +179,7 @@ q("What is your highest degree?", "Master's Degree", "Highest qualification: Mas
 q("Field of study", "Computer Science", "Branch: Computer Science")
 q("GPA", "3.7", "CGPA: 3.7")
 q("Which work arrangement do you prefer?", "Hybrid", "Work mode: hybrid", options=("Remote", "Hybrid", "On-site"))
-q("Would you move to Denver for this role?", "No", "Willing to relocate: No", options=YN)
+q("Would you move to Boston for this role?", "No", "Willing to relocate: No", options=YN)
 q("Notice period (days)", N(14, unit="day"), "Notice period: 14 days")
 q("Would you be free for an interview on a working day?", "Yes", "Interviews on working days: Yes", options=YN)
 q("Which infrastructure as code tool have you used?", "Terraform", "I maintain Terraform modules for 9 AWS accounts.", options=("Terraform", "Pulumi", "CloudFormation"))

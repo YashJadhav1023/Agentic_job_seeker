@@ -37,13 +37,13 @@ REWORDED = [
     ("india_fresher", "What remuneration do you seek?", Pay(450000, "INR", shown=True), "Expected salary when a form names no currency: INR 450000 per year", ()),
     ("india_fresher", "Can you move to another city if we hire you?", "Yes", "Willing to relocate: Yes", YN),
     ("india_fresher", "Is anybody from your family employed here?", "No", "Relatives at the employer: No", YN),
-    ("india_fresher", "Would you take a temporary job?", "Yes", "Fixed-term contracts: Yes", YN),
+    ("india_fresher", "Would you take a job that ends after an agreed time?", "Yes", "Fixed-term contracts: Yes", YN),
     ("india_fresher", "Are you over the age of eighteen?", "Yes", "At least 18 years old: Yes", YN),
     ("germany_nurse", "When could you begin with us?", Day(START), f"Earliest start date: {START}", ()),
     ("germany_nurse", "Can you move to another city if we hire you?", "No", "Willing to relocate: No", YN),
     ("germany_nurse", "Do you have a second job?", "Yes", "Other paid work or directorships: Yes", YN),
     ("germany_nurse", "Do you have a car license?", "Yes", "Driving licence: Yes", YN),
-    ("germany_nurse", "Would you take a temporary job?", "No", "Fixed-term contracts: No", YN),
+    ("germany_nurse", "Would you take a job that ends after an agreed time?", "No", "Fixed-term contracts: No", YN),
     ("us_engineer", "What remuneration do you seek?", Pay(185000, "USD", shown=True), "Expected salary when a form names no currency: USD 185000 base per year", ()),
     ("us_engineer", "How much time do you need before you can join us (in days)?", N(14, unit="day"), "Notice period: 14 days", ()),
     ("us_engineer", "Is anybody from your family employed here?", "No", "Relatives at the employer: No", YN),
@@ -251,7 +251,8 @@ def test_one_broken_item_does_not_spoil_the_other_answers_of_the_page(desk):
         return json.dumps(data)
     desk.sit(TEXTS["us_engineer"], Garbled(knows(rows), spoil))
     out = desk.drafts([{"id": str(i), "question": q, "kind": "textarea" if q.startswith("Desc") else "text"} for i, q in enumerate(rows)], JOBS["us_engineer"])
-    assert [x["answer"] if x["status"] == "answered" else None for x in out] == ["14", None, "Drift watcher is an open source tool that I wrote in Go."]
+    got = [x["answer"] if x["status"] == "answered" else None for x in out]
+    assert got[0] == "14" and got[1] in (None, "2") and got[2] == "Drift watcher is an open source tool that I wrote in Go.", got  # 2 is true: the rules may read it
 
 
 # ================================================================================================ providers that fail

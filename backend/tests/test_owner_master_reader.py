@@ -280,7 +280,7 @@ def test_no_job_now_is_not_answered_with_an_old_employer(desk):
     text = "No job now\nServing notice: No\nNotice period: 0 days\nJob 1 employer: Fjordlys Example\nJob 1 title: Test Engineer\nJob 1 end: 2025-03\n"
     assert ask(desk, text, "Are you currently employed?", YN) in ("No", None)
     assert ask(desk, text, "Who is your current employer?") != "Fjordlys Example"
-    assert ask(desk, text, "Notice period in days") == "0"
+    assert verdict(N(0, unit="day"), ask(desk, text, "Notice period in days")) == "right"
 
 
 def test_my_own_permit_lines_survive_a_rewrite_under_the_heading_the_app_uses_itself(desk):

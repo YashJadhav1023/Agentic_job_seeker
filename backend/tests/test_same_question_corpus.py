@@ -260,7 +260,8 @@ def test_model_sees_no_saved_answer(results):
 
 
 def test_original_question_text_stays_stored(results):
-    lost = [c["id"] for c in POSITIVE + NEGATIVE if c.get("saved_lang") and c["saved"] not in results["stored"][c["id"]]]
+    # "NIE" is the number of the Spanish state: such a number is never stored at all (test_government_ids.py).
+    lost = [c["id"] for c in POSITIVE + NEGATIVE if c.get("saved_lang") and c["saved"] not in results["stored"][c["id"]] and not form_qa.owner_only(c["saved"])]
     assert not lost
 
 

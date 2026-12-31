@@ -426,3 +426,22 @@ def test_labels_that_were_asked_for_want_of_a_reading(asked, english):
 
 def test_letters_in_brackets_are_only_replaced_by_their_own_words():
     assert "SAP" in canon("SAP (systems and products)").text and "PM" in canon("PM (product owner)").text
+
+
+@pytest.mark.parametrize("text,wrong", [("Telefoonnummer van een referentie", "Phone number"), ("Cidade onde estudou", "City"), ("Expérience hors de votre pays, en années", "Total experience in years")])
+def test_a_translation_that_leaves_a_word_out_is_asked_and_not_kept_for_others(model, monkeypatch, tmp_path, text, wrong):
+    """The model answered fluently and dropped the word that decides. Nothing local says the opposite, so only the missing word shows it."""
+    model["replies"] = {text: wrong}
+    got = qc.canonical(text, (), ASK)
+    assert not got.usable, got
+    assert not qc.cached_translation("something else")
+    with core.db() as c:
+        rows = [r[0] for r in c.execute("SELECT english FROM question_translation WHERE english<>''")] if c.execute(
+            "SELECT 1 FROM sqlite_master WHERE name='question_translation'").fetchone() else []
+    assert wrong not in rows
+
+
+def test_a_translation_with_every_word_in_it_is_used(model):
+    text = "Was ist Ihr liebstes Werkzeug für Deployments?"
+    model["replies"] = {text: "What is your favourite tool for deployments?"}
+    assert qc.canonical(text, (), ASK).usable

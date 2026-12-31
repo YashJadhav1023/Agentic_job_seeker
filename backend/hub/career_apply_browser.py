@@ -3323,15 +3323,52 @@ def _stop_for_answers(res: dict, fields: list[dict], job: dict, reason: str, cod
     return res
 
 
-def _blank_fields(scope, platform: str, form_state=None) -> list[dict]:
+def _last_look(page, scope, platform: str, form_state) -> tuple[list[dict], list[dict]] | None:
+    """(unanswered required controls, controls nobody here can operate) right before Submit. None: the form could not be
+    read twice, so nobody knows whether it is complete, and it is not sent."""
+    import career_apply_blanks as blanks
+    for again in (False, True):
+        try:
+            return _blank_fields(scope, platform, form_state, strict=True), blanks.standing(scope, strict=True) if platform == "career" else []
+        except Exception:  # noqa: BLE001 - reported without page text by career_apply_blanks._skip
+            if not again:
+                page.wait_for_timeout(700)
+    return None
+
+
+# A number that is never stored (a government id) must not stay in a picture of the filled form either.
+_COVER_JS = """([values, on]) => { for (const e of document.querySelectorAll('input,textarea')) {
+  if (on && values.includes(e.value)) { e.dataset.nrCover = e.style.webkitTextSecurity || ''; e.style.webkitTextSecurity = 'disc'; }
+  else if (!on && 'nrCover' in e.dataset) { e.style.webkitTextSecurity = e.dataset.nrCover; delete e.dataset.nrCover; } } }"""
+
+
+def _picture(page, path, F: dict) -> None:
+    """A picture of the whole page as evidence for the owner, with the numbers of _only_here covered."""
+    values = [v for v in map(str, (F.get("_only_here") or {}).values()) if len(v) > 3]
+    frames = list(page.frames) if values else []
+    try:
+        for frame in frames:
+            frame.evaluate(_COVER_JS, [values, True])  # an error here means no picture
+        page.screenshot(path=str(path), full_page=True)
+    finally:
+        for frame in frames:
+            try:
+                frame.evaluate(_COVER_JS, [values, False])
+            except Exception:  # noqa: BLE001 - the frame is gone, and its picture with it
+                pass
+
+
+def _blank_fields(scope, platform: str, form_state=None, strict: bool = False) -> list[dict]:
     """Every visible required control that holds no value on the live page right now (career_apply_blanks.gaps), plus the
     required choices only UNANSWERED_REQUIRED_JS sees. LinkedIn and Naukri choose the resume in a step of their own."""
     import career_apply_blanks as blanks
-    out = blanks.gaps(scope, files=platform == "career", uploads=getattr(form_state, "uploads", None))
+    out = blanks.gaps(scope, files=platform == "career", uploads=getattr(form_state, "uploads", None), strict=strict)
     known = {norm(re.sub(r"[*:\u2731]", "", blanks.name(d))) for d in out} | {norm(re.sub(r"[*:\u2731]", "", str(d.get("group") or ""))) for d in out}
     try:
         choices = _of_this_form(scope, UNANSWERED_REQUIRED_JS)
     except Exception:  # noqa: BLE001
+        if strict:
+            raise
         choices = []
     return out + [{"kind": "radio", "label": label, "required": True, "options": []} for label in choices
                   if norm(re.sub(r"[*:\u2731]", "", label)) not in known]
@@ -5456,7 +5493,7 @@ def apply_one(ctx, job: dict, F: dict, dry: bool, ask=None, shot_dir: Path = SHO
                 shot_dir.mkdir(parents=True, exist_ok=True)
                 shot = shot_dir / f"{job.get('id') or 'job'}-{int(time.time())}.png"
                 try:
-                    page.screenshot(path=str(shot), full_page=True)
+                    _picture(page, shot, F)
                     res["screenshot"] = str(shot)
                 except Exception:  # noqa: BLE001
                     pass
@@ -5504,12 +5541,17 @@ def apply_one(ctx, job: dict, F: dict, dry: bool, ask=None, shot_dir: Path = SHO
                         res.update(status="no_form", reason_code="unsupported_control",
                                    reason="The Submit button changed or was disabled just before it could be pressed. Nothing was sent.")
                         return res
-                blank = _blank_fields(scope, platform, form_state)  # the page may have changed while the button was awaited
+                looked = _last_look(page, scope, platform, form_state)  # the page may have changed while the button was awaited
+                if looked is None:
+                    if not sent_itself():
+                        res.update(status="unresolved", reason_code="unsupported_control",
+                                   reason="The form could not be read right before Submit, so the bot did not press it. Nothing was sent. Retry, or apply yourself.")
+                    return res
+                blank, stands = looked
                 if blank and any(_question_key(d) not in seen_questions for d in blank) and plan_anew(blank, "filling"):
                     continue  # a question that came up at the last moment
                 if blank:
                     return needs_answers(blank, "Required choices are still unanswered before Submit: ")
-                stands = blanks.standing(scope) if platform == "career" else []
                 if stands:
                     return _stop_for_controls(res, stands, job)
                 if refused_final and traffic.sent_later([blanks.value(d) for d in _this_form(scope) if d.get("kind") in ("text", "textarea")]):
@@ -5576,7 +5618,7 @@ def apply_one(ctx, job: dict, F: dict, dry: bool, ask=None, shot_dir: Path = SHO
                 shot_dir.mkdir(parents=True, exist_ok=True)
                 after_shot = shot_dir / f"{job.get('id') or 'job'}-{int(time.time())}-after-submit.png"
                 try:  # evidence for the owner: what the page showed when no confirmation came
-                    page.screenshot(path=str(after_shot), full_page=True)
+                    _picture(page, after_shot, F)
                     res["after_submit_screenshot"] = str(after_shot)
                 except Exception:  # noqa: BLE001
                     pass
@@ -5752,7 +5794,7 @@ def apply_one(ctx, job: dict, F: dict, dry: bool, ask=None, shot_dir: Path = SHO
                     # File name from ids only: no name, company or title of the job or the applicant.
                     shot = shot_dir / f"step-stuck-{digits(job.get('id')) or 'job'}-step{step + 1}-{int(time.time())}.png"
                     try:
-                        page.screenshot(path=str(shot), full_page=True)
+                        _picture(page, shot, F)
                         res["screenshot"] = str(shot)
                     except Exception:  # noqa: BLE001 - evidence only
                         pass

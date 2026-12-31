@@ -126,8 +126,9 @@ def value(d: dict):
     return bool(d.get("checked")) if d.get("kind") == "checkbox" else str(d.get("value") or "")
 
 
-def look(scope) -> list[dict]:
-    """Every control of the form with d["held"] (True / False / None = unknown), d["invalid"], d["native"], d["said"]."""
+def look(scope, strict: bool = False) -> list[dict]:
+    """Every control of the form with d["held"] (True / False / None = unknown), d["invalid"], d["native"], d["said"].
+    strict: a form that cannot be read is an error, not an empty form."""
     import career_apply_browser as cb
     try:
         scope.evaluate(_SHOW_JS, [SKIP_ATTR, False])
@@ -138,6 +139,8 @@ def look(scope) -> list[dict]:
         seen = scope.evaluate(_LOOK_JS, [d["i"] for d in descs if d.get("i")])
     except Exception as e:  # noqa: BLE001
         _skip(e)
+        if strict:
+            raise
         return []
     ticked = {d["group"] for d in descs if d.get("kind") == "checkbox" and d.get("group") and d.get("checked")}
     for d in descs:
@@ -157,12 +160,12 @@ def look(scope) -> list[dict]:
     return descs
 
 
-def gaps(scope, *, files: bool = True, uploads: dict | None = None) -> list[dict]:
+def gaps(scope, *, files: bool = True, uploads: dict | None = None, strict: bool = False) -> list[dict]:
     """The visible required controls that hold no value now. A control whose state the page does not show is no gap.
     uploads: career_apply_upload.FormState.uploads; a slot that took its file may show nothing afterwards."""
     from career_apply_upload import _slot
     out, groups = [], set()
-    for d in look(scope):
+    for d in look(scope, strict):
         if not d.get("required") or d["held"] is not False or not name(d):
             continue
         if d.get("kind") == "file" and (not files or (uploads or {}).get(_slot(d), {}).get("ok")):
@@ -175,7 +178,7 @@ def gaps(scope, *, files: bool = True, uploads: dict | None = None) -> list[dict
     return out
 
 
-def standing(scope) -> list[dict]:
+def standing(scope, strict: bool = False) -> list[dict]:
     """What keeps this form from being complete and no answer can change: a required control nobody here can operate, a
     read-only box that is empty, a closed section with an unanswered required question. Read right before Submit or Next."""
     from page_reader_js import STANDING_JS
@@ -187,6 +190,8 @@ def standing(scope) -> list[dict]:
             scope.evaluate(_SHOW_JS, [SKIP_ATTR, True])
     except Exception as e:  # noqa: BLE001 - the page moved on; the next look decides
         _skip(e)
+        if strict:
+            raise
         return []
     # A human check is the owner's and has its own way (career_apply_browser._blocked).
     return [d for d in found if name(d) and not re.search(r"captcha", f"{name(d)} {d.get('id')} {d.get('name')}", re.I)]

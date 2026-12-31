@@ -644,6 +644,123 @@ _CATEGORIES = (
 )
 
 
+_SMALL_ENGLISH = frozenset("a an the of in on at to for from by with and or is are am was were be been do does did have has had you your i my we us our it its this that these those what which who "
+                           "how many much when where please name number yes no not".split())
+
+
+def _root(word: str) -> str:
+    """'locations' and 'location', 'willing' and 'will' compare as one word."""
+    return re.sub(r"(?:ations?|ions?|ing|ies|ied|ed|es|s|y|e)$", "", word) if len(word) > 4 else word.rstrip("s") if len(word) > 3 else word
+
+
+@lru_cache(maxsize=16)
+def _glosses(language: str) -> dict:
+    """{foreign word: what it can mean in English}: from every phrase of the tables that holds the word, and data.GLOSS."""
+    out: dict = {}
+    for phrase in _phrases()[language]:
+        meaning = {_root(w) for w in re.findall(r"[a-z]+", re.sub(r"\{[^}]*\}", " ", phrase.english.casefold())) if w not in _SMALL_ENGLISH or w in ("name", "number")}
+        for w in phrase.words:
+            out.setdefault(w, set()).update(meaning)
+    for line in data.GLOSS.get(language, "").split(";"):
+        words, _, meaning = line.partition("=")
+        for w in words.split():
+            out.setdefault(_fold(w), set()).update(_root(m) for m in meaning.split())
+    return out
+
+
+def _gloss(word: str, language: str) -> set | None:
+    """What a foreign word can mean; also for another ending of a known word. None: nobody here knows this word."""
+    known = _glosses(language)
+    if word in known:
+        return known[word]
+    other = [_glosses(x)[word] for x in data.LANGUAGES if x != language and word in _glosses(x)]
+    if other:  # "È disposto/a a trasferirsi" passes for Portuguese
+        return set().union(*other)
+    if word.isascii() and len(word) > 4:
+        near = [k for k in known if len(k) > 4 and abs(len(k) - len(word)) <= 3 and k[:max(4, len(word) - 3)] == word[:max(4, len(word) - 3)]]
+        if near:
+            return set().union(*(known[k] for k in near))
+    return None
+
+
+def _cognate(word: str, english: str) -> bool:
+    """'monitoringiem' and 'monitoring', 'conferencias' and 'conferences'. Words that only look alike are in data.FALSE_FRIENDS."""
+    same = next((i for i, (a, b) in enumerate(zip(word, english)) if a != b), min(len(word), len(english)))
+    return same >= 5 and same * 10 >= 6 * max(len(word), len(english))
+
+
+@lru_cache(maxsize=4)
+def _pieces(language: str) -> dict:
+    """data.GLOSS of a language that writes no spaces between words."""
+    out = {}
+    for line in data.GLOSS.get(language, "").split(";"):
+        words, _, meaning = line.partition("=")
+        for w in words.split():
+            out[w] = {_root(m) for m in meaning.split()}
+    return out
+
+
+def unproven(source: str, english: str, language: str, company: str = "") -> list[str]:
+    """The words of the original whose meaning is not in the translation, as far as the tables know them. conflicts() finds
+    what the two texts say differently; this finds what the model left out or read as something else ("Telefoonnummer van een
+    referentie" -> "Phone number"). A stored fact needs an empty list."""
+    source = _DATE_FORMAT_RX.sub(" ", source)
+    low = english.casefold()
+    there = {_root(w) for w in re.findall(r"[a-z]+", low)}
+    if language in _CJK_NEGATION:
+        rest, out = _apart(unicodedata.normalize("NFKC", source)), []
+        for piece, meaning in sorted(_pieces(language).items(), key=lambda item: -len(item[0])):
+            if piece in rest:
+                rest = rest.replace(piece, " ")
+                out += [] if meaning & there else [piece]
+        kana = r"[\u3040-\u309f]" if language == "ja" else r"[您你的在有吗是请填写什么哪个和与了]"
+        return out + [w for w in re.sub(kana, " ", rest).split() if w.casefold() not in low.split() and not _named_skills(w) and any(ch.isalpha() for ch in w)]
+    if language not in data.LANGUAGES:
+        return [w for w in _words(_fold(source)) if len(w) > 1]
+    folded = _fold(_apart(source))
+    for table in (data.FIXED, data.ALREADY):
+        if language in table:
+            folded = _marker(table[language].replace(" ", "[ -]")).sub(" ", folded)
+    for foreign in [*(f for _, f in data.FACTS.values()), *(f for _, f in data.KEPT.values()), data.DENIAL[1]]:
+        if language in foreign:
+            folded = _marker(foreign[language]).sub(" ", folded)  # conflicts() has compared these with the English side
+    folded = _city(folded)[0]
+    small = set(data.FUNCTION_WORDS.get(language, "").split()) | set(data.NEGATION.get(language, "").split()) | set(data.UNITS.get(language, {}))
+    small |= {_fold(w) for w in data.SMALL.get(language, "").split()} | set(_words(_fold(company)))
+    having = _marker(data.HAVING[1][language])
+    out, same = [], set(_words(_fold(english)))
+    for w in _words(folded):
+        w = w.strip("'")
+        if len(w) < 2 and w.isascii() or w[:1].isdigit() or w in small or having.search(w) or _named_skills(w, language) or _countries(w) or w in same:
+            continue
+        meaning = _gloss(w, language)
+        if not (meaning & there if meaning else any(_cognate(w, x) for x in same)):
+            out.append(w)
+    return list(dict.fromkeys(out))
+
+
+# A bare label for a number of the state that names no country's document: "ID number", "Document no.", "Enter PAN as per Income
+# tax records". "Employee ID" and "Name as per PAN" ask for something else.
+_ID_AROUND_RX = re.compile(r"\([^)]*\)|\bas (?:per|on|in|shown|printed|mentioned|given)\b.*|\b(?:please|kindly|enter|provide|share|mention|specify|type|give|write|fill in|your|the|a|an|valid|"
+                           r"of (?:the )?(?:candidate|applicant)|(?:candidate|applicant)(?:'s|s'?)|own|mandatory|required|here|details?|of|on|for|income tax|(?:background )?verification)\b", re.I)
+_ID_NUMBER_RX = re.compile(
+    r"(?:number |no )?(?:(?:photo|govt|government|national|state|official|legal|issued|personal) )*(?:id|uid|identity|identification|(?:id|identity) (?:proof|card|document)|proof identity|"
+    r"document|citizenship|(?:birth|citizenship) certificate|dl|passport|pan|pan card|cedula|numero de documento)(?: (?:number|numbers|no|num|nr|id))?")
+_ID_CAPITALS_RX = re.compile(r"\s*(?:SIN|NIE|RUT|DL|UID|PAN|A-?Number|A#)\s*(?:#|(?:no|number)\b\.?)?[\s:*]*")
+_NO_ID_NUMBER = frozenset({"document", "citizenship", "birth certificate", "citizenship certificate", "identity", "identification", "national", "dl", "uid", "pan"})
+
+
+def names_an_id(text: str) -> bool:
+    """Does this label ask for the number of a government document? Only a complete bare label counts."""
+    text = str(text or "").strip()
+    if _ID_CAPITALS_RX.fullmatch(re.sub(r"^(?:enter|your|please|provide)\s+(?=[A-Z])", "", text, flags=re.I)):
+        return True
+    said = " ".join(re.sub(r"[^\w ]+", " ", _fold(_ID_AROUND_RX.sub(" ", text.replace("#", " number ")))).split())
+    if said in ("pan", "pan card"):  # "PAN" the card, not "pan India"
+        return bool(re.search(r"\bPAN\b", text))
+    return bool(_ID_NUMBER_RX.fullmatch(said)) and said not in _NO_ID_NUMBER
+
+
 def category(english: str) -> str:
     return next((name for name, rx in _CATEGORIES if rx.search(english)), "")
 
@@ -1097,7 +1214,7 @@ def cached_translation(text: str) -> str:
     try:
         with _store() as c:
             row = c.execute("SELECT english FROM question_translation WHERE source_hash=? ORDER BY created DESC LIMIT 1", (source_hash(text),)).fetchone()
-        return row[0] if row else ""
+        return row[0] if row else _UNCONFIRMED.get((str(core.DB_PATH), source_hash(text)), "")
     except Exception:  # a cache that cannot be read only means asking or translating again
         _log.warning("Could not read saved question translations")
         return ""
@@ -1108,7 +1225,23 @@ def _may_send(text: str) -> bool:
     return bool(text) and len(text) <= 1200 and not question_english._PRIVATE.search(text)
 
 
-def _keep(c, key: str, model: str, english: str, now: float) -> None:
+_UNCONFIRMED: dict[tuple, str] = {}  # {(database, source hash): a translation nobody could check}: for this process, and never for an answer
+
+
+def _confirmed(text: str, english: str) -> bool:
+    """Do the local tables find every part of the question in the translation?"""
+    language = _segment(text, "", "", _vocabulary()).language
+    return not conflicts(text, english, language) and not unproven(text, english, language)
+
+
+def _keep(c, key: str, model: str, english: str, now: float, text: str = "") -> None:
+    """Keep a translation for all employers. One that the local tables cannot confirm is not kept: it is asked for again
+    another day, and the owner answers the question meanwhile."""
+    if english and text and not _confirmed(text, english):
+        if len(_UNCONFIRMED) > 2000:
+            _UNCONFIRMED.clear()
+        _UNCONFIRMED[str(core.DB_PATH), key], english = english, ""
+        TRANSLATED[0] += 1
     if english:
         TRANSLATED[0] += 1
         c.execute("INSERT OR REPLACE INTO question_translation VALUES(?,?,?,?)", (key, model, english, now))
@@ -1187,7 +1320,7 @@ def translate_missing(questions, seconds: float = 20) -> int:
             found = [en if en and _english_share(en, _vocabulary()) >= .5 else "" for en in found]
             with _store() as c:
                 for part, english in zip(batch, found):
-                    _keep(c, source_hash(part), str(cfg["model"]), english, time.time())
+                    _keep(c, source_hash(part), str(cfg["model"]), english, time.time(), part)
             added += sum(map(bool, found))
             if failed:  # the provider is down: not one more request for the other questions either
                 _pause([part for part, _ in todo], str(cfg["model"]))
@@ -1258,7 +1391,7 @@ def _ask_model(text: str) -> tuple[str, bool]:
         if english and _english_share(english, _vocabulary()) < .5:
             english = ""  # not English: a failed translation
         with _store() as c:
-            _keep(c, key, model, english, now)
+            _keep(c, key, model, english, now, text)
         return english, failed
     except Exception as exc:  # translation is optional and must never stop a form
         _log.warning("Question translation unavailable: %s", type(exc).__name__)
@@ -1464,4 +1597,6 @@ def _from_translation(result: Canonical, label: str, company: str, allow_model: 
     differences = conflicts(label, english, result.language, company)
     unknown = any(d.startswith("cannot check") for d in differences)
     confidence = 0.88 if not differences else 0.7 if unknown and len(differences) == 1 else 0.4
+    if not differences and (words := unproven(label, english, result.language, company)):
+        confidence, differences = 0.8, [f"not found in the translation: {', '.join(words[:5])}"]  # the owner is asked
     return replace(result, text=english, source="translation", confidence=confidence, reasons=tuple(differences))

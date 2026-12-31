@@ -261,6 +261,12 @@ WATCH = r"""
     // from: nobody had touched the page when the watching began, so every later look knows what the owner changed.
     const owner = {touched: new WeakSet(), acting: false, from: !!navigator.userActivation && !navigator.userActivation.hasBeenActive};
     for (const t of ['input', 'change']) document.addEventListener(t, e => { if (e.isTrusted && !owner.acting) { const el = e.composedPath()[0]; if (el) owner.touched.add(el); } }, true);
+    // at: when he last typed or tapped. box: where the cursor stands when no script of ours put it there.
+    owner.follow = root => { root.addEventListener('keydown', e => { if (e.isTrusted) owner.at = Date.now(); }, true);
+      root.addEventListener('pointerdown', e => { if (e.isTrusted) owner.at = Date.now(); }, true);
+      root.addEventListener('input', e => { if (e.isTrusted && !owner.acting) owner.at = Date.now(); }, true);
+      root.addEventListener('focusin', e => { if (!owner.moving) owner.box = e.composedPath()[0]; }, true); };
+    owner.follow(document);
     Object.defineProperty(window, '__nrOwner', {value: owner, configurable: true, enumerable: false});
   }
 """
@@ -284,8 +290,8 @@ FILL = r"""(() => {
   const probe = () => (__GUARD__);
 """ + SITE + COMMON + RESUME_FIND + LABELS + r"""
   // What the owner touched and what we wrote stays known to every later script on this page.
-  let spent, wroteAt, agreed, asked, ids;
-  try { ({spent, wroteAt, agreed, asked, ids} = window.__nrCopilot); window.__nrCopilot.stop(); } catch (_) {}
+  let spent, wroteAt, agreed, asked, ids, given;
+  try { ({spent, wroteAt, agreed, asked, ids, given} = window.__nrCopilot); window.__nrCopilot.stop(); } catch (_) {}
   // Which control each id was given to. of: control -> its description, number and id; twice: descriptions that more than one
   // control had; told: id -> the question as it was listed.
   if (!(ids && ids.of instanceof WeakMap)) ids = {of: new WeakMap(), twice: new Set(), told: new Map(), page: Math.random(), n: 0};
@@ -322,6 +328,8 @@ FILL = r"""(() => {
   };
   const CONTROL = 'input:not([type=hidden]),textarea,select,[role=combobox],[role=radio],[contenteditable=true],[contenteditable=""],button[aria-haspopup=listbox]';
   const docsNow = () => roots().filter(r => r.nodeType === 9 && !(r !== document && (r.designMode === 'on' || r.body && r.body.isContentEditable)));
+  const placed = f => { const around = f.doc === document ? '' : aroundFrame(f.doc, f.sends);
+    return around ? f.list.map(c => neutral(c.d.section) ? {...c, d: {...c.d, section: around}} : c) : f.list; };
   // Fields of the application only. Two forms that look alike: nobody can say which one is meant, so nothing is filled.
   const readAll = () => {
     const found = docsNow().map(doc => {
@@ -331,7 +339,7 @@ FILL = r"""(() => {
     const whole = found.filter(f => f.sends).sort((a, b) => b.score - a.score), top = whole[0];
     const twin = whole.length > 1 && top.score - whole[1].score < 1;
     return found.filter(f => !top || f === top || !f.sends && f.score > 0 || twin && f === whole[1])
-      .flatMap(f => f.list.map(c => ({...c, tie: twin && f.sends || c.d.chosen === null, wrote: f.wrote})));
+      .flatMap(f => placed(f).map(c => ({...c, tie: twin && f.sends || c.d.chosen === null, wrote: f.wrote})));
   };
 
   const isOn = i => i.checked === true || /^true$/.test(i.getAttribute('aria-checked') || i.getAttribute('aria-pressed') || i.getAttribute('aria-selected') || i.getAttribute('data-selected') || '') ||
@@ -392,7 +400,7 @@ FILL = r"""(() => {
     // The list of country codes right before a box: the box takes the number without the code.
     const codes = it => /^(?:select|combo)$/.test(it.kind) && (/\b(?:phone|country|calling|dial(?:l?ing)?|isd|std)(?: \w+)? code\b/.test(fold(it.d.question)) ||
       it.options.length > 1 && it.options.filter(o => /^\+\d|\+\d{1,4}\)?$/.test(o.text)).length * 2 > it.options.length);
-    items.forEach((it, k) => { const b = items[k - 1]; it.codeBefore = !!b && it.kind === 'text' && !it.role && b.d.section === it.d.section && b.d.entry === it.d.entry && codes(b) &&
+    items.forEach((it, k) => { const b = items[k - 1]; it.codeBox = b; it.codeBefore = !!b && it.kind === 'text' && !it.role && b.d.section === it.d.section && b.d.entry === it.d.entry && codes(b) &&
       (it.d.type === 'tel' || /\b(?:phone|mobile|number|telephone)\b/.test(fold(it.d.question))); });
     const seen = new Set();
     for (const it of items) {
@@ -426,8 +434,20 @@ FILL = r"""(() => {
     return items;
   };
   // A heading that says nothing about whose data the block holds. The words come from the server; the title of this job is one too.
-  const titleWords = new Set(quickKey(TITLE).split(' '));
-  const neutral = section => quickKey(section).split(' ').every(w => !w || /^\d+$/.test(w) || NEUTRAL.has(w) || titleWords.has(w));
+  // Only the whole title: a word of it ("Emergency" of "Emergency Nurse") can name somebody else's block.
+  const titleKey = quickKey(TITLE), elsewhere = new RegExp(DATA.elsewhere, 'iu');
+  const ofOthers = s => OTHERS.test(fold(s)) || elsewhere.test(clean(s));
+  const neutral = section => { const s = ' ' + quickKey(section) + ' ';
+    return !(titleKey && s.trim() === titleKey && !titleKey.includes(' ') && ofOthers(section)) && (titleKey ? s.replace(' ' + titleKey + ' ', ' ') : s).split(' ').every(w => !w || /^\d+$/.test(w) || NEUTRAL.has(w)); };
+  // A frame stands under a heading of the page around it. sends: it has a button of its own, so it may be a whole form and
+  // only a heading about somebody else counts. The same for the title of the page (h1).
+  const aroundFrame = (doc, sends) => {
+    const frame = doc.defaultView && doc.defaultView.frameElement;
+    if (!frame) return '';
+    const own = [frame.getAttribute('aria-label'), frame.title, ...byIds(frame, 'aria-labelledby').map(n => textOf(n))].map(clean).find(t => t && ofOthers(t));
+    const head = [...frame.getRootNode().querySelectorAll('h1,h2,h3,h4,h5,h6,legend,[role=heading]')].filter(h => vis(h) && h.compareDocumentPosition(frame) & 4).filter(h => textOf(h)).pop(), above = head ? textOf(head) : '';
+    return (own || (sends || head && head.tagName === 'H1' ? ofOthers(above) : !neutral(above)) && (own || above) || aroundFrame(frame.ownerDocument, sends) || '').slice(0, 120);
+  };
 
   // ---- the line the server reads: "Reference 1 > Name | as on ID | now: Asha Rao"
   const wireLabel = (it, now) => {
@@ -486,21 +506,47 @@ FILL = r"""(() => {
     const q = Object.hasOwn(DATA.questions, it.id) ? DATA.questions[it.id] : toldBefore.get(it.id), now = wireLabel(it, '');
     return typeof q === 'string' && terms(q) === terms(now) && (own || it.odd.every(p => q.includes(p)));  // odd: a box beside it that changes whose answer is asked for
   };
-  const draft = it => !it.tie && answered(it) && (own || !it.role || partsReady(it)) ? {value: DATA.drafts[it.id], also: DATA.also[it.id], from: 'draft'} : null;
+  // The number without its code is right only beside his own code.
+  const codeFits = it => {
+    const b = it.codeBox, now = b.value(), digits = now.match(/\+\s?(\d{1,4})/) || now.match(/^(?:00)?(\d{1,4})$/), a = draft(b);
+    return !DATA.dial || !!now && (digits ? digits[1] === DATA.dial : !!a && holds(b, a));
+  };
+  // What the owner said about one control is not said about a later one that asks in the same words ("Save and add another").
+  const forAnother = it => !!DATA.own && given.has(it.id) && given.get(it.id) !== it.el;
+  const draft = it => !it.tie && answered(it) && !forAnother(it) && (own || (!it.role || partsReady(it)) && (!it.codeBefore || codeFits(it))) ? {value: DATA.drafts[it.id], also: DATA.also[it.id], from: 'draft'} : null;
   // A date in three boxes: all of them or none.
   const partsReady = it => { const all = new Set(it.d.parts.map(p => p.i)), mine = items.filter(o => all.has(o.d.i) && o.el.ownerDocument === it.el.ownerDocument); return mine.length === all.size && mine.every(answered); };
   let items = [];
 
   // ---- what stands in the field already
   const alnum = s => String(s).toLowerCase().replace(/[^\p{L}\p{N}]/gu, '');
-  const alike = (a, b) => clean(a) === clean(b) || !!alnum(a) && alnum(a) === alnum(b) || [a, b].every(x => /^[+\d\s()./-]{7,}$/.test(x)) && (alnum(a).endsWith(alnum(b)) || alnum(b).endsWith(alnum(a)));
+  // Does the box show the value that was written, only drawn in its own way? Spaces, letter case, "https://", the separators of
+  // a number or a date and the country code of his own phone may differ. A sign that makes another value of it may not get
+  // lost: 6.5 is not 65, a+b@x.org is not ab@x.org, +91 98... is not +1 98...
+  const amount = s => {  // "6,50,000" and "650.000" -> 650000, "8,5" -> 8.5, "6,500.00" -> 6500
+    const m = clean(s).replace(/^(?:\u20b9|rs\.?|inr)\s*|\s*(?:\u20b9|inr|\/-)$/gi, '').replace(/[\s'\u2019]/g, '');
+    if (!/^\d[\d.,]*$/.test(m)) return NaN;
+    const cut = Math.max(m.lastIndexOf('.'), m.lastIndexOf(',')), tail = m.length - cut - 1;
+    return cut < 0 ? +m : tail === 3 ? +m.replace(/[.,]/g, '') : +(m.slice(0, cut).replace(/[.,]/g, '') + '.' + m.slice(cut + 1));
+  };
+  const shows = (got, want) => {
+    const flatten = s => clean(s).toLowerCase().replace(/[\u2018\u2019]/g, "'").replace(/[\u201c\u201d]/g, '"').replace(/\s/g, ''), g = flatten(got), w = flatten(want), num = s => s.replace(/\D/g, '');
+    if (!g || !w) return false;
+    if (g === w) return true;
+    if (/^\d+(?:\.\d+)?$/.test(w)) return amount(got) === +w || /^0?\d+$/.test(g) && +g === +w || /^\d{7,}$/.test(w) && /^[\d()-]+$/.test(g) && num(g) === w || /^\d{7,}$/.test(w) && !!DATA.dial && /^\+[\d()-]+$/.test(g) && num(g) === DATA.dial + w;
+    if (/^\+[\d()./-]{7,}$/.test(w)) return /^\+?[\d()./-]+$/.test(g) && (num(g) === num(w) || !g.startsWith('+') && !!DATA.dial && w.replace(/^\+/, '').startsWith(DATA.dial) && num(g).replace(/^0/, '') === num(w).slice(DATA.dial.length));
+    if (/^\d[\d./-]+$/.test(w)) return /^\d[\d./-]+$/.test(g) && num(g) === num(w);
+    const link = s => s.replace(/^https?:\/\//, '').replace(/^www\./, '').replace(/\/$/, '');
+    return /[./]/.test(w) && !w.includes('@') && link(g) === link(w);
+  };
+  const alike = (a, b) => shows(a, b) || shows(b, a);
   const ours = it => { const now = it.value(), was = wroteAt.get(it.el), ok = agreed.get(it.id); return !!now && (was !== undefined && alike(now, was) || ok !== undefined && alike(now, ok)); };
   const holds = (it, a) => {
     const now = it.value();
     if (it.kind === 'checks' || it.multi) { const want = listOf(a.value).map(v => chooseOne(it.options, v)); return want.length > 0 && want.every(Boolean) && it.options.every(o => want.includes(o) === (it.kind === 'select' ? o.el.selected : it.on(o.el))); }
     if (it.kind === 'radio' || it.kind === 'select') { const o = choose(it.options, a); return !!o && (it.kind === 'select' ? o.el.selected : it.on(o.el)); }
     if (it.kind === 'check') return now === truth(a.value);
-    return [a.value, ...(a.also || [])].some(v => clean(v) === now || fold(v) === fold(now) && fold(now).length > 1);
+    return [a.value, ...(a.also || [])].some(v => shows(now, v) || !/[@/\d]/.test(v + now) && fold(v) === fold(now) && fold(now).length > 1);
   };
   // Is this value certainly the page's own and not the owner's? Then a stored fact may replace it.
   const pristine = it => {
@@ -517,11 +563,18 @@ FILL = r"""(() => {
 
   // ---- writing values
   const fire = (el, type, extra) => el.dispatchEvent(new (el.ownerDocument.defaultView[extra && extra.kind || 'Event'])(type, {bubbles: true, composed: true, ...extra}));
-  const write = (el, val) => {
+  const put = (el, val) => {
     const W = el.ownerDocument.defaultView, proto = el.tagName === 'TEXTAREA' ? W.HTMLTextAreaElement : W.HTMLInputElement;
     Object.getOwnPropertyDescriptor(proto.prototype, 'value').set.call(el, val);
+  };
+  const write = (el, val) => {
+    put(el, val);
     fire(el, 'input', {kind: 'InputEvent', inputType: 'insertText', data: val});
   };
+  // The cursor goes back to the box the owner writes in, so his next letter does not land in ours.
+  const cursor = () => { let a = document.activeElement; for (let inner; a && (inner = a.shadowRoot ? a.shadowRoot.activeElement : a.tagName === 'IFRAME' && frameDoc(a) ? frameDoc(a).activeElement : null);) a = inner; return a; };
+  const enter = el => { owner.moving = true; try { el.focus && el.focus({preventScroll: true}); } finally { owner.moving = false; } };
+  const giveBack = was => { if (was && was === owner.box && was.isConnected && was.matches('input,textarea,select,[contenteditable]') && cursor() !== was) enter(was); };
   const leave = el => { fire(el, 'blur', {kind: 'FocusEvent'}); fire(el, 'focusout', {kind: 'FocusEvent'}); };
   const setText = (it, raw) => {
     const el = it.el;
@@ -534,19 +587,19 @@ FILL = r"""(() => {
     if (el.maxLength > 0 && val.length > el.maxLength) return false;
     if (it.list && it.list.length) { const o = chooseOne(it.list, val); if (!o) return false; val = o.value; }
     const before = el.value;
-    el.focus && el.focus({preventScroll: true});
+    enter(el);
     write(el, val);
     fire(el, 'change'); leave(el);
-    const got = alnum(el.value), want = alnum(val);
-    if (got && (el.value === val || got === want && (el.type !== 'number' && el.type !== 'range') || /^[+\d\s()-]{7,}$/.test(val) && got.length >= 7 && (want.endsWith(got) || got.endsWith(want)))) return true;
-    if (el.value !== before) { write(el, before); fire(el, 'change'); }  // the box made something else of it
+    // The owner's own amount may get the sign of the currency the box asks for.
+    if (el.value && (el.value === val || el.type !== 'number' && el.type !== 'range' && (shows(el.value, val) || own && shows(el.value.replace(/^\s*\p{Sc}|[\p{Sc}%]\s*$/gu, ''), val)))) return true;
+    if (el.value !== before) { write(el, before); fire(el, 'change'); if (el.value !== before) put(el, before); }  // the box made something else of it
     return false;
   };
   // A box that takes one word after the other: Enter adds it. Taken only when the box empties itself each time.
   const setChips = (it, a) => {
     const el = it.el, list = listOf(a.value);
     for (const v of list) {
-      el.focus && el.focus({preventScroll: true});
+      enter(el);
       write(el, v);
       for (const t of ['keydown', 'keypress', 'keyup']) fire(el, t, {kind: 'KeyboardEvent', key: 'Enter', code: 'Enter', keyCode: 13, which: 13, cancelable: true});
       if (el.value) { write(el, ''); return false; }
@@ -555,7 +608,7 @@ FILL = r"""(() => {
   };
   const setRich = (it, val) => {
     const el = it.el, d = el.ownerDocument;
-    el.focus({preventScroll: true});
+    enter(el);
     try { d.getSelection().selectAllChildren(el); d.execCommand('insertText', false, val); } catch (_) {}
     if (alnum(el.innerText) !== alnum(val)) { el.textContent = val; fire(el, 'input', {kind: 'InputEvent', inputType: 'insertText', data: val}); }
     leave(el);
@@ -628,16 +681,19 @@ FILL = r"""(() => {
     }
     return read();
   };
+  // He typed or tapped there a moment ago: opening a list would take the cursor away from him.
+  const writing = () => Date.now() - (owner.at || 0) < 4000 && cursor() === owner.box && !!owner.box && owner.box.matches('input,textarea,[contenteditable]');
   const isOpen = el => el.getAttribute('aria-expanded') === 'true';
   const runCombo = async (it, a) => {
     const el = it.el, typable = el.tagName === 'INPUT' && !el.readOnly, was = el.tagName === 'INPUT' ? el.value : '';
     if (!safeClick(el)) return false;
     const before = new Set(find('[role=option],[role=listbox] li').filter(vis)), drawn = new Set(find(LEAF).filter(vis));
     const read = () => optionsNow(el, before, drawn);
-    el.focus && el.focus({preventScroll: true});
+    enter(el);
     press(el);
     if (typable && !isOpen(el)) { const box = el.closest('[class*=control i]'); if (box) fire(box, 'mousedown', {kind: 'MouseEvent', button: 0}); }
     let opts = await settle(read, typable && !el.getAttribute('role') ? 400 : 900);
+    if (kept(it)) return false;  // he writes in it himself by now
     let hit = a && choose(opts, a);
     if (opts.length && !hit) {  // long lists render only the rows in view
       let box = opts[0].el;
@@ -665,19 +721,23 @@ FILL = r"""(() => {
     it.found = listed(opts);
     const consent = opts.some(o => I_AGREE.test(fold(o.text)));
     if (consent) hit = null;
-    if (a && !hit && typable && !consent && String(a.value).length <= 80) {
+    if (a && !hit && typable && !consent && !kept(it) && String(a.value).length <= 80) {
       const old = opts.map(x => x.text).join('|');
       write(el, String(a.value));
       const now = await settle(read, 1800, old);
+      if (kept(it)) return false;
       hit = choose(now, a);
       if (!hit && now.length) it.found = listed(now);
     }
-    if (hit && !kept(it) && live && probe().state === 'form' && press(hit.el)) {
+    // While the list opened the page may have made another question of it.
+    if (hit && !kept(it) && live && probe().state === 'form' && collect().some(x => x.el === el && x.id === it.id && (a.from !== 'draft' || answered(x))) && press(hit.el)) {
       await wait(150);
       const now = fold(comboText(el)), want = fold(hit.text);
-      if (now && (now === want || now.includes(want) || want.includes(now) && now.length > 1) || hit.el.getAttribute('aria-selected') === 'true') { leave(el); return true; }
+      if (kept(it)) return false;
+      if (now && !(now !== want && opts.some(o => fold(o.text) === now)) && (now === want || now.includes(want) || want.includes(now) && now.length > 1) || hit.el.getAttribute('aria-selected') === 'true') { leave(el); return true; }
     }
-    if (typable && el.value !== was && !kept(it)) write(el, was);
+    if (kept(it)) return false;
+    if (typable && el.value !== was) write(el, was);
     if (isOpen(el) && !typable) press(el);  // the same control closes its own list; Escape could close the whole dialog
     else if (!typable && read().length && !el.hasAttribute('aria-expanded')) press(el);
     leave(el);
@@ -687,6 +747,7 @@ FILL = r"""(() => {
 
   // ---- passes
   const started = Date.now(), path = location.pathname, touched = owner.touched, done = new WeakSet(), tried = new Set();
+  given = given instanceof Map ? given : new Map();
   wroteAt = wroteAt instanceof WeakMap ? wroteAt : new WeakMap(); agreed = agreed instanceof Map ? agreed : new Map();
   const offered = new Set(asked), listed = new Set(asked), filledLabels = [];
   let live = true, busy = false, filled = 0, drafted = 0, passes = 0, timer = 0, last = {}, firstShown = false;
@@ -702,7 +763,7 @@ FILL = r"""(() => {
   const ownerTyped = e => { if (e.isTrusted && !owner.acting) { const t = e.composedPath()[0]; if (t) touched.add(t); } };
   const wrote = (it, a) => {
     filled++; done.add(it.el);
-    if (a.from === 'draft') drafted++;
+    if (a.from === 'draft') { drafted++; if (DATA.own) given.set(it.id, it.el); }
     const now = it.value();
     if (now) { wroteAt.set(it.el, now); agreed.set(it.id, now); }
     filledLabels.push(it.label.slice(0, 80));
@@ -744,9 +805,10 @@ FILL = r"""(() => {
       } else if (!held) {
         const answer = a || (now ? null : instant(it));
         if (answer) {
+          const at = cursor();
           owner.acting = true;
           let ok;
-          try { ok = apply(it, answer); } finally { owner.acting = false; }
+          try { ok = apply(it, answer); } finally { owner.acting = false; giveBack(at); }
           if (ok) { wrote(it, answer); continue; }
           if (ok === null) continue;
         }
@@ -818,10 +880,13 @@ FILL = r"""(() => {
       for (let round = 0; combos.length && live && round < 4; round++) {
         for (const it of combos) {
           if (!live || !it.el.isConnected || kept(it)) continue;
-          const a = draft(it), now = it.value();
+          while (live && writing() && Date.now() - started < 20000) await wait(150);
+          if (!live || !it.el.isConnected || kept(it)) continue;
+          const a = draft(it), now = it.value(), at = cursor();
           if (now && !(a && (mine(it) || pristine(it)))) continue;
           tried.add(it.id);
           if (await runCombo(it, a)) wrote(it, a); else seenOptions.set(it.id, it.found || []);
+          if (!cursor() || cursor().matches('body') || cursor() === it.el && !kept(it)) giveBack(at);
         }
         if (!live || location.pathname !== path) return finish();
         combos = pass();
@@ -835,13 +900,13 @@ FILL = r"""(() => {
     for (const r of roots()) {
       if (listening.has(r)) continue;
       listening.add(r);
-      if (r.nodeType === 9 && r !== document) for (const t of ['input', 'change']) r.addEventListener(t, ownerTyped, true);
+      if (r.nodeType === 9 && r !== document) { for (const t of ['input', 'change']) r.addEventListener(t, ownerTyped, true); if (owner.follow) owner.follow(r); }
       const o = new MutationObserver(() => { if (live && !busy) later(300); });
       o.observe(r, {childList: true, subtree: true, attributes: true, attributeFilter: ['hidden', 'disabled', 'aria-hidden', 'aria-disabled']});
       watchers.push(o);
     }
   };
-  Object.defineProperty(window, '__nrCopilot', {value: Object.freeze({status: report, stop: finish, show, peek, touched, spent: used, wroteAt, agreed, asked: listed, ids}), configurable: true, enumerable: false});
+  Object.defineProperty(window, '__nrCopilot', {value: Object.freeze({status: report, stop: finish, show, peek, touched, spent: used, wroteAt, agreed, asked: listed, ids, given}), configurable: true, enumerable: false});
   watch();
   const combos = pass();
   if (combos.length) step(combos);

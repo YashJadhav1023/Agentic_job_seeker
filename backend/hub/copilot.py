@@ -278,7 +278,7 @@ def _words_for_the_page() -> dict:
             "known": sorted(qm.quick_key(x) for of_topic in qm.QUICK_LABELS.values() for x in of_topic if known(x)),
             "steady": sorted(qm.quick_key(x) for of_topic in qm.QUICK_LABELS.values() for x in of_topic if steady(x)),
             "identity": sorted(k for keys in labels.values() for k in keys), "surname": sorted(labels["first"] + labels["last"]),
-            "signs": "<>%" + "".join(form_qa._SIGNS),
+            "signs": "<>%" + "".join(form_qa._SIGNS), "elsewhere": json.loads(page_reader_js._ELSEWHERE),
             "others": rf"\b(?:{qm._PEOPLE})\b|\b(?:relation|relationship|how do you know)\b|^(?:{qm._ENDS.pattern})$"}
 
 
@@ -329,7 +329,8 @@ def _build_autofill_js(fields: dict, saved_answers: list[dict], *, posting: str 
     guard = _surface_js(posting, sites, title) if posting is not None else _Raw("{state:'form'}")
     if quick is None:
         quick = _instant_from(fields, saved_answers, title)
-    data = {"quick": quick, **_words_for_the_page(), "drafts": drafts or {}, "questions": questions or {}, "also": also or {}, "own": own}
+    import locale_options
+    data = {"quick": quick, "dial": locale_options.calling_code(fields.get("phone"), fields.get("country")) or "", **_words_for_the_page(), "drafts": drafts or {}, "questions": questions or {}, "also": also or {}, "own": own}
     return _render(copilot_js.FILL, GUARD=guard, READER=_Raw(_READER), DATA=data, SITES=sites or [], TITLE=title)
 
 
@@ -496,9 +497,21 @@ def _country_names(country: str) -> list[str]:
     return sorted({n.title() if len(n) > 3 else n.upper() for n, codes in lo._ALIASES.items() if iso and codes == {iso}})
 
 
+def _job_beside(d: dict, job: dict) -> dict:
+    """The job as this block may be read with. A heading that is the whole job title names the job. One word of the title does
+    not: "Emergency > Name" on the form for an "Emergency Nurse" is still about somebody else."""
+    qm, title = question_meaning, question_meaning._plain(job.get("title") or "")
+    section = qm._plain(d["section"])
+    if " " in title:
+        section = re.sub(rf"(?<!\S){re.escape(title)}(?!\S)", " ", section)
+    plain = {**job, "title": "", "location": ""}
+    return plain if qm._OF_SOMEBODY.search(section) and qm.understand(d, plain).subject != "me" else job
+
+
 def _settle(d: dict, F: dict, job: dict):
     """(answer, note) from decide(), the one place where an answer is chosen; (None, why) when only the owner can answer."""
     import career_apply_decide
+    job = _job_beside(d, job)
     if d["multi"]:  # one question, several boxes: each box is decided under its question
         picked, why = [], ""
         for o in d["options"]:
@@ -542,7 +555,7 @@ def _for_box(d: dict, answer: str) -> str:
 
 def _model_may_write(d: dict, F: dict, job: dict) -> bool:
     """A model sees only the words of the question, so it is asked only when they say everything."""
-    a = question_meaning.understand(d, job)
+    a = question_meaning.understand(d, _job_beside(d, job))
     return a.subject == "me" and a.negated is not None and _says_all(d, F, job)
 
 
@@ -656,7 +669,7 @@ def owner_answer(job_id: int, question: dict, answer, *, save: bool = False) -> 
         value = json.dumps(typed, ensure_ascii=False) if multi else typed[0]
         if re.search(rf"\b(?:{copilot_js.ID_WORDS})\b", re.sub(r"[^a-z0-9]+", " ", label.lower())) \
                 or master_profile_qa._HARD_BLOCK_RX.search(label) or career_apply_fields.CONSENT_RX.search(label) \
-                or career_apply_fields.is_captcha_text(label):
+                or career_apply_fields.is_captcha_text(label) or form_qa.owner_only(asked, value):
             note = "This kind of answer is never saved. Fill it in each time."
         elif len(form_qa.key(label)) < 3 or form_qa.is_raw_field_key(label):
             note = "The page gives this field no clear question, so it cannot be saved."

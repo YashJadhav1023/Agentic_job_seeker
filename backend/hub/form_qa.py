@@ -294,6 +294,28 @@ _PREFIX_RX = re.compile(r"(?:un|in|im|ir|il|dis|non|mis)(?=[a-z]{4})")
 _TENSES = tuple(rf"^(?:{w}) |\b(?:{w}) you\b" for w in ("do|does|are|is", "did|was|were|had", "have|has", "will|would"))
 
 
+# Words that ask for the same thing in the questions of application forms. A model may only confirm that two questions are one
+# when nothing else is left over on either side: "stand" is no "sit", "post graduation" no "graduation", "led" no "worked in".
+_MEANS_THE_SAME = {w: words.split()[0] for words in (
+    "finish finished complete completed achieve achieved attain attained obtain obtained hold", "qualification degree education educational academic", "highest top", "graduate graduated graduation awarded",
+    "own", "laptop", "city town", "live living stay staying reside residing residence residential", "willing ready open okay ok fine acceptable accept comfortable suit suits happy prepared", "travel travelling traveling trips trip", "business work working job",
+    "shift shifts", "rotational rotating rotation", "night nights", "smoke smokes smoker smoking cigarettes cigarette", "know speak", "hobbies hobby pastimes", "strengths strength strong points", "stable reliable", "internet broadband connection", "os operating system",
+    "prefer preferred preference", "level proficiency good rate skill skills", "experience experienced worked work used use using", "title designation role position", "employer company organisation organization employs", "managed manage management supervised reported reports direct",
+    "people persons employees staff", "lead leading led leader", "certifications certification certificates certificate certified", "clusters cluster", "score scored percentage percent", "years year", "days day", "months month", "number", "licence license driver drive driving s",
+    "reason why makes", "change leave leaving", "name", "kubernetes k8s", "phone mobile telephone cell", "resume cv", "salary pay compensation", "username user handle login") for w in words.split()}
+# They limit nothing: "your blood group", "which blood group do you belong to". Words of time, amount and degree are never here.
+_ADDS_NOTHING = frozenset("must serve give period current currently now present presently moment right belong get got go possession valid full someone any key main say like list state name kind type tool tools own new hands "
+                          "would could might can may should shall been being having there it that this i am me my we there's s t so far time also just really please yes no or if and as by from into about them they using make "
+                          "work working job time period profile link url page career professional professionally level how finish hold experience".split())
+
+
+def _left_over(one: str, other: str) -> bool:
+    """Does one question have a content word that the other has not, and that is no other word for the same thing?"""
+    sides = [{_MEANS_THE_SAME.get(w := _WORDS.get(x, x), w) for x in side.split() if x not in _FILLER and x not in _ADDS_NOTHING and x.isalnum()} for side in (one, other)]
+    stems = [{_bare_stem(w) for w in side} for side in sides]
+    return any(w not in _ADDS_NOTHING and _bare_stem(w) not in stems[1 - i] for i, side in enumerate(sides) for w in side)
+
+
 def _bare_stem(word: str) -> str:
     return re.sub(r"(?:ing|ed|es|e|s)$", "", word) if len(word) > 4 else word
 
@@ -311,6 +333,8 @@ def _model_may_not(new: str, saved: str, spelled: str = "", saved_spelled: str =
         return True
     if any(_PREFIX_RX.sub("", w, count=1) in other for one, other in ((a - b, b), (b - a, a)) for w in one if _PREFIX_RX.match(w)):
         return True
+    if _left_over(new, saved):
+        return True
     if new.endswith(" you") != saved.endswith(" you") or ("+" in new) != ("+" in saved):
         return True
     verbs = [{_bare_stem(w) for w in side if w not in _FILLER} for side in (a - {"did", "were"}, b - {"did", "were"})]
@@ -320,7 +344,7 @@ def _model_may_not(new: str, saved: str, spelled: str = "", saved_spelled: str =
     from question_canonical import _learned
     from question_canonical_data import WORDS
     known = _learned({}).known
-    if any(len(w) > 4 and w.isalpha() and w not in known for w in a - b):
+    if any(len(w) > 4 and w.isalpha() and w not in known and w not in _MEANS_THE_SAME and w not in _ADDS_NOTHING for w in a - b):
         return True  # "guardain": nobody read this word, so nobody knows what it changes
     for text, other in ((spelled, b), (saved_spelled, a)):
         names = re.findall(r"(?<=[\w,(/] )[A-Z][\w+#]*", text)  # not the first word
@@ -433,6 +457,11 @@ _HIS_OWN = r"(?:last|previous|current|latest|most recent|first|biggest|largest)"
 _HIS_OWN_RX = re.compile(
     rf"\b(?:(?:your|you are in a) {_HIS_OWN} (?:project|team|client)s?\b|{_HIS_OWN} team (?:that |which )?you(?: have|'ve)? (?:ever )?(?:led|managed|supervised)\b|"
     rf"start date (?:of|in|at) your {_HIS_OWN}\b|ever worked (?:remotely|from home)\b|up[ -]to[ -]date\b|rate your\b|home office\b|"
+    rf"(?:night|day|evening|morning|weekend|rotational|rotating|rotation|split|flexible|general)[ -](?:based )?shifts?\b|\b(?:in|on|with) (?:rotational |rotating )?shifts\b|"
+    rf"travel(?:l?ing)? for (?:work|business)\b(?! (?:to|with|at)\b)|(?:who is your|name of(?: your)?) (?:current|present|previous) (?:employer|company|organi[sz]ation)\b|"
+    r"(?:company|organi[sz]ation) (?:do you currently work|you (?:currently )?work for at present)\b|"
+    r"(?:why (?:are you looking for|do you (?:want|wish) to)|reason for(?: your)?) (?:a )?(?:job change|change (?:of |your )?job|leaving your (?:current|present) job)\b|"
+    r"(?:lead|leading|led|managed|managing) an? team\b|team lead(?:er)?\b|"
     r"manag(?:e|ed|ing) (?:a |the |any |your )?budgets?\b|earned (?=(?:a|an|any|your) [\w' ]{0,30}degree))", re.I)
 _CREDENTIAL_RX = re.compile(r"\b(?:certified|certifications?|certificates?)\b", re.I)
 _CREDENTIAL_ASKED_RX = re.compile(r"^(?:are you|(?:do|did) you (?:have|hold|possess|earn|obtain)|have you (?:earned|obtained|completed)|what|which|please (?:list|name)|list|name|(?:your )?(?:professional )?certifications?\b)"
@@ -563,16 +592,20 @@ def _aadhaar(text: str) -> bool:
 
 @lru_cache(maxsize=16384)
 def _asks_id(question: str) -> bool:
-    from question_meaning import always_asked, understand
-    return bool(question.strip()) and always_asked(understand({"label": question, "kind": "text"}))
+    from question_canonical import names_an_id
+    from question_meaning import always_asked, split_label, understand
+    if not question.strip():
+        return False
+    bare = split_label(question)["question"] if _joined(question) else question.partition("|")[0]
+    return names_an_id(bare) or always_asked(understand({"label": question, "kind": "text"}))
 
 
 def owner_only(question: str, answer: str = "", group: str = "") -> bool:
     """True when only the owner may answer this, every time, and the answer is never stored: the question asks for a government
     id, or what was typed is one ("ID proof details", "Please specify")."""
     question, answer = _NOW_RX.sub("", str(question or "")), str(answer or "")
-    if _asks_id(question) or group and _asks_id(str(group)):
-        return True
+    if _asks_id(question) and not (group and question.strip() == "NIE") or group and _asks_id(str(group)):
+        return True  # "NIE" is a number of the Spanish state, and the Polish No when it is one choice of a group
     if not answer:
         return False
     return bool(_PAN_RX.search(answer) or _aadhaar(answer)
@@ -1122,7 +1155,8 @@ def semantic_match(question: str, company: str = "", options: list | None = None
             shortlist = [row for _, row in ranked if _text_form(row["question"])[0] == polar
                          and exact(plain) == exact(_plain_question(row["question"])) and row["question"].isascii() and not any(
                 bool(rx.search(plain)) != bool(rx.search(_plain_question(row["question"]))) for rx in question_guard._DECISIVE)
-                and not _model_may_not(plain, _plain_question(row["question"]), said, row["question"])][:8]
+                and (_same_as_row(said, row, opts, kind, company, location) == "same"
+                     or not _model_may_not(plain, _plain_question(row["question"]), said, row["question"]))][:8]
             pick = _model_picks(question, [r["question"] for r in shortlist]) if shortlist else None
             if pick is not None:
                 return shortlist[pick]["answer"], shortlist[pick]["question"]
@@ -1204,6 +1238,11 @@ def _joined(question: str) -> bool:
     return bool(re.search(r"\S > (?!=? ?[$€£₹]? ?\d)", str(question or "")))
 
 
+# Complete questions about him although they have one word of content: "What are your hobbies?".
+_ONE_THING_RX = re.compile(r"(?:(?:what|which) (?:is|are)|(?:please )?(?:tell us|list|describe|share|name)) your (?:key |main |top |greatest |biggest )*"
+                           r"(?:hobby|hobbies|strengths?|weakness(?:es)?|strong points?|weak points?|interests|pastimes)")
+
+
 @lru_cache(maxsize=16384)
 def _read_place(label: str, section: str = "", entry: int = 0, parent: str = "", kind: str = "", options: tuple = ()) -> tuple[str, str, bool]:
     """(question alone, its context, does the question say by itself what is asked) of one field."""
@@ -1212,7 +1251,7 @@ def _read_place(label: str, section: str = "", entry: int = 0, parent: str = "",
     asked = understand(d)
     bare = split_label(label)["question"] if _joined(label) else label
     # Labels are kept up to 300 characters. Nobody read the end of a longer one, so its answer stays with its own posting.
-    alone = len(bare) < 295 and (stands_alone(asked) or bool(skill_question(bare)) or (canonical_question(asked.english or bare) or ("text",))[0] != "text"
+    alone = len(bare) < 295 and (stands_alone(asked) or bool(skill_question(bare)) or bool(_ONE_THING_RX.fullmatch(key(bare))) or (canonical_question(asked.english or bare) or ("text",))[0] != "text"
              or sum(ch.isalpha() and ord(ch) > 0x2AF for ch in bare) >= 6)  # a language that writes no spaces between words
     if alone and asked.subject == "me" or not asked.context:
         return bare, "", alone

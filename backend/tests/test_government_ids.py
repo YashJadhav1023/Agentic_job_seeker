@@ -257,3 +257,17 @@ def test_ordinary_answers_are_saved_as_before(question, answer):
     form_qa.remember(question, answer, "Acme Sample", location="Pune, India", job_url=JOB["url"])
     assert answer in form_qa.answers("Acme Sample", location="Pune, India").values()
     assert form_qa.without_ids(f"{question}: {answer}") == f"{question}: {answer}"
+
+
+@pytest.mark.parametrize("label", ["Enter PAN as per Income tax records (mandatory)", "ID number", "Document number", "Document no.", "SIN", "Passport details", "NIE",
+                                   "Tax ID", "National ID / Passport No", "PAN card no as per records *"])
+def test_a_bare_label_of_a_document_number_is_never_saved_or_reused(label):
+    assert form_qa.owner_only(label)
+    form_qa.remember(label, "ABCDE1234F", "Acme Sample", "Pune, India")
+    assert not on_disk("ABCDE1234F") and form_qa.saved({"qa": {form_qa.answer_key(label): "ABCDE1234F"}}, label) is None
+
+
+@pytest.mark.parametrize("label", ["Employee ID", "User ID", "Email ID", "Candidate ID", "Company ID number", "Are you open to work pan India?", "Do you have a valid passport?",
+                                   "Mobile number linked to Aadhaar", "Notice period (days)", "Nie", "Document type"])
+def test_a_label_that_only_looks_like_one_is_still_remembered(label):
+    assert not form_qa.owner_only(label)

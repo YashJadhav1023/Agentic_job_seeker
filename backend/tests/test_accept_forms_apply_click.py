@@ -107,10 +107,26 @@ def board(world, script, text=OFFSITE):  # noqa: F811
     return world.go(BOARD, source="naukri")
 
 
-@pytest.mark.parametrize("more", ["", ";fetch('/metrics',{method:'POST',body:'event=cta_click'})"], ids=["plain", "with_statistics"])
+COUNTER = "https://www.google-analytics.com/collect"
+
+
+def employer_behind_the_board(world):  # noqa: F811
+    world.page(JOB, posting(apply_link())).page(FORM_PAGE, posting(form())).takes()
+
+
+@pytest.mark.parametrize("more", ["", f";fetch('{COUNTER}',{{method:'POST',mode:'no-cors',body:'en=cta_click'}})"], ids=["plain", "with_a_statistics_service"])
 def test_a_board_that_opens_the_employers_page_leads_to_one_application_there(world, more):  # noqa: F811
-    world.page(JOB, posting(apply_link())).page(FORM_PAGE, posting(form())).takes().page("https://www.naukri.com/metrics", "{}")
+    employer_behind_the_board(world)
+    world.page(COUNTER, "{}")
     was_sent(board(world, f"window.open('{JOB}'){more}"))
+
+
+def test_a_board_that_also_told_itself_something_is_never_called_not_sent(world):  # noqa: F811
+    """The board knows him and got a request nobody can explain: one application at the employer, or not sure."""
+    employer_behind_the_board(world)
+    world.page("https://www.naukri.com/note", "{}")
+    o = board(world, f"window.open('{JOB}');fetch('/note',{{method:'POST',body:'event=cta_click'}})")
+    assert o.state == "sent" and len(o.received) == 1 or o.state == "not sure" and not o.received and not o.can_retry, o
 
 
 def test_a_board_whose_button_opens_nothing_sent_nothing(world):  # noqa: F811

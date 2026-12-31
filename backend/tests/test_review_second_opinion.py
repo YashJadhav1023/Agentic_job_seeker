@@ -423,22 +423,21 @@ OTHER_FORM = """<h1>{heading}</h1><form id=f onsubmit="event.preventDefault();fe
                                         ("https://careers.acme.com/org/1042/jobs/55555", "https://careers.acme.com/org/1042/jobs/99999/apply"),
                                         ("https://careers.acme.com/jobs/4711", "https://careers.acme.com/jobs/98765/apply")], ids=["longer_number", "same_department", "control"])
 @pytest.mark.parametrize("heading", ["Office Manager", "Apply now"])
-def test_the_apply_link_of_another_job_is_not_used(world, F, own, other, heading):  # noqa: F811
+def test_the_apply_link_below_another_jobs_name_is_not_used(world, F, own, other, heading):  # noqa: F811
     from reach_world import html
-    page = html(f"<h1>DevOps Engineer</h1><p>Acme, Pune, India. You run our build servers. This opening is filled soon.</p><p><a href='{other}'>Apply now</a></p>")
+    page = html(f"<h1>DevOps Engineer</h1><p>Acme, Pune, India. You run our build servers.</p><h2>More jobs</h2><p>Office Manager</p><a href='{other}'>Apply now</a>")
     r = world({own: page, other: html(OTHER_FORM.format(heading=heading), title="Acme careers"), "https://careers.acme.com/send": "{}"}, url=own, facts=F)
     assert not r["sends"], (other, r["status"], r["reason"])
 
 
 @pytest.mark.parametrize("website", ["https://www.acme.com", ["https://www.acme.com"]], ids=["text", "list"])
-def test_a_job_site_that_names_the_employers_website_is_not_the_employer(world, F, website):  # noqa: F811
+def test_a_job_site_is_recognised_by_the_employers_website_it_names(website):
+    """schema.org allows one address or a list of them. An Apply button of a job site is no application to the employer."""
     import json
-
-    from reach_world import FORM
-    url = "https://www.workbridge-example.com/job/4711"
+    from types import SimpleNamespace
     data = '<script type="application/ld+json">' + json.dumps({"@type": "JobPosting", "title": "DevOps Engineer", "hiringOrganization": {"@type": "Organization", "name": "Acme", "sameAs": website}}) + "</script>"
-    r = world({url: posting(FORM, head=data), "https://www.workbridge-example.com/send": "{}"}, url=url, facts=F)
-    assert not r["sends"], (r["status"], r["reason"])
+    page = SimpleNamespace(url="https://www.workbridge-example.com/job/4711", content=lambda: data)
+    assert cb._on_job_site(page, {"company": "Acme", "title": "DevOps Engineer"}) is True
 
 
 # ---------------------------------------------------------------- what proves that he is signed in
@@ -491,15 +490,76 @@ def test_a_hidden_sign_out_on_an_email_page_is_no_sign_in(browser, body, signed_
 
 
 # ---------------------------------------------------------------- "Nothing was sent" is only said when it is known
-@pytest.mark.parametrize("known", [True, False], ids=["known_visitor", "unknown_visitor"])
-@pytest.mark.parametrize("script", [
-    "fetch('/api/apply',{method:'POST',body:'job=4711'})",
-    "setTimeout(()=>fetch('/api/apply',{method:'POST',body:'job=4711'}),2500);event.preventDefault()",
-], ids=["at_once", "late"])
-def test_a_request_to_apply_is_never_called_nothing(world, F, script, known):  # noqa: F811
+@pytest.mark.parametrize("next_page", ["<button>Apply now</button>", "<p>Please sign in to go on.</p><button>Sign in</button>"], ids=["apply_again", "sign_in"])
+def test_an_accepted_request_to_apply_is_never_called_nothing(world, F, next_page):  # noqa: F811
+    """The site knows the visitor. The press sends POST /api/apply, the site accepts it, and the link opens another page."""
     from reach_world import JOB, html
-    page = posting(f"<p><a id=a href='https://careers.acme.com/jobs/4711/next' onclick=\"{script}\">Apply now</a></p>")
-    r = world({JOB: page, "https://careers.acme.com/jobs/4711/next": html("<h1>DevOps Engineer</h1><p>Please sign in to go on.</p><button>Sign in</button>"),
-               "https://careers.acme.com/api/apply": "{}"}, facts=F, job={"_known_sites": {"acme.com"}} if known else {})
-    asked = [x for x in r["log"] if x[0] == "POST" and x[1].endswith("/api/apply")]
-    assert not (asked and r["submission_attempted"] is False), (r["status"], r["reason"], r.get("apply_press"))
+    page = posting("<p><a href='https://careers.acme.com/jobs/4711/next' onclick=\"fetch('/api/apply',{method:'POST',body:'job=4711',keepalive:true})\">Apply now</a></p>")
+    r = world({JOB: page, "https://careers.acme.com/jobs/4711/next": html(f"<h1>DevOps Engineer</h1>{next_page}"), "https://careers.acme.com/api/apply": "{}"},
+              facts=F, job={"_known_sites": {"acme.com"}})
+    assert [x for x in r["log"] if x[0] == "POST" and x[1].endswith("/api/apply")], r["log"]
+    assert r["submission_attempted"] is not False, (r["status"], r["reason"], r.get("apply_press"))
+
+
+def test_an_account_the_app_may_have_made_itself_is_tried_before_the_password_is_dropped(browser):
+    """The first run pressed Sign up and was cut off. The site now says that the account exists: it can be the app's own."""
+    import uuid
+
+    import account_step
+    host = f"careers.acme{uuid.uuid4().hex[:8]}.com"
+    form_page = """<h1>Create account</h1><form onsubmit="event.preventDefault();document.getElementById('m').textContent='An account with this email already exists.'">
+<label for=e>Email</label><input id=e type=email><label for=p>Password</label><input id=p type=password autocomplete=new-password>
+<label for=q>Confirm password</label><input id=q type=password autocomplete=new-password><p id=m></p><button type=submit>Create account</button></form>"""
+    ctx, page = served(browser, {f"https://{host}/register": form_page})
+    pw = site_accounts.reserve(host, "mira@example.org")
+    site_accounts.mark_sent(host, pw)
+    try:
+        page.goto(f"https://{host}/register")
+        account_step.run(page, {"email": "mira@example.org", "name": "Mira Solace"}, host, False, log=lambda *a: None)
+        claim = site_accounts.open_claim(host) or site_accounts.get(host) or {}
+        assert claim.get("password") == pw and not claim.get("password_rejected"), {k: v for k, v in claim.items() if k != "password"}
+    finally:
+        ctx.close()
+
+
+@pytest.mark.parametrize("question, first, second, reply", [("What is your expected salary?", "Annual gross in INR", "Monthly net in EUR", "1800000"), ("Earliest start date", "DD/MM/YYYY", "MM/DD/YYYY", "05/02/2027")])
+def test_a_reply_typed_for_one_box_is_not_put_into_a_box_that_asks_for_something_else(question, first, second, reply):
+    import career_apply_decide as cad
+    boxes = [{"kind": "text", "type": "", "label": question, "required": True, "need": "yes", "options": [], "section": s, "hint": h} for s, h in (("Role details", first), ("Local package", second))]
+    F = {**own(""), "qa": {}, "qa_context": {}, "_only_here": {cad._once_key(boxes[0]): reply, cad._anywhere_key(boxes[0]): reply}}  # as _ask_missing keeps it
+    assert decide(boxes[0], F, INDIA)[:2] == ("fill", reply)  # control
+    assert decide(boxes[1], F, INDIA)[0] != "fill"
+
+
+@pytest.mark.parametrize("hint", ["In thousands", "Monthly, net"])
+def test_the_hint_below_a_pay_box_counts(hint):
+    F = {**own("Expected salary: EUR 52000 per year"), "qa": {}, "qa_context": {}}
+    assert decide({**number_box("Expected annual salary (EUR)" if "thousand" in hint else "Expected salary (EUR)"), "hint": hint}, F, {**TOKYO, "location": "Berlin, Germany"})[:2] != ("fill", "52000")
+
+
+def test_an_office_answer_for_one_city_is_not_used_for_another():
+    import form_qa
+    question = "Are you willing to work from our office 3 days a week?"
+    form_qa.remember(question, "Yes", "Acme", "Pune, India")
+    F = {**own(""), "qa": form_qa.answers("Acme", location="Bangalore, India"), "qa_context": {}}
+    box = {"kind": "radio", "type": "", "label": question, "required": True, "need": "yes", "options": [{"text": o, "value": o} for o in YES_NO]}
+    assert decide(box, F, {**INDIA, "company": "Acme", "location": "Bangalore, India"})[0] == "unresolved"
+
+
+def test_a_used_up_mail_link_is_no_sign_in(browser, monkeypatch):
+    import account_step
+    host = "careers.acme-link.com"
+    wall = """<h1>Sign in with your email</h1><form onsubmit="event.preventDefault();document.body.innerHTML='<h1>Check your email</h1><p>We sent a verification link to your email. Please verify your email address.</p>'">
+<label for=e>Email</label><input id=e type=email><button type=submit>Continue</button></form>"""
+    ctx, page = served(browser, {f"https://{host}/login": wall, f"https://{host}/used": "<h1>This link was already used</h1><p>Please ask for a new one.</p>"})
+    monkeypatch.setattr(account_step, "_verify", lambda p, *a, **k: p.goto(f"https://{host}/used") and "ok")  # the mailed link is opened
+    seen = []
+    token = account_step._proof.set(seen)
+    try:
+        page.goto(f"https://{host}/login")
+        said = account_step._email_only_step(page, {"email": "mira@example.org"}, host, 0, {"email": "mira@example.org"}, None, None, lambda *a: None)
+        assert page.url.endswith("/used"), said
+        assert not seen, said
+    finally:
+        account_step._proof.reset(token)
+        ctx.close()

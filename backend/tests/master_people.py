@@ -8,7 +8,7 @@ from __future__ import annotations
 import json
 import re
 from copy import deepcopy
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
 from pathlib import Path
 
 import core
@@ -192,7 +192,7 @@ ASK = "the owner has to be asked"
 
 
 class N:
-    """A number, with its unit or without: 14 or "14 months", never "14 years"."""
+    """A number, with its unit or without: 14 or "14 months", never "14 years". Years may be written as "4 years 5 months"."""
 
     def __init__(self, *values, unit: str = ""):
         self.values, self.unit = values, unit
@@ -201,6 +201,9 @@ class N:
         return f"{self.values[0]:g} {self.unit}".strip()
 
     def ok(self, text: str) -> bool:
+        if both := re.fullmatch(r"(\d+) years?,? (?:and )?(\d+) months?", text.strip(), re.IGNORECASE):
+            years, months = int(both[1]), int(both[2])
+            return months < 12 and any(abs(v - (years * 12 + months if self.unit == "month" else years + months / 12)) < 0.05 for v in self.values) and self.unit in ("year", "month")
         plain = re.sub(r"(?<=\d)[, ](?=\d{2,3}\b)", "", text)
         found = [float(x) for x in re.findall(r"\d+(?:\.\d+)?", plain)]
         units = {u.lower() for u in re.findall(r"\b(day|week|month|year|percent)s?\b", text, re.IGNORECASE)}
@@ -231,9 +234,13 @@ class Day:
         return self.iso
 
     def ok(self, text: str) -> bool:
-        import question_meaning
-        day = question_meaning._date(text)
-        return day is not None and day.isoformat()[:10] == self.iso
+        # Read here and not by the product, or its own mistake with a date would count as right. 04/01/2027 names two days: wrong.
+        for form in ("%Y-%m-%d", "%d %B %Y", "%B %d %Y", "%d %b %Y", "%b %d %Y"):
+            try:
+                return datetime.strptime(text.replace(",", "").strip(), form).date().isoformat() == self.iso
+            except ValueError:
+                continue
+        return False
 
 
 class Holds:

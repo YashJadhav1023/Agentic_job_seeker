@@ -265,4 +265,6 @@ def test_unsupported_hosts_remain_unverified(url):
     assert ats_preflight.endpoint(url) is None
     assert ats_preflight.check(url, unexpected) == {"state": "unknown"}
     job = {"company": "Acme", "title": "Engineer", "location": "Pune, India"}
-    assert cr.verify_explicit_route(job, url, http=unexpected) == ""
+    # A tenant code that is not the company's name may be proven by the page itself; a page that says nothing proves nothing.
+    http = (lambda *a, **k: Response(200)) if "oraclecloud" in url else unexpected
+    assert cr.verify_explicit_route(job, url, http=http) == ""

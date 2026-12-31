@@ -80,7 +80,7 @@ def test_without_an_answer_only_this_box_is_open(world, F):  # noqa: F811
 
 def test_a_list_that_stays_empty_leaves_only_this_box_open(world, F):  # noqa: F811
     r = run(world, form([], second="<label for=ct>City *</label><input id=ct name=city required>"), facts(F, "77 Unknown Road"))
-    assert r["status"] == "unresolved" and not r["sends"] and len(r["missing_fields"]) == 1 and "Street Address" in r["missing_fields"][0]["label"], r
+    assert r["status"] == "unresolved" and not r["sends"] and "Street Address" in r["reason"] and [x[:14] for x in r["field_failures"]] == ["Street Address"], r
     assert r["filled"] >= 4, r
 
 
@@ -91,7 +91,7 @@ def test_the_street_alone_brings_up_the_list(world, F):  # noqa: F811
 
 
 def test_a_school_with_its_short_name(world, F):  # noqa: F811
-    r = run(world, form(["Riverdale Institute of Technology (RIT), Pune", "Riverdale Institute of Arts, Pune"], label="School"),
+    r = run(world, form(["Riverdale Institute of Technology (RIT)", "Riverdale Institute of Technology, Delhi Campus", "Riverdale Institute of Arts"], label="School"),
             facts(dict(F, university="Riverdale Institute of Technology"), "Riverdale Institute of Technology", label="School"))
     assert r["status"] == "applied" and "%28RIT%29" in r["sends"][0][2], r
 
@@ -114,5 +114,5 @@ HOME = {"city": "Pune", "state": "Maharashtra", "country": "India", "postal_code
     ("Riverdale Institute of Technology", ["Riverdale Institute of Technology (RIT)", "Riverdale Institute of Technology North"], "Riverdale Institute of Technology (RIT)"),
 ])
 def test_which_entry_is_his_fact(fact, entries, hit):
-    found = cb._own_entry(fact, entries, HOME)
+    found = cb._own_entry(fact, entries, HOME, place="Beta" not in fact and "Riverdale" not in fact)
     assert (entries[found] if found is not None else "") == hit

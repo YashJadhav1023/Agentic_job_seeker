@@ -2447,13 +2447,17 @@ def _page_apply(page, job, cands):
     if not headings and not _exact_title(page, job):
         return []
     here = page.url.split("#")[0].split("?")[0].rstrip("/")
+    number = {n for n in re.findall(r"\d{4,}", urlparse(page.url).path) if not re.fullmatch(r"(?:19|20)\d\d", n)}  # the page's own job number
     own = []
     for b in cands:
         if b.get("card_title") and _title_key(b["card_title"]) not in _title_keys(job):
             continue
+        if b.get("card_title") and b.get("card_location") and job.get("location") and norm(b["card_location"]) != norm(job["location"]):
+            continue  # a similar job below: the same title in another place
         if b.get("href"):
             target = urljoin(page.url, b["href"]).split("#")[0]
-            if career_resolve.names_one_posting(target) and not target.split("?")[0].startswith(here):
+            if career_resolve.names_one_posting(target) and not target.split("?")[0].startswith(here) \
+                    and not number & set(re.findall(r"\d+", urlparse(target).path)):
                 continue  # another posting's Apply
         own.append(b)
     if len(own) == 1:
@@ -2461,9 +2465,7 @@ def _page_apply(page, job, cands):
     if own and len(own) < 4 and not any(b.get("href") or b.get("data_urls") for b in own) \
             and len({(b.get("tag"), norm(b.get("text"))) for b in own}) == 1:
         return own[:1]  # the same button above and below the description
-    # Similar jobs below can hold the same title in another place. The page's own Apply stands in no card of a job.
-    outer = [b for b in own if not b.get("card_title")]
-    return outer if headings and len(outer) == 1 else []
+    return []
 
 
 def _unique_apply(cands):
@@ -5217,6 +5219,8 @@ def apply_one(ctx, job: dict, F: dict, dry: bool, ask=None, shot_dir: Path = SHO
             issue = getattr(account, "last_issue", None)
             if outcome == "failed" and isinstance(issue, str) and issue:
                 res["account_issue"] = issue
+                if issue == "still_signup_form" and account_step.site_words():
+                    res["site_message"] = account_step.site_words()
             return outcome
         except Exception:  # noqa: BLE001 - a broken sign-up page falls back to the user
             return "failed"
@@ -6431,6 +6435,11 @@ def apply_one(ctx, job: dict, F: dict, dry: bool, ask=None, shot_dir: Path = SHO
                     advanced.discard(signature)
                     correct = True
                     break
+                if press is not None and form_account.issue in ("still_signup_form", "password_rule") and not _may_be_sent(before, _body_text(page)):
+                    res.update(status="login", submission_attempted=prior_attempt, account_issue=form_account.issue, reason="the form asks to create an account / log in")
+                    if form_account.issue == "still_signup_form" and account_step.site_words():
+                        res["site_message"] = account_step.site_words()
+                    return res
                 sc2, desc2 = _find_form(page, in_progress=True)
                 if sc2 is None and platform == "career":
                     sc2, desc2, found = _next_step(page, scope, signature)
@@ -6593,7 +6602,10 @@ def apply_one(ctx, job: dict, F: dict, dry: bool, ask=None, shot_dir: Path = SHO
 
 _HIDE_SECRETS_JS = r"""() => { for (const e of document.querySelectorAll('input')) {
   const t = [e.name, e.id, e.autocomplete, e.getAttribute('aria-label'), e.placeholder, ...[...(e.labels || [])].map(l => l.innerText)].join(' ');
-  if (e.type === 'password' || /passwor|passwort|kennwort|passcode|one.?time|\botp\b|verif|\bcode\b|\bpin\b/i.test(t)) e.style.webkitTextSecurity = 'disc'; } }"""
+  if (e.type === 'password' || /passwor|passwort|kennwort|passcode|one.?time|\botp\b|verif|\bcode\b|\bpin\b/i.test(t)) {
+    e.style.webkitTextSecurity = 'disc';
+    for (const p of ['color', '-webkit-text-fill-color']) e.style.setProperty(p, 'transparent', 'important');   // not even its length
+    e.style.setProperty('text-shadow', 'none', 'important'); } } }"""
 
 
 def _stop_picture(page, shot_dir: Path, job: dict, res: dict, F: dict) -> None:

@@ -1,6 +1,7 @@
 """Attack on accounts and sign-in in a real browser. All pages, people and employers are invented; no request leaves the test."""
 import html
 import re
+import sqlite3
 from urllib.parse import parse_qs, urlsplit
 
 import pytest
@@ -79,7 +80,14 @@ def test_a_password_in_the_address_of_a_page_is_not_kept_or_shown(world, browser
     from urllib.parse import quote
     forms = {q for pw in used for q in (pw, quote(pw), quote(pw, safe=""), quote(pw, safe="!*'()"), quote(pw, safe="*-._"))}
     out, err = capfd.readouterr()
-    assert [where for where, text in _everywhere(w, out + err).items() if any(f in text for f in forms)] == []
+    columns = set()
+    for file in w.root.rglob("*.db"):
+        with sqlite3.connect(file) as db:
+            for (table,) in db.execute("SELECT name FROM sqlite_master WHERE type='table'").fetchall():
+                cur = db.execute(f'SELECT * FROM "{table}"')
+                names = [c[0] for c in cur.description]
+                columns |= {f"{table}.{n}" for row in cur for n, v in zip(names, row) if any(f in str(v) for f in forms)}
+    assert (columns, [where for where, text in _everywhere(w, out + err).items() if any(f in text for f in forms)]) == (set(), [])
 
 
 # ---------------------------------------------------------------- the mailed code
@@ -146,6 +154,26 @@ def test_the_employers_second_sign_in_address_uses_the_same_account(world, brows
     print("SECOND HOST", t["state"], t["result"].get("reason"), t["result"].get("reason_code"), w.site.s["events"][-8:])
     assert len(w.site.sign_ups) == 1, "a second sign-up was sent to the same employer"
     assert w.windows() == [], w.asked
+    assert_applied(w, t, 78)
+
+
+class TwoPortals(TwoHosts):
+    """The employer lists jobs on two hosts of its domain; both use one account database."""
+
+    def answer(self, me, method, u, data):
+        page = super().answer(me, method, u, data)
+        return page.replace(f"https://{HOST}/apply", f"https://{SECOND}/apply") if u.hostname == SECOND else page
+
+
+def test_a_posting_on_the_employers_other_host_uses_the_same_account(world, browser):
+    w = world(TwoPortals)
+    assert_applied(w, w.apply(browser))
+    assert len(w.site.sign_ups) == 1
+    first = w.job
+    w.job = lambda number=77: {**first(number), "url": f"https://{SECOND}/jobs/{number}"}
+    t = w.apply(browser, 78)
+    print("OTHER HOST", t["state"], t["result"].get("reason"), t["result"].get("account_issue"), w.windows(), w.site.s["events"][-10:])
+    assert len(w.site.sign_ups) == 1, "a second sign-up was sent to the same employer"
     assert_applied(w, t, 78)
 
 

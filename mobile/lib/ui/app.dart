@@ -145,7 +145,10 @@ GoRouter _routerFor(
     // Purpose-built screens for tools that used to open as a raw form + JSON dump.
     GoRoute(
       path: '/questions',
-      builder: (_, _) => const PendingQuestionsScreen(),
+      builder: (_, s) => PendingQuestionsScreen(
+        key: ValueKey('questions:${s.uri.query}'),
+        attentionId: int.tryParse(s.uri.queryParameters['attention_id'] ?? ''),
+      ),
     ),
     GoRoute(path: '/contacts', builder: (_, _) => const ContactsScreen()),
     GoRoute(
@@ -436,6 +439,10 @@ class _JobSeekerAppState extends ConsumerState<JobSeekerApp> {
     fcm: ref.read(fcmClientProvider),
     onOpenRoute: (location) {
       if (mounted) {
+        if (location.startsWith('/questions')) {
+          ref.invalidate(attentionProvider);
+          ref.invalidate(pendingQuestionsProvider);
+        }
         if (location.startsWith('/review') ||
             location.contains('stage=review')) {
           ref.invalidate(reviewProvider);

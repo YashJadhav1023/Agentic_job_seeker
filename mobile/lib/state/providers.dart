@@ -345,6 +345,94 @@ final pendingQuestionsProvider =
           .toList();
     });
 
+/// A started answer to a question of a form.
+class AnswerDraft {
+  const AnswerDraft({
+    this.text = '',
+    this.picked = const [],
+    this.country = '',
+  });
+  final String text;
+  final List<String> picked;
+  final String country;
+
+  bool get isEmpty => text.isEmpty && picked.isEmpty && country.isEmpty;
+}
+
+/// Started answers, until the server has them: a failed refresh, another page
+/// or a new layout must not throw away what the owner typed. Only in memory,
+/// only for this server, and never a code or a captcha.
+final answerDraftsProvider = Provider<AnswerDrafts>((ref) {
+  ref.watch(clientProvider);
+  return AnswerDrafts();
+});
+
+class AnswerDrafts {
+  final _drafts = <String, AnswerDraft>{};
+
+  /// [question] is part of the key: a draft for other words is no answer.
+  static String _key(String kind, Object? id, Object? question) =>
+      '$kind $id $question';
+
+  AnswerDraft? read(String kind, Object? id, Object? question) =>
+      _drafts[_key(kind, id, question)];
+
+  void write(String kind, Object? id, Object? question, AnswerDraft? draft) {
+    final key = _key(kind, id, question);
+    if (draft == null || draft.isEmpty) {
+      _drafts.remove(key);
+    } else {
+      _drafts[key] = draft;
+    }
+  }
+}
+
+/// Saves the answer to one form question and looks at the list again, so the
+/// app never calls something saved that is not. False: the server took the
+/// answer, but the question is still open. That is so after a No to a suggested
+/// answer. Throws when the answer was not saved.
+Future<bool> saveFormAnswer(
+  WidgetRef ref,
+  int id,
+  String answer, {
+  String? country,
+}) async {
+  final client = ref.read(clientProvider);
+  if (client == null) {
+    throw ApiException('Server not configured - open Settings');
+  }
+  Future<bool> open() async => (await client.formQuestions()).any(
+    (q) => q is Map && q['id'] == id && '${q['answer'] ?? ''}'.trim().isEmpty,
+  );
+  try {
+    if (!await client.answerFormQuestion(id, answer, country: country)) {
+      throw ApiException('The server did not save the answer.');
+    }
+  } on ApiException catch (e) {
+    if (!e.maybeDone) rethrow;
+    final bool stillOpen;
+    try {
+      stillOpen = await open();
+    } catch (_) {
+      throw e;
+    }
+    if (!stillOpen) return true;
+    throw ApiException(
+      'Your server did not confirm it and the question is still open. Check your answer and save it again.',
+      detail: e.detail,
+    );
+  }
+  try {
+    return !await open();
+  } catch (_) {
+    return true; // The server said it is saved.
+  }
+}
+
+/// What the owner reads when [saveFormAnswer] was false.
+const answerStillOpen =
+    'The suggested answer is not used. Now give your own answer to this question.';
+
 /// What was applied to / emailed today (GET /api/v1/today).
 final todayActivityProvider = FutureProvider.autoDispose<Map<String, dynamic>>(
   (ref) => requireClient(ref).todayActivity(),

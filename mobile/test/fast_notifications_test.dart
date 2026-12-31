@@ -80,7 +80,9 @@ void main() {
       {'kind': 'login', 'attention_id': '12'}: '/attention/12/view',
       {'kind': 'human_check', 'attention_id': '15'}: '/attention/15/view',
       {'kind': 'CAPTCHA', 'attention_id': 3}: '/attention/3/view',
-      {'kind': 'otp', 'attention_id': '9'}: '/',
+      // The page with exactly that code, not a Home that may show another one first.
+      {'kind': 'otp', 'attention_id': '9'}: '/questions?attention_id=9',
+      {'kind': 'otp'}: '/',
       {'kind': 'login', 'attention_id': '0'}: '/jobs?stage=review',
       {'kind': 'login', 'attention_id': '-2'}: '/jobs?stage=review',
       {'kind': 'login'}: '/jobs?stage=review',

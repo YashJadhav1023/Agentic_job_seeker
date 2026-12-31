@@ -1454,22 +1454,29 @@ class NrPartError extends StatelessWidget {
   final VoidCallback? onRetry;
 
   @override
-  Widget build(BuildContext context) => Row(
-    children: [
-      Expanded(
-        child: Text(
-          message,
-          style: nrType(
-            context,
-            NrType.small,
-            color: AppTheme.textSecondaryOf(context),
-          ),
-        ),
+  Widget build(BuildContext context) {
+    final text = Text(
+      message,
+      style: nrType(
+        context,
+        NrType.small,
+        color: AppTheme.textSecondaryOf(context),
       ),
-      const SizedBox(width: s16),
-      NrLink('Try again', onPressed: onRetry),
-    ],
-  );
+    );
+    final again = NrLink('Try again', onPressed: onRetry);
+    return nrVeryLargeText(context)
+        ? Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [text, again],
+          )
+        : Row(
+            children: [
+              Expanded(child: text),
+              const SizedBox(width: s16),
+              again,
+            ],
+          );
+  }
 }
 
 // ---------------------------------------------------------------------------

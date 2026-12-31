@@ -366,17 +366,11 @@ class _WhatsAppScreenState extends ConsumerState<WhatsAppScreen> {
             ),
           ],
         ),
-        children: st.when(
-          skipLoadingOnRefresh: true,
+        children: st.page(
           loading: () => const [
             NrSkeletonList(rows: 4, padding: EdgeInsets.zero),
           ],
-          error: (error, _) => [
-            ErrorPanel(
-              error: error,
-              onRetry: () => ref.invalidate(whatsappProvider),
-            ),
-          ],
+          onRetry: () => ref.invalidate(whatsappProvider),
           data: (s) {
             final settings = ((s['settings'] as Map?) ?? const {})
                 .cast<String, dynamic>();

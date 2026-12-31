@@ -133,6 +133,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
       body: status.when(
         skipLoadingOnRefresh: true,
         skipLoadingOnReload: true,
+        skipError: status.keepsOldValue,
         loading: () => _loadingPage(_greeting(null)),
         error: (e, _) => NrPage(
           onRefresh: _refresh,
@@ -157,6 +158,19 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
                   ) ??
                   false);
           final header = _HomeHeader(greeting: _greeting(data));
+          final old = [
+            if (status.keepsOldValue)
+              Padding(
+                key: const ValueKey('page-old'),
+                padding: const EdgeInsets.only(bottom: s8),
+                child: NrPartError(
+                  'This page may be old. It could not be refreshed.',
+                  onRetry: _refresh,
+                ),
+              )
+            else // Holds the place, so the parts below keep what is typed.
+              const SizedBox.shrink(),
+          ];
           if (first) {
             return NrPage(
               onRefresh: _refresh,
@@ -164,6 +178,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
               header: header,
               children: [
                 const AttentionBanner(oneAtATime: true),
+                ...old,
                 _FirstSteps(setup, onRefresh: _refresh),
                 const DirectUpdatePanel(),
               ],
@@ -179,6 +194,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
                 oneAtATime: true,
                 titleType: NrType.display,
               ),
+              ...old,
               _NeedsYouBlock(urgent: waiting.requests > 0),
               if (setup.incomplete) ...[
                 _BrokenStep(setup, filled: !waiting.any),

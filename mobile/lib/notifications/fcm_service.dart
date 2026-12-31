@@ -34,6 +34,10 @@ String reviewLocationFromAlertData(Map<String, dynamic> data) {
   if (kind == 'form_question') return '/questions';
   // LinkedIn, Naukri or Indeed ended a saved sign-in: open the screen that starts a new one.
   if (kind == 'site_login') return '/tools/login_platform';
+  // A question or code a form waits for now: the page with exactly that one.
+  if (attId != null && (kind == 'otp' || kind == 'question')) {
+    return '/questions?attention_id=$attId';
+  }
   if (kind == 'otp') return '/';
   if (const {'login', 'human_check', 'captcha'}.contains(kind) &&
       attId != null) {

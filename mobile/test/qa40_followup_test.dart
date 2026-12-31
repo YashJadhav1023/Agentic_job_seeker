@@ -64,6 +64,7 @@ void main() {
         ProviderScope(
           overrides: [
             clientProvider.overrideWithValue(client),
+            attentionProvider.overrideWith((ref) async => const []),
             statusProvider.overrideWith((ref) async => const {}),
             reviewProvider.overrideWith(
               (ref) async => const {'items': [], 'counts': {}},
@@ -244,10 +245,7 @@ void main() {
     await tester.tap(find.text('Save answer'));
     await tester.pumpAndSettle();
     expect(find.text('Enter a country'), findsOneWidget);
-    await tester.enterText(
-      fieldLabelled('Country of employment'),
-      'India',
-    );
+    await tester.enterText(fieldLabelled('Country of employment'), 'India');
     await tester.tap(find.text('Save answer'));
     await tester.pumpAndSettle();
     expect(answers.last['id'], 9);

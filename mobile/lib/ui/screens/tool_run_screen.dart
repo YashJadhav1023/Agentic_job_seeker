@@ -300,12 +300,9 @@ class _ToolRunScreenState extends ConsumerState<ToolRunScreen> {
     AsyncValue<List<ToolSpec>> tools,
     ToolSpec? tool,
     List<Widget> Function(ToolSpec) data,
-  ) => tools.when(
-    skipLoadingOnRefresh: true,
+  ) => tools.page(
     loading: () => const [NrSkeletonList(padding: EdgeInsets.zero)],
-    error: (error, _) => [
-      ErrorPanel(error: error, onRetry: () => ref.invalidate(toolsProvider)),
-    ],
+    onRetry: () => ref.invalidate(toolsProvider),
     data: (_) => tool == null
         ? [Text('This app does not know the tool ${widget.name}.')]
         : data(tool),

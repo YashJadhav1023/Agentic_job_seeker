@@ -6,6 +6,7 @@ import 'package:go_router/go_router.dart';
 
 import '../../state/providers.dart';
 import '../theme.dart';
+import '../widgets/attention_banner.dart';
 import '../widgets/common.dart';
 import '../widgets/job_widgets.dart' show openJobPosting;
 import '../widgets/lucide_icon.dart';
@@ -14,23 +15,75 @@ import '../widgets/nextrole.dart';
 import '../widgets/review_widgets.dart' show questionScopeLabel, reviewProvider;
 import 'tool_run_screen.dart' show requireClientFrom;
 
-/// Every screening question still waiting for a one-time answer: the exact
-/// list behind Home's "N pending" counts.
-class PendingQuestionsScreen extends ConsumerWidget {
-  const PendingQuestionsScreen({super.key});
+/// Every question that waits for the owner: first those a form waits for right
+/// now, then the ones that stopped an application, the exact list behind
+/// Home's "N pending" counts.
+class PendingQuestionsScreen extends ConsumerStatefulWidget {
+  const PendingQuestionsScreen({super.key, this.attentionId});
 
-  Future<void> _refresh(WidgetRef ref) async {
+  /// The live request an alert was about.
+  final int? attentionId;
+
+  @override
+  ConsumerState<PendingQuestionsScreen> createState() =>
+      _PendingQuestionsScreenState();
+}
+
+class _PendingQuestionsScreenState
+    extends ConsumerState<PendingQuestionsScreen> {
+  /// The request of the alert was here. When it goes, the owner answered it.
+  bool _shown = false;
+
+  Future<void> _refresh() async {
+    ref.invalidate(attentionProvider);
     ref.invalidate(pendingQuestionsProvider);
     await ref
         .read(pendingQuestionsProvider.future)
         .then<void>((_) {}, onError: (_) {});
   }
 
+  /// The question a form waits for can also be in the saved list. It is shown
+  /// once, where it can still reach the form.
+  static bool _sameQuestion(Map<String, dynamic> live, Map<String, dynamic> q) {
+    String plain(Object? v) =>
+        '${v ?? ''}'.toLowerCase().replaceAll(RegExp(r'[\s*:?]+'), ' ').trim();
+    final key = '${live['qkey'] ?? ''}'.trim();
+    final asked = plain(key.isEmpty ? live['reason'] : key);
+    final employer = plain('${live['job'] ?? ''}'.split(' @ ').last);
+    return asked.isNotEmpty &&
+        asked == plain(q['original_question'] ?? q['question']) &&
+        ('${q['scope'] ?? ''}'.isEmpty || employer == plain(q['company']));
+  }
+
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  Widget build(BuildContext context) {
     final questions = ref.watch(pendingQuestionsProvider);
-    final items = questions.value;
-    void again() => ref.invalidate(pendingQuestionsProvider);
+    final attention = ref.watch(attentionProvider);
+    final live = [
+      for (final r in attention.value ?? const <Map<String, dynamic>>[])
+        if (r['needs_value'] == true) r,
+    ];
+    // After a refused access code nothing works until the code is right.
+    final loaded = questions.hasError && !questions.keepsOldValue
+        ? null
+        : questions.value;
+    final items = loaded
+        ?.where((q) => !live.any((r) => _sameQuestion(r, q)))
+        .toList();
+    final total = live.length + (items?.length ?? 0);
+    final asked = widget.attentionId;
+    if (live.any((r) => r['id'] == asked)) _shown = true;
+    final closed =
+        asked != null &&
+        !_shown &&
+        attention.hasValue &&
+        !attention.isLoading &&
+        !attention.hasError;
+    void again() {
+      ref.invalidate(attentionProvider);
+      ref.invalidate(pendingQuestionsProvider);
+    }
+
     return Scaffold(
       body: NrPage(
         header: NrHeader(
@@ -44,13 +97,37 @@ class PendingQuestionsScreen extends ConsumerWidget {
             ),
           ],
         ),
-        onRefresh: () => _refresh(ref),
+        onRefresh: _refresh,
         children: [
-          if (questions.hasError)
+          if (closed)
+            const Padding(
+              key: ValueKey('questions-alert-closed'),
+              padding: EdgeInsets.only(bottom: nrBlockGap),
+              child: InfoNotice(
+                message: 'The question from this alert is closed. It was answered or skipped, or its time ran out.',
+              ),
+            ),
+          // One error is enough when nothing at all could be loaded.
+          if (!questions.hasError || items != null || !attention.hasError)
+            AttentionBanner(
+              key: const ValueKey('questions-live'),
+              answersOnly: true,
+              firstId: asked,
+            ),
+          if (questions.hasError && items != null)
+            Padding(
+              key: const ValueKey('questions-old'),
+              padding: const EdgeInsets.only(bottom: s8),
+              child: NrPartError(staleListNote, onRetry: again),
+            ),
+          if (questions.hasError && items == null)
             ErrorPanel(error: questions.error!, onRetry: again)
-          else if (items == null)
+          else if (items == null ||
+              (total == 0 && !attention.hasValue && !attention.hasError))
             const NrSkeletonList(leading: false, padding: EdgeInsets.zero)
-          else if (items.isEmpty)
+          else if (total == 0 && attention.hasError)
+            const SizedBox.shrink() // The card above says what is not known.
+          else if (total == 0)
             NrEmpty(
               kind: NrIllustrationKind.done,
               title: 'All caught up',
@@ -59,7 +136,7 @@ class PendingQuestionsScreen extends ConsumerWidget {
               actionLabel: 'Back to Jobs',
               onAction: () => context.go('/jobs'),
             )
-          else ...[
+          else if (items.isNotEmpty) ...[
             Semantics(
               header: true,
               child: Text(
@@ -118,6 +195,7 @@ class _QuestionCardState extends ConsumerState<_QuestionCard> {
       widget.question['multi'] == true ||
       widget.question['qtype'] == 'checkbox_group';
   bool _saving = false;
+  late final _drafts = ref.read(answerDraftsProvider);
 
   /// The owner wants to type instead of picking one of the offered answers.
   bool _typing = false;
@@ -128,8 +206,60 @@ class _QuestionCardState extends ConsumerState<_QuestionCard> {
     if (_isChipList) {
       _chipItems = parseMultiItems('${widget.question['answer'] ?? ''}');
     }
-    _controller.addListener(() => setState(() {}));
-    _country.addListener(() => setState(() {}));
+    final draft = _drafts.read(
+      'question',
+      widget.question['id'],
+      widget.question['question'],
+    );
+    if (draft != null) {
+      _controller.text = draft.text;
+      _country.text = draft.country;
+      if (_isChipList) {
+        _chipItems = [...draft.picked];
+      } else {
+        _selected.addAll(draft.picked.where(_options.contains));
+      }
+      _typing = draft.text.isNotEmpty && !_options.contains(draft.text);
+    }
+    _controller.addListener(_changed);
+    _country.addListener(_changed);
+  }
+
+  /// Another question under the same number, as after a No to a suggested
+  /// answer: what was chosen for the old words is no answer to the new ones.
+  @override
+  void didUpdateWidget(_QuestionCard old) {
+    super.didUpdateWidget(old);
+    if ('${old.question['question']}' == '${widget.question['question']}' &&
+        '${old.question['options']}' == '${widget.question['options']}') {
+      return;
+    }
+    // Not during the build: the fields tell their listeners.
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) _clear();
+    });
+  }
+
+  void _clear() {
+    _selected.clear();
+    _chipItems = [];
+    _typing = false;
+    _controller.clear();
+    _changed();
+  }
+
+  void _changed([VoidCallback? change]) {
+    setState(change ?? () {});
+    _drafts.write(
+      'question',
+      widget.question['id'],
+      widget.question['question'],
+      AnswerDraft(
+        text: _controller.text,
+        picked: _isChipList ? _chipItems : [..._selected],
+        country: _country.text,
+      ),
+    );
   }
 
   @override
@@ -170,26 +300,31 @@ class _QuestionCardState extends ConsumerState<_QuestionCard> {
     setState(() => _saving = true);
     final messenger = ScaffoldMessenger.of(context);
     try {
-      final saved = await requireClientFrom(ref).answerFormQuestion(
+      final saved = await saveFormAnswer(
+        ref,
         id,
         answer,
         country: _needsCountry ? _country.text.trim() : null,
       );
-      if (!saved) throw StateError('The server did not save the answer.');
       if (!mounted) return;
-      _controller.clear();
-      _selected.clear();
-      _chipItems = [];
+      _country.clear();
+      _clear();
       ref.invalidate(pendingQuestionsProvider);
       ref.invalidate(memoryVaultProvider);
       ref.invalidate(reviewProvider);
       ref.invalidate(statusProvider);
       messenger.showSnackBar(
-        const SnackBar(
-          content: Text('Answer saved — reused only for matching forms.'),
+        SnackBar(
+          content: Text(
+            saved
+                ? 'Answer saved — reused only for matching forms.'
+                : answerStillOpen,
+          ),
         ),
       );
     } catch (error) {
+      // The list may have changed: the next Save starts from what is true now.
+      if (mounted) ref.invalidate(pendingQuestionsProvider);
       messenger.showSnackBar(
         SnackBar(content: Text('Could not save the answer: $error')),
       );
@@ -381,7 +516,7 @@ class _QuestionCardState extends ConsumerState<_QuestionCard> {
               selected: _selected,
               onSelected: _saving
                   ? null
-                  : (o) => setState(() {
+                  : (o) => _changed(() {
                       if (!_selected.remove(o)) _selected.add(o);
                     }),
             ),
@@ -390,7 +525,7 @@ class _QuestionCardState extends ConsumerState<_QuestionCard> {
               controller: _controller,
               items: _chipItems,
               enabled: !_saving,
-              onChanged: (items) => setState(() => _chipItems = items),
+              onChanged: (items) => _changed(() => _chipItems = items),
             )
           else ...[
             if (options.isNotEmpty) ...[

@@ -25,6 +25,8 @@ class AttentionBanner extends ConsumerStatefulWidget {
     super.key,
     this.titleType = NrType.title,
     this.oneAtATime = false,
+    this.answersOnly = false,
+    this.firstId,
   });
 
   /// `display` when it is the first thing on its screen.
@@ -32,6 +34,12 @@ class AttentionBanner extends ConsumerStatefulWidget {
 
   /// Shows one request in full and counts the others in a row under it.
   final bool oneAtATime;
+
+  /// Only the requests that are answered by typing: questions and codes.
+  final bool answersOnly;
+
+  /// The request an alert was about. It stands first.
+  final Object? firstId;
 
   @override
   ConsumerState<AttentionBanner> createState() => _AttentionBannerState();
@@ -149,17 +157,30 @@ class _AttentionBannerState extends ConsumerState<AttentionBanner>
     });
   }
 
-  /// Sends an OTP or a form answer; late form answers can be saved for next time.
-  Future<void> _sendValue(int id, String value) async {
+  /// The reply to an answer was lost. Says what the list tells about it.
+  Future<String> _afterLostReply(int id) async {
+    try {
+      final open = await ref.refresh(attentionProvider.future);
+      return open.any((r) => r['id'] == id)
+          ? 'Your server did not confirm it and still waits for this answer. Send it again.'
+          : 'No reply came, but this request is closed now. Follow the application in Activity.';
+    } catch (_) {
+      return 'No reply came. Check your connection, then look here again: the request goes away when your answer arrived.';
+    }
+  }
+
+  /// Sends an OTP or a form answer; late form answers can be saved for next
+  /// time. True when nothing more can be done with it here.
+  Future<bool> _sendValue(int id, String value) async {
     final v = value.trim();
-    if (v.isEmpty) return;
+    if (v.isEmpty) return false;
     try {
       final res = await requireClientFrom(ref)
           .call('attention_resolve', {'id': id, 'value': v});
       if (res.isError) {
         throw ApiException(res.error ?? 'The answer could not be sent.');
       }
-      if (!mounted) return;
+      if (!mounted) return true;
       final closed = res.result is Map && res.result['closed'] == true;
       final savedForNextTime =
           res.result is Map && res.result['saved_for_next_time'] == true;
@@ -184,11 +205,17 @@ class _AttentionBannerState extends ConsumerState<AttentionBanner>
           ),
         );
       }
+      return result['invalid'] != true;
     } catch (e) {
+      if (!mounted) return false;
+      final text = e is ApiException && e.maybeDone
+          ? await _afterLostReply(id)
+          : 'Error: $e';
       if (mounted) {
         ScaffoldMessenger.of(context)
-            .showSnackBar(SnackBar(content: Text('Error: $e')));
+            .showSnackBar(SnackBar(content: Text(text)));
       }
+      return false;
     }
   }
 
@@ -380,7 +407,12 @@ class _AttentionBannerState extends ConsumerState<AttentionBanner>
   Widget build(BuildContext context) {
     _poller.setVisible(TickerMode.valuesOf(context).enabled);
     final attention = ref.watch(attentionProvider);
-    final items = attention.value ?? const <Map<String, dynamic>>[];
+    final items = [
+      for (final r in attention.value ?? const <Map<String, dynamic>>[])
+        if (!widget.answersOnly || r['needs_value'] == true) r,
+    ];
+    final asked = items.indexWhere((r) => r['id'] == widget.firstId);
+    if (asked > 0) items.insert(0, items.removeAt(asked));
     _poller.setActive(items.isNotEmpty);
 
     final hidden = <Map<String, dynamic>>[];
@@ -540,12 +572,13 @@ class _AttentionBannerState extends ConsumerState<AttentionBanner>
           if (asks)
             _AnswerBox(
               key: ValueKey('answer-${r['id']}'),
+              id: r['id'],
               choices: _choices(r),
               multi: _isMulti(r),
               qtype: '${r['qtype'] ?? ''}',
               isCaptcha: r['qtype'] == 'captcha',
               reason: '${r['reason'] ?? ''}',
-              numeric: r['kind'] == 'otp',
+              code: r['kind'] == 'otp',
               onSend: (v) => _sendValue(r['id'] as int, v),
             )
           else
@@ -765,11 +798,12 @@ class _CaptchaImageState extends ConsumerState<_CaptchaImage> {
 }
 
 /// Text box for a request the bot is waiting on (an OTP or a form answer).
-class _AnswerBox extends StatefulWidget {
+class _AnswerBox extends ConsumerStatefulWidget {
   const _AnswerBox({
     super.key,
+    required this.id,
     required this.reason,
-    required this.numeric,
+    required this.code,
     this.choices = const [],
     this.multi = false,
     this.qtype = '',
@@ -777,19 +811,22 @@ class _AnswerBox extends StatefulWidget {
     required this.onSend,
   });
 
+  final Object? id;
   final String reason;
-  final bool numeric;
+
+  /// A code from an email or a message. Many have letters in them.
+  final bool code;
   final List<String> choices;
   final bool multi;
   final String qtype;
   final bool isCaptcha;
-  final Future<void> Function(String value) onSend;
+  final Future<bool> Function(String value) onSend;
 
   @override
-  State<_AnswerBox> createState() => _AnswerBoxState();
+  ConsumerState<_AnswerBox> createState() => _AnswerBoxState();
 }
 
-class _AnswerBoxState extends State<_AnswerBox> {
+class _AnswerBoxState extends ConsumerState<_AnswerBox> {
   final _c = TextEditingController();
   final _selected = <String>{};
   List<String> _chipItems = [];
@@ -797,13 +834,51 @@ class _AnswerBoxState extends State<_AnswerBox> {
 
   bool get _isChipList =>
       !widget.isCaptcha &&
-      !widget.numeric &&
+      !widget.code &&
       widget.choices.isEmpty &&
       isChipListQuestion({
         'question': widget.reason,
         'multi': widget.multi,
         'qtype': widget.qtype,
       });
+
+  late final _drafts = ref.read(answerDraftsProvider);
+
+  @override
+  void initState() {
+    super.initState();
+    if (widget.code || widget.isCaptcha) return;
+    final draft = _drafts.read('live', widget.id, widget.reason);
+    if (draft != null) {
+      _c.text = draft.text;
+      if (_isChipList) {
+        _chipItems = [...draft.picked];
+      } else {
+        _selected.addAll(draft.picked.where(widget.choices.contains));
+      }
+    }
+    _c.addListener(_keep);
+  }
+
+  void _keep({bool sent = false}) {
+    if (widget.code || widget.isCaptcha) return;
+    _drafts.write(
+      'live',
+      widget.id,
+      widget.reason,
+      sent
+          ? null
+          : AnswerDraft(
+              text: _c.text,
+              picked: _isChipList ? _chipItems : [..._selected],
+            ),
+    );
+  }
+
+  void _change(VoidCallback change) {
+    setState(change);
+    _keep();
+  }
 
   @override
   void dispose() {
@@ -829,7 +904,7 @@ class _AnswerBoxState extends State<_AnswerBox> {
     if (v.isEmpty) return;
     setState(() => _busy = true);
     try {
-      await widget.onSend(v);
+      if (await widget.onSend(v)) _keep(sent: true);
     } finally {
       if (mounted) setState(() => _busy = false);
     }
@@ -856,7 +931,7 @@ class _AnswerBoxState extends State<_AnswerBox> {
             multi: true,
             choices: [for (final v in widget.choices) NrChoice(v, v)],
             selected: _selected,
-            onSelected: (v) => setState(() {
+            onSelected: (v) => _change(() {
               if (!_selected.remove(v)) _selected.add(v);
             }),
           ),
@@ -865,7 +940,7 @@ class _AnswerBoxState extends State<_AnswerBox> {
             items: _chipItems,
             controller: _c,
             enabled: !_busy,
-            onChanged: (items) => setState(() => _chipItems = items),
+            onChanged: (items) => _change(() => _chipItems = items),
           )
         else ...[
           if (widget.choices.isNotEmpty) ...[
@@ -882,25 +957,27 @@ class _AnswerBoxState extends State<_AnswerBox> {
           NrLabelled(
             widget.isCaptcha
                 ? 'Type what the picture shows'
-                : widget.numeric
+                : widget.code
                 ? 'Verification code'
                 : 'Your answer',
             child: TextField(
               controller: _c,
               scrollPadding: const EdgeInsets.fromLTRB(s16, s16, s16, 112),
               maxLength: 1000,
-              maxLines: (widget.numeric || widget.isCaptcha) ? 1 : null,
+              maxLines: (widget.code || widget.isCaptcha) ? 1 : null,
               buildCounter: (
                 _, {
                 required currentLength,
                 required isFocused,
                 maxLength,
               }) => null,
-              keyboardType: widget.numeric
-                  ? TextInputType.number
+              // Letters and digits as they are typed, also in passwords.
+              keyboardType: widget.code || widget.isCaptcha
+                  ? TextInputType.visiblePassword
                   : TextInputType.text,
+              autocorrect: !widget.code && !widget.isCaptcha,
               textInputAction: TextInputAction.send,
-              autofillHints: widget.numeric
+              autofillHints: widget.code
                   ? const [AutofillHints.oneTimeCode]
                   : null,
               decoration: InputDecoration(filled: true, fillColor: c.card),

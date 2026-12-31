@@ -1097,20 +1097,18 @@ class _ProfileEditorScreenState extends ConsumerState<_ConnectedProfile> {
     });
     var sentSafetyKeys = <String>{};
     try {
-      var reloaded = false;
-      if (_reloadBeforeSave || _unresolvedSafetyWrite) {
-        final draft = _captureFormDraft();
-        final baseline = _initialFormDraft;
-        final ambiguous = Set<String>.from(_ambiguousSafetyKeys);
-        final fresh = await requireClientFrom(ref).profile();
-        if (!mounted) return;
-        _applyLoadedProfile(fresh);
-        _reapplyDraftChanges(baseline, draft, ambiguousSafetyKeys: ambiguous);
-        _reloadBeforeSave = false;
-        _unresolvedSafetyWrite = false;
-        _ambiguousSafetyKeys.clear();
-        reloaded = true;
-      }
+      // Always on top of what the server has now: it learns skills and answers
+      // while this page is open, and only what was changed here may be written.
+      final fresh = await requireClientFrom(ref).profile();
+      if (!mounted) return;
+      final draft = _captureFormDraft();
+      final baseline = _initialFormDraft;
+      final ambiguous = Set<String>.from(_ambiguousSafetyKeys);
+      _applyLoadedProfile(fresh);
+      _reapplyDraftChanges(baseline, draft, ambiguousSafetyKeys: ambiguous);
+      _reloadBeforeSave = false;
+      _unresolvedSafetyWrite = false;
+      _ambiguousSafetyKeys.clear();
       final patch = changedProfileFields(
         _initialFormProfile,
         _buildProfileJson(),
@@ -1122,10 +1120,8 @@ class _ProfileEditorScreenState extends ConsumerState<_ConnectedProfile> {
         patch['search'] = sp;
       }
       if (patch.isEmpty) {
-        if (reloaded) {
-          ref.invalidate(statusProvider);
-          ref.invalidate(profileProvider);
-        }
+        ref.invalidate(statusProvider);
+        ref.invalidate(profileProvider);
         if (!mounted) return;
         setState(() {
           // Only spacing or number style differed from what is saved.
@@ -1139,7 +1135,8 @@ class _ProfileEditorScreenState extends ConsumerState<_ConnectedProfile> {
       sentSafetyKeys = safetyPatch is Map
           ? safetyPatch.keys.map((k) => '$k').toSet()
           : <String>{};
-      final response = await requireClientFrom(ref).patchProfile(patch);
+      final response = await requireClientFrom(ref)
+          .patchProfile(patch, version: fresh['version']);
       if (!mounted) return;
       final missing = response['missing_profile_fields'] as List? ?? const [];
       final recheck = _safeMap(response['experience_recheck']);
@@ -1186,7 +1183,21 @@ class _ProfileEditorScreenState extends ConsumerState<_ConnectedProfile> {
     });
     try {
       final client = requireClientFrom(ref);
-      final res = await client.saveProfile(_yamlCtrl.text);
+      // The whole file is replaced, so an old copy would undo what changed
+      // since, also practice mode.
+      final fresh = await client.profile();
+      if (!mounted) return;
+      if ('${fresh['yaml'] ?? ''}' != _rawYaml) {
+        setState(() {
+          _isError = true;
+          _msg = 'The file was not saved. It changed on your server after you opened it. Copy your change, use "Save form changes and reload this file" below, then make it again.';
+        });
+        return;
+      }
+      final res = await client.saveProfile(
+        _yamlCtrl.text,
+        version: fresh['version'],
+      );
       if (!mounted) return;
       final miss = (res['missing_profile_fields'] as List?) ?? const [];
       setState(() {

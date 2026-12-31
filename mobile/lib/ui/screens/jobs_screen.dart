@@ -480,6 +480,9 @@ class _JobsViewState extends ConsumerState<_JobsView> {
       );
     } catch (error) {
       if (mounted) {
+        // It may have been done: show what the server has now.
+        ref.invalidate(jobsProvider);
+        ref.invalidate(runsProvider);
         showLaunchError(context, error);
       }
     } finally {
@@ -562,7 +565,12 @@ class _JobsViewState extends ConsumerState<_JobsView> {
       ref.invalidate(jobsProvider);
       showReviewActionFeedback(context, result, action: action);
     } catch (error) {
-      if (mounted) showLaunchError(context, error);
+      if (mounted) {
+        ref.invalidate(reviewProvider);
+        ref.invalidate(jobsProvider);
+        ref.invalidate(runsProvider);
+        showLaunchError(context, error);
+      }
     } finally {
       if (mounted) setState(() => _busy = false);
     }
@@ -1282,8 +1290,7 @@ class _JobsViewState extends ConsumerState<_JobsView> {
                     result is! AsyncData ||
                     _listIsEmpty(result.value)))
               const SizedBox(height: s16),
-            ...result.when(
-              skipLoadingOnRefresh: true,
+            ...result.page(
               data: (data) =>
                   _reviewOnly ? _reviewBlocks(data) : _jobBlocks(data, filter),
               loading: () => [
@@ -1296,22 +1303,17 @@ class _JobsViewState extends ConsumerState<_JobsView> {
                 ),
                 const JobListSkeleton(),
               ],
-              error: (error, _) => [
-                ErrorPanel(
-                  error: error,
-                  onRetry: () {
-                    if (_reviewOnly) {
-                      ref.invalidate(reviewProvider);
-                      ref.invalidate(conversionProvider);
-                    } else {
-                      ref.invalidate(jobsProvider(filter));
-                    }
-                    if (ref.read(clientProvider) == null) {
-                      context.go('/settings');
-                    }
-                  },
-                ),
-              ],
+              onRetry: () {
+                if (_reviewOnly) {
+                  ref.invalidate(reviewProvider);
+                  ref.invalidate(conversionProvider);
+                } else {
+                  ref.invalidate(jobsProvider(filter));
+                }
+                if (ref.read(clientProvider) == null) {
+                  context.go('/settings');
+                }
+              },
             ),
           ],
         ),

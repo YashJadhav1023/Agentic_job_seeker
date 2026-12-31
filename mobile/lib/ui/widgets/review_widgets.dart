@@ -6,6 +6,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
+import '../../api/client.dart';
 import '../../models/application_launch.dart';
 import '../../state/providers.dart';
 import '../theme.dart';
@@ -235,9 +236,11 @@ String formatReviewActionResult(Map<String, dynamic> result, {String? action}) {
       .where((r) => r.isNotEmpty)
       .toSet()
       .join(', ');
+  // After Skip, "skipped" would say the opposite of what happened.
+  final word = action == 'skip' ? 'not skipped' : 'skipped';
   final skippedText = reasons.isEmpty
-      ? '${skipped.length} skipped'
-      : '${skipped.length} skipped: $reasons';
+      ? '${skipped.length} $word'
+      : '${skipped.length} $word: $reasons';
   return '$lead, $skippedText';
 }
 
@@ -327,13 +330,36 @@ class _ReviewWhatsNeededSectionState
   final Map<int, TextEditingController> _controllers = {};
   final Map<int, String> _chipAnswers = {};
   final Map<int, List<String>> _multiAnswers = {};
+
+  /// The words each answer above was given to.
+  final Map<int, String> _asked = {};
   bool _busy = false;
   bool _confirmingNaukri = false;
   bool _confirmingCompanySite = false;
   bool _emailNotFound = false;
   Timer? _retryTimer;
 
-  List<Map<String, dynamic>> get _questions => editableQuestions(widget.job);
+  late final _drafts = ref.read(answerDraftsProvider);
+
+  /// The questions of this job. One that offers a saved answer is shown as the
+  /// Questions page shows it, with its Yes and No: the server reads the answer
+  /// as a reply to exactly that.
+  List<Map<String, dynamic>> get _questions {
+    final offered = {
+      for (final q
+          in ref.read(pendingQuestionsProvider).value ??
+              const <Map<String, dynamic>>[])
+        if (q['suggestion'] is Map) '${q['id']}': q,
+    };
+    return [
+      for (final q in editableQuestions(widget.job))
+        if (offered['${q['id']}'] case final shown?
+            when '${q['answer'] ?? ''}'.isEmpty)
+          {...q, 'question': shown['question'], 'options': shown['options']}
+        else
+          q,
+    ];
+  }
 
   List<String> _optionsFor(Map<String, dynamic> q) =>
       (q['options'] as List? ?? const [])
@@ -355,11 +381,21 @@ class _ReviewWhatsNeededSectionState
       if (id == null) continue;
       final options = _optionsFor(q);
       final existing = q['answer']?.toString() ?? '';
+      // The same number can ask something else after a refresh.
+      final words = '${q['question']} $options';
+      if (_asked[id] case final before? when before != words) {
+        _controllers.remove(id)?.dispose();
+        _chipAnswers.remove(id);
+        _multiAnswers.remove(id);
+      }
+      _asked[id] = words;
+      final draft = _drafts.read('review', id, words);
       final multiple = options.isEmpty
           ? isChipListQuestion(q)
           : q['multi'] == true || q['qtype'] == 'checkbox_group';
       if (multiple) {
         _multiAnswers.putIfAbsent(id, () {
+          if (draft != null) return [...draft.picked];
           if (options.isNotEmpty &&
               existing.isNotEmpty &&
               !existing.trimLeft().startsWith('[')) {
@@ -378,17 +414,58 @@ class _ReviewWhatsNeededSectionState
         _controllers.putIfAbsent(
           id,
           // The foot says how many questions are still open.
-          () =>
-              TextEditingController(text: multiple ? '' : existing)
-                ..addListener(() {
-                  if (mounted) setState(() {});
-                }),
+          () => TextEditingController(
+            text: draft?.text ?? (multiple ? '' : existing),
+          )..addListener(() => _changed(id)),
         );
       } else {
         _controllers.remove(id)?.dispose();
-        if (!multiple) _chipAnswers.putIfAbsent(id, () => existing);
+        if (!multiple) {
+          _chipAnswers.putIfAbsent(id, () => draft?.text ?? existing);
+        }
       }
     }
+  }
+
+  void _changed(int id, [VoidCallback? change]) {
+    if (!mounted) return;
+    setState(change ?? () {});
+    _drafts.write(
+      'review',
+      id,
+      _asked[id],
+      AnswerDraft(
+        text: _controllers[id]?.text ?? _chipAnswers[id] ?? '',
+        picked: _multiAnswers[id] ?? const [],
+      ),
+    );
+  }
+
+  /// Saves every answer given here. Throws when one was not saved, and when a
+  /// question is still open after it: then nothing may go on without it.
+  Future<int> _saveAnswers() async {
+    var saved = 0;
+    for (final q in _questions) {
+      final id = int.tryParse('${q['id'] ?? ''}');
+      final answer = id == null ? '' : _answerFor(id);
+      if (id == null || answer.isEmpty) continue;
+      final closed = await saveFormAnswer(ref, id, answer);
+      _drafts.write('review', id, _asked[id], null);
+      if (!mounted) return saved;
+      if (!closed) {
+        ref.invalidate(pendingQuestionsProvider);
+        ref.invalidate(reviewProvider);
+        setState(() {
+          _controllers[id]?.clear();
+          _chipAnswers.remove(id);
+          _multiAnswers.remove(id);
+          _syncAnswerFields();
+        });
+        throw ApiException(answerStillOpen);
+      }
+      saved++;
+    }
+    return saved;
   }
 
   void _scheduleRetryTimer() {
@@ -435,21 +512,8 @@ class _ReviewWhatsNeededSectionState
     if (_busy) return;
     final messenger = widget.messenger ?? ScaffoldMessenger.of(context);
     setState(() => _busy = true);
-    var saved = 0;
     try {
-      final client = ref.read(clientProvider);
-      if (client == null) {
-        throw Exception('Server not configured - open Settings');
-      }
-      for (final q in _questions) {
-        final qId = int.tryParse('${q['id'] ?? ''}');
-        if (qId == null) continue;
-        final answer = _answerFor(qId);
-        if (answer.isNotEmpty) {
-          await client.answerFormQuestion(qId, answer);
-          saved++;
-        }
-      }
+      final saved = await _saveAnswers();
       if (!mounted) return;
       ref.invalidate(reviewProvider);
       ref.invalidate(jobsProvider);
@@ -500,14 +564,8 @@ class _ReviewWhatsNeededSectionState
         throw Exception('Server not configured - open Settings');
       }
       if (saveAnswers) {
-        for (final q in _questions) {
-          final qId = int.tryParse('${q['id'] ?? ''}');
-          if (qId == null) continue;
-          final answer = _answerFor(qId);
-          if (answer.isNotEmpty) {
-            await client.answerFormQuestion(qId, answer);
-          }
-        }
+        await _saveAnswers();
+        if (!mounted) return;
       }
       final result = await client.reviewAction(
         action,
@@ -532,6 +590,10 @@ class _ReviewWhatsNeededSectionState
       widget.onActionDone();
     } catch (error) {
       if (mounted) {
+        // It may have been done: show what the server has now.
+        ref.invalidate(reviewProvider);
+        ref.invalidate(jobsProvider);
+        ref.invalidate(runsProvider);
         showLaunchError(
           context,
           error,
@@ -1060,7 +1122,7 @@ class _ReviewWhatsNeededSectionState
     final Widget field;
     if (id != null && items != null) {
       void changed(List<String> value) =>
-          setState(() => _multiAnswers[id] = value);
+          _changed(id, () => _multiAnswers[id] = value);
       field = options.isNotEmpty
           ? MultiSelectChipGroup(
               options: options,
@@ -1080,7 +1142,8 @@ class _ReviewWhatsNeededSectionState
         selected: {_chipAnswers[id] ?? ''},
         onSelected: _busy
             ? null
-            : (option) => setState(
+            : (option) => _changed(
+                id,
                 () =>
                     _chipAnswers[id] = _chipAnswers[id] == option ? '' : option,
               ),
@@ -1114,7 +1177,7 @@ class _ReviewWhatsNeededSectionState
   }
 
   /// The questions of the form, the warning about an unknown place first.
-  List<Widget> _asked(
+  List<Widget> _askedBlock(
     BuildContext context, {
     required List<Map<String, dynamic>> questions,
     required int open,
@@ -1183,6 +1246,11 @@ class _ReviewWhatsNeededSectionState
 
   @override
   Widget build(BuildContext context) {
+    if (editableQuestions(widget.job).isNotEmpty) {
+      ref.listen(pendingQuestionsProvider, (_, next) {
+        if (next.hasValue) setState(_syncAnswerFields);
+      });
+    }
     final job = widget.job;
     final phoneUrl = phoneHandoffUrl(job);
     if (phoneUrl != null && otherListing(job) == null) {
@@ -1265,7 +1333,7 @@ class _ReviewWhatsNeededSectionState
     return widget.layout(context, (
       body: [
         if (asking)
-          ..._asked(
+          ..._askedBlock(
             context,
             questions: questions,
             open: open,

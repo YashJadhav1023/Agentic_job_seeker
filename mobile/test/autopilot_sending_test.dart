@@ -306,7 +306,8 @@ void main() {
       // Try saving again: reload succeeds, sees server has false, sends true,
       // then _load() refreshes the saved profile!
       await saveProfile(tester);
-      expect(profileGets, 4);
+      // One read before each of the three saves, one to open, one after saving.
+      expect(profileGets, 5);
       expect(patches, [
         {
           'safety': {'dry_run_default': false},

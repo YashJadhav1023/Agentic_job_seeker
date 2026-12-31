@@ -62,17 +62,11 @@ class _ToolsScreenState extends ConsumerState<ToolsScreen> {
             // The page shows the failure and a way to try again.
           }
         },
-        children: tools.when(
-          skipLoadingOnRefresh: true,
+        children: tools.page(
           loading: () => const [
             NrSkeletonList(rows: 6, padding: EdgeInsets.zero),
           ],
-          error: (error, _) => [
-            ErrorPanel(
-              error: error,
-              onRetry: () => ref.invalidate(toolsProvider),
-            ),
-          ],
+          onRetry: () => ref.invalidate(toolsProvider),
           data: _catalogue,
         ),
       ),

@@ -1091,12 +1091,39 @@ class _AlarmEditorState extends ConsumerState<_AlarmEditor> {
       final saved = {...alarm, 'next': alarm['next'] ?? result['next']};
       if (mounted) Navigator.pop(context, saved);
     } catch (e) {
-      if (mounted) {
-        setState(() {
-          _saving = false;
-          _error = '$e';
-        });
-      }
+      if (!mounted) return;
+      final made = e is ApiException && e.maybeDone
+          ? await _madeAnyway(candidate)
+          : null;
+      if (!mounted) return;
+      if (made != null) return Navigator.pop(context, made);
+      setState(() {
+        _saving = false;
+        _error = '$e';
+      });
+    }
+  }
+
+  /// The reply was lost. The alarm in the server's list that has just this time,
+  /// these days and tasks and was not there before is the one asked for:
+  /// saving again would make a second one.
+  Future<Map<String, dynamic>?> _madeAnyway(
+    Map<String, dynamic> candidate,
+  ) async {
+    try {
+      final now = await ref.refresh(alarmsProvider.future);
+      final known = {for (final a in widget.existing) a['id']};
+      final alarms = (now['alarms'] as List? ?? const [])
+          .whereType<Map>()
+          .map((a) => a.cast<String, dynamic>())
+          .where((a) => widget.al == null && !known.contains(a['id']))
+          .toList();
+      return alarmConflicts(
+        candidate,
+        alarms,
+      ).where((hit) => hit.exact).firstOrNull?.alarm;
+    } catch (_) {
+      return null; // Not known: the message says to look first.
     }
   }
 

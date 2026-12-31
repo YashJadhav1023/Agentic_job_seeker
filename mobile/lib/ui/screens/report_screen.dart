@@ -269,19 +269,13 @@ class ReportScreen extends ConsumerWidget {
             // The page shows the failure and a way to try again.
           }
         },
-        children: rep.when(
-          skipLoadingOnRefresh: true,
+        children: rep.page(
           loading: () => const [
             NrSkeleton(height: 192, radius: AppTheme.radiusObject),
             SizedBox(height: nrBlockGap),
             NrSkeletonList(rows: 5, padding: EdgeInsets.zero),
           ],
-          error: (error, _) => [
-            ErrorPanel(
-              error: error,
-              onRetry: () => ref.invalidate(trackerProvider),
-            ),
-          ],
+          onRetry: () => ref.invalidate(trackerProvider),
           data: (r) => _content(
             context,
             r,
@@ -518,17 +512,11 @@ class StatusScreen extends ConsumerWidget {
             // The page shows the failure and a way to try again.
           }
         },
-        children: st.when(
-          skipLoadingOnRefresh: true,
+        children: st.page(
           loading: () => const [
             NrSkeletonList(rows: 6, padding: EdgeInsets.zero),
           ],
-          error: (error, _) => [
-            ErrorPanel(
-              error: error,
-              onRetry: () => ref.invalidate(statusProvider),
-            ),
-          ],
+          onRetry: () => ref.invalidate(statusProvider),
           data: (s) => _content(context, s),
         ),
       ),

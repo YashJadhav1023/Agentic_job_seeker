@@ -1262,13 +1262,12 @@ class _JobReviewBridge extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final targetId = jobId(job);
     final reviewAsync = ref.watch(reviewProvider);
-    final match = reviewAsync.whenOrNull<Map<String, dynamic>?>(
-      data: (data) => (data['items'] as List? ?? const [])
-          .whereType<Map>()
-          .map((item) => item.cast<String, dynamic>())
-          .where((item) => jobId(item) == targetId)
-          .firstOrNull,
-    );
+    // Also the last list after a failed refresh: the owner may be typing.
+    final match = (reviewAsync.value?['items'] as List? ?? const [])
+        .whereType<Map>()
+        .map((item) => item.cast<String, dynamic>())
+        .where((item) => jobId(item) == targetId)
+        .firstOrNull;
     if (match != null) {
       return ReviewWhatsNeededSection(
         job: match,

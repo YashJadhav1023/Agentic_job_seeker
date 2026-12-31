@@ -7,6 +7,7 @@ KNOWN_* list the pages that fail today, with the number of the finding in report
 again fails the run until its line is removed. `--runxfail` shows the failures. LAYOUT_RESULTS=<file> keeps a line per page."""
 import functools
 import http.server
+import json
 import re
 import threading
 
@@ -16,6 +17,7 @@ import career_apply as ca
 import career_apply_browser as cb
 import career_apply_decide as decide_rules
 import more_layout_pages as pages
+import question_meaning
 import test_unusual_layouts as ul
 from test_career_apply import F, field, isolated_form_environment  # noqa: F401
 from test_unusual_layouts import browser  # noqa: F401
@@ -132,13 +134,17 @@ def test_phone(browser, monkeypatch, case):  # noqa: F811
 
 
 def _phone_reply(case, q):
-    answer = reply(case, q["label"].replace(" > ", " "), q["options"] or [])
-    if answer is None or not q["options"]:
+    """He reads the question first, then its place ("Family > Father"). What stands beside the box is not the question."""
+    at, options = question_meaning.split_label(q["label"]), q["options"] or []
+    for text in (at["question"], f"{at['section']} {at['entry'] or ''} {at['question']}", re.split(r"(?:^|\s[|\u00a6]\s)beside: ", q["label"])[0]):
+        answer = reply(case, text, options)
+        if answer is not None:
+            break
+    if answer is None or not options:
         return answer
     if q["multi"]:
-        import json
-        return [o for o in q["options"] if o in (json.loads(answer) if answer.startswith("[") else [answer])] or None
-    return next((o for o in q["options"] if o.casefold() == answer.casefold()), None)
+        return [o for o in options if o in (json.loads(answer) if answer.startswith("[") else [answer])] or None
+    return next((o for o in options if o.casefold() == answer.casefold()), None)
 
 
 # ------------------------------------------------------------------------------------------------ the same faults without a browser
@@ -180,6 +186,25 @@ def test_here_or_willing_to_move_is_never_answered_no(F, label):  # noqa: F811
     """He lives in Pune and would move, so the honest answer is Yes. Asking is fine too; "No" turns him away."""
     act, value, note = _decide(F, label, kind="select", options=_list("Yes", "No"))
     assert act == "unresolved" or (act, value) == ("select", 1), (act, value, note)
+
+
+@pytest.mark.parametrize("label,hint,want", [("Email *", "We will never share your email.", "asha@example.com"), ("Phone *", "The hiring team may use this number to contact you about this job.", "+919876543210"),
+                                             ("City *", "The town you live in today.", "Pune"), ("LinkedIn profile *", "Paste the full link to your profile.", "https://linkedin.com/in/asha"),
+                                             ("Notice period (days) *", "We ask this to plan your start.", "30"), ("First name *", "1 Personal details | 2 Work details | 3 Check and send", "Asha")])
+def test_a_helper_text_that_narrows_nothing_does_not_make_a_known_fact_unknown(F, label, hint, want):  # noqa: F811
+    assert _decide(F, label, hint=hint)[:2] == ("fill", want)
+
+
+@pytest.mark.parametrize("label,hint", [("City *", "City where you took the exam."), ("Email *", "Email of your manager."), ("Current company *", "If you have none, write the name of your school."), ("Phone *", "Number of a person we call in an emergency.")])
+def test_a_helper_text_that_narrows_the_question_still_counts(F, label, hint):  # noqa: F811
+    """The other side of the fault above: these must stay with the owner after the repair, too."""
+    assert _decide(F, label, hint=hint)[0] == "unresolved"
+
+
+@pytest.mark.parametrize("options", [("United States +1", "British Indian Ocean Territory +246", "India +91"), ("France (+33)", "India (+91)"), ("India", "France")])
+def test_the_country_list_of_a_phone_number_is_chosen(F, options):  # noqa: F811
+    act, value, note = _decide(F, "Country *", kind="select", section="Phone", options=_list(*options), parts=[{"role": "code", "i": "e1"}, {"role": "number", "i": "e2"}])
+    assert (act, value) == ("select", 1 + next(i for i, o in enumerate(options) if re.match(r"India\b", o))), (act, value, note)
 
 
 def test_every_page_has_its_own_name():

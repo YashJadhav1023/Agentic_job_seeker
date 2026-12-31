@@ -132,6 +132,9 @@ def test_index_updates_on_edit_and_stale_hits_cannot_supply_answers(memory):
 
 def test_partial_authorization_map_keeps_legacy_country_rule(memory):
     f = {"work_auth": {"Japan": "Yes", "Canada": "No"}}
+    # changed on purpose (contract 10.3): "No" for a country the profile does not name needs the owner's rule
+    assert decide_question("Authorized to work in Germany?", ["Yes", "No"], f) is None
+    f["answer_rules"] = {"sponsorship_needed_outside_authorized_countries": True}
     assert decide_question("Authorized to work in Canada?", ["Yes", "No"], f) == "No"
     assert decide_question("Authorized to work in Japan?", ["Yes", "No"], f) == "Yes"
     assert decide_question("Authorized to work in Germany?", ["Yes", "No"], f) == "No"
@@ -167,6 +170,7 @@ def test_promoted_language_level_resolves_common_question_without_memory(memory)
     assert memory[1] == []
 
 
-def test_legacy_visa_intent_is_unchanged(memory):
+def test_a_visa_he_holds_is_not_read_from_his_sponsorship_answer(memory):
+    # changed on purpose: "needs no sponsorship" says nothing about a visa he may hold; the old "No" was a guess
     assert decide(field("Do you currently hold a valid visa?", ("Yes", "No")), {"sponsorship": "No"}, {},
-                  ask=lambda *a: pytest.fail("profile decision unexpectedly called ask")) == ("choose", 1, "yes/no")
+                  ask=lambda *a: None)[0] == "unresolved"

@@ -10,7 +10,7 @@ import unicodedata
 from dataclasses import replace
 
 import question_meaning as qm
-from career_apply_fields import (PHONE_CODE_RX, has_calling_code_autocomplete,
+from career_apply_fields import (PHONE_CODE_RX, branch_of, has_calling_code_autocomplete,
                                  DATA_CONSENT_RX, NO_LLM, SALARY_INTENTS, SCREENING_BOOLEAN_INTENTS, _EXPLICIT_INR_UNIT_RX,
                                  _FOREIGN_CURRENCY_RX, intent, norm)
 from locale_options import _NAMES, CITY_ALIAS, CITY_COUNTRY
@@ -328,7 +328,7 @@ def _with_group_saved_yes(F: dict, descs: list) -> dict:
 # answers it completely, his answer to the same question in other words, the skill rules, a model whose answer is proven,
 # and then the owner. Each source answers for an empty box; reconcile() compares that with what the box holds now.
 _ACTS = ("fill", "select", "choose", "check", "uncheck")
-_NOTES = {"notice": "notice", "years": "years", "relevant_years": "years", "hear": "source", "degree_level": "education",
+_NOTES = {"language_level": "language_skill", "notice": "notice", "years": "years", "relevant_years": "years", "hear": "source", "degree_level": "education",
           "skill_years": "skill_years", "skill_presence": "skill experience", "skill_threshold": "skill threshold", "based_in": "current location"}
 _ABOUT_HIM_RX = re.compile(
     r"(?:(?:your |a )?(?:cover(?:ing)? (?:letter|note)|motivation(?:al)? letter)(?: text)?|(?:any )?(?:additional|other) (?:information|comments?)|"
@@ -480,7 +480,8 @@ def _with_saved_skills(F: dict) -> dict:
         return F
     saved = {k.removeprefix(_SKILLS_KEY): number(v, 50) for k, v in form_qa.given(F) if k.startswith(_SKILLS_KEY)}
     saved = {k: v for k, v in saved.items() if v is not None}
-    return dict(F, _skills_read=True, skill_years={**(F.get("skill_years") or {}), **saved})
+    listed = F.get("skill_years") or {}
+    return dict(F, _skills_read=True, _profile_skill_years=listed, skill_years={**saved, **listed})
 
 
 def _open(d: dict, why: str, a=None) -> tuple:
@@ -537,12 +538,19 @@ def _decide(d: dict, F: dict, job: dict, ask=None) -> tuple:
             i = _device_option(opts, own)
             return _put(d, i, "saved answer") if i is not None else _open(d, "choose the phone device type in the app", a)
         return ("fill", own, "saved answer") if own else _open(d, "choose the phone device type in the app", a)
+    if own is not None and a.topic in _PROFILE_FIRST and F.get(a.topic):
+        own = None  # his address is kept in the profile; a copy saved from an older form may be out of date
+    if own is not None and a.topic == "skill_years" and (listed := _listed_years(a, F)) is not None:
+        own = format(listed, "g")
     if own is not None and not _outdated(own, a, d):
         said = _said(d, a, own, "saved answer for this employer" if a.wants == "money" else "saved consent" if consent and kind == "checkbox" else "saved answer")
         if said and not (consent and said[0] == "uncheck"):
             return said
         return _open(d, "saved answer declined this required consent" if consent else "your saved answer does not fit this field", a)
     if consent:
+        # "Are you subject to a non-compete agreement?" is a question all the same: his answer to it in other words counts.
+        if kind != "checkbox" and (same := _from_other_words(d, a, it, F, job)) is not None:
+            return same
         return _consent(d, it, F, job, a)
     if kind == "unknown" or a.shape in ("placeholder", "ai_instruction", "instruction"):
         return _open(d, "this field can not be read safely", a)
@@ -555,6 +563,15 @@ def _decide(d: dict, F: dict, job: dict, ask=None) -> tuple:
     if (written := _from_model(d, a, it, F, job, ask)) is not None:
         return written
     return _open(d, _why_open(d, a, it, F), a)
+
+
+_PROFILE_FIRST = {"postal_code"}
+
+
+def _listed_years(a, F: dict) -> float | None:
+    """The years the profile itself lists for the one skill asked about: they are what the owner keeps up to date."""
+    years = {fold(k): number(v, 50) for k, v in (F.get("_profile_skill_years") or {}).items()}
+    return years.get(fold(a.scope.skill)) if a.unit in ("", "years") and not a.rest else None
 
 
 def form_qa_saved(F: dict, d: dict, job: dict) -> str | None:
@@ -608,20 +625,31 @@ def _maxlength(d: dict) -> int:
 def _from_profile(d: dict, a, F: dict, job: dict) -> tuple | None:
     """The stored fact that answers this question completely. question_meaning.fact_for is the only door to the profile."""
     import master_profile_qa
-    views = [] if has_calling_code_autocomplete(d) else [(d, a, None)]
+    if _bare_start(d, a):
+        return None
+    views = [] if has_calling_code_autocomplete(d) else [(d, a, None, job)]
     for label, only in _same_question_as(d, F, job):
-        view = dict(d, label=label, autocomplete="")
-        views.append((view, qm.understand(view, job), only))
-    paid, country = _pay_place(job), _job_country(job)
-    for view, asked, only in views:
-        fact = qm.fact_for(asked, F, paid if asked.wants == "money" else country if asked.topic in ("work_auth", "sponsorship") else job)
+        view = dict(d, label=label, autocomplete="", asked=d.get("label"))
+        views.append((view, qm.understand(view, job), only, job))
+    if a.topic == "prev_employee" and (named := _named_company(d, a)):
+        view = dict(d, label="Have you previously worked for this company?")  # a company by its full name is no kind of employer
+        views.append((view, qm.understand(view, named), None, named))
+    where = _certain_place(job)
+    paid, country = _pay_place(where), _job_country(where)
+    own = _with_nationality(F)
+    if not own.get("branch") and own.get("degree"):
+        own = dict(own, branch=branch_of(str(own["degree"])))  # "B.Tech Computer Science" names it
+    for view, asked, only, posting in views:
+        fact = qm.fact_for(asked, own, paid if asked.wants == "money" else country if asked.topic in ("work_auth", "sponsorship") else where if posting is job else posting)
+        if fact is not None and asked.wants == "money":
+            fact = _paid(asked, fact, paid)
         if only is not None and (fact is None or fact.type != "yesno" or fact.value is not only):
             continue
         if fact is None or asked.topic == "work_mode_ok" and not master_profile_qa._place_fits(str(d.get("label") or ""), asked, F, job):
             continue
         note = ("declined to self-identify" if fact.type == "decline" else "notice period" if fact.type == "start" and not fact.value[0]
                 else _NOTES.get(asked.topic) or ("yes/no" if fact.type == "yesno" else asked.topic or "profile"))
-        out = _shown_as(view, asked, fact, note)
+        out = _shown_as(view, asked, fact, note) or _source_kind(view, asked, fact, note) or _branch_choice(view, asked, fact, note)
         if out is not None:
             return out
     if not d.get("options") and d.get("kind") in ("text", "textarea") and F.get("cover_note") and a.subject == "me" and _ABOUT_HIM_RX.fullmatch(
@@ -629,6 +657,54 @@ def _from_profile(d: dict, a, F: dict, job: dict) -> tuple | None:
         text = _fit(str(F["cover_note"]), _maxlength(d))
         return ("fill", text, "cover") if text else None
     return None
+
+
+def _bare_start(d: dict, a) -> bool:
+    """"Start date" with nothing around it may be the start of a job in the past as well as the day he can join."""
+    return a.topic == "start" and qm.clean(a.english).strip(" *:\u2731").casefold() in ("start date", "start", "from") and not any(
+        d.get(k) for k in ("section", "hint", "parent", "group", "peers"))
+
+
+_COMPANY_FORM_RX = re.compile(r"\b(?:corp(?:oration)?|inc|ltd|limited|llc|llp|plc|gmbh|ag|sa|bv|pvt|co|company)\b\.?", re.I)
+
+
+def _named_company(d: dict, a) -> dict | None:
+    """The posting as if it were of the company the question names by its registered name ("Gamma Corp"), or None."""
+    name = a.scope.employer
+    return {"company": name} if name and name != "@job" and _COMPANY_FORM_RX.search(name) and not re.search(r"\b(?:or|and|any|other|a|an)\b|,", name) else None
+
+
+def _paid(a, fact, job: dict):
+    """An amount needs a known country: "CTC" alone does not say rupees. A monthly part is rounded down, never up."""
+    if not qm._job_country(job) and a.scope.currency != "INR":
+        return None
+    if a.unit == "INR/month" and fact.unit == "INR/year":
+        return replace(fact, value=float(fact.value) // 12 * 12)
+    return fact
+
+
+_JOB_BOARDS = {"linkedin", "naukri", "naukri com", "indeed", "glassdoor", "monster", "foundit", "instahyre", "wellfound", "hirist", "cutshort"}
+_BOARD_CHOICES = {"job board", "job boards", "online job board", "job portal", "job site", "job website"}
+
+
+def _source_kind(d: dict, a, fact, note: str) -> tuple | None:
+    """"LinkedIn" on a list that offers only kinds of sources is its one entry for job boards."""
+    opts = d.get("options") or []
+    if a.topic != "hear" or not opts or not {norm(x).replace(".", " ") for x in fact.value} & _JOB_BOARDS or any("social" in norm(o.get("text")) and "referral" not in norm(o.get("text")) for o in opts):
+        return None
+    hits = [i for i, o in enumerate(opts) if norm(o.get("text")) in _BOARD_CHOICES]
+    return _put(d, hits[0], note) if len(hits) == 1 else None
+
+
+def _branch_choice(d: dict, a, fact, note: str) -> tuple | None:
+    """"Computer Science & Engineering" is the entry for "Computer Science": the two differ only in the word for the subject."""
+    def words(text) -> frozenset:
+        return frozenset(re.findall(r"[a-z]+", fold(str(text)))) - {"and", "engineering", "technology", "studies"}
+    opts = d.get("options") or []
+    if a.topic != "branch" or not opts or not isinstance(fact.value, str) or not words(fact.value):
+        return None
+    hits = [i for i, o in enumerate(opts) if not o.get("placeholder") and words(o.get("text")) == words(fact.value)]
+    return _put(d, hits[0], note) if len(hits) == 1 else None
 
 
 _LEAD_IN_RX = re.compile(
@@ -639,6 +715,15 @@ _LEAD_IN_RX = re.compile(
 _OWN_COUNTRY_RX = re.compile(r"\b(?:your (?:country of residence|(?:home|current) country)|the country (?:where|in which) you (?:currently )?(?:live|reside))\b", re.I)
 _AFFILIATES_RX = re.compile(r",?\s+(?:or|and|and/or)\s+(?:any of\s+)?(?:its|our|their|the)\s+(?:subsidiar(?:y|ies)|affiliates?|group companies)(?:\s+(?:or|and)\s+(?:subsidiar(?:y|ies)|affiliates?))?\b", re.I)
 _PERMIT_RX = re.compile(r"^do you (?:have|hold) a (?:valid )?work permit (?:for|in) ([A-Za-z .]{2,40}?)\s*[?*]*$", re.I)
+_POSTAL_RX = re.compile(r"(?:(?:postal|post|zip|pin|eir) ?code|postcode|zip|pincode|eircode)(?: ?/ ?(?:(?:postal|post|zip|pin|eir) ?code|postcode|zip|pincode|eircode))*")
+_TRAVEL_SHARE_RX = re.compile(r"^(?:what|which) (?:percentage|percent|%)(?: of (?:the |your )?time)? (?:are you (?:willing|able|open|ready) to travel|can you travel)(?: for (?:work|this (?:role|job|position)))?\s*[?*]*$", re.I)
+_MOVE_RX = re.compile(r"^((?:are|would) you (?:be )?(?:willing|comfortable|open|ready|able|okay|ok)) (?:to )?(?:(?:relocate|move) or shift|shift (?:your )?base|(?:with )?shifting (?:your )?base) to ", re.I)
+_SHIFT_TIMES_RX = re.compile(r"\b(?:the )?(UK|US|USA|EU|EMEA|APAC|EST|PST|IST|CET|GMT) shifts?(?: (?:timings?|times?|hours))?(?=\s*[?*]*$)")
+_APPLIED_COUNTRY_RX = re.compile(r"\bthe (?:country|location) (?:(?:in |to |for )?(?:which|that|where) )?you(?: are|'re) (?:currently )?applying (?:to work in|to|for|in)(?=\s*[?*]*$)", re.I)
+_TWO_COUNTRIES_RX = re.compile(r"^((?:are you )?(?:legally )?(?:authori[sz]ed|eligible|allowed|permitted) to work in) ((?:the )?[A-Za-z .]{2,30}?) and ((?:the )?[A-Za-z .]{2,30}?)\s*[?*]*$", re.I)
+_CAPACITY = r"(?:full[- ]time|part[- ]time|contract(?:or)?|intern(?:ship)?|temporary|permanent|freelance|consultant|trainee)"
+_ANY_CAPACITY_RX = re.compile(rf"\s+(?:in|as) an? (?=[^?]*\bfull[- ]time\b){_CAPACITY}(?:(?:\s*(?:,|/|\bor\b|\band\b)\s*)+{_CAPACITY}){{2,}}(?: (?:capacity|employee|role|position|basis))?(?=\s*[?*]*$)", re.I)
+_EX_EMPLOYEE_RX = re.compile(r"^are you an? (?:ex|former)[- ](.{2,40}?)[- ]employee\b\s*\?", re.I)
 _COUNTRY_WORDS = {"国", "國", "国名", "國名", "国家", "國家", "国家/地区", "國家/地區"}
 _CODE_NOTE_RX = re.compile(r"\b(?:please|enter|select|choose|your|the)\b|[*:?\u2731]", re.I)
 _PHONE_WORDS_RX = re.compile(r"(?:電話番号|電話|手机(?:号码?)?|手機(?:號碼)?|휴대폰(?: 번호)?|전화번호|(?:mobil)?telefon(?:nummer)?|rufnummer|t[eé]l[eé]fono|t[eé]l[eé]phone|num[eé]ro de t[eé]l[eé](?:phone|fono)|n[uú]mero de tel[eé]fono|telefone)")
@@ -655,11 +740,29 @@ def _same_question_as(d: dict, F: dict, job: dict) -> list[tuple[str, bool | Non
     out: list[tuple[str, bool | None]] = []
     if (phone := _phone_wording(d, label)):
         out.append((phone, None))
-    if label.strip(" *:\u2731") in _COUNTRY_WORDS:
+    if label.strip(" *:\u2731") in _COUNTRY_WORDS or re.fullmatch(r"(?:work|job) country", norm(label).strip(" *:\u2731")) \
+            and qm._iso(str(F.get("country") or "")) and qm._job_country(job) == qm._iso(str(F["country"])):
         out.append(("Country", None))
+    if _POSTAL_RX.fullmatch(norm(label).strip(" *:\u2731")):
+        out.append(("Postal code", None))
+    if _TRAVEL_SHARE_RX.match(label):
+        out.append(("Percentage of travel", None))
+    if (two := _TWO_COUNTRIES_RX.match(label)):  # one "No" is enough for both
+        out += [(f"{two[1]} {two[2]}?", False), (f"{two[1]} {two[3]}?", False)]
     plain, only = _LEAD_IN_RX.sub("", master_profile_qa._plain_question(label)).strip(), None
     if F.get("country"):
         plain = _OWN_COUNTRY_RX.sub(lambda m: str(F["country"]), plain)
+    plain = _MOVE_RX.sub(r"\1 to relocate to ", plain)
+    if (zone := _SHIFT_TIMES_RX.search(plain)):  # office hours in America are the night in India
+        far = zone[1].upper() in ("US", "USA", "EST", "PST")
+        if not far or qm._iso(str(F.get("country") or "")) == "IN":
+            plain = _SHIFT_TIMES_RX.sub("night shifts" if far else "shifts", plain)
+    plain = re.sub(r"(?i)^based (?:out of|in|at) ", "Are you based in ", plain)
+    plain = _ANY_CAPACITY_RX.sub("", plain)
+    plain = re.sub(r"(?i)^(?:(?:what|how long) is )?(?:your |the )?notice period (?:in|of|under|as per) your (?:current|present|existing) (?:contract|job|role|employment)(?=\s*[?*:]*$)", "Notice period", plain)
+    if (former := _EX_EMPLOYEE_RX.match(label)) and qm._same_company(former[1], job.get("company")) is not False and fold(former[1]).split()[:1] == fold(job.get("company")).split()[:1]:
+        plain = "Have you previously worked for this company?"
+    plain = _APPLIED_COUNTRY_RX.sub("the country where this job is located", plain)
     if (wider := _AFFILIATES_RX.sub("", plain)) != plain:
         plain, only = wider, True  # an affiliate is a company of its own: "Yes" for the employer holds for both, a "No" does not
     if (permit := _PERMIT_RX.match(plain)):
@@ -710,7 +813,7 @@ def _shown_as(d: dict, a, fact, note: str) -> tuple | None:
         return _put(d, value, note) if type(value) is int else None
     if d.get("kind") == "checkbox":
         return ("check" if value else "uncheck", None, note) if isinstance(value, bool) else None
-    if re.search(r"\bif no\b\W*(?:please )?(?:mention|enter|write|type|put|say|state)\W*n\W?a\b", norm(d.get("label"))) and value == "No":
+    if re.search(r"\bif no\b\W*(?:please )?(?:mention|enter|write|type|put|say|state)\W*n\W?a\b", norm(d.get("asked") or d.get("label"))) and value == "No":
         value = "NA"
     return ("fill", value, note) if isinstance(value, str) and value.strip() else None
 
@@ -727,12 +830,44 @@ def _part_option(options: list, role: str, part: str) -> int | None:
     return hits[0] if len(hits) == 1 else match_option(options, part) if role in ("code", "currency") else None
 
 
+_STATE_CODES = set("""AL AK AZ AR CA CO CT DE FL GA HI ID IL IN IA KS KY LA ME MD MA MI MN MS MO MT NE NV NH NJ NM NY NC ND OH OK OR PA RI SC SD TN TX UT VT
+    VA WA WV WI WY DC AB BC MB NB NL NS NT NU ON PE QC SK YT""".split())
+_MORE_CITIES = {"orleans": "France", "munchen": "Germany", "cork": "Ireland"}
+
+
+def _certain_place(job: dict) -> dict:
+    """The posting without a place that only looks like a country: "Gary, IN" is Indiana, not India, "Albuquerque, New Mexico" is
+    not Mexico and "Dublin, CA" is neither Ireland nor certainly Canada. "Pune, IN" is India: the city says so too."""
+    text = str(job.get("location") or "")
+    parts = [p.strip() for p in re.split(r"[,()-]", text) if p.strip()]
+    if job.get("country") or not parts:
+        return job
+    if re.search(r"\bnew mexico\b", text, re.I):
+        return dict(job, location="United States")
+    last, city = parts[-1], fold(parts[0])
+    if len(parts) > 1 and (last in _STATE_CODES and len(last) == 2 or last.casefold() == "georgia"):
+        home = CITY_COUNTRY.get(CITY_ALIAS.get(city, city)) or ("IN" if city in qm._HOME_STATES else "")
+        return job if home and home == qm._iso(last) else dict(job, location="")
+    return dict(job, location=_MORE_CITIES[city]) if len(parts) == 1 and city in _MORE_CITIES else job
+
+
+def _with_nationality(F: dict) -> dict:
+    """A citizen may work in his own country: the profile that names his nationality needs no second entry for it."""
+    home = qm._iso(str(F.get("country") or ""))
+    return dict(F, work_auth={str(F["country"]): "Yes"}) if F.get("work_auth") in (None, "") and home and qm._authorized(F, home) else F
+
+
 def _job_country(job: dict) -> dict:
     """The posting for a question about the right to work: "Albuquerque, New Mexico, United States" is in the United States."""
     parts = [p.strip() for p in str(job.get("location") or "").split(",") if p.strip()]
-    if len(parts) > 1 and not re.search(r"[()\[\]/;|]", str(job.get("location"))) and len(_authorization_countries(parts[-1], profile=True)) == 1:
+    if len(parts) > 1 and not re.search(r"[()\[\]/;|]", str(job.get("location"))) and _whole_country(parts[-1]):
         return dict(job, location=parts[-1])
     return job
+
+
+def _whole_country(text: str) -> bool:
+    """Is this a country and nothing else? "New Mexico" is not Mexico."""
+    return bool(qm._iso(text)) and len(_authorization_countries(text, profile=True)) == 1
 
 
 def _pay_place(job: dict) -> dict:
@@ -740,7 +875,7 @@ def _pay_place(job: dict) -> dict:
     page = norm(job.get("page_text") or job.get("description") or "")
     if _FOREIGN_CURRENCY_RX.search(page):
         return dict(job, location="Abroad, United States") if not re.search(r"\bindia\b", norm(job.get("location"))) or job.get("page_text") else job
-    if not qm._job_country(job) and _EXPLICIT_INR_UNIT_RX.search(page):
+    if not qm._job_country(job) and (job.get("pay_currency") == "INR" or _EXPLICIT_INR_UNIT_RX.search(page)):
         return dict(job, location="India")
     return job
 
@@ -1103,7 +1238,8 @@ def _asked_as(d: dict, label: str, context: str, job: dict) -> str:
     import form_qa
     if not context or context.startswith(form_qa._ONCE):
         return label
-    names = [qm.join_label(str(d.get("section") or ""), int(d.get("entry") or 0), label), qm.join_label(context, 0, label)]
+    names = [qm.join_label(str(d.get("section") or ""), int(d.get("entry") or 0), label), qm.join_label(str(d.get("group") or ""), 0, label),
+             qm.join_label(context, 0, label)]
     return next((n for n in names if form_qa.place(n, job)[1] == context), names[0])
 
 
@@ -1265,7 +1401,8 @@ _SKILL_NOUNS = frozenset("skill skills tool tools technology technologies stack 
 _SKILL_WORDS = _SKILL_NOUNS | frozenset(
     "what which are is your you do have had use used using most often the a an in with at and or of for to this that role job position suitable fit make makes best "
     "top key main core primary strongest strong technical tech professional relevant proficient comfortable familiar experienced know known work working worked "
-    "please list name mention share tell us any all good daily regularly currently usually frequently".split())
+    "please list name mention share tell us any all good daily regularly currently usually frequently "
+    "testing test automation cloud devops monitoring programming database security networking scripting deployment container".split())
 
 
 def _asks_for_skills(question: str) -> bool:

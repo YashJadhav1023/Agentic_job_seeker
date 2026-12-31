@@ -284,7 +284,7 @@ function doSubmit() {{
 </script></body></html>"""
 
 
-def run_gh(browser, F, tmp_path, html, dry=False):
+def run_gh(browser, F, tmp_path, html, dry=False, location=""):
     events = []
     ctx = browser.new_context(viewport={"width": 1280, "height": 900})
     ctx.set_default_timeout(8000)
@@ -311,7 +311,7 @@ def run_gh(browser, F, tmp_path, html, dry=False):
     try:
         res = ca.apply_one(
             ctx,
-            {"id": 452, "url": GH_URL, "title": "Platform Engineer", "company": "Acme"},
+            {"id": 452, "url": GH_URL, "title": "Platform Engineer", "company": "Acme", "location": location},
             F,
             dry,
             shot_dir=tmp_path / "shots",
@@ -474,7 +474,8 @@ def test_greenhouse_dry_run_fills_comboboxes_and_never_submits(browser, tmp_path
         {"id": "rs-sponsor", "label": "Do you require sponsorship to work?", "options": ["Yes", "No"], "async_only": False},
         {"id": "rs-auth", "label": "Are you eligible to work in the country?", "options": ["Yes", "No"], "async_only": False},
     ], delay_ms=300)
-    res, events, picked, _ = run_gh(browser, F, tmp_path, html, dry=True)
+    # changed on purpose (contract 10.3): the right to work is answered only for a job whose country is known
+    res, events, picked, _ = run_gh(browser, F, tmp_path, html, dry=True, location="Chicago, IL, United States")
     assert res["status"] == "dry_filled", (res, picked)
     assert events == []
     assert res["submission_attempted"] is False and res["submission_confirmed"] is False
@@ -923,7 +924,8 @@ def test_greenhouse_education_end_date_year_empty_graduation_year_stays_unresolv
 def test_greenhouse_saved_end_date_year_answer_beats_profile_combobox(browser, tmp_path):
     """Saved owner answer '2024' on Education End date year* combobox wins over profile graduation_year '2025'."""
     F = make_facts(tmp_path, university="MIT", degree="B.S. Computer Science", graduation_year="2025")
-    F["qa"] = {form_qa.answer_key("End date year*"): "2024"}
+    # changed on purpose (contract 4.5): "End date year" is saved with its section, an unclear label alone answers nothing
+    F["qa"] = {form_qa.answer_key(*form_qa.place({"label": "End date year*", "section": "Education"})): "2024"}
     combo_html = gh_react_select_page([
         {"id": "school--0", "label": "School", "options": ["MIT", "Other"], "async_only": True},
         {"id": "end-year--0", "label": "End date year", "options": ["2023", "2024", "2025", "2026"], "required": True, "async_only": False},
@@ -945,7 +947,8 @@ def test_greenhouse_saved_end_date_year_answer_beats_profile_combobox(browser, t
 def test_greenhouse_saved_end_date_year_answer_beats_profile_native_select(browser, tmp_path):
     """Guard: saved owner answer '2024' on Education End date year* native <select> wins over profile graduation_year '2025'."""
     F = make_facts(tmp_path, university="MIT", degree="B.S. Computer Science", graduation_year="2025")
-    F["qa"] = {form_qa.answer_key("End date year*"): "2024"}
+    # changed on purpose (contract 4.5): "End date year" is saved with its section, an unclear label alone answers nothing
+    F["qa"] = {form_qa.answer_key(*form_qa.place({"label": "End date year*", "section": "Education"})): "2024"}
     select_html = gh_native_select_page([
         {"id": "school--0", "label": "School", "options": ["MIT", "Other"]},
         {"id": "end-year--0", "label": "End date year", "options": ["2023", "2024", "2025", "2026"], "required": True},

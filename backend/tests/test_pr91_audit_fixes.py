@@ -178,7 +178,7 @@ def test_no_application_form_found_is_needs_review(monkeypatch):
 
     monkeypatch.setattr(cab, "_apply_candidates", _cands)
     monkeypatch.setattr(cab, "_native_apply_target", lambda b, url: True)
-    monkeypatch.setattr(cab, "_open_apply", lambda ctx, p, cands: page)
+    monkeypatch.setattr(cab, "_open_apply", lambda ctx, p, cands, holder=None: page)
     monkeypatch.setattr(cab, "_route_changed", lambda *a, **k: False)
     res = {"submission_attempted": False, "platform": "career", "ats": "lever"}
     _, scope, _ = cab._reach_form(None, page, {"title": "SRE", "url": page.url}, res)

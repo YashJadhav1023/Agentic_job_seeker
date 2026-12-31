@@ -282,88 +282,16 @@ def _clean_answer(val):
     return s
 
 
-def _legal_answer(question_text, personal, work_auth):
-    """Work authorization, visa and sponsorship answers come from the hub's shared country-aware rules
-    (career_apply_decide), fed with the profile values in this config. Anything they cannot prove stays empty."""
-    try:
-        import os
-        import sys
-        hub = os.environ.get("JOBHUB_HUB_DIR") or str(Path(__file__).resolve().parents[2] / "hub")
-        if hub not in sys.path:
-            sys.path.insert(0, hub)
-        from career_apply_decide import decide_question
-        from career_apply_fields import facts
-    except Exception:  # noqa: BLE001 - without the shared rules, a legal question is never guessed
+def find_answer(question_text, field=None, company="", location="", title=""):
+    """The shared decision from the values in config.py, for a run that could not read the hub's profile. Unknown or
+    missing facts stay unanswered (""), never guessed."""
+    field = dict(field or {"kind": "text", "options": []}, label=question_text or "")
+    if not field["label"].strip():
         return ""
-    auth = work_auth.get("authorized_to_work")
-    sponsorship = work_auth.get("require_sponsorship")
-    profile = {"applicant": {
-        "work_authorization": auth if isinstance(auth, dict) else _clean_answer(auth),
-        "requires_sponsorship": sponsorship if isinstance(sponsorship, dict) else _clean_answer(sponsorship),
-        "location": {"city": _clean_answer(personal.get("city")), "country": _clean_answer(personal.get("country"))},
-    }}
-    try:
-        return _clean_answer(decide_question(question_text, ["Yes", "No"], facts(profile)))
-    except Exception:  # noqa: BLE001
-        return ""
-
-
-def find_answer(question_text):
-    """
-    Answer questions strictly from profile-derived config values.
-    Unknown or missing facts stay unanswered (""), never guessed.
-    """
-    q = (question_text or "").lower().strip()
-    if not q:
-        return ""
-
-    for keyword, answer in (getattr(config, "SAVED_ANSWERS", {}) or {}).items():
-        if keyword.lower() in q:
-            cleaned = _clean_answer(answer)
-            if cleaned:
-                return cleaned
-
-    personal = getattr(config, "PERSONAL", {}) or {}
-    work_auth = getattr(config, "WORK_AUTH", {}) or {}
-    edu = getattr(config, "EDUCATION", {}) or {}
-    exp = getattr(config, "EXPERIENCE", {}) or {}
-
-    if any(w in q for w in ["sponsor", "visa", "authorized", "authorised", "authorization", "authorisation",
-                            "legally", "eligible to work", "work permit", "right to work"]):
-        return _legal_answer(question_text, personal, work_auth)
-    if "relocat" in q:
-        return _clean_answer(work_auth.get("willing_to_relocate"))
-    if "remote" in q:
-        return _clean_answer(work_auth.get("remote_work"))
-    if any(w in q for w in ["salary", "ctc", "compensation", "pay"]):
-        if any(w in q for w in ["current", "present"]):
-            return _clean_answer(exp.get("current_salary"))
-        if any(w in q for w in ["min", "minimum"]):
-            return _clean_answer(exp.get("min_salary"))
-        return _clean_answer(exp.get("expected_salary"))
-    if any(w in q for w in ["notice", "join", "start", "available"]):
-        return _clean_answer(work_auth.get("notice_period"))
-    if any(w in q for w in ["year", "experience", "how long", "how many"]):
-        return _clean_answer(exp.get("total_years"))
-    if any(w in q for w in ["city", "location", "reside", "based in", "where do you live"]):
-        return _clean_answer(personal.get("city") or personal.get("location"))
-    if "degree" in q:
-        return _clean_answer(edu.get("degree") or edu.get("highest_level"))
-    if any(w in q for w in ["university", "college", "school"]):
-        return _clean_answer(edu.get("university"))
-    if any(w in q for w in ["graduation", "graduat"]):
-        return _clean_answer(edu.get("graduation_year"))
-    if any(w in q for w in ["gpa", "cgpa", "grade"]):
-        return _clean_answer(edu.get("gpa"))
-    if any(w in q for w in ["education", "qualification", "highest level"]):
-        return _clean_answer(edu.get("highest_level") or edu.get("degree"))
-    if any(w in q for w in ["phone", "mobile"]):
-        return _clean_answer(personal.get("phone"))
-    if "email" in q:
-        return _clean_answer(personal.get("email"))
-
-    log.warning(f"⚠️  Unknown question: {question_text[:60]}... → leaving unanswered")
-    return ""
+    ans = hub_answers.from_config(config, field, company, location, title)
+    if not ans:
+        log.warning(f"⚠️  Unknown question: {field['label'][:60]}... → leaving unanswered")
+    return ans
 
 
 # ─── Fill Form Fields ─────────────────────────────────────────
@@ -379,10 +307,9 @@ def fill_field(field, answer):
             sel = Select(field)
             try:
                 sel.select_by_visible_text(ans)
-            except Exception:
-                # Partial match try karo
+            except Exception:  # only the option the answer names, never one that merely contains it
                 for opt in sel.options:
-                    if ans.lower() in opt.text.lower():
+                    if ans.lower() == opt.text.strip().lower():
                         sel.select_by_visible_text(opt.text)
                         break
 
@@ -398,7 +325,7 @@ def fill_field(field, answer):
             if not field.is_selected():
                 try:
                     parent_label = field.find_element(By.XPATH, "./following-sibling::label")
-                    if ans.lower() in (parent_label.text or "").lower():
+                    if ans.lower() == (parent_label.text or "").strip().lower():
                         parent_label.click()
                 except Exception:
                     pass
@@ -415,8 +342,8 @@ def fill_field(field, answer):
 # ─── job-hub patch: one-shot form filling ─────────────────────
 _BLOCK_SEL = (".jobs-easy-apply-form-section__grouping, .fb-form-element, .jobs-easy-apply-form-element")
 
-# One entry per block: its question, control kind, choices, and whether it already holds an answer (LinkedIn prefills
-# contact details and earlier answers, so an unknown question that is already answered needs nothing from us).
+# One entry per block: its question, control kind, choices, and what it already holds. LinkedIn prefills contact details
+# and earlier answers: `value` is compared with the owner's answer like any other, never trusted because it is there.
 _LABELS_JS = r"""
 const text = el => (el && (el.innerText || el.textContent) || '').trim();
 return [...document.querySelectorAll(arguments[0])].map(b => {
@@ -426,15 +353,21 @@ return [...document.querySelectorAll(arguments[0])].map(b => {
   }
   const forLabel = el => text(el.id && document.querySelector(`label[for="${CSS.escape(el.id)}"]`)) || text(el.closest('label')) || el.value || '';
   const sel = b.querySelector('select');
-  if (sel) return {label, kind: 'select', options: [...sel.options].slice(1).map(o => text(o)), filled: sel.selectedIndex > 0};
+  const empty = o => !o.value || o.value === 'Select an option' || /^(?:please )?(?:select|choose)\b[^?]{0,30}$/i.test(text(o));
+  const chosen = sel && sel.selectedOptions[0];
+  if (sel) return {label, kind: 'select', options: [...sel.options].filter(o => !empty(o)).map(o => text(o)),
+                   filled: !!chosen && !empty(chosen), value: chosen && !empty(chosen) ? text(chosen) : ''};
   const radios = [...b.querySelectorAll("input[type='radio']")];
-  if (radios.length) return {label, kind: 'radio', options: radios.map(forLabel), filled: radios.some(r => r.checked)};
+  if (radios.length) return {label, kind: 'radio', options: radios.map(forLabel), filled: radios.some(r => r.checked),
+                             value: radios.filter(r => r.checked).map(forLabel)[0] || ''};
   const boxes = [...b.querySelectorAll("input[type='checkbox']")];
-  if (boxes.length) return {label, kind: 'checkbox', options: [], filled: boxes.some(c => c.checked)};
+  if (boxes.length > 1) return {label, kind: 'checkbox', many: true, options: boxes.map(forLabel), filled: boxes.some(c => c.checked), value: ''};
+  if (boxes.length) return {label, kind: 'checkbox', options: [], filled: boxes[0].checked, value: boxes[0].checked ? 'Yes' : ''};
   const f = b.querySelector("textarea, input:not([type='file']):not([type='hidden']):not([type='submit']):not([type='button'])");
   if (!f) return {label, kind: '', options: [], filled: true};
   return {label, kind: f.tagName === 'TEXTAREA' ? 'textarea' : 'text', type: f.type || '',
-          options: [], filled: !!(f.value || '').trim() || f.disabled || f.readOnly};
+          options: [], filled: !!(f.value || '').trim() || f.disabled || f.readOnly,
+          fixed: f.disabled || f.readOnly, value: (f.value || '').trim()};
 });
 """
 
@@ -449,7 +382,7 @@ return {text: (m.innerText || '').trim(),
         resume: !!m.querySelector(".jobs-document-upload-redesign-card__container--selected, [aria-label^='Selected'][aria-label*='resume' i]")};
 """
 
-# Fills every block in a single call. Already-filled fields (LinkedIn prefills email/phone) are left alone.
+# Fills every block in a single call. A field that already shows the answer is left alone; another value is replaced.
 # Uses the native value setter + input/change events so LinkedIn's React form registers the values.
 _FILL_JS = r"""
 const blocks = document.querySelectorAll(arguments[0]); const answers = arguments[1]; let n = 0;
@@ -469,32 +402,26 @@ blocks.forEach((b, i) => {
   const a = ans.toLowerCase();
   const sel = b.querySelector('select');
   if (sel) {
-    if (sel.selectedIndex > 0) return;
-    const opts = [...sel.options];
-    const o = opts.find(o => o.text.trim().toLowerCase() === a) || opts.find(o => o.text.toLowerCase().includes(a));
-    if (o) { setVal(sel, o.value); n++; }
+    const same = [...sel.options].filter(o => o.text.trim().toLowerCase() === a);
+    if (same.length === 1 && !same[0].selected) { setVal(sel, same[0].value); n++; }
     return;
   }
   const radios = [...b.querySelectorAll("input[type='radio']")];
   if (radios.length) {
-    if (radios.some(r => r.checked)) return;
-    const yn = /^\d+$/.test(a) ? (Number(a) > 0 ? 'yes' : 'no') : a;
-    const r = radios.find(r => labelText(r) === a) || radios.find(r => labelText(r) === yn)
-           || (yn.length > 3 && radios.find(r => labelText(r).includes(yn)));
-    if (!r) return;
+    const same = radios.filter(r => labelText(r) === a), r = same[0];
+    if (same.length !== 1 || r.checked) return;
     const l = (r.id && document.querySelector(`label[for="${CSS.escape(r.id)}"]`)) || r.nextElementSibling;
     (l || r).click(); n++;
     return;
   }
   const boxes = [...b.querySelectorAll("input[type='checkbox']")];
-  boxes.forEach(c => {  // in a list of choices only the named one, never all of them for a plain "yes"
-    if (boxes.length > 1) { if (!c.checked && labelText(c) === a) { c.click(); n++; } return; }
-    if (!c.checked && (a === 'yes' || a === 'true' || (a !== 'no' && a !== 'false' && (labelText(c) === a || labelText(c).includes(a))))) {
-      c.click(); n++;
-    }
+  const wanted = a.split('\n').map(x => x.trim());
+  boxes.forEach(c => {  // in a list of choices exactly the named ones, never all of them for a plain "yes"
+    const tick = boxes.length > 1 ? wanted.includes(labelText(c)) : a === 'yes' || a === 'true' || labelText(c) === a;
+    if (c.checked !== tick) { c.click(); n++; }
   });
   b.querySelectorAll("input:not([type='file']):not([type='submit']):not([type='button']):not([type='radio']):not([type='checkbox']):not([type='hidden']), textarea")
-   .forEach(f => { if (!f.value && !f.disabled && !f.readOnly) { setVal(f, ans); n++; } });
+   .forEach(f => { if (f.value !== ans && !f.disabled && !f.readOnly) { setVal(f, ans); n++; } });
 });
 return n;
 """
@@ -735,7 +662,7 @@ def _answer(field, company, location, title):
     ans = hub_answers.answer(field, company, location, title)
     if ans is not None:
         return ans
-    return hub_answers.as_option(field.get("options"), find_answer(field.get("label") or ""))
+    return find_answer(field.get("label") or "", field, company, location, title)
 
 
 # ─── Handle Easy Apply Modal ──────────────────────────────────
@@ -795,10 +722,11 @@ def handle_easy_apply_modal(driver, job_title, location=""):
         try:
             fields = [f if isinstance(f, dict) else {"label": f or "", "kind": "text", "options": []}
                       for f in driver.execute_script(_LABELS_JS, _BLOCK_SEL) or []]
-            answers = ["" if f.get("filled") else _answer(f, company, location, title) for f in fields]
+            # What the form already holds is compared with the owner's answer; a box nobody can change needs nothing.
+            answers = ["" if f.get("fixed") else _answer(f, company, location, title) for f in fields]
             open_fields = [f for f, a in zip(fields, answers)
-                           if str(f.get("label") or "").strip() and not f.get("filled") and not str(a).strip()
-                           and "(optional)" not in str(f.get("label")).lower()]
+                           if str(f.get("label") or "").strip() and not f.get("fixed") and not str(a).strip()
+                           and (f.get("filled") or "(optional)" not in str(f.get("label")).lower())]
             unanswered = [f["label"].strip() for f in open_fields]
             if open_fields:
                 hub_answers.ask_owner(open_fields, company, location, title)

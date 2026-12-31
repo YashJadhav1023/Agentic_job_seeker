@@ -103,7 +103,7 @@ def test_retry_still_skips_form_unconfirmed(tmp_db, monkeypatch):
         ("Bangalore", None, "Yes"),
         ("Pune, India", None, "Yes"),
         ("Orléans", "Yes", "No"),
-        ("Dublin, CA", "Yes", "Yes"),  # state suffix blocks city homonym -> falls back to global work_auth=Yes
+        ("Dublin, CA", "Yes", None),   # changed on purpose (contract 10.3): the country is not certain -> asked, no global Yes
         ("Dublin, CA", None, None),    # state suffix blocks Ireland guess -> stays unresolved
         ("London, ON", None, None),    # province suffix blocks UK guess -> stays unresolved
         ("Cambridge, MA", None, None), # state suffix blocks UK guess -> stays unresolved
@@ -117,7 +117,9 @@ def test_work_auth_city_locations_and_country_fallback(location, work_auth, expe
         "required": True,
         "options": [{"text": "Yes", "value": "yes"}, {"text": "No", "value": "no"}],
     }
-    facts = {"country": "India", "nationality": "Indian", "work_auth": work_auth}
+    # "No" outside his own country is the owner's rule (contract 10.3)
+    facts = {"country": "India", "nationality": "Indian", "work_auth": work_auth,
+             "answer_rules": {"sponsorship_needed_outside_authorized_countries": True}}
     action, val, _note = career_apply_decide.decide(field, facts, {"location": location})
     if expected is None:
         assert action == "unresolved"

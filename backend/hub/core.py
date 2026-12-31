@@ -1243,7 +1243,9 @@ NOT_SENT_CODES = ("resume_upload_failed",)
 
 # B46: the one state, label and next action every screen (Jobs, Review, Runs) shows for an application.
 _COMPANY_SITE_CODES = ("manual_review", "account_required", "ambiguous_posting", "company_site_manual", "route_unverified", "external_route",
-                       "external_route_unresolved", "unverified_redirect", "apply_yourself", "unsupported_control")
+                       "external_route_unresolved", "unverified_redirect", "apply_yourself", "unsupported_control",
+                       # The bot stopped before sending and no answer in the app helps: the owner finishes on the page.
+                       "consent_required", "second_confirmation", "several_forms", "value_replaced")
 _ANSWER_CODES = ("ats_unanswered", "input_required", "naukri_question", "answer_pending")
 DISPLAY = {
     "running": ("Applying…", "view_progress"),

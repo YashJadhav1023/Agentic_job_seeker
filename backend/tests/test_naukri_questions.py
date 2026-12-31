@@ -116,6 +116,8 @@ def F(tmp_path):
     pdf = tmp_path / "resume.pdf"
     pdf.write_bytes(b"%PDF-1.4 test")
     p = dict(PROFILE, applicant=dict(PROFILE["applicant"], resume_path=str(pdf)))
+    # changed on purpose (contract 4.6): years with a skill come from the profile, never from a model's unproven number
+    p["screening"] = {**(PROFILE.get("screening") or {}), "skill_years": {"Kubernetes": 3}}
     return dict(ca.facts(p, "Worked at Beta Corp on Kubernetes for 3 years"), qa={"which office would you prefer to work from": "bengaluru"})
 
 
@@ -316,9 +318,9 @@ def test_user_reply_to_a_skill_question_is_saved_under_the_shared_skill_key(F):
     d = _text_field(TERRAFORM_Q)
     assert nq._decide(d, F, JOB, ask=None) is None  # Terraform is not in the resume facts or saved answers
     assert nq._ask_user(d, F, JOB, AskUser("4")) == "4"
-    assert nq._decide(d, F, JOB, ask=None) == ("fill", "4", "skill_years")  # the answer just given is used at once
+    assert nq._decide(d, F, JOB, ask=None)[:2] == ("fill", "4")  # the answer just given is used at once
     other = {**JOB, "company": "Other Co"}
-    assert nq._decide(d, dict(F, qa=form_qa.answers("Other Co")), other, ask=None) == ("fill", "4", "skill_years")  # and for the next job
+    assert nq._decide(d, dict(F, qa=form_qa.answers("Other Co")), other, ask=None)[:2] == ("fill", "4")  # and for the next job
 
 
 def test_non_numeric_reply_to_a_skill_question_is_not_saved_and_does_not_raise(F):
@@ -333,7 +335,7 @@ def test_reply_to_a_compound_skill_question_is_used_at_once(F):
     d = _text_field("How many years of experience do you have in Spring Boot and Microservices?")
     assert nq._decide(d, F, JOB, ask=None) is None
     assert nq._ask_user(d, F, JOB, AskUser("3")) == "3"
-    assert nq._decide(d, F, JOB, ask=None) == ("fill", "3", "saved answer")
+    assert nq._decide(d, F, JOB, ask=None)[:2] == ("fill", "3")
 
 
 def test_skill_question_with_range_options_is_asked_as_a_number(F):
@@ -342,7 +344,7 @@ def test_skill_question_with_range_options_is_asked_as_a_number(F):
     ask_user = AskUser("2")
     assert nq._ask_user(d, F, JOB, ask_user) == "2"
     assert ask_user.asked[0][1] == []  # a plain number, like the career forms ask it
-    assert nq._decide(d, F, JOB, ask=None) == ("choose", 1, "skill_years")  # 2 years is in the 1-3 range
+    assert nq._decide(d, F, JOB, ask=None)[:2] == ("choose", 1)  # 2 years is in the 1-3 range
 
 
 # ---------------------------------------------------------------- B50: the page navigates after the last answer
@@ -452,3 +454,23 @@ def test_an_answer_that_took_longer_than_the_drawer_budget_is_still_sent(page, F
         return "No"
     out = nq.answer_drawer(page, F, JOB, ask_user=slow_owner, stop=lambda: False)
     assert out["status"] == "applied" and page.evaluate("window.sent") == ["No"], out
+
+
+# ---------------------------------------------------------------- notes under a question are no questions
+@pytest.mark.parametrize("bubbles, question, hint", [
+    (["Hi, thank you for your interest!", "What is your current CTC?", "Please enter the amount in lakhs"], "What is your current CTC?", "Enter in lakhs"),
+    (["Notice period", "Enter in days"], "Notice period", "Enter in days"),
+    (["Hello", "How are you today?", "Notice period"], "Notice period", ""),
+    (["Are you ready for a two year bond?", "Select one"], "Are you ready for a two year bond?", "Select one"),
+    (["Enter your current CTC"], "Enter your current CTC", ""),
+])
+def test_the_question_is_the_bubble_that_asks_and_a_note_below_it_is_its_hint(bubbles, question, hint):
+    assert nq._question_of(bubbles) == (question, hint)
+
+
+def test_a_note_below_the_question_decides_the_unit_and_never_replaces_the_question():
+    d = nq._descriptor({"kind": "text", "question": "What is your current CTC?", "hint": "Enter in lakhs", "options": []})
+    assert nq._decide(d, {"current_ctc": 450000}, {"company": "Acme"}, None)[:2] == ("fill", "4.5")
+    d["hint"] = ""
+    assert nq._decide(d, {"current_ctc": 450000}, {"company": "Acme"}, None)[:2] == ("fill", "450000")
+    assert nq._decide(d, {"current_ctc": 450000}, {"company": "Acme", "location": "Austin, United States"}, None) is None

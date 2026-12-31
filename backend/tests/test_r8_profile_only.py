@@ -361,7 +361,9 @@ const snapshot = () => ({
 
 def test_linkedin_bot_find_answer_uses_profile_only_and_never_defaults(monkeypatch):
     bot = _load_linkedin_bot(monkeypatch, {
-        "PERSONAL": {"city": "Testville", "location": "Testville, Teststate", "phone": "+919876500001"},
+        # changed on purpose (contract 10.3): pay and work permission are answered only for a job whose country is known
+        "PERSONAL": {"city": "Testville", "country": "India", "location": "Testville, Teststate", "phone": "+919876500001"},
+        "SEARCH": {"location": "India"},
         "WORK_AUTH": {"authorized_to_work": "Yes", "require_sponsorship": "No", "notice_period": "45"},
         "EDUCATION": {"highest_level": "Master's", "degree": "M.Tech AI", "university": "Test University", "graduation_year": "2024", "gpa": "9.1"},
         "EXPERIENCE": {"total_years": "3", "expected_salary": "777777", "current_salary": "333333", "min_salary": "666666"},
@@ -386,7 +388,7 @@ def test_linkedin_bot_legal_answers_use_the_shared_country_rules(monkeypatch):
     bot = _load_linkedin_bot(monkeypatch, {
         "PERSONAL": {"city": "Testville", "location": "Testville, India", "country": "India", "phone": ""},
         "WORK_AUTH": {"authorized_to_work": "Yes", "require_sponsorship": "No", "notice_period": "45"},
-        "EDUCATION": {}, "EXPERIENCE": {}, "SAVED_ANSWERS": {},
+        "EDUCATION": {}, "EXPERIENCE": {}, "SAVED_ANSWERS": {}, "SEARCH": {"location": "India"},
     })
     assert bot.find_answer("Are you legally authorized to work in India?") == "Yes"
     assert bot.find_answer("Are you legally authorized to work in the United States?") != "Yes"

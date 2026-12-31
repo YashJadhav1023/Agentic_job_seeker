@@ -41,10 +41,18 @@ def test_the_highest_level_never_falls_back_to_a_lower_degree():
 # ------------------------------------------------------------------------------- 2. whose data stands beside one unreadable box
 @pytest.mark.parametrize("label", ["First name", "Last name", "Full name", "Legal first name", "Your name", "Your email", "Current company", "Current designation", "Current city", "Which city do you live in?",
                                    "Where are you based?", "What is your phone number?", "Total experience", "Vorname"])
-@pytest.mark.parametrize("beside", ["Team size", "Shoe size", "Twitter handle"])
+@pytest.mark.parametrize("beside", ["Team size", "Shift timing", "Hobbies and interests"])
 def test_a_label_that_names_the_applicant_keeps_its_owner(label, beside):
     a = understand(field(label, peers=[beside]), JOB)
     assert a.topic and a.subject == "me" and fact_for(a, F, JOB) is not None
+
+
+@pytest.mark.parametrize("beside", ["Shoe size", "Landlord", "Zorblat"])
+def test_beside_a_word_nobody_knows_only_a_label_about_the_reader_keeps_its_owner(beside):
+    for label in ("Your name", "Your email", "Current company", "Current city", "Which city do you live in?", "What is your phone number?"):
+        assert understand(field(label, peers=[beside]), JOB).subject == "me", label
+    for label in ("Name", "First name", "Last name", "Full name", "Email", "City"):  # a box of somebody else is possible
+        assert understand(field(label, peers=[beside]), JOB).subject == "unknown", label
 
 
 @pytest.mark.parametrize("label", ["Name", "Email", "Phone", "City", "Years of experience"])

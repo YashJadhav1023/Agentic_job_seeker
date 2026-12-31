@@ -109,11 +109,13 @@ def test_ask_for_phone_type_and_accept_only_explicit_choice(monkeypatch, label, 
              "options": [{"text": "Please Select", "value": "", "placeholder": True}] +
                         [{"text": v, "value": v} for v in choices]}
     facts = {"phone": "dummy", "qa": {}}
-    monkeypatch.setattr(decide, "_semantic", lambda *a: pytest.fail("device type cannot be inferred"))
+    monkeypatch.setattr(form_qa, "semantic_match", lambda *a, **k: pytest.fail("device type cannot be inferred"))
     monkeypatch.setattr(form_qa, "remember", lambda *a, **k: None)
     assert decide.decide(field, facts, {}, lambda *a: pytest.fail("no model guess"))[0] == "unresolved"
     assert decide.decide(dict(field, required=False), facts, {})[0] == "skip"
-    assert decide.decide(dict(field, value=choices[0]), facts, {})[0] == "skip"
+    # changed on purpose (contract 4.4): a value the page put there is not the owner's answer, so it is asked, and shown
+    act, _, note = decide.decide(dict(field, value=choices[0]), facts, {})
+    assert act == "unresolved" and choices[0] in note
     prompts = []
 
     def ask(prompt, options):

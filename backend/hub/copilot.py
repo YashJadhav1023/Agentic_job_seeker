@@ -461,7 +461,8 @@ def _field(item: dict) -> dict:
          "peers": [p.strip() for p in notes.get("beside", "").split(";") if p.strip()], "autocomplete": notes.get("autocomplete", ""),
          "options": [{"text": o, "value": o} for o in options], "multi": bool(item.get("multi")), "value": at["now"],
          "origin": "page" if at["now"] else "empty", "maxlength": limit if type(limit) is int and limit > 0 else 0, "required": True, "need": "yes"}
-    if m := re.fullmatch(r"(\w+) \(([\w/]+)\)", notes.get("part", "")):
+    m = re.fullmatch(r"(\w+) \(([\w/]+)\)", notes.get("part", ""))
+    if m and not (m[1] == "code" and question_meaning.understand(d, {}).topic == "phone_code"):  # "Country code" is a whole question
         d["parts"] = [{"role": role, "i": f"p{n}"} for n, role in enumerate(m[2].split("/"))]
         d["i"] = next((p["i"] for p in d["parts"] if p["role"] == m[1]), "p-")
     if kind == "checkbox" and not options:

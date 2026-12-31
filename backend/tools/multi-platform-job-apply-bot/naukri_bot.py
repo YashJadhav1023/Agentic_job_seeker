@@ -56,16 +56,17 @@ def search_jobs(driver, keyword):
     time.sleep(5)
 
 # ─── Smart Answer Engine ──────────────────────────────────────
-def find_answer(question_text, options=(), kind="text", company=""):
-    """The hub's shared answer (profile, saved answers, Master Profile Prompt), or a SAVED_ANSWERS entry when the hub's
-    rules did not load; '' when unknown. Nothing is guessed: an open question stops this application."""
-    ans = hub_answers.answer({"label": question_text, "kind": kind, "options": list(options)}, company)
-    if ans is not None:
+def find_answer(question_text, options=(), kind="text", company="", shown="", title=""):
+    """The hub's shared answer (profile, saved answers, Master Profile Prompt), or the same decision from config.py when
+    the hub's rules did not load; '' when unknown. Nothing is guessed: an open question stops this application.
+    shown: what the field already holds, which counts only when it is the answer."""
+    field = {"label": question_text, "kind": kind, "options": list(options), "value": shown}
+    location = str((getattr(config, "SEARCH", {}) or {}).get("location") or "")  # every job of this run is from this search
+    ans = hub_answers.answer(field, company, location, title)
+    if ans is None:
+        ans = hub_answers.from_config(config, field, company, location, title)
+    if ans:
         return ans
-    q = (question_text or "").lower().strip()
-    for keyword, saved in (getattr(config, "SAVED_ANSWERS", {}) or {}).items():
-        if keyword.lower() in q and saved not in (None, "") and not isinstance(saved, (dict, list)):
-            return hub_answers.as_option(list(options), str(saved))
     log.warning(f"⚠️  Unknown Naukri question: {(question_text or '')[:60]}")
     return ""
 
@@ -87,7 +88,7 @@ def fill_field(field, answer):
                 sel.select_by_visible_text(answer)
             except Exception:
                 for opt in sel.options:
-                    if answer.lower() in opt.text.lower():
+                    if answer.strip().lower() == opt.text.strip().lower():
                         sel.select_by_visible_text(opt.text)
                         break
 
@@ -99,8 +100,7 @@ def fill_field(field, answer):
 
         elif tag in ["input", "textarea"]:
             if field_type not in ["file", "submit", "button", "hidden"]:
-                val = field.get_attribute("value")
-                if not val:
+                if (field.get_attribute("value") or "").strip() != str(answer).strip():
                     field.clear()
                     human_type(field, answer)
 
@@ -156,9 +156,14 @@ def apply_to_job(driver, job_card, applied_titles):
                             q_text = inp.find_element(By.XPATH, "./parent::div/preceding-sibling::div[contains(@class, 'botMsg')] | ./preceding::label[1] | ./parent::div/label").text
                         except:
                             q_text = "Naukri side input"
-                        if inp.get_attribute("value") and inp.tag_name.lower() != "select":
-                            continue
-                        ans = find_answer(q_text)
+                        kind, options, shown = inp.tag_name.lower(), [], (inp.get_attribute("value") or "").strip()
+                        if kind == "select":
+                            chosen = Select(inp)
+                            options = [o.text.strip() for o in chosen.options if (o.get_attribute("value") or "").strip()]
+                            shown = chosen.first_selected_option.text.strip() if shown else ""
+                        elif (inp.get_attribute("type") or "") in ("radio", "checkbox"):
+                            shown = ""  # the value of a button is its name, chosen or not
+                        ans = find_answer(q_text, options, "select" if kind == "select" else "text", shown=shown, title=job_title)
                         if not ans:
                             unanswered.append(q_text)
                             break

@@ -120,7 +120,8 @@ def test_keys_ignore_what_does_not_decide(one, other):
 def test_notice_period_from_the_profile(label, value):
     from career_apply_decide import decide
     out = decide({"label": label, "kind": "text", "required": True, "options": []}, {"notice_days": 30, "qa": {}}, {"company": "Acme Sample"})
-    assert (out[1] if out[0] == "fill" else None) == value
+    # changed on purpose (contract section 8): a text box without a unit gets "30 days", never a bare 30
+    assert (out[1].removesuffix(" days") if out[0] == "fill" else None) == value
 
 
 @pytest.mark.parametrize("new, saved", [

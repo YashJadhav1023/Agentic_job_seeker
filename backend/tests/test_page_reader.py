@@ -200,6 +200,18 @@ def test_a_field_the_site_refused_counts_as_required(page):
     assert look(page)[0]["need"] == "yes"
 
 
+def test_a_complaint_of_the_site_is_no_mark(page):
+    body = "<form><div><label for=a>City</label><input id=a%s><p>%s</p></div><div><label for=b>Name*</label><input id=b></div></form>"
+    assert by(read(page, body % ("", "This field is required.")), "City")["need"] == "yes"
+    assert by(read(page, body % (" aria-invalid=true", "This field is required.")), "City")["need"] == "no"
+
+
+def test_the_starred_label_of_a_widget_that_is_not_listed_marks_no_neighbour(page):
+    d = by(read(page, """<form><label>Email *<input name=e></label><section><h2>Education</h2><div><label for=s>School*</label><div id=s></div></div>
+      <div><label for=y>Start date year</label><select id=y><option value="">-<option>2021</select></div><div><label for=z>End date year*</label><div id=z></div></div></section></form>"""), "Start date year")
+    assert d["need"] == "no"
+
+
 # ---------------------------------------------------------------- where a value comes from
 def test_origin_of_a_value(page):
     read(page, """<form><label>City *<input name=city></label><label>State *<input name=state value=Goa></label><label>Email *<input name=mail></label>

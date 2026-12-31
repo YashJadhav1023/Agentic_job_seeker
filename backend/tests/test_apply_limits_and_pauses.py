@@ -291,10 +291,16 @@ def test_a_submit_button_found_by_text_still_passes_the_stop_check(bot, monkeypa
     assert "Submit" not in form.pressed
 
 
-def test_prefilled_and_optional_questions_do_not_stop_the_application(bot):
-    form = Form(bot, [([field("Employee badge colour", filled=True), field("Nickname (optional)")], "Submit")])
+def test_a_prefilled_value_nobody_confirmed_is_asked_and_optional_questions_do_not_stop_the_application(bot, monkeypatch):
+    # changed on purpose (contract 4.4): what LinkedIn put into a required field is compared, never trusted
+    form = Form(bot, [([field("Employee badge colour", filled=True, value="Blue"), field("Nickname (optional)")], "Submit")])
+    assert bot.handle_easy_apply_modal(form, "Engineer @ Example") is False
+    assert bot.asked == ["Employee badge colour"] and "Submit" not in form.pressed
+    bot.asked.clear()
+    monkeypatch.setattr(bot.hub_answers, "answer", lambda f, *a: "Blue" if "badge" in f["label"] else "")
+    form = Form(bot, [([field("Employee badge colour", filled=True, value="Blue"), field("Nickname (optional)")], "Submit")])
     assert bot.handle_easy_apply_modal(form, "Engineer @ Example") is True
-    assert not bot.reviews and not bot.asked
+    assert not bot.asked
 
 
 def test_bot_uses_the_shared_answer_and_asks_the_owner_only_when_there_is_none(bot, monkeypatch):

@@ -13,6 +13,7 @@ import core
 import form_qa
 import page_reader_js
 import question_meaning
+import test_platform_layouts as platforms
 from test_b81_funnel_copilot import _seed_job
 from test_copilot_filler import App
 from test_unusual_layouts import READ, fits, owner_reply
@@ -30,6 +31,8 @@ PROFILE = {
 }
 GUARD = "<script>document.addEventListener('submit', e => nr('trap', 'submit'), true);</script>"
 PHONE = [c for c in CASES if "phone" in c["engines"] and c["id"] != "label_missing_required"]
+
+PLATFORM_PHONE = [x for x in platforms.LAYOUTS if x.form_url]
 
 
 @pytest.fixture(scope="module")
@@ -240,3 +243,26 @@ def test_an_answer_the_place_forbids_comes_through_no_other_door(job, monkeypatc
     act, value, _ = career_apply_decide.decide(copilot._field(q), F, row)
     out = copilot.draft_answers(job, [q], PROFILE)["answers"][0]
     assert out["answer"] == (str(value) if act == "fill" else ""), (act, value, seen)
+
+
+@pytest.mark.parametrize("layout", PLATFORM_PHONE, ids=[x.id for x in PLATFORM_PHONE])
+def test_platform_page_in_the_app(browser, monkeypatch, layout):
+    """The recorded shapes of the applicant systems, filled by the app: every box right, or listed for the owner."""
+    monkeypatch.setattr(core, "load_profile", lambda: platforms.PROFILE)
+    job_id = _seed_job(platforms.T, "Acme", layout.url)[0]
+    form_qa.remember("Are you legally authorized to work in India?", "Yes", "Acme", location="India", job_url=layout.url)
+    events, ctx = [], browser.new_context(viewport={"width": 412, "height": 900}, is_mobile=True, has_touch=True)
+    ctx.set_default_timeout(6000)
+    platforms.serve(ctx, layout.pages, events)
+    try:
+        page = ctx.new_page()
+        page.goto(layout.form_url)
+        page.wait_for_timeout(300)
+        status = App(page, job_id, platforms.PROFILE).finish()
+        held = page.evaluate("(check(), DATA)") if status["state"] == "form" else {}
+    finally:
+        ctx.close()
+    filled = {k: v for k, v in held.items() if v}
+    empty = [k for k in layout.truth if not held.get(k) and k not in ("ok", "cv")]
+    assert not platforms.wrong_values(filled, {k: layout.truth.get(k, "") for k in filled}) and not [n for n, _ in events if n == "submitted"]
+    assert status["state"] == "form" and (not empty or layout.expect == "stop"), (status["state"], empty, status.get("questions"))

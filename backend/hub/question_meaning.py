@@ -764,12 +764,16 @@ _ASKED_OF_HIM = re.compile(r"(?:why (?:do|did|are|would|should) (?:you|we)|(?:ar
 _OF_A_PERSON = {"first", "last"}
 
 
-def _names_him(topic: str, plain: str) -> bool:
-    """The label itself says that it means the person who fills the form in: "Which city do you live in?", "Current company",
-    "First name". A bare "Name", "Email" or "City" does not."""
+def _names_him(topic: str, plain: str, peers: list) -> bool:
+    """The label itself says that it means the person who fills the form in: "Which city do you live in?", "Current company".
+    "First name" says only that it means a person: enough beside "Team size", not beside a word nobody knows ("Landlord").
+    A bare "Name", "Email" or "City" does not say it."""
     if topic in ("years", "relevant_years"):  # a row of a table asks "How many years do you have?" about its tool
         return bool(re.search(r"\b(?:total|overall)\b", plain))
-    return topic in _OF_A_PERSON or bool(re.search(r"\b(?:you|your|my|i|current|present|candidate|applicant)\b", plain)) or topic == "name" and plain != "name"
+    if re.search(r"\b(?:you|your|my|i|current|present|candidate|applicant)\b", plain):
+        return True
+    known = qc.data.WORDS | _SMALL
+    return (topic in _OF_A_PERSON or topic == "name" and plain != "name") and all(w in known for p in peers for w in re.findall(r"[^\W\d_]+", p))
 
 
 def _beside(label: str) -> str:
@@ -817,7 +821,7 @@ def _whose(topic: str, d: dict, section: str, entry: int, job: dict, plain: str 
     if not applicant and loose and any(_OF_A_THING.search(p) and not re.search(r"\byour?\b", p) for p in short):
         return "unknown"  # a patient, a pet or a product has a name too
     if short and not named and not applicant and not text and (loose or topic in ("years", "relevant_years")) and not (
-            _names_him(topic, plain) and (loose and re.search(r"\byour?\b", plain) or not any(_OF_SOMEBODY.search(p) for p in peers)) or any(_ASKED_OF_HIM.match(p) and not re.search(rf"\b(?:{_PEOPLE})\b", p) for p in peers)):
+            _names_him(topic, plain, peers) and (loose and re.search(r"\byour?\b", plain) or not any(_OF_SOMEBODY.search(p) for p in peers)) or any(_ASKED_OF_HIM.match(p) and not re.search(rf"\b(?:{_PEOPLE})\b", p) for p in peers)):
         return "unknown"  # "Name" beside "Dosage" and "Frequency", "Years of experience" beside "Tool"
     if topic in ("years", "relevant_years"):  # the heading "Docker" or "Leadership experience" narrows the total
         words = [w for w in words if w not in _EXPERIENCE_WORDS and not re.match(r"educat|academ", w)]

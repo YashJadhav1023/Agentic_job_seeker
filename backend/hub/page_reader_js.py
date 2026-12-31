@@ -762,7 +762,8 @@ const RD = (() => {
     for (const x of refs(el, 'aria-describedby')) if (!x.closest(ERROR_BOX) && !/error/i.test(x.id) && !holds(x, el)) { if (!own.includes(x) && drawn(x)) tell(say(x)); }
     for (const x of rest) if (m.free(x, c) && !x.el.closest(HEAD + ',th,[role=columnheader]') && human(x.el) && !errorish(x) && !markOnly(x) && !(printed && x.t === printed.t) && !FOOTNOTE.test(x.t) && !(c.options && c.options.includes(norm(x.t))) && !['checkbox', 'file'].includes(d.kind)) tell(x.t);
     d.hint = said.join(' | ').slice(0, 400);
-    if (said.some(t => /\b(?:this|the) (?:field|question|answer|information) is (?:required|mandatory)\b|^(?:required|mandatory) (?:field|question)\b/i.test(t))) c.star = true;
+    // Under a field the site has just refused the same sentence is its complaint.
+    if (attr(c.el, 'aria-invalid') !== 'true' && said.some(t => /\b(?:this|the) (?:field|question|answer|information) is (?:required|mandatory)\b|^(?:required|mandatory) (?:field|question)\b/i.test(t))) c.star = true;
     const written = [c.question, ...c.tied.map(x => x.t), d.hint].join(' ');
     const mask = MASK.exec(written);
     d.format = mask ? mask[0].replace(/\s+/g, '').toUpperCase() : /^\+\d{0,3}|\b(?:include|with|incl\w*) (?:the |your )?(?:country|dialling|dialing|area) code\b/i.test([attr(el, 'placeholder'), d.hint].join(' ').trim()) ? '+CC' : '';
@@ -775,7 +776,9 @@ const RD = (() => {
       || c.members && attr(group, 'aria-required') === 'true' || component(el, c, m);
     const beforeIt = l => { const s = l && l.nextElementSibling, t = s && !m.within(s).size ? txt(s) : ''; return !!t && ONLY_STAR.test(t); };
     const around1 = block ? m.seq(block) : [], me = around1.findIndex(x => x.c === c);
-    const near = around1.some((x, i) => !x.c && (x.css && !m.within(x.cssEl).size || ONLY_STAR.test(x.t) || ONLY_REQ.test(x.t) && !errorish(x) || starred(x.t) && x.nodes.length && !remark(x.t) && !errorish(x) && (x.t.length <= 60 || i < me) && (src.run ? x.nodes.some(t => src.run.nodes.includes(t)) : x.nodes.every(t => !m.claims.has(t))) && (m.claimRun(x, c), true)));
+    // A label tied to another control, even one that is not listed here, marks that one.
+    const others = x => { const l = x.el.closest('label[for]'), at = l && l.htmlFor && l.getRootNode().getElementById?.(l.htmlFor); return !!at && at !== el && !(c.members || []).includes(at) && !(c.box && c.box.contains(at)); };
+    const near = around1.some((x, i) => !x.c && (x.css && !m.within(x.cssEl).size || ONLY_STAR.test(x.t) || ONLY_REQ.test(x.t) && !errorish(x) || !others(x) && starred(x.t) && x.nodes.length && !remark(x.t) && !errorish(x) && (x.t.length <= 60 || i < me) && (src.run ? x.nodes.some(t => src.run.nodes.includes(t)) : x.nodes.every(t => !m.claims.has(t))) && (m.claimRun(x, c), true)));
     const caption = src.run && src.run.css || c.prompt && c.prompt.css;
     const badge = l => !!l && [l, ...l.querySelectorAll('*')].some(x => !x.children.length && ONLY_REQ.test(txt(x)) && !x.closest(ERROR_BOX) && (boxed(x) || !/^(?:is|are|was|were|do|does|did|will|would|can|have|has)\b/i.test(txt(l))));
     c.optional = texts.some(t => OPTIONAL.test(t) || SOFT.test(t) && !starred(t)) || [attr(el, 'placeholder'), ...rest.filter(x => m.free(x, c)).map(x => x.t)].some(t => ONLY_OPT.test(t)) || !native && attr(el, 'aria-required') === 'false';

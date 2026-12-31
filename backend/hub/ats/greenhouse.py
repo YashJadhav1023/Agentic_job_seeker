@@ -15,6 +15,7 @@ import time
 import unicodedata
 from urllib.parse import urlparse
 
+import form_qa
 from ats import kit
 from career_apply_fields import PHONE_CODE_RX, intent, norm
 from locale_options import _country as _locale_country, calling_code, match_locale_option, search_terms
@@ -607,7 +608,7 @@ def _answer_desc(w: dict, opts: list, F: dict, job: dict, ask, alt_labels: tuple
         if act in ("select", "choose") and isinstance(val, int) and 0 <= val < len(opts):
             return val
     # Map affirmative user answers (e.g. "Yes I agree", "yes") to single acknowledgement/consent options.
-    saved = str(w.get("saved") or "")
+    saved = str((w["saved"] if "saved" in w else form_qa.saved(F, w, job)) or "")
     if saved and re.fullmatch(r"(?:yes|y|true|agree|yes i agree|i agree|confirm|acknowledge|accepted?)", saved.strip(), re.I):
         ack_hits = [
             i for i, o in enumerate(desc_opts)

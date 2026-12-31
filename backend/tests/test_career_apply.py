@@ -78,9 +78,8 @@ def test_money_without_a_unit_is_not_guessed(F):
 
 def test_skill_specific_experience_is_not_answered_with_total_years(F):
     assert ca.decide(field("Years of experience with Terraform"), F, {})[0] == "unresolved"
-    asked = []
-    act, val, note = ca.decide(field("Years of experience with Terraform"), F, {}, ask=lambda q, o, k: asked.append(q) or "1")
-    assert (act, val, note) == ("fill", "1", "llm") and asked
+    # changed on purpose (contract 4.6): a number of years no line of the profile proves is never taken from a model
+    assert ca.decide(field("Years of experience with Terraform"), F, {}, ask=lambda q, o, k: "1")[0] == "unresolved"
 
 
 def test_identity_facts_never_go_to_the_model(F):
@@ -93,7 +92,9 @@ def test_identity_facts_never_go_to_the_model(F):
 
 def test_yes_no_questions(F):
     assert ca.decide(field("Are you legally authorized to work in India?", "radio", options=YESNO), F, {}) == ("choose", 0, "yes/no")
-    assert ca.decide(field("Do you require visa sponsorship?", "select", options=SEL_YESNO), F, {}) == ("select", 2, "yes/no")
+    # changed on purpose (contract 10.3): answered for a job whose country is known, asked otherwise
+    assert ca.decide(field("Do you require visa sponsorship?", "select", options=SEL_YESNO), F, {"location": "Pune, India"}) == ("select", 2, "yes/no")
+    assert ca.decide(field("Do you require visa sponsorship?", "select", options=SEL_YESNO), F, {})[0] == "unresolved"
     assert ca.decide(field("Are you willing to relocate?", "radio", options=YESNO), F, {})[:2] == ("choose", 0)
     assert ca.decide(field("Are you 18 years or older?", "radio", options=YESNO), F, {})[:2] == ("choose", 0)
     # Current employment is an explicit fact; a missing company in a resume is not proof of never working there.
@@ -128,9 +129,11 @@ def test_select_options_matched(F):
     assert ca.decide(field("How did you hear about us?", "select", options=hear), F, {"source": "linkedin"}) == ("select", 2, "source")
 
 
-def test_prefilled_fields_are_left_alone(F):
-    assert ca.decide(field("Email", value="x@y.com"), F, {})[0] == "skip"
-    assert ca.decide(field("Authorized?", "radio", options=YESNO, checked=True), F, {})[0] == "skip"
+def test_prefilled_fields_are_compared_with_what_is_known(F):
+    # changed on purpose (contract 4.4): the same value is kept, another one is corrected, an unknown one is asked
+    assert ca.decide(field("Email", value="Asha@example.com"), F, {})[0] == "skip"
+    assert ca.decide(field("Email", value="x@y.com"), F, {})[:2] == ("fill", "asha@example.com")
+    assert ca.decide(field("Authorized?", "radio", options=YESNO, checked=True), F, {})[0] == "unresolved"
 
 
 def test_llm_answer_must_be_one_of_the_options(F):
@@ -141,8 +144,10 @@ def test_llm_answer_must_be_one_of_the_options(F):
 
 
 def test_cover_letter_defaults_to_a_profile_note(F):
-    act, val, _ = ca.decide(field("Why do you want to join us?", "textarea"), F, {})
+    act, val, _ = ca.decide(field("Cover letter", "textarea"), F, {})
     assert act == "fill" and "Asha Rao" in val and "2 years" in val
+    # changed on purpose (contract 4.6): the note says nothing about this employer, so it does not answer "why us?"
+    assert ca.decide(field("Why do you want to join us?", "textarea"), F, {})[0] == "unresolved"
 
 
 def test_title_matches():
@@ -648,9 +653,10 @@ def test_run_batch_dry_or_without_human_help_never_opens_a_visible_browser(monke
     ("Are you 18 years or older?", "adult", False, 1),
 ])
 def test_boolean_screening_answers_follow_explicit_facts(F, label, fact, value, expected):
-    assert ca.decide(field(label, "radio", options=YESNO), dict(F, **{fact: value}), {})[:2] == ("choose", expected)
+    india = {"location": "Pune, India"}  # changed on purpose (contract 10.3): the right to work belongs to a known country
+    assert ca.decide(field(label, "radio", options=YESNO), dict(F, **{fact: value}), india)[:2] == ("choose", expected)
     called = []
-    assert ca.decide(field(label, "radio", options=YESNO), dict(F, **{fact: None}), {},
+    assert ca.decide(field(label, "radio", options=YESNO), dict(F, **{fact: None}), india,
                      ask=lambda *a: called.append(a) or "Yes")[0] == "unresolved"
     assert not called
 
@@ -663,9 +669,10 @@ def test_checked_marketing_is_removed_and_required_marketing_stops(F):
 
 
 def test_negative_sponsorship_question_keeps_its_meaning(F):
-    d = field("Can you work without sponsorship?", "radio", options=YESNO)
-    assert ca.decide(d, dict(F, sponsorship="Yes"), {})[:2] == ("choose", 1)
-    assert ca.decide(d, dict(F, sponsorship="No"), {})[:2] == ("choose", 0)
+    d, india = field("Can you work without sponsorship?", "radio", options=YESNO), {"location": "Pune, India"}
+    assert ca.decide(d, dict(F, sponsorship="Yes"), india)[:2] == ("choose", 1)  # changed on purpose (contract 10.3): a known country
+    assert ca.decide(d, dict(F, sponsorship="No"), india)[:2] == ("choose", 0)
+    assert ca.decide(d, dict(F, sponsorship="No"), {})[0] == "unresolved"
 
 
 def test_saved_company_answer_precedes_generated_cover_and_default_consent(F):
@@ -701,12 +708,12 @@ def fixture_url(tmp_path, site, name, html):
     return site + "/" + name
 
 
-def platform_run(browser, F, tmp_path, url, platform, dry=False, **kwargs):
+def platform_run(browser, F, tmp_path, url, platform, dry=False, location="", **kwargs):
     ctx = browser.new_context()
     try:
         # Fixtures have no network dependencies; fail closed if implementation accidentally leaves loopback.
         ctx.route("**/*", lambda route: route.continue_() if route.request.url.startswith("http://127.0.0.1:") else route.abort())
-        return ca.apply_one(ctx, {"id": 91, "url": url, "title": "DevOps Engineer", "company": "Acme"}, F, dry,
+        return ca.apply_one(ctx, {"id": 91, "url": url, "title": "DevOps Engineer", "company": "Acme", "location": location}, F, dry,
                             platform=platform, shot_dir=tmp_path / "shots", step_pause_ms=20, **kwargs)
     finally:
         ctx.close()
@@ -767,7 +774,8 @@ def test_naukri_custom_radio_question_then_review(browser, site, F, tmp_path):
     <button type=button role=radio aria-checked=false onclick="this.setAttribute('aria-checked','true')">No</button></div>
     <button type=button onclick="q.remove();review.hidden=false">Continue</button></div>
     <div id=review hidden><h3>Review application</h3><button onclick="wizard.innerHTML='<p>Application submitted successfully.</p>'">Submit</button></div></div>"""
-    r = platform_run(browser, F, tmp_path, fixture_url(tmp_path, site, "naukri.html", html), "naukri")
+    # changed on purpose (contract 10.3): sponsorship is answered only for a job whose country is known
+    r = platform_run(browser, F, tmp_path, fixture_url(tmp_path, site, "naukri.html", html), "naukri", location="Pune, India")
     assert r["status"] == "applied" and r["steps"] == 2, r
 
 

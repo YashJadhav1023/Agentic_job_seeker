@@ -156,7 +156,7 @@ def test_when_are_you_available_to_start_uses_notice_period_15_days():
     }
     assert cf.intent(d) == "notice"
     act, idx, note = cd.decide(d, {"notice_days": 15}, {"company": "Particle41"})
-    assert act == "select" and note == "notice"
+    assert act == "select" and note == "notice period"
     # "Within 2 weeks" would promise a start one day earlier than the 15-day notice allows.
     assert d["options"][idx]["text"] == "Within 1 month"
 
@@ -173,14 +173,18 @@ def test_yes_no_availability_question_is_not_answered_as_notice_period(label):
 
 @pytest.mark.parametrize("options,expected", [
     (["Immediately", "Within 15 days", "Within 30 days"], "Within 15 days"),
-    (["Immediately", "1 week", "2 weeks", "1 month"], "2 weeks"),
+    # changed on purpose (contract 10.4): two weeks end a day before the notice does, so the next longer option is right
+    (["Immediately", "1 week", "2 weeks", "1 month"], "1 month"),
 ])
 def test_notice_options_follow_the_wording_of_the_window(options, expected):
     d = {"kind": "select", "label": "What is your notice period?", "required": True,
          "options": [{"text": o, "value": o} for o in options]}
-    act, idx, note = cd.decide(d, {"notice_days": 15}, {"company": "Particle41"})
+    rules = {"notice_takes_next_longer_option": True}
+    act, idx, note = cd.decide(d, {"notice_days": 15, "answer_rules": rules}, {"company": "Particle41"})
     assert (act, note) == ("select", "notice")
     assert d["options"][idx]["text"] == expected
+    if "15 days" not in " ".join(options):  # without his rule no option says 15 days, so he is asked
+        assert cd.decide(d, {"notice_days": 15}, {"company": "Particle41"})[0] == "unresolved"
 
 
 def test_available_to_start_does_not_override_consent_or_eligibility():

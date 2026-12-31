@@ -280,9 +280,14 @@ def timeout_outcome(job: dict | None, limit: float, dry: bool, method: str = "")
     if waiting and not dry and not progress.get("submission_attempted"):
         try:
             import form_qa
+            import question_meaning as qm
+            asked = qm.split_label(waiting)
+            own = bool(group) and form_qa.key(asked["section"]) == form_qa.key(group)
+            waiting = asked["question"] if own else waiting  # shown with its group, stored as the form asks it
             form_qa.record_unanswered(
                 waiting,
                 options,
+                context=form_qa.place({"label": waiting, "group": group, "options": options})[1] if own else "",
                 group=group,
                 multi=multi,
                 company=str((job or {}).get("company") or ""),
@@ -463,6 +468,8 @@ def _profile_fingerprint(profile: dict | None) -> str:
     if not isinstance(profile, dict):
         return ""
     relevant = {section: profile.get(section) for section in _PROFILE_HOLD_SECTIONS}
+    if profile.get("answer_rules"):  # his decisions change answers too; a profile without them keeps its old fingerprint
+        relevant["answer_rules"] = profile["answer_rules"]
     return hashlib.sha256(json.dumps(relevant, sort_keys=True, default=str).encode()).hexdigest()
 
 

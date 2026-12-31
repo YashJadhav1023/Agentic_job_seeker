@@ -425,7 +425,7 @@ def test_m3_how_did_you_hear_maps_any_career_source():
     field = {"kind": "text", "label": "How did you hear about us?", "name": "hear"}
     for src in ("career", "career-freehire", "career-web", "careerops"):
         res = cad._decide(field, {}, {"source": src})
-        assert res == ("fill", "Company career page", "hear"), (src, res)
+        assert res == ("fill", "Company website", "source"), (src, res)  # changed on purpose: one wording on every path
 
     sel_field = {
         "kind": "select",

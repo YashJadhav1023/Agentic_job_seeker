@@ -190,10 +190,13 @@ def test_notice_options_in_an_unknown_unit_are_not_read_as_days():
     assert answer("Notice period in weeks", F={"notice_days": 30}) is None
 
 
-@pytest.mark.parametrize("question", ["Do you lack authorization to work in India?", "Is your spouse authorized to work in India?"])
-def test_work_rights_are_not_turned_around_or_given_for_someone_else(question):
+@pytest.mark.parametrize("question, expected", [
+    ("Do you lack authorization to work in India?", "No"),  # changed on purpose: the turned question is understood now, and "No" is true
+    ("Is your spouse authorized to work in India?", None),
+])
+def test_work_rights_are_not_turned_around_or_given_for_someone_else(question, expected):
     F = facts({"applicant": {"location": {"country": "India"}, "work_authorization": {"India": "Yes"}}})
-    assert answer(question, YN, F) is None
+    assert answer(question, YN, F) == expected
 
 
 def test_naukri_months_question_is_not_answered_with_years():

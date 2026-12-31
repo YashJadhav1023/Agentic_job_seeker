@@ -124,20 +124,6 @@ def branch_of(degree: str) -> str:
     return re.sub(r"\s+", " ", s).strip()
 
 
-def best_overlap(options: list, value: str):
-    """Option sharing the most words with value (at least one), fewest extra words on a tie. For branch / stream lists."""
-    want = {w for w in re.findall(r"[a-z]+", norm(value)) if len(w) > 2 and w not in STOPWORDS and w != "engineering"}
-    best, key = None, None
-    for i, o in enumerate(options):
-        if o.get("placeholder"):
-            continue
-        words = set(re.findall(r"[a-z]+", norm(o.get("text", ""))))
-        hit = len(want & words)
-        if hit and (key is None or (hit, -len(words)) > key):
-            best, key = i, (hit, -len(words))
-    return best
-
-
 def _wish(profile: dict, name: str):
     """A yes/no preference of the owner from `answer_rules` or `screening`; None when he never said."""
     for section in ("answer_rules", "screening"):
@@ -208,9 +194,9 @@ def facts(profile: dict, resume_text: str = "") -> dict:
     apply_master_facts(f)
     # How the owner decided cases a fact alone does not settle, and what he wants done on employer sites. Missing = he is asked.
     f["answer_rules"] = answer_rules(profile)
-    for name in ("replace_old_resume", "follow_company"):
-        wish = f["answer_rules"].get(name)
-        f[name] = wish if wish is not None else _wish(profile, name)
+    for choice in ("replace_old_resume", "follow_company"):
+        wish = f["answer_rules"].get(choice)
+        f[choice] = wish if wish is not None else _wish(profile, choice)
     if not f["cover_note"] and name:
         bits = [f"Hello, I am {name}" + (f", a {f['headline']}" if f["headline"] else "") +
                 (f" with {f['years']} years of experience" if f["years"] else "") + "."]
@@ -567,39 +553,6 @@ def parse_years_range(text: str):
     return None
 
 
-def pick_option(options: list, wants: list):
-    """Index of the option that best matches the first want. Options: [{'text','value'?,'placeholder'?}]."""
-    texts = [norm(o.get("text", "")) for o in options]
-    ok = [i for i, o in enumerate(options) if not o.get("placeholder") and texts[i]]
-    for w in wants:
-        w = norm(w)
-        if not w:
-            continue
-        cw = re.sub(r"[^a-z0-9]", "", w)
-        for test in (lambda t: t == w, lambda t: bool(cw) and re.sub(r"[^a-z0-9]", "", t) == cw,
-                     lambda t: t.startswith(w + " ") or t.startswith(w + ",") or t.startswith(w + "-"),
-                     lambda t: re.search(r"\b" + re.escape(w) + r"\b", t) is not None):
-            for i in ok:
-                if test(texts[i]):
-                    return i
-    return None
-
-
-def nearest_numeric(options: list, value: float, parse):
-    best, best_gap = None, None
-    for i, o in enumerate(options):
-        if o.get("placeholder"):
-            continue
-        r = parse(o.get("text", ""))
-        if r is None:
-            continue
-        lo, hi = (r if isinstance(r, tuple) else (r, r))
-        gap = 0 if lo <= value <= hi else min(abs(value - lo), abs(value - hi))
-        if best_gap is None or gap < best_gap:
-            best, best_gap = i, gap
-    return best
-
-
 _FOREIGN_CURRENCY_RX = re.compile(
     r"\b(?:eur|cad|aud|sgd|aed|jpy|chf|nzd|hkd|sek|nok|dkk|pln|zar|myr|cny|rmb|krw|brl|mxn|"
     r"dollar|dollars|euro|euros|pound|pounds|yen|dirham|dirhams|ringgit|franc|francs)\b|usd|gbp|[$€£¥]"
@@ -670,5 +623,3 @@ def money(value, label: str, job: dict | None = None, location: str = "", countr
     return str(int(v))
 
 
-def yesno(text_options: list, yes: bool):
-    return pick_option(text_options, ["yes", "y", "true"] if yes else ["no", "n", "false"])

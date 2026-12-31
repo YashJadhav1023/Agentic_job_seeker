@@ -1,0 +1,237 @@
+{
+ "_note": "One file for hub/question_meaning.py and the phone script. clean and quick_key: [text, result]; join_label: [[section, entry, question, hint, now], result].",
+ "clean": [
+  [
+   "  First   name * ",
+   "First name *"
+  ],
+  [
+   "Notice​ period",
+   "Notice period"
+  ],
+  [
+   "Na­me",
+   "Name"
+  ],
+  [
+   "﻿Email address",
+   "Email address"
+  ],
+  [
+   "Ｆｕｌｌ ｎａｍｅ",
+   "Full name"
+  ],
+  [
+   "",
+   ""
+  ],
+  [
+   "⁠​",
+   ""
+  ]
+ ],
+ "quick_key": [
+  [
+   "First name *",
+   "first name"
+  ],
+  [
+   "First  Name (required)",
+   "first name"
+  ],
+  [
+   "E-mail",
+   "e mail"
+  ],
+  [
+   "e mail",
+   "e mail"
+  ],
+  [
+   "Prénom",
+   "prenom"
+  ],
+  [
+   "PRÉNOM:",
+   "prenom"
+  ],
+  [
+   "Notice period (in days)",
+   "notice period in days"
+  ],
+  [
+   "Notice period (Optional)",
+   "notice period"
+  ],
+  [
+   "C++ experience",
+   "c++ experience"
+  ],
+  [
+   "C# experience",
+   "c# experience"
+  ],
+  [
+   "C experience",
+   "c experience"
+  ],
+  [
+   "State / Province",
+   "state province"
+  ],
+  [
+   "O’Reilly certificate",
+   "o reilly certificate"
+  ],
+  [
+   "Name​",
+   "name"
+  ],
+  [
+   "Nome completo?",
+   "nome completo"
+  ],
+  [
+   "Straße",
+   "straße"
+  ],
+  [
+   "现在的城市",
+   "现在的城市"
+  ],
+  [
+   "Год окончания",
+   "год окончания"
+  ],
+  [
+   "नोटिस अवधि",
+   "नटस अवध"
+  ],
+  [
+   "Expected CTC (₹ LPA)",
+   "expected ctc lpa"
+  ],
+  [
+   "18+",
+   "18+"
+  ],
+  [
+   "---",
+   ""
+  ],
+  [
+   "",
+   ""
+  ],
+  [
+   "İstanbul",
+   "istanbul"
+  ],
+  [
+   "Reference 1 > Name | as on ID | now: Asha Rao",
+   "reference 1 name as on id now asha rao"
+  ]
+ ],
+ "join_label": [
+  [
+   [
+    "",
+    0,
+    "Name",
+    "",
+    ""
+   ],
+   "Name"
+  ],
+  [
+   [
+    "Reference",
+    1,
+    "Name",
+    "as on ID",
+    "Asha Rao"
+   ],
+   "Reference 1 > Name | as on ID | now: Asha Rao"
+  ],
+  [
+   [
+    "Reference 1",
+    1,
+    "Name",
+    "",
+    ""
+   ],
+   "Reference 1 > Name"
+  ],
+  [
+   [
+    "",
+    2,
+    "Company name",
+    "",
+    ""
+   ],
+   "Entry 2 > Company name"
+  ],
+  [
+   [
+    "Emergency contact",
+    0,
+    "Phone number *",
+    "",
+    ""
+   ],
+   "Emergency contact > Phone number *"
+  ],
+  [
+   [
+    "A > B",
+    0,
+    "C > D",
+    "x | y",
+    "p | q"
+   ],
+   "A › B > C › D | x ¦ y | now: p ¦ q"
+  ],
+  [
+   [
+    "Education",
+    12,
+    "Degree",
+    "",
+    ""
+   ],
+   "Education 12 > Degree"
+  ],
+  [
+   [
+    "Address 21",
+    1,
+    "City",
+    "",
+    ""
+   ],
+   "Address 21 1 > City"
+  ],
+  [
+   [
+    "  Work​  history ",
+    3,
+    "  Title ",
+    "",
+    ""
+   ],
+   "Work history 3 > Title"
+  ],
+  [
+   [
+    "",
+    0,
+    "Email | work",
+    "",
+    ""
+   ],
+   "Email | work"
+  ]
+ ]
+}

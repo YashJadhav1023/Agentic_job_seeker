@@ -544,6 +544,7 @@ def test_workday_date_reply_reopens_unanswered_sections_and_fills_tiny_inputs(br
     from datetime import date
     import form_qa
     label = "What is your desired start date?*"
+    F["notice_days"] = None  # with a notice period the start date is derived and nobody is asked
     page = browser.new_page()
     try:
         fields = "".join(f'<input role="spinbutton" required data-automation-id="dateSection{part}-input" '
@@ -551,7 +552,7 @@ def test_workday_date_reply_reopens_unanswered_sections_and_fills_tiny_inputs(br
         page.set_content(f"<fieldset><legend>{label}</legend>{fields}</fieldset>")
         page.locator("#opaque-Month").fill("2")
         assert workday.prepare("workday", page, F, {}) == [label]
-        assert page.locator("input:not([data-ajs-skip])").count() == 2
+        assert page.locator("input:not([data-ajs-skip])").count() == 3  # the "2" nobody confirmed stays open too (contract 4.4)
         year = date.today().year + 1
         F["qa"][form_qa.answer_key(label)] = f"2/2/{year % 100:02d}"
         assert workday.prepare("workday", page, F, {}) == []
@@ -599,15 +600,17 @@ def test_workday_question_listboxes_use_real_labels_and_explicit_answers(browser
 
 
 def test_workday_extension_never_reuses_phone_number(F):
+    import form_qa
     from ats import kit
     from career_apply_decide import decide
     field = dict(kit.desc("Extension", [], False, kind="text"), id="phoneNumber--extension", type="tel")
     assert decide(field, F, {}, ask=lambda *a: F["phone"])[0] == "skip"
     field["required"] = True
     assert decide(field, F, {}, ask=lambda *a: F["phone"])[0] == "unresolved"
-    F["qa"]["extension"] = "0045"
+    form_qa.keep(F, "Phone extension", "0045")  # a bare "Extension" says nothing without its phone: it is kept under its full name
     assert decide(field, F, {})[:2] == ("fill", "0045")
-    assert decide(dict(field, value="77"), F, {})[0] == "skip"
+    assert decide(dict(field, value="0045"), F, {})[0] == "skip"
+    assert decide(dict(field, value="77"), F, {})[:2] == ("fill", "0045")  # his answer replaces another value (contract 4.4)
 
 
 def test_workday_rejected_continue_is_not_a_possible_submission(browser, F, tmp_path):
@@ -626,6 +629,7 @@ def test_workday_full_journey_reply_validation_and_single_submit(browser, F, tmp
     from datetime import date
     year = date.today().year + 1
     asked = []
+    F["notice_days"] = None  # with a notice period the start date is derived and nobody is asked
 
     def ask_user(question, options):
         asked.append((question, options))
@@ -826,9 +830,15 @@ def test_workday_date_edge_cases_rerender_and_signature_timezone(browser, F):
     try:
         fields = "".join(f'<input role="spinbutton" required data-automation-id="dateSection{part}-input" '
                          f'id="opaque-{part}">' for part in ("Month", "Day", "Year"))
-        # Conflicting prefilled Month must stay unresolved and unmarked.
+        # The date the owner gave replaces another month on the form and is read back (contract 4.4, section 8).
         page.set_content(f"<fieldset><legend>{label}</legend>{fields}</fieldset>")
         page.locator("#opaque-Month").fill("3")
+        assert workday.prepare("workday", page, F, {}) == []
+        assert page.locator("input").evaluate_all("xs=>xs.map(x=>x.value)") == ["02", "02", str(year)]
+        # A form that keeps its own month is never passed off as answered.
+        page.set_content(f"<fieldset><legend>{label}</legend>{fields}</fieldset>")
+        page.locator("#opaque-Month").fill("3")
+        page.locator("#opaque-Month").evaluate("e => e.oninput = () => { e.value = '3'; }")
         assert workday.prepare("workday", page, F, {}) == [label]
         assert page.locator("#opaque-Month").get_attribute("data-ajs-skip") is None
 
@@ -856,22 +866,23 @@ def test_workday_date_edge_cases_rerender_and_signature_timezone(browser, F):
 
 
 def test_workday_extension_edge_cases_and_non_phone_guard(F):
+    import form_qa
     from ats import kit
     from career_apply_decide import decide
-    # Optional extension prefilled with a duplicated full phone number must not be overwritten.
+    # An optional extension holding the full phone number is emptied: nobody confirmed it (contract 4.4), and no number is made up.
     opt_ext = dict(kit.desc("Extension", [], False, kind="text"), id="phoneNumber--extension", type="tel", value=F["phone"])
-    assert decide(opt_ext, F, {})[0] == "skip"
+    assert decide(opt_ext, F, {})[:2] == ("fill", "")
     # tel-kind descriptor and numeric/non-numeric string maxlength must enforce limits or fall back safely.
     tel_ext = dict(kit.desc("Extension", [], True, kind="tel"), id="phoneNumber--extension", type="tel", maxlength="3")
     assert decide(tel_ext, F, {}, ask=lambda *a: F["phone"])[0] == "unresolved"
-    F["qa"]["extension"] = "1234"
+    form_qa.keep(F, "Phone extension", "1234")
     assert decide(tel_ext, F, {})[0] == "unresolved"
     assert decide(dict(tel_ext, maxlength="4"), F, {})[:2] == ("fill", "1234")
     assert decide(dict(tel_ext, maxlength="abc"), F, {})[:2] == ("fill", "1234")
     assert decide(dict(tel_ext, maxlength=True), F, {})[:2] == ("fill", "1234")
     # Bare "Extension" without phone context is not treated as a phone extension.
     non_phone = dict(kit.desc("Extension", [], True, kind="text"), id="browser_ext", type="text")
-    F["qa"]["extension"] = "v2"
+    form_qa.keep(F, non_phone, "v2")
     assert decide(non_phone, F, {})[:2] == ("fill", "v2")
 
 

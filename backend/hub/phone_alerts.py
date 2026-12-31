@@ -125,9 +125,18 @@ def _e(v) -> str:
 def answer_form(r: dict, k: str) -> str:
     what = "Enter the code" if r["kind"] == "otp" else "The bot asks"
     question = (r.get("reason") or "").strip()
+    import attention
+    confirm = ""
+    if attention._suggestion(r) and question.partition(" Options: ")[0].endswith("Use it here?"):
+        confirm = ("<form method=\"post\" action=\"/api/v1/attention/answer\">"
+                   f"<input type=\"hidden\" name=\"id\" value=\"{_e(r['id'])}\">"
+                   f"<input type=\"hidden\" name=\"k\" value=\"{_e(k)}\">"
+                   "<button type=\"submit\" name=\"value\" value=\"Yes\">Yes, use it</button>"
+                   "<button type=\"submit\" name=\"value\" value=\"No\">No, ask me</button></form>"
+                   "<p class=\"meta\">Or type another answer:</p>")
     return (_HEAD + f"<h1>{_e(what)}</h1><p><strong>{_e(question)}</strong></p>"
             f"<p class=\"meta\">Site: {_e(r.get('site'))}" + (f"<br>Job: {_e(r.get('job'))}" if r.get("job") else "") +
-            "</p><form method=\"post\" action=\"/api/v1/attention/answer\">"
+            "</p>" + confirm + "<form method=\"post\" action=\"/api/v1/attention/answer\">"
             f"<input type=\"hidden\" name=\"id\" value=\"{_e(r['id'])}\">"
             f"<input type=\"hidden\" name=\"k\" value=\"{_e(k)}\">"
             f"<textarea name=\"value\" maxlength=\"{MAX_ANSWER}\" required autofocus "
@@ -145,8 +154,13 @@ def result_page(result: dict) -> str:
                             "a number. Go back and try again. Nothing was saved.")
     if result.get("closed"):
         return message_page("Thank you", "The bot got your answer and goes on. You can close this page.")
+    if result.get("continues"):
+        return message_page("Saved", "The time for this question ran out, but nothing was sent yet. "
+                            "The application will continue with your answer.")
     if result.get("saved_for_next_time"):
         return message_page("This request has expired",
                             "The bot moved on, but your answer is saved for future applications.")
+    if result.get("already_answered"):
+        return message_page("Already answered", "An answer to this question was received before. Nothing was changed.")
     return message_page("This request has expired",
                         "It is already answered or the time ran out. Nothing was changed.")

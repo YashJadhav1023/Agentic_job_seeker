@@ -15,9 +15,11 @@ _TEXT = {
     "current location": "city", "current city": "city", "city": "city",
     "state": "state", "country": "country", "postal code": "postal_code",
     "headline": "headline", "degree": "degree", "university": "university",
-    "branch": "branch", "reason for change": "reason_for_change",
+    "branch": "branch", "specialization": "branch", "specialisation": "branch", "reason for change": "reason_for_change",
+    "nationality": "nationality",
     "full name": "name", "candidate name": "name", "name": "name",
     "highest qualification": "degree_level", "degree level": "degree_level",
+    "gpa": "gpa", "cgpa": "gpa",
 }
 _BOOL = {
     "willing to relocate": "relocate", "serving notice": "serving_notice",
@@ -26,7 +28,15 @@ _BOOL = {
     "shift ok": "shift_ok", "night shift ok": "night_shift_ok",
     "open to shifts": "shift_ok", "open to night shifts": "night_shift_ok",
     "willing to work night shifts": "night_shift_ok",
+    "at least 18 years old": "adult", "valid passport": "has_valid_passport",
+    # A licence for a car. "Forklift licence" or "Two wheeler licence" is another fact and stays text.
+    **{f"{valid}{who} licen{letter}e": "driving_licence" for valid in ("", "valid ") for who in ("driving", "driver s", "drivers", "driver") for letter in "cs"},
 }
+GENERATED_HEADINGS = ("## Verified profile facts", "## Verified skill durations", "## Work authorization by country")
+_WORK_COUNTRY = re.compile(r"authori[sz]ed to work in (?:the )?([a-z][a-z .&-]{1,50})\s*:\s*(yes|no)", re.I)
+# Sentences written by earlier drafts. Like the generated sections, they are a snapshot: a later profile edit wins.
+_DRAFT_SENTENCE = re.compile(r"[-•*\s]*(?:[a-z0-9.+#/_ -]{1,60}? experience totals .*|my notice period is \d.*)", re.I)
+_PROSE_NOTICE = re.compile(r"my notice period is (\d{1,3}) days?", re.I)
 _TOTAL = {"total experience", "overall experience", "total years of experience",
           "total work experience", "years of experience", "experience", "experience years"}
 _DURATION = r"(\d{1,2}(?:\.\d{1,2})?)\s*(years?|yrs?|months?|mos?)"
@@ -115,12 +125,43 @@ def _lines(prompt: str):
             yield line
 
 
+def answer_rules(profile: dict) -> dict[str, bool]:
+    """How the owner wants to be answered where a fact alone does not decide, from profile.yaml `answer_rules`.
+
+    Only what he really decided is in the result: a missing, empty or unreadable value means that he is asked."""
+    stored = (profile or {}).get("answer_rules")
+    words = {"true": True, "yes": True, "1": True, "on": True, "false": False, "no": False, "0": False, "off": False}
+    read = {name: words.get(str(stored.get(name)).strip().casefold()) for name in answer_rule_names()} if isinstance(stored, dict) else {}
+    return {name: value for name, value in read.items() if value is not None}
+
+
+def answer_rule_names() -> tuple[str, ...]:
+    from question_meaning import ANSWER_RULES
+    return *ANSWER_RULES, "replace_old_resume"
+
+
+def parse_work_authorization(prompt: str) -> dict:
+    """{country: bool} from explicit 'Authorized to work in <country>: Yes/No' lines. Conflicting lines are dropped."""
+    from career_apply_decide import _authorization_countries
+    found: dict = {}
+    for line in _lines(prompt):
+        match = _WORK_COUNTRY.fullmatch(line)
+        countries = _authorization_countries(match[1], profile=True) if match else set()
+        if len(countries) == 1:
+            country, answer = next(iter(countries)), match[2].lower() == "yes"
+            found[country] = answer if found.get(country, answer) == answer else None
+    return {country: answer for country, answer in found.items() if answer is not None}
+
+
 def parse_master_facts(prompt: str) -> tuple[dict, dict]:
     """Read runtime-supported assertions without mutating the caller's facts."""
     fields, years = {}, {}
     for line in _lines(prompt):
+        notice = _PROSE_NOTICE.fullmatch(line)
+        if notice:
+            line = f"Notice period: {notice[1]} days"
         label, sep, value = line.partition(":")
-        key = skill_key(label.replace("_", " "))
+        key = re.sub(r"['\u2019]", " ", skill_key(label.replace("_", " ")))
         value = value.strip()
         if sep and value and not _MISSING.fullmatch(value):
             field, parsed = _field(key, value)
@@ -131,6 +172,9 @@ def parse_master_facts(prompt: str) -> tuple[dict, dict]:
 
         # Require a complete assertion, never a number in a requirement or a job description.
         match = re.fullmatch(r"([a-z0-9.+#/_ -]{1,60}?)\s*(?:[:–—-]|\|)\s*" + _DURATION, line.strip("| "), re.I)
+        if not match and not re.match(r"(?:total|overall|my|i)\b", line, re.I):
+            # "AWS experience totals 1 year": the sentence form earlier drafts used for each skill.
+            match = re.fullmatch(r"([a-z0-9.+#/_ -]{1,60}?) experience (?:totals|is) " + _DURATION, line, re.I)
         if match:
             label, amount, unit = match.groups()
             label = re.sub(r"^(?:experience (?:in|with) )|(?: experience)$", "", label.strip(), flags=re.I)
@@ -160,8 +204,8 @@ def apply_master_facts(facts: dict) -> None:
     snapshot = False
     for line in prompt.splitlines():
         if line.lstrip().startswith("#"):
-            snapshot = line.strip() in ("## Verified profile facts", "## Verified skill durations")
-        (generated if snapshot else notes).append(line)
+            snapshot = line.strip() in GENERATED_HEADINGS
+        (generated if snapshot or _DRAFT_SENTENCE.fullmatch(line) else notes).append(line)
     fields, years = parse_master_facts("\n".join(notes))
     if generated:
         extra, durations = parse_master_facts("\n".join(generated))
@@ -175,6 +219,17 @@ def apply_master_facts(facts: dict) -> None:
     if "name" in fields:
         parts = (fields["name"] or "").split()
         facts.update(first=parts[0] if parts else "", last=" ".join(parts[1:]))
+    countries = parse_work_authorization(prompt)
+    if countries:
+        from career_apply_decide import _authorization_countries, explicit_bool
+        stored = facts.get("work_auth")
+        home = _authorization_countries(facts.get("country"), profile=True)
+        general = explicit_bool(stored)
+        if isinstance(stored, dict):
+            facts["work_auth"] = {**countries, **stored}
+        elif set(countries) - home and (stored in (None, "") or general is not None):
+            # A plain profile Yes/No is about the home country only. Keep it, and add the countries the owner named.
+            facts["work_auth"] = {**countries, **({c: general for c in home} if general is not None else {})}
     # A conflict must also suppress older stored durations until the draft is corrected.
     facts["skill_years"].update(years)
     if years or facts.get("master_skills"):

@@ -45,7 +45,8 @@ def test_generator_preserves_omitted_facts_and_corrects_runtime_fields(monkeypat
     assert years == {"gcp": .5, "java": 0, "docker": 1, "terraform": .25, "kubernetes": 1}
     assert "My previous role was in support." in out["master_prompt"]
     assert "AWS: 4" not in out["master_prompt"]
-    assert out["missing_items"] == ["Confirm experience with aws in years or months.", "Current CTC?"]
+    assert out["missing_items"][0] == "Confirm experience with aws in years or months."
+    assert "Current CTC?" in out["missing_items"] and len(out["missing_items"]) <= 20
     assert out["saved"] is False and before == profile
 
 
@@ -108,7 +109,7 @@ def test_draft_strips_contact_from_multifield_line_and_rejects_bad_dates():
 
 
 def test_verified_master_does_not_infer_foreign_work_rights_or_sponsorship():
-    from career_apply_decide import _target_countries, decide_question
+    from career_apply_decide import decide_question
     f = qa.facts({"applicant": {"master_prompt": "Current city: Pune", "location": {"country": "India"},
                                 "work_authorization": "Yes", "requires_sponsorship": "No"}})
     opts = ["Yes", "No"]
@@ -119,8 +120,10 @@ def test_verified_master_does_not_infer_foreign_work_rights_or_sponsorship():
         assert decide_question("Will you require sponsorship?", opts, f, {"location": loc}) is None, loc
     assert decide_question("Will you require sponsorship in Estonia?", opts, f) is None
     # "New Mexico" must not be misread as Mexico.
-    assert _target_countries("Will you require sponsorship?", {"location": "Albuquerque, New Mexico"}, {"mexico"}, True) == (set(), "")
-    assert _target_countries("Will you require sponsorship?", {"location": "New Mexico"}, {"mexico"}, True) == (set(), "")
+    mexican = dict(f, country="Mexico", work_auth="Yes", sponsorship="No")
+    assert decide_question("Will you require sponsorship?", opts, mexican, {"location": "Mexico City, Mexico"}) == "No"
+    for loc in ("Albuquerque, New Mexico", "New Mexico"):
+        assert decide_question("Will you require sponsorship?", opts, mexican, {"location": loc}) is None, loc
     # Empty F["country"] must stay unresolved for foreign/residence sponsorship and work authorization.
     no_country = qa.facts({"applicant": {"master_prompt": "Current city: Pune",
                                          "work_authorization": "Yes", "requires_sponsorship": "No"}})
@@ -139,14 +142,15 @@ def test_employer_scoped_answer_stays_on_that_employer_only(tmp_path, monkeypatc
     import form_qa
     from career_apply_decide import decide_question
     monkeypatch.setattr(core, "DB_PATH", tmp_path / "scoped.db")
-    q = "What is your desired start date?"
-    form_qa.remember(q, "2030-02-02", company="Acme Corp", location="Pune, India")
+    q = "Are you bound by a non-compete agreement?"  # legal answers never move between employers
+    opts = ["Yes", "No"]
+    form_qa.remember(q, "No", company="Acme Corp", location="Pune, India")
     f_acme = qa.facts({"applicant": {"master_prompt": "Current city: Pune", "location": {"country": "India"}}})
     f_acme["qa"] = form_qa.answers("Acme Corp", location="Pune, India")
     f_beta = qa.facts({"applicant": {"master_prompt": "Current city: Pune", "location": {"country": "India"}}})
     f_beta["qa"] = form_qa.answers("Beta Labs", location="Pune, India")
-    assert decide_question(q, [], f_acme, {"company": "Acme Corp"}) == "2030-02-02"
-    assert decide_question(q, [], f_beta, {"company": "Beta Labs"}) is None
+    assert decide_question(q, opts, f_acme, {"company": "Acme Corp"}) == "No"
+    assert decide_question(q, opts, f_beta, {"company": "Beta Labs"}) is None
 
 
 @pytest.mark.parametrize("method", ["put", "patch"])

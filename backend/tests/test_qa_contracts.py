@@ -88,8 +88,8 @@ def test_contract_auth_required(qa, method, path, payload):
 
 def test_questions_pending_all_and_company_context(qa):
     client, _, _ = qa
-    form_qa.record_unanswered("Would you work nights?", ["Yes", "No"], "Acme")
-    form_qa.record_unanswered("Would you work nights?", ["Yes", "No"], "Beta")
+    form_qa.record_unanswered("Would you work nights for our company?", ["Yes", "No"], "Acme")
+    form_qa.record_unanswered("Would you work nights for our company?", ["Yes", "No"], "Beta")
     form_qa.remember("Notice period (days)", "0")
     pending = client.get(QUESTIONS, headers=H).json()["questions"]
     assert {r["company"] for r in pending} == {"Acme", "Beta"}
@@ -100,12 +100,12 @@ def test_questions_pending_all_and_company_context(qa):
 
 def test_question_answer_persists_explicit_scope(qa):
     client, _, _ = qa
-    form_qa.record_unanswered("Would you work nights?", ["Yes", "No"], "Acme")
-    form_qa.record_unanswered("Would you work nights?", ["Yes", "No"], "Beta")
+    form_qa.record_unanswered("Would you work nights for our company?", ["Yes", "No"], "Acme")
+    form_qa.record_unanswered("Would you work nights for our company?", ["Yes", "No"], "Beta")
     acme = next(r for r in form_qa.pending() if r["company"] == "Acme")
     response = client.post(QUESTIONS + "/answer", headers=H, json={"id": acme["id"], "answer": "No"})
     assert response.status_code == 200 and response.json() == {"saved": True}
-    assert form_qa.answers("Acme") == {"would you work nights": "No"}
+    assert form_qa.answers("Acme") == {"would you work nights for our company": "No"}
     assert form_qa.answers("Beta") == form_qa.answers() == {}
     assert len(client.get(QUESTIONS, headers=H).json()["questions"]) == 1
 

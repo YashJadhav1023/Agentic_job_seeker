@@ -54,6 +54,7 @@ def reset_cache() -> None:
         _embedder_model = None
         _embedder_cache = None
         _warned_keys.clear()
+        _indexed.clear()
 
 
 def point_id(qkey: str) -> str:
@@ -200,6 +201,36 @@ def index_answer(
             _release_store()
 
 
+_indexed: set[tuple[str, str]] = set()  # (store, qkey) pairs known to be in the index
+
+
+def index_missing(rows: list[dict], profile: dict | None = None) -> int:
+    """Add answered rows that are not in the index yet; each is looked up once per process. -> how many were added."""
+    with _LOCK:
+        store = str(store_dir())
+        todo = [r for r in rows if (store, r["qkey"]) not in _indexed]
+        if not todo:
+            return 0
+        mem = get_memory(profile)
+        if not mem:
+            return 0
+        client, embedder = mem
+        try:
+            known = {str(p.id) for p in client.retrieve(COLLECTION, ids=[point_id(r["qkey"]) for r in todo],
+                                                        with_payload=False)}
+            new = [r for r in todo if point_id(r["qkey"]) not in known]
+            if new:
+                vectors = embedder.embed([r["question"] for r in new])
+                client.upsert(collection_name=COLLECTION, points=[
+                    PointStruct(id=point_id(r["qkey"]), vector=v.tolist(),
+                                payload={k: r[k] for k in ("qkey", "question", "answer", "scope")})
+                    for r, v in zip(new, vectors)])
+            _indexed.update((store, r["qkey"]) for r in todo)
+            return len(new)
+        finally:
+            _release_store()
+
+
 def remove_answer(qkey: str, profile: dict | None = None) -> None:
     """Remove a question by qkey."""
     with _LOCK:
@@ -208,6 +239,7 @@ def remove_answer(qkey: str, profile: dict | None = None) -> None:
             return
 
         client, _ = mem
+        _indexed.discard((str(store_dir()), qkey))
         try:
             client.delete(collection_name=COLLECTION, points_selector=[point_id(qkey)])
         finally:

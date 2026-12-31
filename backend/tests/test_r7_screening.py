@@ -5,11 +5,16 @@ from career_apply_fields import facts
 def test_country_authorization():
     f = facts({"applicant": {"work_authorization": "Yes", "requires_sponsorship": "No",
                              "location": {"country": "Canada"}}})
+    # Outside the country the profile names only the owner's rule says "No"; without it the question is asked (contract section 10).
+    outside = dict(f, answer_rules={"sponsorship_needed_outside_authorized_countries": True})
+    job = {"location": "Toronto, Canada"}
     for country in ("Japan", "United States", "UK", "Germany", "Australia", "Singapore", "UAE"):
-        assert decide_question(f"Are you authorized to work in {country}?", ["Yes", "No"], f) == "No"
+        assert decide_question(f"Are you authorized to work in {country}?", ["Yes", "No"], outside) == "No"
+        assert decide_question(f"Are you authorized to work in {country}?", ["Yes", "No"], f) is None
     assert decide_question("Are you authorized to work in Canada?", [], f) == "Yes"
-    assert decide_question("Are you authorized to work?", [], f) == "Yes"
-    assert decide_question("Will you require visa sponsorship?", [], f) == "No"
+    assert decide_question("Are you authorized to work?", [], f, job) == "Yes"
+    assert decide_question("Will you require visa sponsorship?", [], f, job) == "No"
+    assert decide_question("Will you require visa sponsorship?", [], f) is None  # nobody knows for which country
 
 
 def test_previous_employer():

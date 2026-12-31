@@ -32,6 +32,13 @@ from selenium.webdriver.chrome.options import Options
 
 import config  # apna config.py
 
+try:
+    import hub_answers
+except ImportError:  # loaded by file path (tests, one-off runs): the module sits next to this file
+    import sys as _sys
+    _sys.path.insert(0, str(Path(__file__).resolve().parent))
+    import hub_answers
+
 # ─── Logging Setup ────────────────────────────────────────────
 log_file = f"applications_{datetime.now().strftime('%Y%m%d_%H%M')}.log"
 logging.basicConfig(
@@ -275,88 +282,16 @@ def _clean_answer(val):
     return s
 
 
-def _legal_answer(question_text, personal, work_auth):
-    """Work authorization, visa and sponsorship answers come from the hub's shared country-aware rules
-    (career_apply_decide), fed with the profile values in this config. Anything they cannot prove stays empty."""
-    try:
-        import os
-        import sys
-        hub = os.environ.get("JOBHUB_HUB_DIR") or str(Path(__file__).resolve().parents[2] / "hub")
-        if hub not in sys.path:
-            sys.path.insert(0, hub)
-        from career_apply_decide import decide_question
-        from career_apply_fields import facts
-    except Exception:  # noqa: BLE001 - without the shared rules, a legal question is never guessed
+def find_answer(question_text, field=None, company="", location="", title=""):
+    """The shared decision from the values in config.py, for a run that could not read the hub's profile. Unknown or
+    missing facts stay unanswered (""), never guessed."""
+    field = dict(field or {"kind": "text", "options": []}, label=question_text or "")
+    if not field["label"].strip():
         return ""
-    auth = work_auth.get("authorized_to_work")
-    sponsorship = work_auth.get("require_sponsorship")
-    profile = {"applicant": {
-        "work_authorization": auth if isinstance(auth, dict) else _clean_answer(auth),
-        "requires_sponsorship": sponsorship if isinstance(sponsorship, dict) else _clean_answer(sponsorship),
-        "location": {"city": _clean_answer(personal.get("city")), "country": _clean_answer(personal.get("country"))},
-    }}
-    try:
-        return _clean_answer(decide_question(question_text, ["Yes", "No"], facts(profile)))
-    except Exception:  # noqa: BLE001
-        return ""
-
-
-def find_answer(question_text):
-    """
-    Answer questions strictly from profile-derived config values.
-    Unknown or missing facts stay unanswered (""), never guessed.
-    """
-    q = (question_text or "").lower().strip()
-    if not q:
-        return ""
-
-    for keyword, answer in (getattr(config, "SAVED_ANSWERS", {}) or {}).items():
-        if keyword.lower() in q:
-            cleaned = _clean_answer(answer)
-            if cleaned:
-                return cleaned
-
-    personal = getattr(config, "PERSONAL", {}) or {}
-    work_auth = getattr(config, "WORK_AUTH", {}) or {}
-    edu = getattr(config, "EDUCATION", {}) or {}
-    exp = getattr(config, "EXPERIENCE", {}) or {}
-
-    if any(w in q for w in ["sponsor", "visa", "authorized", "authorised", "authorization", "authorisation",
-                            "legally", "eligible to work", "work permit", "right to work"]):
-        return _legal_answer(question_text, personal, work_auth)
-    if "relocat" in q:
-        return _clean_answer(work_auth.get("willing_to_relocate"))
-    if "remote" in q:
-        return _clean_answer(work_auth.get("remote_work"))
-    if any(w in q for w in ["salary", "ctc", "compensation", "pay"]):
-        if any(w in q for w in ["current", "present"]):
-            return _clean_answer(exp.get("current_salary"))
-        if any(w in q for w in ["min", "minimum"]):
-            return _clean_answer(exp.get("min_salary"))
-        return _clean_answer(exp.get("expected_salary"))
-    if any(w in q for w in ["notice", "join", "start", "available"]):
-        return _clean_answer(work_auth.get("notice_period"))
-    if any(w in q for w in ["year", "experience", "how long", "how many"]):
-        return _clean_answer(exp.get("total_years"))
-    if any(w in q for w in ["city", "location", "reside", "based in", "where do you live"]):
-        return _clean_answer(personal.get("city") or personal.get("location"))
-    if "degree" in q:
-        return _clean_answer(edu.get("degree") or edu.get("highest_level"))
-    if any(w in q for w in ["university", "college", "school"]):
-        return _clean_answer(edu.get("university"))
-    if any(w in q for w in ["graduation", "graduat"]):
-        return _clean_answer(edu.get("graduation_year"))
-    if any(w in q for w in ["gpa", "cgpa", "grade"]):
-        return _clean_answer(edu.get("gpa"))
-    if any(w in q for w in ["education", "qualification", "highest level"]):
-        return _clean_answer(edu.get("highest_level") or edu.get("degree"))
-    if any(w in q for w in ["phone", "mobile"]):
-        return _clean_answer(personal.get("phone"))
-    if "email" in q:
-        return _clean_answer(personal.get("email"))
-
-    log.warning(f"⚠️  Unknown question: {question_text[:60]}... → leaving unanswered")
-    return ""
+    ans = hub_answers.from_config(config, field, company, location, title)
+    if not ans:
+        log.warning(f"⚠️  Unknown question: {field['label'][:60]}... → leaving unanswered")
+    return ans
 
 
 # ─── Fill Form Fields ─────────────────────────────────────────
@@ -372,10 +307,9 @@ def fill_field(field, answer):
             sel = Select(field)
             try:
                 sel.select_by_visible_text(ans)
-            except Exception:
-                # Partial match try karo
+            except Exception:  # only the option the answer names, never one that merely contains it
                 for opt in sel.options:
-                    if ans.lower() in opt.text.lower():
+                    if ans.lower() == opt.text.strip().lower():
                         sel.select_by_visible_text(opt.text)
                         break
 
@@ -391,7 +325,7 @@ def fill_field(field, answer):
             if not field.is_selected():
                 try:
                     parent_label = field.find_element(By.XPATH, "./following-sibling::label")
-                    if ans.lower() in (parent_label.text or "").lower():
+                    if ans.lower() == (parent_label.text or "").strip().lower():
                         parent_label.click()
                 except Exception:
                     pass
@@ -408,18 +342,47 @@ def fill_field(field, answer):
 # ─── job-hub patch: one-shot form filling ─────────────────────
 _BLOCK_SEL = (".jobs-easy-apply-form-section__grouping, .fb-form-element, .jobs-easy-apply-form-element")
 
-# Question text per block (same label priority as the original per-element loop).
+# One entry per block: its question, control kind, choices, and what it already holds. LinkedIn prefills contact details
+# and earlier answers: `value` is compared with the owner's answer like any other, never trusted because it is there.
 _LABELS_JS = r"""
-const blocks = document.querySelectorAll(arguments[0]);
-return [...blocks].map(b => {
+const text = el => (el && (el.innerText || el.textContent) || '').trim();
+return [...document.querySelectorAll(arguments[0])].map(b => {
+  let label = '';
   for (const s of ['legend', 'label', '.fb-dash-form-element__label', '.t-bold', 'span']) {
-    const el = b.querySelector(s); if (el) return el.innerText || '';
+    const el = b.querySelector(s); if (el) { label = text(el); break; }
   }
-  return '';
+  const forLabel = el => text(el.id && document.querySelector(`label[for="${CSS.escape(el.id)}"]`)) || text(el.closest('label')) || el.value || '';
+  const sel = b.querySelector('select');
+  const empty = o => !o.value || o.value === 'Select an option' || /^(?:please )?(?:select|choose)\b[^?]{0,30}$/i.test(text(o));
+  const chosen = sel && sel.selectedOptions[0];
+  if (sel) return {label, kind: 'select', options: [...sel.options].filter(o => !empty(o)).map(o => text(o)),
+                   filled: !!chosen && !empty(chosen), value: chosen && !empty(chosen) ? text(chosen) : ''};
+  const radios = [...b.querySelectorAll("input[type='radio']")];
+  if (radios.length) return {label, kind: 'radio', options: radios.map(forLabel), filled: radios.some(r => r.checked),
+                             value: radios.filter(r => r.checked).map(forLabel)[0] || ''};
+  const boxes = [...b.querySelectorAll("input[type='checkbox']")];
+  if (boxes.length > 1) return {label, kind: 'checkbox', many: true, options: boxes.map(forLabel), filled: boxes.some(c => c.checked), value: ''};
+  if (boxes.length) return {label, kind: 'checkbox', options: [], filled: boxes[0].checked, value: boxes[0].checked ? 'Yes' : ''};
+  const f = b.querySelector("textarea, input:not([type='file']):not([type='hidden']):not([type='submit']):not([type='button'])");
+  if (!f) return {label, kind: '', options: [], filled: true};
+  return {label, kind: f.tagName === 'TEXTAREA' ? 'textarea' : 'text', type: f.type || '',
+          options: [], filled: !!(f.value || '').trim() || f.disabled || f.readOnly,
+          fixed: f.disabled || f.readOnly, value: (f.value || '').trim()};
 });
 """
 
-# Fills every block in a single call. Already-filled fields (LinkedIn prefills email/phone) are left alone.
+# The open application step: its text (changes when the step advances) and the messages LinkedIn shows on it.
+_STEP_JS = r"""
+const m = document.querySelector("[role='dialog'], .jobs-easy-apply-modal");
+if (!m) return {text: '', errors: []};
+const seen = el => el.getClientRects().length > 0;
+return {text: (m.innerText || '').trim(),
+        errors: [...m.querySelectorAll(".artdeco-inline-feedback--error, [role='alert']")].filter(seen)
+                .map(e => (e.innerText || '').trim()).filter(Boolean),
+        resume: !!m.querySelector(".jobs-document-upload-redesign-card__container--selected, [aria-label^='Selected'][aria-label*='resume' i]")};
+"""
+
+# Fills every block in a single call. A field that already shows the answer is left alone; another value is replaced.
 # Uses the native value setter + input/change events so LinkedIn's React form registers the values.
 _FILL_JS = r"""
 const blocks = document.querySelectorAll(arguments[0]); const answers = arguments[1]; let n = 0;
@@ -439,29 +402,26 @@ blocks.forEach((b, i) => {
   const a = ans.toLowerCase();
   const sel = b.querySelector('select');
   if (sel) {
-    if (sel.selectedIndex > 0) return;
-    const opts = [...sel.options];
-    const o = opts.find(o => o.text.trim().toLowerCase() === a) || opts.find(o => o.text.toLowerCase().includes(a));
-    if (o) { setVal(sel, o.value); n++; }
+    const same = [...sel.options].filter(o => o.text.trim().toLowerCase() === a);
+    if (same.length === 1 && !same[0].selected) { setVal(sel, same[0].value); n++; }
     return;
   }
   const radios = [...b.querySelectorAll("input[type='radio']")];
   if (radios.length) {
-    if (radios.some(r => r.checked)) return;
-    const yn = /^\d+$/.test(a) ? (Number(a) > 0 ? 'yes' : 'no') : a;
-    const r = radios.find(r => labelText(r) === yn) || radios.find(r => labelText(r).includes(yn));
-    if (!r) return;
+    const same = radios.filter(r => labelText(r) === a), r = same[0];
+    if (same.length !== 1 || r.checked) return;
     const l = (r.id && document.querySelector(`label[for="${CSS.escape(r.id)}"]`)) || r.nextElementSibling;
     (l || r).click(); n++;
     return;
   }
-  b.querySelectorAll("input[type='checkbox']").forEach(c => {
-    if (!c.checked && (a === 'yes' || a === 'true' || (a !== 'no' && a !== 'false' && (labelText(c) === a || labelText(c).includes(a))))) {
-      c.click(); n++;
-    }
+  const boxes = [...b.querySelectorAll("input[type='checkbox']")];
+  const wanted = a.split('\n').map(x => x.trim());
+  boxes.forEach(c => {  // in a list of choices exactly the named ones, never all of them for a plain "yes"
+    const tick = boxes.length > 1 ? wanted.includes(labelText(c)) : a === 'yes' || a === 'true' || labelText(c) === a;
+    if (c.checked !== tick) { c.click(); n++; }
   });
   b.querySelectorAll("input:not([type='file']):not([type='submit']):not([type='button']):not([type='radio']):not([type='checkbox']):not([type='hidden']), textarea")
-   .forEach(f => { if (!f.value && !f.disabled && !f.readOnly) { setVal(f, ans); n++; } });
+   .forEach(f => { if (f.value !== ans && !f.disabled && !f.readOnly) { setVal(f, ans); n++; } });
 });
 return n;
 """
@@ -618,15 +578,104 @@ def _confirm_submission(url):
         return False
 
 
+def _step(driver):
+    """{text, errors, resume} of the open application step; empty when it cannot be read."""
+    try:
+        state = driver.execute_script(_STEP_JS)
+    except Exception:  # noqa: BLE001 - the dialog is being replaced
+        state = None
+    return state if isinstance(state, dict) else {"text": "", "errors": [], "resume": False}
+
+
+_IN_DIALOG = "//*[@role='dialog' or contains(@class, 'jobs-easy-apply-modal')]//button[not(@disabled) and not(@aria-disabled='true')]"
+
+
+def _named(*names):
+    """Buttons of the application dialog whose visible text or aria-label is exactly one of these names."""
+    low = "translate(normalize-space({}), 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz')"
+    tests = [f"{low.format(source)}='{name}'" for name in names for source in (".", "@aria-label")]
+    return _IN_DIALOG + "[" + " or ".join(tests) + "]"
+
+
+SUBMIT_BUTTON = ((By.CSS_SELECTOR, "button[aria-label='Submit application']"),
+                 (By.XPATH, _named("submit application", "submit", "send application")))
+NEXT_BUTTON = ((By.CSS_SELECTOR, "button[aria-label='Continue to next step'], button[aria-label='Review your application']"),
+               (By.XPATH, _named("next", "continue", "continue to next step", "review", "review your application",
+                                 "review application", "save and continue")))
+
+
+def _find_button(driver, places):
+    for by, selector in places:
+        try:
+            return driver.find_element(by, selector)
+        except NoSuchElementException:
+            continue
+    return None
+
+
+def _advanced(driver, before, wait_sec=6):
+    """True once the dialog shows another step. An unreadable dialog counts as advanced (the next pass checks again)."""
+    if not before:
+        return True
+    end = time.time() + wait_sec
+    while time.time() < end:
+        now = _step(driver)
+        if now["text"] != before and not now["errors"]:
+            return True
+        if now["errors"]:
+            return False
+        time.sleep(0.3)
+    return False
+
+
+def _dismiss(driver):
+    try:
+        driver.find_element(By.CSS_SELECTOR, "button[aria-label='Dismiss'], button[aria-label='Cancel']").click()
+    except Exception:  # noqa: BLE001 - nothing was sent; the next card replaces the dialog
+        pass
+
+
+_LIMIT_RX = __import__("re").compile(r"easy apply limit|daily (?:application|submission)s? limit", __import__("re").I)
+
+
+def _easy_apply_limit(driver):
+    """True when LinkedIn says today's Easy Apply allowance is used up. The run ends and LinkedIn rests until tomorrow."""
+    try:
+        text = driver.execute_script("return document.body ? document.body.innerText : ''")
+    except Exception:  # noqa: BLE001
+        return False
+    if not isinstance(text, str) or not _LIMIT_RX.search(text):
+        return False
+    reason = "LinkedIn's daily Easy Apply limit was reached"
+    _halt(reason)
+    try:
+        import attention
+        attention.pause_platform("linkedin", reason)
+    except Exception:  # noqa: BLE001 - this run still stops
+        pass
+    return True
+
+
+def _answer(field, company, location, title):
+    """The shared hub answer. '' is final: its gates (salary unit, country, years for one skill) must not be bypassed by
+    this file's keyword rules, which only serve a run whose hub rules did not load."""
+    ans = hub_answers.answer(field, company, location, title)
+    if ans is not None:
+        return ans
+    return find_answer(field.get("label") or "", field, company, location, title)
+
+
 # ─── Handle Easy Apply Modal ──────────────────────────────────
-def handle_easy_apply_modal(driver, job_title):
+def handle_easy_apply_modal(driver, job_title, location=""):
     """
     Easy Apply modal ke through step by step jaata hai.
     Returns True agar successfully apply kiya, False otherwise.
     """
-    wait = WebDriverWait(driver, 10)
-    max_steps = 10
+    title, _, company = job_title.rpartition(" @ ")
+    max_steps = 15
     step = 0
+    uploaded = False
+    pressed_again = False
 
     while step < max_steps:
         step += 1
@@ -634,49 +683,76 @@ def handle_easy_apply_modal(driver, job_title):
         close_extra_tabs(driver)
 
         # ── Resume Upload Check ────────────────────────────
+        # Once per application, and only when LinkedIn has not already selected one of the saved resumes: a repeated
+        # upload is what LinkedIn refuses ("Failed to upload resume"), and it clears the selected file.
         try:
-            upload = driver.find_element(By.CSS_SELECTOR, "input[type='file']")
+            if uploaded or _step(driver).get("resume"):
+                raise NoSuchElementException("resume already chosen")
+            upload = driver.find_element(By.CSS_SELECTOR, "input[type='file']:not([id*='cover' i]):not([name*='cover' i]):not([aria-label*='cover' i])")
             resume_path = Path(config.PERSONAL["resume_path"]).resolve()
             if resume_path.exists():
+                shown_before = _step(driver)["errors"]
                 upload.send_keys(str(resume_path))
-                sleep(2)
+                uploaded = True
+                why = "the resume upload did not finish"
+                for _ in range(40):  # Next is ignored while the file is still being sent
+                    state = _step(driver)
+                    refused = [e for e in state["errors"] if e not in shown_before]
+                    if refused or not state["text"] or resume_path.name.lower() in state["text"].lower() or state.get("resume"):
+                        why = f"LinkedIn did not accept the resume: {refused[0][:120]}" if refused else ""
+                        break
+                    time.sleep(0.5)
+                if why:  # never go on without the resume, and never upload it again
+                    log.warning(f"⚠️  Stopped before submitting ({why}): {job_title}")
+                    report_for_review(job_title, [why])
+                    _dismiss(driver)
+                    return False
                 log.info("📄 Resume uploaded")
             else:
-                log.warning(f"Resume file nahi mila: {resume_path}")
+                why = "the saved resume file is missing on the server"  # the form asks for it: never go on without it
+                log.warning(f"⚠️  Stopped before submitting ({why}): {job_title}")
+                report_for_review(job_title, [why])
+                _dismiss(driver)
+                return False
         except NoSuchElementException:
             pass
 
         # ── Fill All Visible Fields (job-hub patch: all at once, no per-key typing) ──
         unanswered = []
         try:
-            labels = driver.execute_script(_LABELS_JS, _BLOCK_SEL) or []
-            answers = [find_answer(t or "") for t in labels]
-            unanswered = [t.strip() for t, a in zip(labels, answers) if (t or "").strip() and not str(a).strip()]
+            fields = [f if isinstance(f, dict) else {"label": f or "", "kind": "text", "options": []}
+                      for f in driver.execute_script(_LABELS_JS, _BLOCK_SEL) or []]
+            # What the form already holds is compared with the owner's answer; a box nobody can change needs nothing.
+            answers = ["" if f.get("fixed") else _answer(f, company, location, title) for f in fields]
+            open_fields = [f for f, a in zip(fields, answers)
+                           if str(f.get("label") or "").strip() and not f.get("fixed") and not str(a).strip()
+                           and (f.get("filled") or "(optional)" not in str(f.get("label")).lower())]
+            unanswered = [f["label"].strip() for f in open_fields]
+            if open_fields:
+                hub_answers.ask_owner(open_fields, company, location, title)
             filled = driver.execute_script(_FILL_JS, _BLOCK_SEL, answers) or 0
             if filled:
                 log.info(f"✍️  Filled {filled} fields at once")
+            # Read back: an answer the step did not take is never sent as an empty required field.
+            kept = driver.execute_script(_LABELS_JS, _BLOCK_SEL) or [] if any(str(a).strip() for a in answers) else []
+            if len(kept) == len(fields):
+                unanswered += [str(f.get("label")).strip() for f, a, k in zip(fields, answers, kept)
+                               if str(a).strip() and isinstance(k, dict) and not k.get("filled") and k.get("kind") != "checkbox"
+                               and str(f.get("label") or "").strip() and "(optional)" not in str(f.get("label")).lower()]
         except Exception as e:
             log.debug(f"Form fill error: {e}")
 
         if unanswered:
             report_for_review(job_title, unanswered)
-            try:
-                close_btn = driver.find_element(
-                    By.CSS_SELECTOR,
-                    "button[aria-label='Dismiss'], button[aria-label='Cancel']"
-                )
-                close_btn.click()
-            except Exception:
-                pass
+            _dismiss(driver)
             return False
 
         # ── Next / Submit Button ───────────────────────────
         # "Submit application" button dhundho
         try:
-            submit_btn = driver.find_element(
-                By.CSS_SELECTOR,
-                "button[aria-label='Submit application']"
-            )
+            submit_btn = _find_button(driver, SUBMIT_BUTTON)
+            if submit_btn is None:
+                raise NoSuchElementException("not the last step")
             import os
             global _SUBMITTED
             blocked = _hub_submit_block()
@@ -699,8 +775,14 @@ def handle_easy_apply_modal(driver, job_title):
                     pass
                 return False
             _SUBMITTED += 1
+            before = _step(driver)["text"]
             submit_btn.click()
             sleep(2, 3)
+            if not _advanced(driver, before):  # the form is still open: not an application, and never sent twice
+                why = (_step(driver)["errors"] or ["the form stayed open"])[0][:120]
+                log.warning(f"❌ LinkedIn did not confirm the submission ({why}): {job_title}")
+                report_for_review(job_title, [f"Check it on LinkedIn: {why}"])
+                return False
             log.info(f"✅ APPLIED: {job_title}")
             if url and not _confirm_submission(url):
                 _halt("the submission outcome could not be recorded")
@@ -711,26 +793,24 @@ def handle_easy_apply_modal(driver, job_title):
 
         # "Next" button dhundho
         try:
-            next_btn = driver.find_element(
-                By.CSS_SELECTOR,
-                "button[aria-label='Continue to next step'], "
-                "button[aria-label='Review your application']"
-            )
+            next_btn = _find_button(driver, NEXT_BUTTON)
+            if next_btn is None:
+                raise NoSuchElementException("no Next or Review")
+            before = _step(driver)["text"]
             next_btn.click()
             sleep(1.5, 2.5)
-            continue
-        except NoSuchElementException:
-            pass
-
-        # "Review" button
-        try:
-            review_btn = driver.find_element(
-                By.XPATH,
-                "//button[contains(., 'Review') or contains(., 'Submit')]"
-            )
-            review_btn.click()
-            sleep(1.5, 2.5)
-            continue
+            if _advanced(driver, before):
+                pressed_again = False
+                continue
+            errors = _step(driver)["errors"]
+            if not errors and not pressed_again:
+                pressed_again = True  # LinkedIn sometimes ignores the first press; press it once more, no more
+                continue
+            why = errors[0][:150] if errors else "the step did not advance"
+            log.warning(f"⚠️  Stopped before submitting ({why}): {job_title}")
+            report_for_review(job_title, [why])
+            _dismiss(driver)
+            return False
         except NoSuchElementException:
             pass
 
@@ -827,13 +907,19 @@ def apply_to_job(driver, job_card, applied_titles):
 
             driver.execute_script("arguments[0].click();", apply_btn)
             sleep(2, 3)
+            if _easy_apply_limit(driver):
+                log.info(f"⛔ {_HALT}: {full_title}")
+                return False
 
         except TimeoutException:
+            if _easy_apply_limit(driver):
+                log.info(f"⛔ {_HALT}: {full_title}")
+                return False
             log.info(f"⏭️  Apply button nahi mila: {full_title}")
             return False
 
         # Modal handle karo
-        success = handle_easy_apply_modal(driver, full_title)
+        success = handle_easy_apply_modal(driver, full_title, card_location)
         if success:
             applied_titles.add(full_title)
             try:

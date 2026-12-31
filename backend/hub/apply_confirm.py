@@ -28,13 +28,15 @@ from career_apply_select import BOARD_RX
 CONFIRM_RX = re.compile(
     r"thank(?:s| you) for (?:applying|your application|submitting your application)"
     r"|application (?:has been |was )?(?:received|submitted)"
-    r"|(?:we )?(?:have |'ve )?received your application"
+    r"|(?:we )?(?:have |'ve )?(?:received|got) your application"
     r"|your application (?:was|has been) (?:sent|submitted|received)"
     r"|(?:successfully|you) (?:applied|submitted your application)"
     r"|application confirmation", re.I)
 REJECT_RX = re.compile(
     r"unfortunately|regret|not (?:been )?(?:selected|shortlisted)|not (?:be )?(?:moving|move) forward"
     r"|(?:move|moving|proceed|proceeding) (?:forward )?with other|other candidates|no longer (?:being )?considered", re.I)
+# "Unfortunately we cannot reply to everyone" is politeness, not a rejection.
+POLITE_RX = re.compile(r"[^.!?\n]*\b(?:unfortunately|regret)\b[^.!?\n]*\b(?:reply|respond|answer|contact|get back|feedback|individual)[^.!?\n]*", re.I)
 # Senders that confirm on behalf of many employers; their mail must name the employer.
 ATS_SENDERS = {"myworkday.com", "workday.com", "myworkdayjobs.com", "greenhouse.io", "greenhouse-mail.io", "lever.co",
                "ashbyhq.com", "smartrecruiters.com", "smartrecruitersmail.com", "icims.com", "taleo.net",
@@ -53,6 +55,21 @@ TITLE_RX = re.compile(
     r"(?P<t>[^\n.,;!|()]{3,80})"
     r"|(?:position|role|job title)\s*[:\-]\s*(?P<u>[^\n.,;!|()]{3,80})", re.I)
 TITLE_CUT_RX = re.compile(r"\s+(?:position|role|job|opening|at|with|in|has|was|is|on)\b.*$", re.I)
+# Other places where a receipt names its job: "Position applied: X", "Application received - X", "our X vacancy".
+OTHER_TITLE_RX = re.compile(
+    r"(?:position|role|job|vacancy)\s+(?:applied(?:\s+for)?|title|name)\s*[:\-]\s*(?P<a>[^\n.,;!|()]{3,80})"
+    r"|application\s+(?:received|submitted|confirmation)\s*[:\-\u2013]\s*(?P<b>[^\n.,;!|()]{3,80})"
+    r"|\b(?:our|the)\s+(?P<c>[a-z][^\n.,;!|():]{2,60}?)\s+(?:vacancy|opening|position|role)\b", re.I)
+# ... and where only a word for a profession tells a title from other text: a part of the subject ("Office Manager - your
+# application"), a line "Job: X", "your interest in X at Acme".
+JOB_NOUN_RX = re.compile(r"\b(?:engineer|developer|programmer|manager|analyst|architect|consultant|lead|head|director|officer|executive|specialist|"
+                         r"administrator|associate|assistant|intern|trainee|designer|scientist|technician|coordinator|supervisor|recruiter|accountant|"
+                         r"operator|tester|representative|advisor|adviser|writer|editor|nurse|teacher|driver|clerk|sre|devops)s?\b", re.I)
+SUBJECT_TALK_RX = re.compile(r"\b(?:application|applying|applied|thanks?|your?|we|team|careers?|received|confirmation)\b", re.I)
+LOOSE_TITLE_RX = re.compile(r"^\s*(?:job|vacancy|opening|title|requisition)\s*[:\-]\s*(?P<a>[^\n,;!|()]{3,80})"
+                            r"|\binterest(?:ed)? in (?:the |our |an? )?(?P<b>[^\n.,;!|():]{3,80}?)(?=\s+(?:at|with|in|here|role|position)\b|[\n.,;!|():]|$)", re.I | re.M)
+VAGUE_TITLE_RX = re.compile(r"^(?:(?:open|current|advertised|above|relevant|right|best|following|same|next|new|vacant|respective|applied|"
+                            r"mentioned|desired|specific|job|status|of|your|a|an|suitable|any)\b\s*)+$", re.I)
 GENERIC_TITLES = {"us", "our team", "the company", "this job", "this position", "this role", "this opening"}
 SKEW = 60
 
@@ -92,8 +109,21 @@ def _employer_sites(db, job: dict, target: str) -> set:
 def _named_title(text: str, company: str) -> str:
     for m in TITLE_RX.finditer(text):
         t = TITLE_CUT_RX.sub("", (m.group("t") or m.group("u") or "").strip()).strip(" :-'\"")
-        # "applying to Acme" names the employer, not a job
-        if len(t) >= 3 and not _names_company(company, t) and t.lower() not in GENERIC_TITLES:
+        # "applying to Acme" names the employer, not a job; "the open position" names nothing
+        if len(t) >= 3 and not VAGUE_TITLE_RX.match(t) and not _names_company(company, t) and t.lower() not in GENERIC_TITLES:
+            return t
+    return ""
+
+
+def _other_title(text: str, company: str) -> str:
+    for m in OTHER_TITLE_RX.finditer(text):
+        t = " ".join((m.group("a") or m.group("b") or m.group("c") or "").split()).strip(" :-'\"")
+        if len(t) >= 3 and not VAGUE_TITLE_RX.match(t) and not _names_company(company, t) and t.lower() not in GENERIC_TITLES:
+            return t
+    parts = [p for p in re.split(r"\s+[-\u2013|]\s+|:\s*", text.partition("\n")[0]) if not SUBJECT_TALK_RX.search(p)]
+    for t in [*parts, *(m.group("a") or m.group("b") for m in LOOSE_TITLE_RX.finditer(text))]:
+        t = " ".join(t.split()).strip(" :-'\"")
+        if len(t.split()) <= 8 and JOB_NOUN_RX.search(t) and not _names_company(company, t):
             return t
     return ""
 
@@ -127,10 +157,15 @@ def _workday_tenant_match(c: dict, sender: str, text: str) -> bool:
     return bool(named) and named.casefold().split() == c["title"].casefold().split()
 
 
+def _is_receipt(text: str) -> bool:
+    return bool(CONFIRM_RX.search(text)) and not REJECT_RX.search(POLITE_RX.sub(
+        lambda m: m.group() if REJECT_RX.search(re.sub(r"unfortunately|regret", " ", m.group(), flags=re.I)) else " ", text))
+
+
 def _pick(cands: list, mail: dict) -> dict | None:
     """The one attempt this mail confirms, or None when it fits none or more than one."""
     text = f"{mail['subject']}\n{_html_to_text(mail['body'])}"
-    if not CONFIRM_RX.search(text) or REJECT_RX.search(text):
+    if not _is_receipt(text):
         return None
     if verify_mail._sender_site(mail["sender"]) == "kekamail.com":
         # Keka redirects away from the numbered posting after Submit. Its
@@ -159,7 +194,10 @@ def _pick(cands: list, mail: dict) -> dict | None:
     if len(fits) == 1:
         c = fits[0]
         named = _named_title(text, c["company"])
-        return c if not named or title_matches(c["title"], named, need=0.75) else None
+        if named:
+            return c if title_matches(c["title"], named, need=0.75) else None
+        other = _other_title(text, c["company"])  # a receipt for another job there proves nothing about this one
+        return c if not other or title_matches(c["title"], text, need=0.75) else None
     titled = [c for c in fits if c["title"] and title_matches(c["title"], text, need=0.75)]
     if len(titled) == 1:
         return titled[0]
@@ -175,6 +213,57 @@ def _pick(cands: list, mail: dict) -> dict | None:
         if len(dom) == 1:
             return dom[0]
     return None
+
+
+def _maybe(cands: list, mail: dict) -> list:
+    """Open attempts this receipt could belong to although it does not prove it: the owner is asked, nothing is recorded."""
+    text = f"{mail['subject']}\n{_html_to_text(mail['body'])}"
+    if not _is_receipt(text):
+        return []
+    out = []
+    for c in cands:
+        if c["open"] and mail["sent_at"] >= c["attempt_at"] - SKEW and _from_employer(c, mail["sender"], text):
+            named = _named_title(text, c["company"]) or _other_title(text, c["company"])
+            if not named or title_matches(c["title"], named, need=0.4):
+                out.append(c)
+    return out
+
+
+def _mail_key(mail: dict) -> str:
+    subject = " ".join(str(mail["subject"]).split())[:120]
+    return hashlib.sha256((mail["message_id"] or f"{subject}|{mail['sent_at']}").encode()).hexdigest()[:16]
+
+
+def _ask(c: dict, mail: dict, profile: dict) -> None:
+    """Keep the mail with the attempt: the review card then asks 'Is this for this job?', answered with one tap."""
+    import alerts
+    subject = " ".join(str(mail["subject"]).split())[:120]
+    key = _mail_key(mail)
+    receipt = {"key": key, "subject": subject, "from": parseaddr(mail["sender"])[1][:120],
+               "at": datetime.fromtimestamp(mail["sent_at"], timezone.utc).isoformat(timespec="seconds")}
+    with core.db() as db:
+        changed = db.execute("UPDATE application_tasks SET result=? WHERE id=? AND state=?",
+                             (json.dumps({**c["result"], "maybe_receipt": receipt}), c["task_id"], c["state"])).rowcount
+        if changed:
+            alerts.queue(f"maybe_receipt:{c['task_id']}:{key}", "Is this for this job?",
+                         f"{c['company']}: \"{subject}\" may confirm your application for {c['title']}. Open the job and tap Yes or No.",
+                         db=db, kind="review", job_id=c["job_id"])
+    c["result"]["maybe_receipt"] = receipt
+
+
+def refuse_receipt(db, job_id: int) -> bool:
+    """The owner says the offered mail is not for this job: the attempt stays open and this mail is not offered for it again."""
+    row = db.execute("SELECT id,result FROM application_tasks WHERE job_id=? ORDER BY id DESC LIMIT 1", (job_id,)).fetchone()
+    try:
+        result = json.loads((row["result"] if row else "") or "{}")
+    except ValueError:
+        return False
+    receipt = result.pop("maybe_receipt", None) if isinstance(result, dict) else None
+    if not receipt:
+        return False
+    result["not_receipts"] = [*result.get("not_receipts", []), receipt.get("key") or receipt.get("at")][-50:]
+    db.execute("UPDATE application_tasks SET result=? WHERE id=?", (json.dumps(result), row["id"]))
+    return True
 
 
 OPEN_STATES = ("form_unconfirmed", "needs_review")
@@ -250,11 +339,17 @@ def reconcile(profile: dict, days: int = 14, imap_factory=None, now=time.time) -
     mails = verify_mail.fetch_since(profile, min(c["attempt_at"] for c in cands), imap_factory=imap_factory)
     if mails is None:
         return {**out, "skipped": len(cands), "reason": "gmail not linked"}
+    if error := getattr(mails, "error", ""):  # nothing was checked, so do not say so
+        return {**out, "skipped": len(cands), "error": error}
     out["checked"] = len(cands)
     for mail in sorted(mails, key=lambda m: m["sent_at"]):
         c = _pick(everyone, mail)
         if c and c["open"] and _confirm(c, mail):
             c["open"] = False  # now an applied attempt: still competes for later mails
             out["confirmed"].append(c["job_id"])
+        elif not c:
+            for maybe in _maybe(everyone, mail):
+                if not maybe["result"].get("maybe_receipt") and _mail_key(mail) not in maybe["result"].get("not_receipts", []):
+                    _ask(maybe, mail, profile)
     out["skipped"] = len(cands) - len(out["confirmed"])
     return out

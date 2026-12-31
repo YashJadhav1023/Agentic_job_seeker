@@ -12,7 +12,8 @@ from __future__ import annotations
 
 import re
 
-from career_apply_fields import intent
+import question_meaning as qm
+from career_apply_decide import decide
 
 from ats import kit
 
@@ -36,7 +37,7 @@ ASHBY_YESNO_JS = r"""() => {
     btns.forEach((b, i) => b.setAttribute('data-ajs-yn-o', k + '_' + i));
     const label = txt(lab);
     out.push({k, label, required: /[*\u2731]/.test(label) || isReq(lab) || entry?.getAttribute('aria-required') === 'true',
-      answered: btns.some(b => b.getAttribute('aria-pressed') === 'true' || /active|selected/i.test(b.className))});
+      shown: btns.findIndex(b => b.getAttribute('aria-pressed') === 'true' || /active|selected/i.test(b.className))});
   }
   return out;
 }"""
@@ -53,7 +54,7 @@ def entry_url(kind: str, url: str) -> str:
     return base if base.endswith(suffix) else base + suffix
 
 
-def _lever_location(scope, F: dict) -> list:
+def _lever_location(scope, F: dict, job: dict) -> list:
     loc = scope.locator("#location-input")
     try:
         if not loc.count() or not loc.first.is_visible() or loc.first.evaluate("e => !!e.closest('[data-ajs-skip]')"):
@@ -66,10 +67,12 @@ def _lever_location(scope, F: dict) -> list:
     label = "Current location"
     w = next((x for x in kit.widgets(scope, "#location-input")), None)
     required = bool(w and w["required"])
-    if picked():
+    field = kit.desc(label, [], required, "text")
+    if picked() and kit.confirmed(label, loc.input_value(), required, F, job):
         kit.mark(loc)
         return []
-    city = F.get("city") or ""
+    act, value, _ = decide(field, F, job)
+    city = str(value).split(",")[0].strip() if act == "fill" else ""
     ok = False
     if city:
         try:
@@ -81,7 +84,8 @@ def _lever_location(scope, F: dict) -> list:
                 opts = scope.evaluate(LEVER_OPTIONS_JS)
                 if opts:
                     break
-            idx = next((i for i, o in enumerate(opts) if o.lower().startswith(city.lower())), None)
+            pick = _searched(opts, str(value).strip(), F, True)
+            idx = opts.index(pick) if pick is not None else None
             if idx is not None:
                 scope.locator(".dropdown-results .dropdown-location").nth(idx).click(timeout=4000)
                 kit.pause(scope, 300)
@@ -95,7 +99,7 @@ def _lever_location(scope, F: dict) -> list:
         except Exception:  # noqa: BLE001
             ok = False
     kit.mark(loc)
-    return [] if ok or not required else [label]
+    return [] if ok or not required and not picked() else [label]
 
 
 def _is_yesno_selected(btn) -> bool:
@@ -121,12 +125,9 @@ def _ashby_yes_no(scope, F: dict, job: dict, ask) -> list:
         return []
     for g in groups:
         entry = scope.locator(f'[data-ajs-yn="{g["k"]}"]').first
-        if g["answered"]:
-            kit.mark(entry)
-            continue
         i = kit.answer(g["label"], ["Yes", "No"], g["required"], F, job, ask, kind="radio")
-        verified = False
-        if i is not None:
+        verified = i is not None and i == g["shown"]
+        if i is not None and not verified:
             btn = scope.locator(f'[data-ajs-yn-o="{g["k"]}_{i}"]').first
             try:
                 btn.click(timeout=4000)
@@ -136,7 +137,7 @@ def _ashby_yes_no(scope, F: dict, job: dict, ask) -> list:
                 verified = False
         if verified:
             kit.mark(entry)
-        elif g["required"]:
+        elif g["required"] or g["shown"] >= 0:
             # Never mark unanswered or unverified required Yes/No groups with data-ajs-skip:
             # otherwise retrying after the owner replies skips this question forever (Lyzr #1263).
             missing.append(g["label"])
@@ -144,113 +145,100 @@ def _ashby_yes_no(scope, F: dict, job: dict, ask) -> list:
 
 
 def _ashby_comboboxes(scope, F: dict, job: dict, ask) -> list:
-    import form_qa
+    """Each combobox is answered with what decide() says; a list that is searched gets that answer typed into it."""
     missing = []
     for w in kit.widgets(scope, 'input[role=combobox]'):
         loc = kit.at(scope, w)
-        if w["value"]:
+        shown = w["value"].strip()
+        if shown and kit.confirmed(w["label"], shown, w["required"], F, job, **w["where"]):
             kit.mark(loc)
             continue
-        it = intent({"kind": "select", "type": "select", "label": w["label"], "name": w["name"], "id": w["id"], "autocomplete": ""})
-        verify = lambda loc=loc: bool(loc.input_value())  # noqa: E731
+        act, value, _ = decide(kit.text_field(w), F, job)
+        typed = str(value).strip() if act == "fill" else ""
+        topic = qm.understand(kit.text_field(w), job).topic
+        current = lambda loc=loc: loc.input_value().strip()  # noqa: E731
         ok = False
         try:
-            not_current_city = bool(re.search(r"\b(?:birth|previous|prior|former|school|university|college|company|employer)\b", w["label"], re.I))
-            city_label = (it == "city" or bool(re.search(r"location|\bcity\b", w["label"], re.I))) and not not_current_city
-            if city_label:
-                pats = kit.city_patterns(F)
-                opts = []
-                pick = None
-                verify_pick = lambda p: loc.input_value().strip().casefold() == str(p).strip().casefold()  # noqa: E731
-                if pats:
-                    opts = kit.open_list(scope, loc, F["city"])
-                    pick = kit.first_match(opts, pats)
-                    ok = bool(pick) and kit.click_option(scope, pick)
-                    kit.pause(scope, 300)
-                    ok = ok and verify_pick(pick)
-                    kit.escape(scope)
-                if not ok:
-                    saved = str((F.get("qa") or {}).get(form_qa.answer_key(w["label"])) or "").strip()
-                    if saved:
-                        try:
-                            loc.fill("", timeout=2000)
-                        except Exception:  # noqa: BLE001
-                            pass
-                        saved_opts = kit.open_list(scope, loc, saved)
-                        if saved_opts:
-                            opts = saved_opts
-                        exact = [o for o in saved_opts if o.strip().casefold() == saved.casefold()]
-                        prefix = [o for o in saved_opts if re.match(rf"^{re.escape(saved)}\b", o.strip(), re.I)]
-                        pick = exact[0] if len(exact) == 1 else (prefix[0] if len(prefix) == 1 else None)
-                        ok = bool(pick) and kit.click_option(scope, pick)
-                        kit.pause(scope, 300)
-                        ok = ok and verify_pick(pick)
-                        kit.escape(scope)
-                if ok and isinstance(job.get("_missing_options"), dict):
-                    job["_missing_options"].pop(w["label"], None)
-                elif not ok:
+            if topic == "city" or typed and topic == "university" or not topic and typed:  # places and schools are searched, not listed
+                opts = kit.open_list(scope, loc, typed) if typed else []
+                pick = _searched(opts, typed, F, topic == "city")
+                if pick is None and opts and topic != "city":
+                    i = kit.answer(w["label"], opts, w["required"], F, job, None, **w["where"])
+                    pick = opts[i] if i is not None else None
+                ok = pick is not None and kit.click_option(scope, pick)
+                kit.pause(scope, 300)
+                ok = ok and current().casefold() == pick.strip().casefold()
+                kit.escape(scope)
+                if ok:
+                    (job.get("_missing_options") or {}).pop(w["label"], None)
+                else:
                     try:
                         loc.fill("", timeout=2000)
                     except Exception:  # noqa: BLE001
                         pass
                     if w["required"] and opts:
                         job.setdefault("_missing_options", {})[w["label"]] = opts[:50]
-            elif not_current_city and it == "city":
-                saved = str((F.get("qa") or {}).get(form_qa.answer_key(w["label"])) or "").strip()
-                if saved:
-                    try:
-                        loc.fill("", timeout=2000)
-                    except Exception:  # noqa: BLE001
-                        pass
-                    saved_opts = kit.open_list(scope, loc, saved)
-                    exact = [o for o in saved_opts if o.strip().casefold() == saved.casefold()]
-                    pick = exact[0] if len(exact) == 1 else None
-                    ok = bool(pick) and kit.click_option(scope, pick)
-                    kit.pause(scope, 300)
-                    ok = ok and loc.input_value().strip().casefold() == str(pick).strip().casefold()
-                    kit.escape(scope)
-                    if not ok:
-                        try:
-                            loc.fill("", timeout=2000)
-                        except Exception:  # noqa: BLE001
-                            pass
-            elif it != "university" or F.get("university"):
-                typed = F.get("university") if it == "university" else None  # school lists are searched, not listed
-                ok = kit.choose(scope, loc, w["label"], w["required"], F, job, ask, typed=typed, verify=verify)
+            elif topic != "university":
+                ok = kit.choose(scope, loc, w["label"], w["required"], F, job, ask, verify=None if shown else lambda c=current: bool(c()),
+                                holds=current if shown else None, **w["where"])
         except Exception:  # noqa: BLE001
             ok = False
-        if ok or not w["required"]:
+        if ok or not w["required"] and not shown:
             kit.mark(loc)
-        elif w["required"]:
+        else:
             # Never stamp data-ajs-skip on an unresolved required combobox: otherwise
             # retrying after the owner answers in-app skips it forever.
             missing.append(w["label"])
     return missing
 
 
-def _ashby_dates(F: dict, scope) -> list:
-    """Only a strict YYYY-MM-DD earliest_start_date fact fills a start date; otherwise optional pickers stay empty and a
-    required one goes to the user."""
+def _searched(opts: list, typed: str, F: dict, city: bool):
+    """The one suggestion that is what was typed; a city also by its name with the state or country the profile gives."""
+    exact = [o for o in opts if o.strip().casefold() == typed.casefold()]
+    if exact:
+        return exact[0] if len(exact) == 1 else None
+    if city:
+        return kit.first_match(opts, kit.city_patterns(dict(F, city=typed.split(",")[0].strip())))
+    begins = [o for o in opts if re.match(rf"{re.escape(typed)}(?!\w)", o.strip(), re.I)]
+    return begins[0] if len(begins) == 1 else None
+
+
+def _ashby_dates(F: dict, scope, job: dict | None = None) -> list:
+    """Only a recorded YYYY-MM-DD start date (or, when required, the notice period) fills a start date; otherwise optional
+    pickers stay empty and a required one goes to the user, whose saved YYYY-MM-DD answer to this question fills it."""
+    import form_qa
     missing = []
-    parts = kit.iso_date_parts(F.get("earliest_start_date"))
     for w in kit.widgets(scope, 'input[placeholder="Pick date..."]'):
         loc = kit.at(scope, w)
         kit.mark(loc)
-        if not w["value"] and parts and re.search(START_DATE_RX, w["label"], re.I) and not re.search(r"birth|end|attended", w["label"], re.I):
+        saved = kit.iso_date_parts(form_qa.saved(F, kit.text_field(w), job))
+        start = re.search(START_DATE_RX, w["label"], re.I) and not re.search(r"birth|end|attended", w["label"], re.I)
+        parts = saved or (kit.start_date_parts(F, bool(w["required"])) if start else None)
+        shown = w["value"].strip()
+        if shown and parts and shown == "-".join(parts):
+            continue
+        if shown and not parts and not w["required"]:  # a date nobody confirmed is taken out again
+            try:
+                loc.fill("", timeout=2000)
+                continue
+            except Exception:  # noqa: BLE001
+                missing.append(w["label"] or "date")
+                continue
+        if parts:
             kit.type_into(scope, loc, "-".join(parts))
             try:
                 if loc.input_value().strip():
                     continue
             except Exception:  # noqa: BLE001
                 pass
-        if not w["value"] and w["required"]:
+        if w["required"] or parts and shown:
             missing.append(w["label"] or "date")
     return missing
 
 
 def prepare(kind, scope, F: dict, job: dict, ask=None) -> list:
     if kind == "lever":
-        return _lever_location(scope, F)
+        return _lever_location(scope, F, job)
     if kind == "ashby":
-        return _ashby_yes_no(scope, F, job, ask) + _ashby_comboboxes(scope, F, job, ask) + _ashby_dates(F, scope)
+        return _ashby_yes_no(scope, F, job, ask) + _ashby_comboboxes(scope, F, job, ask) + _ashby_dates(F, scope, job)
     return []

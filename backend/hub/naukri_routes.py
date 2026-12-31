@@ -103,7 +103,7 @@ def employer_jobs(profile: dict, config: dict, dry: bool, limit: int) -> list[in
     import selected_apply
     if not config.get("career_apply", True) or autopilot.stopped():
         return []
-    limit = min(limit, int(config["career_apply_max_per_run"]), 100)
+    limit = min(limit, core.run_limit(config["career_apply_max_per_run"]), 100)  # 100: one selection's size
     ids = []
     with core.db() as db:
         for row in db.execute("SELECT * FROM jobs WHERE status='scored' AND url LIKE 'https://%naukri.com/job-listings-%' "

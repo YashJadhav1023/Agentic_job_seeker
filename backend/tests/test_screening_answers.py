@@ -80,7 +80,7 @@ def test_skill_priority_and_grounded_fallback():
     f["qa"] = form_qa.answers("B")
     assert decide(field("Years of experience with SQL"), f, {}, ask=no_model)[:2] == ("fill", "2.5")
     assert decide(field("Years of experience with ITIL"), f, {}, ask=no_model)[:2] == ("fill", "2")
-    assert decide(field("Years of experience with Python"), f, {}, ask=lambda *a: "1") == ("fill", "1", "llm")
+    assert decide(field("Years of experience with Python"), f, {}, ask=lambda *a: "1")[0] == "unresolved"  # changed on purpose (contract 4.6): no model number without proof
     assert decide(field("Years of experience with Python"), f, {}, ask=lambda *a: None)[0] == "unresolved"
     assert decide(field("Years of experience with Python"), f, {}, ask=lambda *a: "99")[0] == "unresolved"
 

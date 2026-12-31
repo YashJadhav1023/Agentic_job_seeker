@@ -48,6 +48,18 @@ def _prune_old_sets(target_dir: Path, keep: int) -> None:
             entry.unlink(missing_ok=True)
 
 
+def _drop_typed_values(copy: sqlite3.Connection) -> None:
+    """What the owner typed for one waiting form (a government id, a one-time code) is held for hours at most, so a copy that
+    is kept for days must not hold it. After a restore he is simply asked again."""
+    tables = {r[0] for r in copy.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+    copy.execute("PRAGMA secure_delete=ON")  # overwritten in the file, not only unlinked
+    with copy:
+        if "form_once" in tables:
+            copy.execute("DELETE FROM form_once")
+        if "attention" in tables and "value" in {r[1] for r in copy.execute("PRAGMA table_info(attention)")}:
+            copy.execute("UPDATE attention SET value=NULL WHERE value IS NOT NULL")
+
+
 def make_backup(dest_dir: Path | str | None = None, keep: int = 7) -> dict:
     """Create a consistent backup set of hub.db, profile.yaml, and smart_memory store."""
     now = _now()
@@ -67,6 +79,7 @@ def make_backup(dest_dir: Path | str | None = None, keep: int = 7) -> dict:
             try:
                 with dst_conn:
                     src_conn.backup(dst_conn)
+                _drop_typed_values(dst_conn)
                 row = dst_conn.execute("PRAGMA integrity_check").fetchone()
                 integrity = str(row[0]) if row else ""
             finally:

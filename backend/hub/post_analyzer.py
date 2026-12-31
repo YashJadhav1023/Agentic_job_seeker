@@ -153,6 +153,19 @@ def _str(v) -> str:
     return v.strip()[:120] if isinstance(v, str) else ""
 
 
+def _named_in(company: str, text: str) -> bool:
+    """The post itself names this company, in its text or as the domain of an address in it."""
+    want = re.sub(r"\b(?:pvt|private|ltd|limited|inc|llc|llp|plc|corp|corporation|gmbh)\b\.?", " ", company.casefold())
+    want = re.findall(r"[^\W_]+", want)
+    if not want:
+        return False
+    if " " + " ".join(want) + " " in " " + " ".join(re.findall(r"[^\W_]+", text.casefold())) + " ":
+        return True
+    joined = "".join(want)
+    return len(joined) >= 3 and any(joined in re.sub(r"[^a-z0-9]", "", d) for d in re.findall(
+        r"(?:@|https?://|www\.|#)([\w.-]+)", text.casefold()))
+
+
 def analyze(profile: dict, texts: list, log=print) -> list:
     """-> one verdict dict per text: {match, reason, via, company, role, location, min_years, asks_email}."""
     c = llm.cfg(profile)
@@ -183,7 +196,8 @@ def analyze(profile: dict, texts: list, log=print) -> list:
                 if not v:
                     continue
                 role, years = _str(v.get("role")), v.get("min_years")
-                r = {"via": f"llm:{c['provider']}", "company": _str(v.get("company")), "role": role,
+                company = _str(v.get("company"))
+                r = {"via": f"llm:{c['provider']}", "company": company if _named_in(company, texts[i]) else "", "role": role,
                      "location": _str(v.get("location")), "min_years": years if isinstance(years, int) else None,
                      "asks_email": bool(v.get("asks_resume_by_email"))}
                 if not v.get("is_job_posting"):

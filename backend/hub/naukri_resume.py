@@ -26,6 +26,8 @@ def main(resume: str, dry: bool) -> int:
     import browser_runtime
     import obscura_client
     with sync_playwright() as p:
+        import login_helper
+        login_helper.keep_session("naukri")
         ctx = obscura_client.sync_obscura_context(p, platform="naukri", user_agent=ua, viewport={"width": 1280, "height": 900})
         if not ctx:
             ctx = p.chromium.launch_persistent_context(
@@ -40,6 +42,8 @@ def main(resume: str, dry: bool) -> int:
                 print("BLOCKED naukri access denied (datacenter IP?) - run this from a home network", flush=True)
                 return 2
             if "nlogin" in page.url or "login" in page.url.lower():
+                import session_check
+                session_check.doubt("naukri")
                 print("Naukri session expired - run login_platform('naukri')", flush=True)
                 return 2
             inp = page.query_selector("input#attachCV") or page.query_selector("input[type='file'][id*='CV' i]") \
@@ -47,6 +51,8 @@ def main(resume: str, dry: bool) -> int:
             if not inp:
                 print("resume upload control not found on the Naukri profile page (layout changed?)", flush=True)
                 return 3
+            import session_check
+            session_check.record_use("naukri")  # only a signed-in user can replace the resume
             if dry:
                 print(f"DRY-RUN: would replace the Naukri profile resume with {Path(resume).name}", flush=True)
                 return 0

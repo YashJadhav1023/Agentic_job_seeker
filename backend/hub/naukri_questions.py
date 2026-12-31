@@ -42,12 +42,12 @@ SKILL_YEARS_RX = (
 NOT_A_SKILL_RX = re.compile(r"(?:total|overall|relevant|work|working|professional|industry|it|the|your|experience)\b", re.I)
 NEGATION_RX = re.compile(r"\b(?:not|never|hasn['’]t|wasn['’]t|isn['’]t|unable|failed|could not|cannot)\b", re.I)
 
-OVERALL_SEC = 180.0     # the whole drawer (Morrow uses the same budget)
+OVERALL_SEC = 180.0     # the bot's own work in the whole drawer; the owner's time to answer is not counted in it
 QUESTION_WAIT_SEC = 8.0  # the drawer paints before its question; the next question arrives after Save
 SEND_WAIT_SEC = 6.0      # Save stays disabled until the chat box has processed the answer
 TOAST_WAIT_SEC = 3.0     # 'Applied to "<title>"' shows a moment after the drawer closes
 MAX_QUESTIONS = 25
-MAX_USER_QUESTIONS = 3
+MAX_USER_QUESTIONS = 12  # the drawer shows one question at a time, so they cannot be asked together
 
 ROOT = Path(__file__).resolve().parent.parent
 
@@ -59,10 +59,13 @@ STATE_JS = """([DRAWER, BOT, USER, RADIO_C, RADIO_L, CHECK_C, CHECK_L, CHIPS, TE
   if (!drawer) return {open: false};
   const bots = [...drawer.querySelectorAll(BOT)].filter(vis);
   const last = bots.length ? bots[bots.length - 1] : null;
-  const question = last ? (last.innerText || last.textContent || '').replace(/\\s+/g, ' ').trim() : '';
-  const users = drawer.querySelectorAll(USER).length;
+  const textOf = e => (e.innerText || e.textContent || '').replace(/\\s+/g, ' ').trim();
+  const question = last ? textOf(last) : '';
+  const replies = [...drawer.querySelectorAll(USER)], users = replies.length, reply = replies[users - 1];
+  // What the bot said since the last reply: the question and the notes around it, one bubble each.
+  const bubbles = bots.filter(b => !reply || reply.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING).map(textOf).filter(Boolean);
   drawer.querySelectorAll('[data-nq]').forEach(e => e.removeAttribute('data-nq'));
-  const out = {open: true, question, bots: bots.length, users, kind: 'none', options: [],
+  const out = {open: true, question, bubbles, bots: bots.length, users, kind: 'none', options: [],
                password: !!drawer.querySelector('input[type=password]'),
                captcha: [...drawer.querySelectorAll(CAPTCHA)].some(vis)};
   const mark = (els, kind) => {
@@ -134,8 +137,46 @@ def _stop_default() -> bool:
 
 
 def _state(page) -> dict:
-    return page.evaluate(STATE_JS, [DRAWER, BOT_MESSAGES, USER_MESSAGES, RADIO_CONTAINER, RADIO_LABELS, CHECKBOX_CONTAINER,
+    st = page.evaluate(STATE_JS, [DRAWER, BOT_MESSAGES, USER_MESSAGES, RADIO_CONTAINER, RADIO_LABELS, CHECKBOX_CONTAINER,
                                     CHECKBOX_LABELS, CHIPS, TEXT_AREAS, PLAIN_INPUTS, CAPTCHA])
+    if st.get("bubbles"):
+        st["question"], st["hint"] = _question_of(st["bubbles"])
+    return st
+
+
+_ASKS_RX = re.compile(r"\?|^(?:please )?(?:confirm|describe|explain|mention|share|tell us|specify|rate|provide|state|list|do|does|did|are|is|have|has|can|could|will|"
+                      r"would|what|which|when|where|who|why|how)\b", re.I)
+_NOTE_RX = re.compile(r"^\W*(?:please )?(?:enter|type|write|fill|select|choose|pick|tick|use|note|hint|tip|e\.?g|eg|for example|example|format|only|numbers? only|"
+                      r"in (?:lakhs?|lacs?|days|months|years|inr)|max(?:imum)?|min(?:imum)?)\b[^?]*$", re.I)
+
+
+_UNIT_NOTE_RX = re.compile(r"^\W*(?:please )?(?:enter|type|write|fill|mention|give|provide|specify)(?: (?:your|the))?(?: (?:answer|amount|value|number|figure))? in ", re.I)
+
+
+_REFUSED_RX = re.compile(r"^\W*(?:sorry|oops)?\W*(?:(?:please |kindly )?(?:enter|provide|give|type|select|choose|share) (?:an? |the |your )?(?:valid|correct|proper|appropriate)\b(?P<what>[^?]*)|"
+                         r"(?:(?:that|this|your|the|it) )?(?:(?:answer|response|input|value|entry|reply) )?(?:is |was |seems |looks |does )?(?:not (?:a )?valid|not (?:look|seem) \w+|invalid)\b(?P<that>[^?]*))$", re.I)
+
+
+def _refusal(st: dict, previous: str) -> bool:
+    """Is the new bubble Naukri's "Please enter a valid answer" to the last reply, and not a question of its own?"""
+    said = st.get("bubbles") or [st.get("question") or ""]
+    m = _REFUSED_RX.match(said[-1]) if previous and len(said) == 1 else None
+    words = lambda t: set(re.findall(r"[a-z]{3,}", t.lower())) - {"the", "your", "for", "and", "only", "this", "question", "valid", "enter", "please", "format"}  # noqa: E731
+    what = words((m["what"] or m["that"] or "")) if m else set()
+    return bool(m) and (what <= {"answer", "response", "input", "value", "entry", "reply", "number", "numeric", "date", "option", "text", "digits", "data", "details"} or bool(what & words(previous)))
+
+
+def _question_of(bubbles: list[str]) -> tuple[str, str]:
+    """(question, notes). The question is the last bubble that asks something; "Please enter the amount in lakhs" below it
+    is a note to it, not a question of its own, and a greeting above it is neither."""
+    notes = {i for i, b in enumerate(bubbles) if _NOTE_RX.match(b) or "?" not in b and _UNIT_NOTE_RX.match(b)}
+    asks = [i for i, b in enumerate(bubbles) if _ASKS_RX.search(b) and i not in notes]
+    plain = [i for i in range(len(bubbles)) if i not in notes]
+    at = asks[-1] if asks else plain[-1] if plain else len(bubbles) - 1
+    if asks and plain[-1] > at:  # "How are you today?" / "Notice period": a later plain bubble may be the real question
+        import question_meaning as qm
+        at = plain[-1] if qm.understand({"label": bubbles[plain[-1]], "kind": "text"}).topic else at
+    return bubbles[at], " ".join(_UNIT_NOTE_RX.sub("Enter in ", b) for b in bubbles[at + 1:])
 
 
 def drawer_open(page) -> bool:
@@ -152,9 +193,17 @@ def _body(page) -> str:
         return ""
 
 
-def _evidence(before: str, after: str) -> str:
+def _finished(page, before: str, answered: int) -> str:
+    """The site's own words that the application is in. With the drawer gone and an answer taken by Naukri, a plain
+    receipt ("Thank you for applying") is enough too."""
+    import career_apply_blanks as blanks
+    gone, traffic = answered > 0 and not drawer_open(page), blanks.traffic_of(page)
+    return _evidence(before, _body(page), form_gone=gone, sent=bool(gone and traffic is not None and traffic.accepted()))
+
+
+def _evidence(before: str, after: str, *, form_gone: bool = False, sent: bool = False) -> str:
     from career_apply_browser import submission_evidence
-    found = submission_evidence(before, after)
+    found = submission_evidence(before, after, form_gone=form_gone, sent=sent)
     if found:
         return found
     seen = set(before.splitlines())
@@ -167,16 +216,25 @@ def _evidence(before: str, after: str) -> str:
 def _descriptor(st: dict) -> dict:
     """The newest question as a career-form field descriptor, so decide() treats it like any required form field."""
     choice = st["kind"] in ("radio", "checkbox", "chip", "select")
-    return {"kind": "select" if st["kind"] == "select" else "radio" if choice else "text", "type": "text", "label": st["question"], "name": "", "id": "",
+    return {"kind": "select" if st["kind"] == "select" else "radio" if choice else "text", "type": "text", "label": st["question"], "hint": st.get("hint") or "", "name": "", "id": "",
             "autocomplete": "", "required": True, "value": "", "checked": False, "maxlength": 0, "role": "",
             "options": [{"i": f"o{i}", "text": t} for i, t in enumerate(st["options"])] if choice else [], "i": "q"}
 
 
 def _skill_years(label: str) -> str:
     """'How many years of experience do you have in Kubernetes?' -> 'Kubernetes' ('' when not a skill-specific ask)."""
-    from screening_answers import skill_threshold
-    if skill_threshold(label):
-        return ""  # Yes/no cutoffs are not requests for a number.
+    from screening_answers import month_skill, skill_threshold
+    if skill_threshold(label) or month_skill(label):
+        return ""  # Yes/no cutoffs are not requests for a number, and months are never answered with years.
+    try:  # "totl experience" names no skill
+        from question_canonical import canonical
+        read = canonical(label)
+        if read.usable and read.language == "en":
+            label = read.text
+    except Exception:  # noqa: BLE001 - optional: the label is read as written
+        pass
+    if re.search(r"\b(?:weeks?|days?|hours?|hrs?|quarters?|semesters?)\b", label or "", re.I):
+        return ""  # the saved number counts years
     for rx in SKILL_YEARS_RX:
         m = rx.search(label or "")
         if m:
@@ -194,19 +252,11 @@ def _skill_label(skill: str) -> str:
 def _decide(d: dict, F: dict, job: dict, ask):
     """-> ('fill', text, note) | ('choose', index, note) | None, using the shared guarded career decision."""
     from career_apply_decide import decide
+    job = {"pay_currency": "INR", **(job or {})}  # amounts in this drawer are rupees unless the posting says another country
     skill = _skill_years(d["label"])
-    if skill:
-        # Use the same key as _ask_user, including multi-skill questions without a single skill key.
-        # Keep the original saved answer usable when a question has alternate wording.
-        import form_qa
-        canon = _skill_label(skill)
-        qa = dict(F.get("qa") or {})
-        saved = qa.get(form_qa.answer_key(d["label"])) or qa.get(form_qa.key(d["label"]))
-        if saved and form_qa.answer_key(canon) not in qa:
-            qa[form_qa.answer_key(canon)] = saved  # decide() looks skill answers up by the shared skill key
-        F = dict(F, qa=qa)
-        d = dict(d, label=canon)
-    act, val, note = decide(d, F, job, ask)
+    act, val, note = decide(d, F, job, None if skill else ask)
+    if skill and act not in ("fill", "choose", "select"):  # the wording _ask_user() stores the answer under
+        act, val, note = decide(dict(d, label=_skill_label(skill)), F, job, ask)
     if act == "fill" and str(val or "").strip():
         return ("fill", " ".join(str(val).split()), note)  # a newline is Enter in a chat box: it would send half an answer
     if act in ("choose", "select") and val is not None:
@@ -228,20 +278,46 @@ def _ask_user(d: dict, F: dict, job: dict, ask_user):
     # decide() then picks the range option that contains it.
     numeric = bool(skill_question(store))
     opts = [] if numeric else [o["text"] for o in d["options"]]
+    meta = {"key": store, "max_value": 50} if numeric else {"key": store, "choices": opts}
+    kept = dict(d, label=store)
+    context = form_qa.place(kept, job)[1]
+    import question_meaning as qm
+    shown = qm.join_label("", 0, label, d["hint"]) if d.get("hint") else label
+
+    def resolved():
+        # Another job, or the owner in the app, may have answered while this one waited for its turn.
+        where = {"location": job.get("location", "")}
+        fresh = dict(F, qa={**(F.get("qa") or {}), **form_qa.answers(job.get("company", ""), **where)},
+                     qa_context={**(F.get("qa_context") or {}), **form_qa.answer_contexts(job.get("company", ""), **where)})
+        if _decide(d, fresh, job, None) is None:
+            return False
+        F.setdefault("qa", {}).update(fresh["qa"])
+        F.setdefault("qa_context", {}).update(fresh["qa_context"])
+        return True
+
     try:
-        reply = str(ask_user(label, opts) or "").strip()
+        import attention
+        import question_guard
+        raw = question_guard.ask(ask_user, shown, opts, meta=meta, job=job, resolved=resolved, label=store)
+        if raw is attention.RELEASED:
+            return raw
+        reply = str(raw or "").strip()
     except Exception:  # noqa: BLE001 - a broken question channel is the same as no answer
         return None
     if not reply or (opts and match_option(d["options"], reply) is None):
         return None
     if numeric and number(reply, 50) is None:
         return None  # a years-with-a-skill question needs a number from 0 to 50
+    if qm.always_asked(qm.understand(d, job)):  # a government id is typed for this application only and never kept
+        from career_apply_decide import _once_key
+        F.setdefault("_only_here", {})[_once_key(d)] = reply
+        return reply
     try:
-        form_qa.remember(store, reply, job.get("company", ""), location=job.get("location", ""),
+        form_qa.remember(store, reply, job.get("company", ""), location=job.get("location", ""), context=context,
                          job_url=job.get("url", ""), job_id=job.get("id"), job_title=job.get("title", ""))
     except ValueError:  # form_qa refuses an answer it cannot store; the question stays unanswered
         return None
-    F.setdefault("qa", {})[form_qa.answer_key(store)] = reply
+    form_qa.keep(F, kept, reply, job)
     return reply
 
 
@@ -249,7 +325,7 @@ def _record_unanswered(d: dict, job: dict) -> None:
     try:
         import form_qa
         form_qa.record_unanswered(d["label"], [o["text"] for o in d["options"]], job.get("company", ""),
-                                  location=job.get("location", ""), job_url=job.get("url", ""),
+                                  location=job.get("location", ""), job_url=job.get("url", ""), context=form_qa.place(d, job)[1],
                                   job_id=job.get("id"), job_title=job.get("title", ""))
     except Exception:  # noqa: BLE001 - bookkeeping must not change the result
         pass
@@ -321,7 +397,7 @@ def answer_drawer(page, F: dict, job: dict | None = None, ask=None, ask_user=Non
         end = min(end, deadline)
     before = _body(page) if before is None else before
     out = {"status": "absent", "reason": "", "answered": 0, "questions": [], "planned": [], "answer_notes": [], "evidence": ""}
-    asked_user = 0
+    asked_user, last = 0, None
 
     def done(status, reason=""):
         out.update(status=status, reason=reason)
@@ -339,7 +415,7 @@ def answer_drawer(page, F: dict, job: dict | None = None, ask=None, ask_user=Non
                 return done("stopped", "Applications paused")
             page.wait_for_timeout(250)
             st = _state(page)
-        evidence = _evidence(before, _body(page))
+        evidence = _finished(page, before, out["answered"])
         if evidence:
             out["evidence"] = evidence
             return done("applied", "Naukri confirmed the application after the questions")
@@ -354,13 +430,20 @@ def answer_drawer(page, F: dict, job: dict | None = None, ask=None, ask_user=Non
         if not st["question"] or st["kind"] == "none":
             return done("stalled", "the question drawer shows nothing to answer")
         d = _descriptor(st)
+        if last is not None and _refusal(st, last["label"]):  # asked with the question it belongs to, never as one of its own
+            _record_unanswered(last, job)
+            out["questions"].append(last["label"])
+            return done("requires_input", f"Naukri did not accept the answer \"{out['planned'][-1][1][:60]}\" to: " + last["label"][:120])
         if out["planned"] and out["planned"][-1][0] == d["label"]:
             return done("stalled", "Naukri asked the same question again (answer rejected?): " + d["label"][:120])
         decision = _decide(d, F, job, ask)
         if decision is None and ask_user is not None and not dry and asked_user < MAX_USER_QUESTIONS:
             asked_user += 1
+            waited = time.monotonic()
             if _ask_user(d, F, job, ask_user):
                 decision = _decide(d, F, job, ask)
+            if deadline is None:  # an answer given after three minutes is as good as one after ten seconds
+                end += time.monotonic() - waited
         # Never apply an old index after waiting for a person or a model.
         fresh = _state(page)
         if stop():
@@ -403,6 +486,7 @@ def answer_drawer(page, F: dict, job: dict | None = None, ask=None, ask_user=Non
         if sent not in ("sent", "advanced") and _signature(_state(page)) == sig:
             return done("stalled", f"Save stayed {sent} for: " + d["label"][:120])
         out["answered"] += 1
+        last = d
         # Wait for the next question (a new bot message), the drawer to close, or a success message.
         wait_end = min(end, time.monotonic() + QUESTION_WAIT_SEC)
         while True:
@@ -410,7 +494,7 @@ def answer_drawer(page, F: dict, job: dict | None = None, ask=None, ask_user=Non
             st = _state(page)
             if not st.get("open"):
                 close_end = min(end, time.monotonic() + TOAST_WAIT_SEC)  # the success toast follows the close
-                while not _evidence(before, _body(page)) and time.monotonic() < close_end:
+                while not _finished(page, before, out["answered"]) and time.monotonic() < close_end:
                     page.wait_for_timeout(250)
                 break
             if st["bots"] > sig[1] or st["question"] != d["label"] or _evidence(before, _body(page)):

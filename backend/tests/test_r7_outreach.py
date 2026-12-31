@@ -334,7 +334,7 @@ def test_lookup_checks_the_job_company_for_a_jd_candidate(p, monkeypatch, domain
     why = {}
     assert autopilot.pick_contact(p, autopilot.cfg(p), job, False, why) == (candidate if allowed else {})
     if not allowed:
-        assert why["reason"] in {"verification_unknown", "verification_stale_or_suppressed"}
+        assert why["reason"] == "employer_not_confirmed"
 
 
 @pytest.mark.parametrize("change", ["suppression", "check", "provenance"])

@@ -34,9 +34,10 @@ def test_greenhouse_header_apply_and_form_submit(browser, F, tmp_path, dry):
 def test_greenhouse_two_real_submits(browser, F, tmp_path):
     html = GH_HTML.format(extra='<button type="submit">Submit application</button>')
     res, events = run(browser, F, tmp_path, GH_URL, {GH_URL: html}, False)
-    assert res["status"] == "unresolved", res
-    assert "Multiple active navigation controls" in res["reason"]
-    assert not events and not res["submission_attempted"]
+    # Same form, same words, same action: one action drawn twice, so it is pressed once.
+    # Buttons that differ in any of these still stop: test_flow_steps.py.
+    assert res["status"] == "applied", res
+    assert events == ["submit"] and res["submission_attempted"]
 
 
 def _legacy_page(page, reverse=False):

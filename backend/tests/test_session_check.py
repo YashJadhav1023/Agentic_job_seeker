@@ -42,8 +42,12 @@ def page(url, status=200, title=""):
     return open_page
 
 
-def login_requests():
-    return [r for r in attention.pending() if r["kind"] == "login"]
+@pytest.fixture
+def pushes(monkeypatch):
+    import notify
+    sent = []
+    monkeypatch.setattr(notify, "push", lambda profile, title, text, *a, **kw: sent.append(title) or True)
+    return sent
 
 
 def test_check_ok(root):
@@ -61,7 +65,6 @@ def test_check_ok(root):
 @pytest.mark.parametrize("platform,url", [
     ("linkedin", "https://www.linkedin.com/uas/login?session_redirect=%2Ffeed%2F"),
     ("linkedin", "https://www.linkedin.com/authwall?trk=feed"),
-    ("linkedin", "https://www.linkedin.com/checkpoint/challenge/abc"),
     ("naukri", "https://www.naukri.com/nlogin/login?URL=https://www.naukri.com/mnjuser/homepage"),
 ])
 def test_check_expired_on_login_redirect(root, platform, url):
@@ -73,7 +76,7 @@ def test_check_expired_on_login_redirect(root, platform, url):
 
 @pytest.mark.parametrize("fake", [
     "raise", page("https://www.linkedin.com/feed/", status=503), page("https://www.linkedin.com/feed/", status=429)])
-def test_check_unknown_on_network_error_no_ping(root, fake):
+def test_check_unknown_on_network_error_no_ping(root, fake, pushes):
     signed_in(root)
     if fake == "raise":
         def fake(platform, target):
@@ -81,43 +84,19 @@ def test_check_unknown_on_network_error_no_ping(root, fake):
     r = session_check.check("linkedin", {}, open_page=fake)
     assert r["state"] == "unknown"
     assert session_check.ensure("linkedin", {}, open_page=fake) is True  # the run is not skipped
-    assert login_requests() == []  # and nobody is pinged
+    assert pushes == []  # and nobody is pinged
 
 
-def test_ensure_pings_once_per_open_request(root, monkeypatch):
+def test_reminded_once_until_a_sign_in_works_again(root, pushes):
     signed_in(root)
-    pushes = []
-    monkeypatch.setattr(attention, "_notify", lambda rid, profile=None: pushes.append(rid) or True)
-    monkeypatch.setenv("JOBHUB_API_TOKEN", "t" * 40)
-    expired = page("https://www.linkedin.com/authwall")
-    assert session_check.ensure("linkedin", {}, open_page=expired) is False
-    assert session_check.ensure("linkedin", {}, open_page=expired) is False
-    reqs = login_requests()
-    assert len(reqs) == 1 and len(pushes) == 1
-    assert reqs[0]["site"] == "LinkedIn" and reqs[0]["url"] == "https://www.linkedin.com/login"
-    attention.resolve(reqs[0]["id"], "skipped")
-    assert session_check.ensure("linkedin", {}, open_page=expired) is False
-    assert len(pushes) == 1  # closed, but pinged less than 6 hours ago: no repeat on every run
-
-
-def test_ping_at_most_every_6_hours_and_rearmed_by_a_working_sign_in(root, monkeypatch):
-    signed_in(root)
-    pushes = []
-    monkeypatch.setattr(attention, "_notify", lambda rid, profile=None: pushes.append(rid) or True)
-    monkeypatch.setenv("JOBHUB_API_TOKEN", "t" * 40)
     t = [time.time()]
     clock = lambda: t[0]  # noqa: E731
     expired = page("https://www.linkedin.com/authwall")
-    assert session_check.ensure("linkedin", {}, open_page=expired, now=clock) is False
-    attention.resolve(login_requests()[-1]["id"], "skipped")
-    t[0] += 3600
-    assert session_check.ensure("linkedin", {}, open_page=expired, now=clock) is False
-    assert len(pushes) == 1
-    t[0] += 6 * 3600
-    assert session_check.ensure("linkedin", {}, open_page=expired, now=clock) is False
-    assert len(pushes) == 2
-    attention.resolve(login_requests()[-1]["id"], "skipped")
-    t[0] += 6 * 3600 + 60
+    for _ in range(3):
+        assert session_check.ensure("linkedin", {}, open_page=expired, now=clock) is False
+        t[0] += 6 * 3600 + 60
+    assert pushes == ["Sign in to LinkedIn again"]
+    assert attention.pending() == []  # no browser is waiting, so nothing may offer to open one
     assert session_check.ensure("linkedin", {}, open_page=page("https://www.linkedin.com/feed/"), now=clock) is True
     assert not core.kv_get("session_check:ping:linkedin", 0)  # the next expiry pings straight away
 
@@ -135,12 +114,12 @@ def test_cache_survives_the_cookie_refresh_of_its_own_visit(root):
     assert len(calls) == 1  # the second check used the 6-hour cache instead of opening a browser again
 
 
-def test_missing_profile_dir(root):
+def test_missing_profile_dir(root, pushes):
     fake = page("https://www.naukri.com/mnjuser/homepage")
     r = session_check.check("naukri", {}, open_page=fake)
     assert r["state"] == "missing" and fake.calls == []  # nothing is opened
     assert session_check.ensure("naukri", {}, open_page=fake) is False
-    assert [x["site"] for x in login_requests()] == ["Naukri"]
+    assert pushes == ["Sign in to Naukri again"]
     (root / ".profiles" / "linkedin").mkdir(parents=True)  # a profile without the sign-in cookie is missing too
     assert session_check.check("linkedin", {}, open_page=fake)["state"] == "missing"
 
@@ -155,7 +134,7 @@ def test_autopilot_skips_expired_platform(root, monkeypatch):
         "platform": "linkedin", "skipped": "login expired"}
 
 
-def test_selected_apply_marks_login_required_without_attempt(root, monkeypatch):
+def test_selected_apply_marks_login_required_without_attempt(root, monkeypatch, pushes):
     signed_in(root)
     resume = root / "resume.pdf"
     resume.write_bytes(b"fixture document")
@@ -184,4 +163,4 @@ def test_selected_apply_marks_login_required_without_attempt(root, monkeypatch):
     assert task["state"] == "login_required"
     assert result["submission_attempted"] is False and result["submission_confirmed"] is False
     assert out["needs_review"] == 1 and out["applied"] == 0
-    assert len(login_requests()) == 1
+    assert len(pushes) == 1

@@ -11,6 +11,7 @@ from webdriver_manager.chrome import ChromeDriverManager
 from selenium.webdriver.chrome.options import Options
 
 import config
+import hub_answers
 
 log = logging.getLogger(__name__)
 
@@ -55,24 +56,19 @@ def search_jobs(driver, keyword):
     time.sleep(5)
 
 # ─── Smart Answer Engine ──────────────────────────────────────
-def find_answer(question_text):
-    q = question_text.lower().strip()
-    for keyword, answer in config.SAVED_ANSWERS.items():
-        if keyword.lower() in q:
-            return str(answer)
-
-    # Default fallbacks
-    if any(w in q for w in ["year", "experience", "how long", "how many"]):
-        return "5"
-    if any(w in q for w in ["salary", "ctc", "compensation", "pay"]):
-        return "800000"
-    if any(w in q for w in ["notice", "join", "start", "available"]):
-        return "Immediately"
-    if any(w in q for w in ["yes", "no", "are you", "do you", "have you", "can you"]):
-        return "Yes"
-
-    log.warning(f"⚠️  Unknown Naukri question: {question_text[:60]}... → defaulting to 'Yes'")
-    return "Yes"
+def find_answer(question_text, options=(), kind="text", company="", shown="", title=""):
+    """The hub's shared answer (profile, saved answers, Master Profile Prompt), or the same decision from config.py when
+    the hub's rules did not load; '' when unknown. Nothing is guessed: an open question stops this application.
+    shown: what the field already holds, which counts only when it is the answer."""
+    field = {"label": question_text, "kind": kind, "options": list(options), "value": shown}
+    location = str((getattr(config, "SEARCH", {}) or {}).get("location") or "")  # every job of this run is from this search
+    ans = hub_answers.answer(field, company, location, title)
+    if ans is None:
+        ans = hub_answers.from_config(config, field, company, location, title)
+    if ans:
+        return ans
+    log.warning(f"⚠️  Unknown Naukri question: {(question_text or '')[:60]}")
+    return ""
 
 def human_type(element, text):
     for char in str(text):
@@ -92,23 +88,19 @@ def fill_field(field, answer):
                 sel.select_by_visible_text(answer)
             except Exception:
                 for opt in sel.options:
-                    if answer.lower() in opt.text.lower():
+                    if answer.strip().lower() == opt.text.strip().lower():
                         sel.select_by_visible_text(opt.text)
                         break
 
         elif field_type in ["radio", "checkbox"]:
-            if not field.is_selected():
-                try: field.click()
-                except: 
-                    try:
-                        parent_label = field.find_element(By.XPATH, "./following-sibling::label | ./parent::label")
-                        parent_label.click()
-                    except: pass
+            # Only the choice the answer names, never simply the first one.
+            parent_label = field.find_element(By.XPATH, "./following-sibling::label | ./parent::label")
+            if not field.is_selected() and (parent_label.text or "").strip().lower() == answer.strip().lower():
+                parent_label.click()
 
         elif tag in ["input", "textarea"]:
             if field_type not in ["file", "submit", "button", "hidden"]:
-                val = field.get_attribute("value")
-                if not val:
+                if (field.get_attribute("value") or "").strip() != str(answer).strip():
                     field.clear()
                     human_type(field, answer)
 
@@ -154,6 +146,7 @@ def apply_to_job(driver, job_card, applied_titles):
                 time.sleep(3)
                 
                 # Handling Naukri's popup chat/form after clicking Apply
+                unanswered = []
                 try:
                     # check for inputs first
                     chat_inputs = driver.find_elements(By.XPATH, "//div[contains(@class, 'chatbot')]//input[not(@type='hidden')] | //div[contains(@id, 'chat')]//input[not(@type='hidden')] | //div[contains(@class, 'apply-form')]//input[not(@type='hidden')] | //div[contains(@class, 'apply-form')]//select")
@@ -163,9 +156,26 @@ def apply_to_job(driver, job_card, applied_titles):
                             q_text = inp.find_element(By.XPATH, "./parent::div/preceding-sibling::div[contains(@class, 'botMsg')] | ./preceding::label[1] | ./parent::div/label").text
                         except:
                             q_text = "Naukri side input"
-                        fill_field(inp, find_answer(q_text))
+                        kind, options, shown = inp.tag_name.lower(), [], (inp.get_attribute("value") or "").strip()
+                        if kind == "select":
+                            chosen = Select(inp)
+                            options = [o.text.strip() for o in chosen.options if (o.get_attribute("value") or "").strip()]
+                            shown = chosen.first_selected_option.text.strip() if shown else ""
+                        elif (inp.get_attribute("type") or "") in ("radio", "checkbox"):
+                            shown = ""  # the value of a button is its name, chosen or not
+                        ans = find_answer(q_text, options, "select" if kind == "select" else "text", shown=shown, title=job_title)
+                        if not ans:
+                            unanswered.append(q_text)
+                            break
+                        fill_field(inp, ans)
                         time.sleep(1)
-                        
+                        if (inp.get_attribute("type") or "") not in ("radio", "checkbox", "file", "submit", "button") and not (inp.get_attribute("value") or "").strip():
+                            unanswered.append(q_text)  # the form did not take the answer: never sent empty
+                            break
+                    if unanswered:
+                        hub_answers.ask_owner([{"label": q} for q in unanswered], title=job_title)
+                        raise LookupError("open question")
+
                     chat_submit_btn = driver.find_element(By.XPATH, "//button[contains(text(), 'Submit') or contains(text(), 'Update and Apply') or contains(text(), 'Save and Apply') or contains(text(), 'Send')]")
                     chat_submit_btn.click()
                     time.sleep(2)
@@ -173,9 +183,17 @@ def apply_to_job(driver, job_card, applied_titles):
                 except:
                     pass
                 
+                # Only Naukri's own confirmation counts as an application.
+                page_text = (driver.find_element(By.TAG_NAME, "body").text or "").lower()
+                confirmed = not unanswered and "successfully applied" in page_text
+                applied_titles.add(job_title)  # never pressed twice in one run, confirmed or not
+                if not confirmed:
+                    log.warning(f"⚠️  Not confirmed by Naukri, check it yourself: {job_title}")
+                    driver.close()
+                    driver.switch_to.window(driver.window_handles[0])
+                    return False
                 log.info(f"✅ APPLIED (Naukri): {job_title}")
-                applied_titles.add(job_title)
-                
+
             # Close tab and switch back
             driver.close()
             driver.switch_to.window(driver.window_handles[0])

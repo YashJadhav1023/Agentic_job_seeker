@@ -15,23 +15,24 @@ to re-type standard facts, and sends a Telegram notification for human review.
 """
 from __future__ import annotations
 
-import email as emaillib
-from email.header import decode_header
-from email.utils import parseaddr
-import imaplib
+from email.utils import parseaddr, parsedate_to_datetime
+import hashlib
+import imaplib  # noqa: F401 - tests replace the connection here
 import json
 import logging
 import os
 import re
-import ssl
 import time
-from datetime import datetime, timedelta
+from datetime import datetime
 from pathlib import Path
 from typing import Any
 
 import core
+import durable
 import keys
 import llm
+import mail_reader
+from mail_reader import text as _decode_str
 
 _TABLE_SQL = """
 CREATE TABLE IF NOT EXISTS email_replies (
@@ -113,11 +114,11 @@ def ignored_message(msg, sender, subject, body, contacted=False):
     local = sender.partition("@")[0]
     if not sender or AUTOMATED_SENDER_RX.match(local) or _is_promo_domain(sender):
         return True
-    if msg.get("List-Unsubscribe") or msg.get("List-Id") or (msg.get("Precedence") or "").lower() in {"bulk", "list", "junk"}:
+    if msg.get("List-Unsubscribe") or msg.get("List-Id") or _decode_str(msg.get("Precedence")).lower() in {"bulk", "list", "junk"}:
         return True
     if BULK_SUBJECT_RX.search(subject):
         return True
-    if (msg.get("Auto-Submitted") or "no").lower() != "no":
+    if (_decode_str(msg.get("Auto-Submitted")) or "no").lower() != "no":
         return True
     return not contacted and not RECRUITER_REQUEST_RX.search(subject + "\n" + body[:2000])
 
@@ -125,19 +126,6 @@ def ignored_message(msg, sender, subject, body, contacted=False):
 def _init_db():
     with core.db() as c:
         c.execute(_TABLE_SQL)
-
-
-def _decode_str(header_val: str) -> str:
-    if not header_val:
-        return ""
-    decoded_fragments = decode_header(header_val)
-    parts = []
-    for text, enc in decoded_fragments:
-        if isinstance(text, bytes):
-            parts.append(text.decode(enc or "utf-8", errors="replace"))
-        else:
-            parts.append(str(text))
-    return " ".join(parts)
 
 
 def extract_bounced_address(body: str, known_emails: set[str] | None = None) -> str:
@@ -309,14 +297,13 @@ def build_ai_reply_draft(profile: dict, from_name: str, subject: str, body: str,
         return deterministic_draft
 
 
-def scan_inbox(profile: dict | None = None, max_messages: int = 50) -> dict:
-    """Connect to Gmail IMAP, scan recent emails, detect recruiter replies, and draft responses."""
+def scan_inbox(profile: dict | None = None, max_messages: int = mail_reader.NEWEST) -> dict:
+    """Read the inbox since the last complete scan, detect recruiter replies, and draft responses."""
+    import alerts
     _init_db()
     p = profile if profile is not None else core.load_profile()
-    pw = core.read_secret("gmail_app_password")
-    user = p.get("hr_outreach", {}).get("gmail_user", "")
-    
-    if not pw or not user:
+    user, _ = mail_reader.linked(p)
+    if not user:
         return {"scanned": 0, "replies_found": 0, "status": "no_credentials"}
 
     results = {
@@ -327,139 +314,126 @@ def scan_inbox(profile: dict | None = None, max_messages: int = 50) -> dict:
         "rejections": 0,
         "items": [],
     }
-
+    with core.db() as db:
+        sent_emails = {r[0].lower() for r in db.execute(f"SELECT to_email FROM emails_sent WHERE result IN {durable.MAYBE_SENT}")}
+    started, complete = time.time(), True
     try:
-        m = imaplib.IMAP4_SSL("imap.gmail.com", timeout=25)
-        m.login(user, pw.replace(" ", ""))
-        m.select("INBOX", readonly=True)
-
-        since_date = (datetime.now() - timedelta(days=14)).strftime("%d-%b-%Y")
-        typ, data = m.search(None, f'(SINCE "{since_date}")')
-        if typ != "OK" or not data or not data[0]:
-            m.logout()
-            return results
-
-        msg_nums = data[0].split()
-        to_process = msg_nums[-max_messages:]
-
-        with core.db() as db:
-            sent_emails = {r[0].lower() for r in db.execute("SELECT to_email FROM emails_sent WHERE result='sent'")}
-
-        for num in reversed(to_process):
-            results["scanned"] += 1
-            typ, msg_data = m.fetch(num, "(RFC822)")
-            if typ != "OK" or not msg_data or not msg_data[0]:
-                continue
-
-            msg = emaillib.message_from_bytes(msg_data[0][1])
-            message_id = msg.get("Message-ID") or f"imap-{num.decode()}-{int(time.time())}"
-            from_raw = _decode_str(msg.get("From", ""))
-            subject = _decode_str(msg.get("Subject", ""))
-
-            # Extract clean email and name
-            from_name, from_email = parseaddr(from_raw)
-            from_email = from_email.lower()
-
-            # Ignore emails sent by ourselves
-            if from_email == user.lower():
-                continue
-
-            # Extract body
-            body = ""
-            for part in msg.walk():
-                ctype = part.get_content_type()
-                if ctype == "text/plain":
-                    payload = part.get_payload(decode=True)
-                    if payload:
-                        body += payload.decode("utf-8", errors="replace")
-                elif ctype == "text/html" and not body:
-                    payload = part.get_payload(decode=True)
-                    if payload:
-                        html_text = payload.decode("utf-8", errors="replace")
-                        body = _html_to_text(html_text)
-
-            classification = classify_content(subject, body)
-            if classification == "bounce":
-                bounced = extract_bounced_address(body, sent_emails)
-                if bounced:
-                    import contacts
-                    contacts.suppress(bounced, "bounced")
-                    with core.db() as db:
-                        db.execute("UPDATE hr_contacts SET status='bounced' WHERE LOWER(email)=LOWER(?)", (bounced,))
-                    results["bounces"] = results.get("bounces", 0) + 1
-                    try:
-                        import notify
-                        notify.push(p, "Email Bounced", f"Delivery failed for {bounced}. Contact auto-suppressed.")
-                    except Exception:
-                        pass
-                continue
-
-            # Is this from a recruiter we contacted, or mentions recruiting keywords?
-            is_contacted = from_email in sent_emails
-            is_job_related = classification in ("interview_invite", "ctc_inquiry", "rejection")
-
-            if ignored_message(msg, from_email, subject, body, is_contacted) or not (is_contacted or is_job_related):
-                continue
-
-            # Check if already processed
-            with core.db() as db:
-                existing = db.execute("SELECT id FROM email_replies WHERE message_id=?", (message_id,)).fetchone()
-                if existing:
-                    continue
-
-            draft = build_ai_reply_draft(p, from_name, subject, body, classification)
-            now_iso = core.now_iso()
-
-            with core.db() as db:
-                db.execute(
-                    """INSERT INTO email_replies
-                       (message_id, from_name, from_email, to_email, subject, body, classification, draft_reply, created_at)
-                       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)""",
-                    (message_id, from_name, from_email, user, subject, body[:4000], classification, draft, now_iso),
-                )
-                # Flip contact status to replied
-                if from_email:
-                    db.execute("UPDATE hr_contacts SET status='replied' WHERE LOWER(email)=LOWER(?)", (from_email,))
-                    db.execute("UPDATE jobs SET status='replied' WHERE LOWER(contact)=LOWER(?)", (from_email,))
-
-            results["replies_found"] += 1
-            if classification == "interview_invite":
-                results["interviews"] += 1
-            elif classification == "ctc_inquiry":
-                results["ctc_inquiries"] += 1
-            elif classification == "rejection":
-                results["rejections"] += 1
-
-            results["items"].append({
-                "from": from_raw,
-                "subject": subject,
-                "classification": classification,
-                "draft": draft[:150] + "...",
-            })
-
-            # Send dual alerts (ntfy + Telegram) for recruiter replies
-            try:
-                import notify
-                label = "🎉 Interview Invite" if classification == "interview_invite" else (
-                    "📋 Recruiter Inquiry (CTC/Details)" if classification == "ctc_inquiry" else "📬 Recruiter Reply"
-                )
-                notify.push(
-                    p,
-                    label,
-                    f"From: {from_name} ({from_email})\n"
-                    f"Subject: {subject}\n\n"
-                    f"AI Drafted Reply:\n{draft}\n\n"
-                    f"(Review and send via NextRole app)",
-                    kind="email_reply",
-                )
-            except Exception:
-                pass
-
-        m.logout()
-    except Exception as e:
-        results["error"] = f"{type(e).__name__}: {str(e)[:120]}"
-
+        with mail_reader.session(p) as m:
+            for msg in mail_reader.messages(m, "INBOX", mail_reader.position("replies", 14), max_messages):
+                results["scanned"] += 1
+                complete &= mail_reader.guarded(lambda x: _handle_message(p, user, x, sent_emails, results), msg, "inbox scan")
+        if complete:  # a message that failed is read again by the next scan
+            mail_reader.done("replies", started)
+    except Exception as e:  # noqa: BLE001 - never blocks the run; the fault is in the result and in services
+        results["error"] = str(e)[:160] if isinstance(e, mail_reader.MailFault) else f"{type(e).__name__}: {str(e)[:120]}"
+    alerts.deliver(p)  # also the ones an earlier scan could not deliver
     return results
+
+
+def _sent_at(msg) -> float:
+    try:
+        return parsedate_to_datetime(_decode_str(msg.get("Date", ""))).timestamp()
+    except (TypeError, ValueError, OverflowError):
+        return 0.0
+
+
+def _handle_message(p: dict, user: str, msg, sent_emails: set, results: dict) -> None:
+    """One inbox message: a bounce, a recruiter reply, or nothing of ours."""
+    import alerts
+    import contacts
+    from_raw, subject = _decode_str(msg.get("From", "")), _decode_str(msg.get("Subject", ""))
+    sent_at = _sent_at(msg)
+    message_id = _decode_str(msg.get("Message-ID", "")).strip() or "imap-" + hashlib.sha256(
+        f"{from_raw}|{subject}|{msg.get('Date', '')}".encode("utf-8", "replace")).hexdigest()[:32]
+    fresh = not sent_at or time.time() - sent_at < 3 * 86400  # an old mail found late is listed, not announced
+
+    # Extract clean email and name
+    from_name, from_email = parseaddr(from_raw)
+    from_email = from_email.lower()
+
+    # Ignore emails sent by ourselves
+    if from_email == user.lower():
+        return
+
+    # Extract body
+    body = ""
+    for part in msg.walk():
+        ctype = part.get_content_type()
+        if ctype == "text/plain":
+            body += mail_reader.payload(part)
+        elif ctype == "text/html" and not body:
+            body = _html_to_text(mail_reader.payload(part))
+
+    classification = classify_content(subject, body)
+    if classification == "bounce":
+        bounced = extract_bounced_address(body, sent_emails)
+        if bounced:
+            contacts.suppress(bounced, "bounced")
+            with core.db() as db:
+                db.execute("UPDATE hr_contacts SET status='bounced' WHERE LOWER(email)=LOWER(?)", (bounced,))
+            results["bounces"] = results.get("bounces", 0) + 1
+        return
+
+    # Is this from a recruiter we contacted, or mentions recruiting keywords?
+    is_contacted = from_email in sent_emails
+    is_job_related = classification in ("interview_invite", "ctc_inquiry", "rejection")
+
+    if ignored_message(msg, from_email, subject, body, is_contacted) or not (is_contacted or is_job_related):
+        return
+
+    # Check if already processed
+    with core.db() as db:
+        # Older versions stored the id with its line breaks, and a number that changed with every scan when the mail has none.
+        if db.execute("SELECT id FROM email_replies WHERE message_id=? OR TRIM(message_id,char(13,10,9,32))=? OR "
+                      "(message_id LIKE 'imap-%' AND ? LIKE 'imap-%' AND from_email=? AND subject=? AND body=?)",
+                      (message_id, message_id, message_id, from_email, subject, body[:4000])).fetchone():
+            return
+
+    draft = build_ai_reply_draft(p, from_name, subject, body, classification)
+    label = "🎉 Interview Invite" if classification == "interview_invite" else (
+        "📋 Recruiter Inquiry (CTC/Details)" if classification == "ctc_inquiry" else "📬 Recruiter Reply"
+    )
+    with core.db() as db:
+        db.execute(
+            """INSERT INTO email_replies
+               (message_id, from_name, from_email, to_email, subject, body, classification, draft_reply, created_at)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+            (message_id, from_name, from_email, user, subject, body[:4000], classification, draft, core.now_iso()),
+        )
+        # Flip contact status to replied
+        if from_email:
+            db.execute("UPDATE hr_contacts SET status='replied' WHERE LOWER(email)=LOWER(?)", (from_email,))
+            db.execute("UPDATE jobs SET status='replied' WHERE LOWER(contact)=LOWER(?)", (from_email,))
+        if fresh:  # stored with the reply itself: a push that fails now is repeated, not lost
+            alerts.queue(f"reply:{message_id}", label,
+                         f"From: {from_name} ({from_email})\n"
+                         f"Subject: {subject}\n\n"
+                         f"AI Drafted Reply:\n{draft}\n\n"
+                         f"(Review and send via NextRole app)", db=db, kind="email_reply")
+
+    results["replies_found"] += 1
+    if classification == "interview_invite":
+        results["interviews"] += 1
+    elif classification == "ctc_inquiry":
+        results["ctc_inquiries"] += 1
+    elif classification == "rejection":
+        results["rejections"] += 1
+
+    results["items"].append({
+        "from": from_raw,
+        "subject": subject,
+        "classification": classification,
+        "draft": draft[:150] + "...",
+    })
+
+
+def settle_stuck_replies(minutes: float = 10) -> int:
+    """A reply still 'sending' long after it started belongs to a process that ended: it may have been sent, so the
+    owner checks Gmail and then dismisses or resends it."""
+    _init_db()
+    with core.db() as db:
+        return db.execute("UPDATE email_replies SET status='send_uncertain' WHERE status='sending' "
+                          "AND (reviewed_at IS NULL OR julianday(reviewed_at)<julianday('now',?))", (f"-{minutes:g} minutes",)).rowcount
 
 
 def list_replies(status: str | None = None, limit: int = 50) -> list[dict[str, Any]]:

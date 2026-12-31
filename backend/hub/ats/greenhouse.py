@@ -15,6 +15,7 @@ import time
 import unicodedata
 from urllib.parse import urlparse
 
+import form_qa
 from ats import kit
 from career_apply_fields import PHONE_CODE_RX, intent, norm
 from locale_options import _country as _locale_country, calling_code, match_locale_option, search_terms
@@ -415,22 +416,28 @@ def _classify(w: dict, loc=None) -> tuple[str | None, str | None]:
     return None, it
 
 
+_PROFILE_KINDS = ("city", "university", "country", "nationality", "branch", "grad_year")
+
+
 def _profile_value(field_kind: str, F: dict) -> str:
     key = {"city": "city", "university": "university", "country": "country",
            "nationality": "nationality", "branch": "branch", "grad_year": "grad_year"}.get(field_kind, "")
     return str(F.get(key) or "").strip() if key else ""
 
 
-def _saved_qa(label: str, F: dict) -> str:
-    try:
-        import form_qa
-        return str((F.get("qa") or {}).get(form_qa.answer_key(label)) or "")
-    except Exception:  # noqa: BLE001
-        return ""
-
-
-def _has_saved_qa(label: str, F: dict) -> bool:
-    return bool(_saved_qa(label, F))
+def _read_answers(w: dict, field_kind: str | None, F: dict, job: dict) -> dict:
+    """Put the owner's own answer to this control into w["saved"] and return the facts it may be filled from: the profile
+    value counts only when decide() would write it here, so the school of a second entry or the country of birth stays open."""
+    import form_qa
+    from career_apply_decide import decide
+    field = kit.text_field(w)
+    w["saved"] = form_qa.saved(F, field, job) or ""
+    if field_kind in (None, "phone_code") or w["saved"]:
+        return F
+    if field_kind == "grad_year":
+        return F if int(field.get("entry") or 0) <= 1 else dict(F, grad_year="")
+    act, value, _ = decide(field, F, job)
+    return dict(F, **{field_kind: str(value) if act == "fill" else ""})
 
 
 def _valid_options(opts: list[str]) -> list[str]:
@@ -593,7 +600,7 @@ def _answer_desc(w: dict, opts: list, F: dict, job: dict, ask, alt_labels: tuple
         {"text": str(o), "value": str(o), "placeholder": _is_placeholder(str(o))}
         for o in opts
     ]
-    base = {"kind": "select", "type": "select", "name": w.get("name", ""), "id": w.get("id", ""),
+    base = {**(w.get("where") or {}), "kind": "select", "type": "select", "name": w.get("name", ""), "id": w.get("id", ""),
             "autocomplete": "", "required": bool(w.get("required")), "value": "", "checked": False,
             "maxlength": 0, "role": "", "i": "", "options": desc_opts}
     for lab in (w.get("label", ""), *alt_labels):
@@ -601,7 +608,7 @@ def _answer_desc(w: dict, opts: list, F: dict, job: dict, ask, alt_labels: tuple
         if act in ("select", "choose") and isinstance(val, int) and 0 <= val < len(opts):
             return val
     # Map affirmative user answers (e.g. "Yes I agree", "yes") to single acknowledgement/consent options.
-    saved = _saved_qa(w.get("label", ""), F)
+    saved = str((w["saved"] if "saved" in w else form_qa.saved(F, w, job)) or "")
     if saved and re.fullmatch(r"(?:yes|y|true|agree|yes i agree|i agree|confirm|acknowledge|accepted?)", saved.strip(), re.I):
         ack_hits = [
             i for i, o in enumerate(desc_opts)
@@ -614,19 +621,18 @@ def _answer_desc(w: dict, opts: list, F: dict, job: dict, ask, alt_labels: tuple
     return None
 
 
-def _needs_school_other(field_kind: str | None, F: dict, required: bool, label: str = "") -> bool:
+def _needs_school_other(field_kind: str | None, F: dict, required: bool, saved: str = "") -> bool:
     """True when a required School field may fall back to 'Other' without overriding a saved answer."""
     if field_kind != "university" or not required:
         return False
-    saved = _saved_qa(label, F) if label else ""
     if saved:
         return " ".join(saved.casefold().split()) == "other"
     return bool(_profile_value("university", F))
 
 
-def _match_school_other(field_kind: str | None, opts: list, F: dict, required: bool, label: str = "") -> int | None:
+def _match_school_other(field_kind: str | None, opts: list, F: dict, required: bool, saved: str = "") -> int | None:
     """Fall back to 'Other' for a required School field when the owner's school is not listed."""
-    if _needs_school_other(field_kind, F, required, label):
+    if _needs_school_other(field_kind, F, required, saved):
         return pick_combobox_option(opts, "Other")
     return None
 
@@ -683,10 +689,10 @@ def _answer_decide_combo(scope, loc, w: dict, F: dict, job: dict, ask, alt_label
 
 
 def _validate_preselected_combo(scope, loc, w: dict, field_kind: str | None, cur_val: str,
-                                F: dict, job: dict, ask, alt_labels: tuple) -> tuple[bool, bool]:
-    """Validate an existing combobox selection against profile/QA. -> (handled, ok)."""
-    if field_kind is not None and not _has_saved_qa(w["label"], F):
-        if _match_profile_option(field_kind, [cur_val], F) == 0:
+                                F: dict, own: dict, job: dict, ask, alt_labels: tuple) -> tuple[bool, bool]:
+    """Validate an existing combobox selection against the profile facts of this control and the saved answers. -> (handled, ok)."""
+    if field_kind is not None and not w["saved"]:
+        if _match_profile_option(field_kind, [cur_val], own) == 0:
             return True, True
         return False, False
     try:
@@ -740,17 +746,18 @@ def prepare(kind, scope, F: dict, job: dict, ask=None) -> list:
         field_kind, it = _classify(w, loc)
         alt = ("Highest education level",) if (it == "degree" or w["id"].startswith("degree--")) else ()
         cur_val = _selected_value(loc)
+        own = _read_answers(w, field_kind, F, job)
         ok = False
         handled = False
         if cur_val:
-            handled, ok = _validate_preselected_combo(scope, loc, w, field_kind, cur_val, F, job, ask, alt)
+            handled, ok = _validate_preselected_combo(scope, loc, w, field_kind, cur_val, F, own, job, ask, alt)
         if not handled:
             if field_kind is not None:
-                skip_profile = field_kind == "grad_year" and _has_saved_qa(w["label"], F)
-                ok = False if skip_profile else _answer_searchable_combo(scope, loc, field_kind, F)
-                if not ok and _has_saved_qa(w["label"], F):
-                    ok = _answer_decide_combo(scope, loc, w, F, job, ask, ())
-                if not ok and _needs_school_other(field_kind, F, w["required"], w["label"]):
+                ok = False if w["saved"] else _answer_searchable_combo(scope, loc, field_kind, own)
+                if not ok and w["saved"]:  # the owner's own answer comes before the profile
+                    ok = (_answer_decide_combo(scope, loc, w, F, job, ask, ())
+                          or field_kind in _PROFILE_KINDS and _answer_searchable_combo(scope, loc, field_kind, dict(F, **{field_kind: w["saved"]})))
+                if not ok and _needs_school_other(field_kind, own, w["required"], w["saved"]):
                     ok = _pick_school_other_combo(scope, loc)
             else:
                 ok = _answer_decide_combo(scope, loc, w, F, job, ask, alt)
@@ -778,13 +785,14 @@ def prepare(kind, scope, F: dict, job: dict, ask=None) -> list:
             continue
         opts = state.get("options") or []
         field_kind, _ = _classify(w, loc)
-        use_profile_matcher = field_kind is not None and not _has_saved_qa(w["label"], F)
+        own = _read_answers(w, field_kind, F, job)
+        use_profile_matcher = field_kind is not None and not w["saved"]
         if state.get("hasValue"):
             sel_idx = state.get("selectedIndex")
             sel_text = str(state.get("selectedText") or "").strip()
-            idx = _match_profile_option(field_kind, opts, F) if use_profile_matcher else _answer_desc(w, opts, F, job, ask)
+            idx = _match_profile_option(field_kind, opts, own) if use_profile_matcher else _answer_desc(w, opts, F, job, ask)
             if idx is None:
-                idx = _match_school_other(field_kind, opts, F, w["required"], w["label"])
+                idx = _match_school_other(field_kind, opts, own, w["required"], w["saved"])
             if idx is not None and (idx == sel_idx or _fold_alnum(opts[idx]["text"]) == _fold_alnum(sel_text)):
                 kit.mark(loc)
                 continue
@@ -804,18 +812,17 @@ def prepare(kind, scope, F: dict, job: dict, ask=None) -> list:
                     if w["required"]:
                         missing.append(w["label"])
                         opts_map[w["label"]] = _select_labels(opts)
-            else:
+            elif w["required"]:  # an optional choice that can not be taken back is compared by the generic filler
                 kit.mark(loc)
-                if w["required"]:
-                    missing.append(w["label"])
-                    opts_map[w["label"]] = _select_labels(opts)
+                missing.append(w["label"])
+                opts_map[w["label"]] = _select_labels(opts)
             continue
         if not use_profile_matcher:
             # Handle sentinel placeholders (like value="-1") that the generic collector would treat as prefilled.
             if state.get("selectedValue"):
                 idx = _answer_desc(w, opts, F, job, ask)
                 if idx is None:
-                    idx = _match_school_other(field_kind, opts, F, w["required"], w["label"])
+                    idx = _match_school_other(field_kind, opts, own, w["required"], w["saved"])
                 if idx is not None:
                     ok = _select_native_option(loc, idx, opts[idx]["text"])
                     kit.mark(loc)
@@ -833,9 +840,9 @@ def prepare(kind, scope, F: dict, job: dict, ask=None) -> list:
                     opts_map[w["label"]] = _select_labels(opts)
             continue
         ok = False
-        idx = _match_profile_option(field_kind, opts, F)
+        idx = _match_profile_option(field_kind, opts, own)
         if idx is None:
-            idx = _match_school_other(field_kind, opts, F, w["required"], w["label"])
+            idx = _match_school_other(field_kind, opts, own, w["required"], w["saved"])
         if idx is not None:
             ok = _select_native_option(loc, idx, opts[idx]["text"])
         kit.mark(loc)
@@ -847,14 +854,15 @@ def prepare(kind, scope, F: dict, job: dict, ask=None) -> list:
         "input:not([role=combobox]):not([type=hidden]):not([type=checkbox]):not([type=radio])"
         ":not([type=file]):not([type=submit]):not([type=button]):not([type=reset]):not([type=image])",
     ):
-        if w["id"].startswith("iti") or not _is_end_date_year(w) or str(w.get("value") or "").strip():
+        if w["id"].startswith("iti") or not _is_end_date_year(w):
             continue
-        if _has_saved_qa(w["label"], F):
+        own = _read_answers(w, "grad_year", F, job)
+        if w["saved"]:
             continue
         loc = kit.at(scope, w)
         if not _in_education_block(loc):
             continue
-        grad_year = _profile_value("grad_year", F)
+        grad_year = _profile_value("grad_year", own)
         if not grad_year:
             continue
         try:
@@ -865,7 +873,14 @@ def prepare(kind, scope, F: dict, job: dict, ask=None) -> list:
             continue
         if info.get("disabled") or info.get("readOnly"):
             continue
-        val = grad_year[:info["maxLength"]] if info.get("maxLength") else grad_year
+        val = grad_year
+        if info.get("maxLength") and info["maxLength"] < len(val):  # "24" for 2024; a year is never cut to its first digits
+            if info["maxLength"] != 2:
+                continue
+            val = val[-2:]
+        if str(w.get("value") or "").strip() == val:
+            kit.mark(loc)
+            continue
         try:
             loc.fill(val, timeout=4000)
             if norm(loc.input_value()) == norm(val):

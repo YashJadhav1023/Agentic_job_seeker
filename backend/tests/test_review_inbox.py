@@ -83,7 +83,7 @@ def test_reopen_only_for_a_missing_timeout_question_with_proof_of_no_submission(
 
 def test_need_categories_priority_sorting_and_latest_task_only():
     # Job 1: earlier task was failed, latest task is applied -> excluded from inbox
-    j1 = _add_job(1)
+    j1 = _add_job(1, title="Another role")  # the same role applied to elsewhere would be reported on every card
     _add_task(j1, state="failed", result={"status": "error", "reason": "boom"}, updated_at="2026-12-16T08:00:00+05:30", batch_id="b1a")
     _add_task(j1, state="applied", result={"status": "applied"}, updated_at="2026-12-16T09:00:00+05:30", batch_id="b1b")
 
@@ -104,13 +104,13 @@ def test_need_categories_priority_sorting_and_latest_task_only():
               updated_at="2026-12-16T09:15:00+05:30")
 
     # Job 5: check_sent (form_unconfirmed)
-    j5 = _add_job(5)
+    j5 = _add_job(5, title="Third role")
     _add_task(j5, state="form_unconfirmed",
               result={"status": "unconfirmed", "submission_attempted": True, "reason": "No confirmation shown"},
               updated_at="2026-12-16T09:20:00+05:30")
 
     # Job 6: company_site (no_form)
-    j6 = _add_job(6)
+    j6 = _add_job(6, title="Site role")
     _add_task(j6, state="needs_review",
               result={"status": "no_form", "reason_code": "company_site_manual", "reason": "Apply on company site"},
               updated_at="2026-12-16T09:25:00+05:30")
@@ -121,7 +121,7 @@ def test_need_categories_priority_sorting_and_latest_task_only():
               updated_at="2026-12-16T09:30:00+05:30")
 
     # Job 8: resume_not_selected is an error (R-24), newer than job 7: newest-first within the same need
-    j8 = _add_job(8)
+    j8 = _add_job(8, title="Fourth role")
     _add_task(j8, state="needs_review",
               result={"status": "error", "reason_code": "resume_not_selected", "reason": "Resume not selected"},
               updated_at="2026-12-16T09:45:00+05:30")
@@ -504,7 +504,7 @@ def test_timeout_answer_pending_saves_question_and_links_in_review_inbox():
     by_job = {i["job_id"]: i for i in review_inbox.items()}
     qs = by_job[jid]["questions"]
     assert len(qs) == 1
-    assert "software as a service" in qs[0]["question"].lower()
+    assert qs[0]["question"] == "Skill experience years: saas"  # one shared row for every SaaS wording
     assert by_job[jid]["display"]["state"] == "requires_input"
 
 

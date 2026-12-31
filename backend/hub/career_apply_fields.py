@@ -5,7 +5,7 @@ Pure functions (unit tested). career_apply re-exports every name.
 from __future__ import annotations
 
 import re
-from master_profile_facts import apply_master_facts
+from master_profile_facts import answer_rules, apply_master_facts
 from screening_answers import BOOL_FIELDS, month_skill, skill_key, skill_question, skill_threshold, total_threshold, number
 
 
@@ -124,18 +124,15 @@ def branch_of(degree: str) -> str:
     return re.sub(r"\s+", " ", s).strip()
 
 
-def best_overlap(options: list, value: str):
-    """Option sharing the most words with value (at least one), fewest extra words on a tie. For branch / stream lists."""
-    want = {w for w in re.findall(r"[a-z]+", norm(value)) if len(w) > 2 and w not in STOPWORDS and w != "engineering"}
-    best, key = None, None
-    for i, o in enumerate(options):
-        if o.get("placeholder"):
-            continue
-        words = set(re.findall(r"[a-z]+", norm(o.get("text", ""))))
-        hit = len(want & words)
-        if hit and (key is None or (hit, -len(words)) > key):
-            best, key = i, (hit, -len(words))
-    return best
+def _wish(profile: dict, name: str):
+    """A yes/no preference of the owner from `answer_rules` or `screening`; None when he never said."""
+    for section in ("answer_rules", "screening"):
+        said = norm(_as_dict(profile.get(section)).get(name))
+        if said in ("true", "yes", "1", "on"):
+            return True
+        if said in ("false", "no", "0", "off"):
+            return False
+    return None
 
 
 def facts(profile: dict, resume_text: str = "") -> dict:
@@ -157,7 +154,7 @@ def facts(profile: dict, resume_text: str = "") -> dict:
         "headline": a.get("headline", ""), "years": a.get("experience_years", ""),
         "relocate": str(a.get("willing_to_relocate", "")), "company": exp.get("current_company", ""),
         "title": exp.get("current_title", ""), "expected_ctc": comp.get("expected_ctc_inr"),
-        "current_ctc": comp.get("current_ctc_inr"), "min_ctc": comp.get("min_ctc_inr"),
+        "current_ctc": comp.get("current_ctc_inr"), "current_fixed_ctc": comp.get("current_fixed_ctc_inr"), "min_ctc": comp.get("min_ctc_inr"),
         "notice_days": comp.get("notice_period_days"),
         "serving_notice": comp.get("serving_notice"),
         "last_working_day": comp.get("last_working_day"),
@@ -193,7 +190,13 @@ def facts(profile: dict, resume_text: str = "") -> dict:
     for k in (*BOOL_FIELDS, "earliest_start_date", "work_mode", "willing_to_travel_percent",
               "nationality", "how_did_you_hear", "languages", "reason_for_change"):
         f[k] = s.get(k)
+    f["driving_licence"] = s.get("driving_licence")
     apply_master_facts(f)
+    # How the owner decided cases a fact alone does not settle, and what he wants done on employer sites. Missing = he is asked.
+    f["answer_rules"] = answer_rules(profile)
+    for choice in ("replace_old_resume", "follow_company"):
+        wish = f["answer_rules"].get(choice)
+        f[choice] = wish if wish is not None else _wish(profile, choice)
     if not f["cover_note"] and name:
         bits = [f"Hello, I am {name}" + (f", a {f['headline']}" if f["headline"] else "") +
                 (f" with {f['years']} years of experience" if f["years"] else "") + "."]
@@ -251,7 +254,7 @@ NO_LLM = {"captcha", "first", "last", "name", "middle", "email", "phone", "linke
           "work_auth", "sponsorship", "adult", "prev_employee", "relocate", "hear", "years", "skill_years",
           "preferred_locations", "can_join_immediately", "notice_negotiable", "serving_notice", "last_working_day", "earliest_start_date",
           "work_mode", "willing_to_travel_percent", "shift_ok", "night_shift_ok", "nationality",
-          "languages", "reason_for_change", "has_valid_passport", "relocate_and_shifts", "full_time_interest", "language_skill", "f2f_interview"}
+          "languages", "reason_for_change", "has_valid_passport", "relocate_and_shifts", "full_time_interest", "language_skill", "f2f_interview", "based_in"}
 
 SHIFT_WORK = (r"shifts\b|(?:rotational|rotating|flexible|night|day|evening|general|uk|us|late|early|morning|afternoon) shift\b"
               r"|\bshift (?:timings?|hours|schedules?|work|basis|patterns?|duty|duties)\b|\bwork(?:ing)? (?:in )?(?:a |the )?shift\b")
@@ -279,7 +282,7 @@ SCREENING_RULES = [
     ("notice_negotiable", re.compile(r"notice(?: period)?.{0,30}negotiab|negotiab.{0,20}notice")),
     ("last_working_day", re.compile(r"^(?:(?:what is|what was|when is|when was) (?:your )?)?last working (?:day|date)[? :*]*$")),
     ("can_join_immediately", re.compile(r"(?:can|could|able to|available to|ready to|willing to|i can) .{0,15}(?:join|start)(?: work)? (?:immediately|right away)|immediate joiner")),
-    ("earliest_start_date", re.compile(r"(?:earliest|available|preferred|expected|potential) (?:start|joining) date|(?:date|day) (?:can|could) you (?:start|join)|(?:joining|start) date")),
+    ("earliest_start_date", re.compile(r"(?:earliest|available|preferred|expected|potential|desired) (?:start|joining) date|(?:date|day) (?:can|could) you (?:start|join)|(?:joining|start) date")),
     ("work_mode", re.compile(r"(?:prefer(?:red)?|desired|what).{0,20}(?:work mode|work arrangement|working model|work setup|work location type)|\bwork mode\b")),
     ("willing_to_travel_percent", re.compile(r"(?:percent(?:age)?|%|how much).{0,45}travel|travel.{0,45}(?:percent(?:age)?|%)")),
     ("night_shift_ok", re.compile(r"(?:willing|able|available|comfortable|okay|can you|i can|i am).{0,45}night shifts?")),
@@ -291,7 +294,7 @@ SCREENING_RULES = [
 ]
 
 
-DEMOGRAPHIC_RX = re.compile(r"gender|\bsex\b|race|ethnic|veteran|disabilit|sexual orientation|pronoun|religio|caste|marital|"
+DEMOGRAPHIC_RX = re.compile(r"gender|\bsex\b|\brace\b|racial|ethnic|veteran|disabilit|sexual orientation|pronoun|religio|caste|marital|"
                             r"date of birth|\bdob\b|\bage\b|nationality|citizenship status|transgender", re.I)
 DECLINE_RX = re.compile(r"decline|prefer not|do not wish|don'?t wish|not (wish|want) to|rather not|choose not|not to (say|answer|disclose|identify)|"
                         r"no response|not specified|undisclosed", re.I)
@@ -313,7 +316,25 @@ PHONE_CODE_RX = re.compile(r"(?:phone|mobile|telephone|cell)(?:[\s_-]*(?:number|
                            r"\b(?:dial(?:ling|ing)? code|calling code|indicatif|(?:länder|landes)?vorwahl|"
                            r"c[oó]digo (?:de|do) pa[ií]s|c[oó]digo telef[oó]nico|prefisso(?: internazionale| telefonico)?|"
                            r"landnummer|landcode)\b|国番号|國碼|国家区号|國家區號")
+# Questions about other people: no fact about the candidate answers them ("first degree/blood relatives", "family members").
+_RELATIVES_RX = re.compile(r"\brelatives?\b|\bblood relat|\bfamily members?\b|\bnext of kin\b|\bin-laws?\b")
+# "To what degree", "degree of comfort", "first degree relation": a measure, not an education.
+_NOT_EDUCATION_RX = re.compile(r"\bto (?:what|which|any|some) degree\b|\b(?:first|second|third|1st|2nd|3rd)[ -]degree (?:relat|cousin|connection|kin)\w*|"
+                               r"\bdegree of (?:relat\w*|kinship|travel\w*|comfort|confidence|familiarity|fluency|proficiency|expertise|experience|"
+                               r"knowledge|interest|autonomy|flexibility|involvement|responsibility)\b|\bof course\b")
 _MIN_SALARY = r"(?:min(?:imum)?\.?|lowest)"
+ADULT_RX = re.compile(r"(at least|over|above) (the age of )?18|18 years|legal age|\b18 ?(\+|(or|and) (older|over|above)\b)")
+_ADULT_PHRASE_RX = re.compile(r"\b18\b(?: years?)?(?: old| of age)?(?: ?\+| (?:or|and) (?:older|over|above|up)\b)?(?: years?)?(?: old| of age)?")
+_MORE_THAN_ADULT_RX = re.compile(r"\b(?:and|but|with|under|below|younger|less than|not|no|until|when|gender|race|disabilit\w*|veteran|nationality|"
+                                 r"consent|agree|accept|authori[sz]\w*|eligible|sponsor\w*|visa|citizen\w*|licen[cs]\w*|relocat\w*|convict\w*)\b|&")
+
+
+def adult_only(label: str) -> bool:
+    """The question asks for adulthood and nothing else: "over 18 and authorized to work in the US" is two questions, and
+    "under 18" is the opposite one. The profile's 18+ fact answers neither."""
+    return not _MORE_THAN_ADULT_RX.search(_ADULT_PHRASE_RX.sub(" ", norm(label)))
+
+
 RULES = [
     ("demographic", DEMOGRAPHIC_RX),
     ("resume", re.compile(r"resume|\bcv\b|curriculum")),
@@ -341,9 +362,10 @@ RULES = [
     ("work_auth", re.compile(r"(legally |currently )?(authori[sz]ed|eligible|permitted|right|allowed) to work|work (permit|authori[sz]ation)|work in (india|the country)")),
     ("sponsorship", re.compile(r"sponsor|visa")),
     ("relocate", RELOCATE_RX),
-    ("adult", re.compile(r"(at least|over|above) 18|18 years|legal age")),
-    ("prev_employee", re.compile(r"(previously|ever|formerly) (been )?(employed|worked)|worked (for|at|with) us|former employee")),
-    ("hear", re.compile(r"how did you (hear|find|learn)|where did you (hear|find)|source of|referr?ed by|referral")),
+    ("adult", ADULT_RX),
+    ("prev_employee", re.compile(r"(previously|ever|formerly) (been )?(employed|worked)|worked (for|at|with) us|former employee|"
+                                r"\bhave you (been )?(worked|employed) (for|at|by) .{1,80}\b(in the past|before|previously)\b|\bex[- ][\w&. -]{2,40} employee\b")),
+    ("hear", re.compile(r"how did you (first )?(hear|find|learn|discover|come (across|to know)|get to know)|(application|referral|job) source\b|where did you (hear|find)|source of|referr?ed by|referral")),
     ("degree_level", re.compile(r"highest (level of )?(education|qualification|degree)|education level|qualification")),
     ("branch", re.compile(r"\bbranch\b|speciali[sz]ation|\bstream\b|\bmajor\b|field of study|discipline")),
     ("degree", re.compile(r"degree|course")),
@@ -372,6 +394,22 @@ _FILE_DOC_RULES = [
     ("portfolio", re.compile(r"\b(?:portfolio|case\s+study|architecture\s+(?:pdf|doc))\b", re.I)),
     ("cover_letter", re.compile(r"\bcover[\s_-]*letter\b", re.I)),
 ]
+
+
+# The names of the two documents in every language the forms are read in, written without accents. The name decides, not
+# the wording around it: "Lebenslauf", "Ihr Lebenslauf (PDF)", "Sube tu currículum vitae".
+_RESUME_DOC = (r"resume|\bcv\b|\bcurricul(?:um|o|os)\b|\bvitae\b|\bbio[ -]?data\b|lebenslauf|hoja de vida|zyciorys|zivotopis|\bozgecmis\b|"
+               r"बायोडाटा|बायोडेटा|रिज्यूमे|रेज़्यूमे|履歴書|職務経歴書|レジュメ|简历|簡歷|履歷|이력서|резюме")
+_COVER_DOC = (r"cover\s*letter|covering\s*letter|motivation(?:al)? letter|motivationsschreiben|anschreiben|bewerbungsschreiben|lettre de motivation|"
+              r"carta de (?:presentacion|motivacion|apresentacao|motivacao)|lettera (?:di (?:presentazione|motivazione)|motivazionale)|"
+              r"motivatiebrief|sollicitatiebrief|list motywacyjny|कवर लेटर|आवरण पत्र")
+_OTHER_DOC = (r"zeugnis|\bausweis|personalausweis|reisepass|passeport|pasaporte|passaporte|paszport|paspoort|certificad|certificat[is]?\b|certificaz|certyfikat|"
+              r"swiadectw|\bfotos?\b|bewerbungsfoto|fotografia|lichtbild|\bdiplom")
+
+
+def _without_accents(text: str) -> str:
+    import unicodedata
+    return "".join(c for c in unicodedata.normalize("NFKD", text.replace("ł", "l").replace("ı", "i")) if not unicodedata.combining(c))
 
 
 def file_doc_intent(label: str) -> str:
@@ -414,16 +452,14 @@ def intent(d: dict) -> str | None:
         # be attached to a cover letter, identity document or unrelated attachment slot.
         raw = " ".join(str(d.get(k) or "") for k in ("label", "name", "id"))
         b = norm(re.sub(r"([a-z])([A-Z])", r"\1 \2", raw).replace("_", " ").replace("-", " "))
-        if re.search(r"cover\s*letter", b):
+        b = f"{_without_accents(b)} {b}"  # both spellings: in Hindi a "mark" is part of the letter
+        if re.search(rf"(?:{_RESUME_DOC})\s*(?:\(.{{0,20}}\)\s*)?(?:and|&|\+|,|/|und|sowie|et|y|e|en|i|oraz|और)\s*(?:an? |your |ihr |votre |tu |su |il tuo )?(?:{_COVER_DOC})", b):
+            return "resume"  # one slot for both documents
+        if re.search(_COVER_DOC, b):
             return "cover_file"
-        if re.search(r"\b(passport|identity|certificate|transcript|photograph|photo|portfolio)\b", b):
+        if re.search(r"\b(?:passport|identity|certificate|transcript|photograph|photo|portfolio)\b|" + _OTHER_DOC, b):
             return None
-        from question_english import field_intent
-        if field_intent(d.get("label")) == "resume":
-            return "resume"
-        if re.search(r"resume|résumé|\bcv\b|curriculum", b):
-            return "resume"
-        return None
+        return "resume" if re.search(_RESUME_DOC, b) else None
     if d.get("kind") == "checkbox":
         if re.fullmatch(r"send (?:emails?|sms messages?|whatsapp(?: messages?)?)", norm(d.get("label")).strip("* ")):
             return "marketing"
@@ -454,8 +490,8 @@ def intent(d: dict) -> str | None:
     if re.fullmatch(r"zip\s*[:*]?", label):
         return "postal_code"
     # A request for an example is a writing task, even if it says "experience with AWS".
-    if (re.match(r"^(?:please )?(?:briefly )?(?:describe|explain|summari[sz]e|tell us about) your "
-                 r"(?:(?:work |professional |hands.on )?experience (?:with|in|on|using) |current (?:role|job|position)\b)", label)
+    if (re.match(r"^(?:please )?(?:briefly )?(?:describe|explain|outline|summari[sz]e|tell us about) your (?:own )?"
+                 r"(?:(?:(?:work|professional|hands.on|practical|relevant) )*(?:experience|knowledge) (?:with|in|on|using|of) |current (?:role|job|position)\b)", label)
             and not re.search(r"\b(?:years?|yrs?|months?|duration|how long)\b", label)):
         return None
     if total_threshold(label) or re.fullmatch(r"(?:what is your )?(?:total|overall)(?: work| professional)? experience \(?(?:in )?months?\)?[?* ]*", label):
@@ -466,6 +502,14 @@ def intent(d: dict) -> str | None:
         return "relocate_and_shifts"
     # These specific questions must beat generic demographic, date and location
     # rules, but not reinterpret unrelated compound legal/consent questions.
+    if ADULT_RX.search(label) and re.search(r"^(?:are you|i am|i confirm|you are|do you confirm)\b", label) and adult_only(label):
+        return "adult"  # "18 years of age" is not a question about the exact age
+    if re.search(r"\b(?:require|need)\b.{0,40}\bsponsor\w* to work in\b", label):
+        return "sponsorship"
+    if (re.search(r"\bstart date\b", label) and re.search(r"\b(?:previous|last|recent|current) (?:job|role|position|employe\w*|company)\b|"
+                                                          r"\b(?:employment|education|school|degree|university|college|course)\b", label)
+            and not re.search(r"\b(?:earliest|available|preferred|expected|desired)\b", label)):
+        return None  # a date from the work or study history, not when the candidate can start
     screening = _screening_intent(label)
     if screening is not None:
         return screening
@@ -473,8 +517,11 @@ def intent(d: dict) -> str | None:
     has_notice_period = any(rx.search(b_no_legal) for n, rx in RULES if n == "notice")
     if LEGAL_NOTICE_RX.search(b) and CONSENT_RX.search(b) and not has_notice_period:
         return "consent"
+    about_relatives = bool(_RELATIVES_RX.search(label))
     for name, rx in RULES:
-        target = b_no_legal if name == "notice" else b
+        if name != "demographic" and about_relatives:
+            return None
+        target = b_no_legal if name == "notice" else _NOT_EDUCATION_RX.sub(" ", b) if name == "degree" else b
         if name == "email" and d.get("type") == "email":
             return name
         if rx.search(target):
@@ -493,7 +540,9 @@ def parse_days(text: str):
     m = re.search(r"(\d+(?:\.\d+)?)\s*(day|week|month|mo\b|yr|year)", t)
     if not m:
         m2 = re.fullmatch(r"\D*(\d+)\D*", t)
-        return int(m2.group(1)) if m2 else None
+        # "3 Monate": a unit this table does not know is not a number of days.
+        known = r"(?:notice|period|official|serving|within|less|fewer|more|than|up|to|over|under|above|below|or|and|max|maximum|about|approx)"
+        return int(m2.group(1)) if m2 and not re.search(r"[^\W\d_]", re.sub(rf"\b{known}\b", "", t)) else None
     n, unit = float(m.group(1)), m.group(2)
     return n * {"day": 1, "week": 7, "month": 30, "mo": 30, "yr": 365, "year": 365}[unit]
 
@@ -513,39 +562,6 @@ def parse_years_range(text: str):
     if m:
         return float(m.group(1)), float(m.group(1))
     return None
-
-
-def pick_option(options: list, wants: list):
-    """Index of the option that best matches the first want. Options: [{'text','value'?,'placeholder'?}]."""
-    texts = [norm(o.get("text", "")) for o in options]
-    ok = [i for i, o in enumerate(options) if not o.get("placeholder") and texts[i]]
-    for w in wants:
-        w = norm(w)
-        if not w:
-            continue
-        cw = re.sub(r"[^a-z0-9]", "", w)
-        for test in (lambda t: t == w, lambda t: bool(cw) and re.sub(r"[^a-z0-9]", "", t) == cw,
-                     lambda t: t.startswith(w + " ") or t.startswith(w + ",") or t.startswith(w + "-"),
-                     lambda t: re.search(r"\b" + re.escape(w) + r"\b", t) is not None):
-            for i in ok:
-                if test(texts[i]):
-                    return i
-    return None
-
-
-def nearest_numeric(options: list, value: float, parse):
-    best, best_gap = None, None
-    for i, o in enumerate(options):
-        if o.get("placeholder"):
-            continue
-        r = parse(o.get("text", ""))
-        if r is None:
-            continue
-        lo, hi = (r if isinstance(r, tuple) else (r, r))
-        gap = 0 if lo <= value <= hi else min(abs(value - lo), abs(value - hi))
-        if best_gap is None or gap < best_gap:
-            best, best_gap = i, gap
-    return best
 
 
 _FOREIGN_CURRENCY_RX = re.compile(
@@ -618,5 +634,3 @@ def money(value, label: str, job: dict | None = None, location: str = "", countr
     return str(int(v))
 
 
-def yesno(text_options: list, yes: bool):
-    return pick_option(text_options, ["yes", "y", "true"] if yes else ["no", "n", "false"])

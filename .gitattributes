@@ -1,0 +1,5 @@
+# Shell scripts and the pinned tool list run on Linux and in Git Bash: CRLF breaks them ("invalid option name").
+*.sh        text eol=lf
+tools.lock  text eol=lf
+# Patches must reach `git apply` byte for byte.
+*.patch     -text

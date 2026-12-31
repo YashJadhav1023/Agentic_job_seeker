@@ -51,11 +51,12 @@ def test_compound_skill_question_uses_the_answer_saved_for_it():
     assert ca.decide(_field(q), F, {"company": "Acme"})[:2] == ("fill", "3")
 
 
-def test_compound_skill_question_without_a_saved_answer_can_still_ask_the_model():
+def test_compound_skill_question_without_a_saved_answer_asks_the_owner_not_a_model():
+    # changed on purpose (contract 4.6): a number of years no line of the profile proves is never taken from a model
     asked = []
     act, val, note = ca.decide(_field("Years of experience with Spring Boot and Microservices *"), {"qa": {}}, {},
                                ask=lambda q, o, k: asked.append(q) or "2")
-    assert (act, val, note) == ("fill", "2", "llm") and asked
+    assert (act, val) == ("unresolved", None) and not asked
 
 
 def test_saved_answer_must_match_an_option():

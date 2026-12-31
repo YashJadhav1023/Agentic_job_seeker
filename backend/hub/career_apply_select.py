@@ -75,6 +75,11 @@ def eligible(profile: dict, ids: list | None = None, limit: int | None = None, d
         attempts = {r[0]: (r[1], r[2]) for r in db.execute("SELECT job_id, COUNT(*), MAX(at) FROM form_attempts WHERE dry=0 GROUP BY job_id")}
         blocked_urls = {r[0] for r in db.execute(
             "SELECT url FROM applications WHERE status IN ('applied','already_applied','unconfirmed')")}
+        import selected_apply
+        # Its questions were answered since: attempts made without those answers no longer count.
+        for jid, before in selected_apply.answers_reopened(db).items():
+            n, last = attempts.get(jid, (0, ""))
+            attempts[jid] = (n - before, last) if n > before else (0, "")
     import autopilot
     out, seen_companies = [], set()
     location_holds = []

@@ -132,6 +132,9 @@ def test_index_updates_on_edit_and_stale_hits_cannot_supply_answers(memory):
 
 def test_partial_authorization_map_keeps_legacy_country_rule(memory):
     f = {"work_auth": {"Japan": "Yes", "Canada": "No"}}
+    # changed on purpose (contract 10.3): "No" for a country the profile does not name needs the owner's rule
+    assert decide_question("Authorized to work in Germany?", ["Yes", "No"], f) is None
+    f["answer_rules"] = {"sponsorship_needed_outside_authorized_countries": True}
     assert decide_question("Authorized to work in Canada?", ["Yes", "No"], f) == "No"
     assert decide_question("Authorized to work in Japan?", ["Yes", "No"], f) == "Yes"
     assert decide_question("Authorized to work in Germany?", ["Yes", "No"], f) == "No"
@@ -140,15 +143,16 @@ def test_partial_authorization_map_keeps_legacy_country_rule(memory):
 
 
 def test_semantic_config_switch_and_failure_fall_back(memory, monkeypatch):
-    form_qa.remember("Highest education qualification", "Bachelor's")
+    # Only the index can link these two; "highest degree" wordings are one known form and need no index.
+    form_qa.remember("Preferred code editor", "Vim")
     monkeypatch.setattr(core, "load_profile", lambda: {"smart_answers": {"enabled": False}})
-    assert decide(field("What is your highest degree?"), {}, {})[0] == "unresolved"
+    assert decide(field("Which code editor do you use at work?"), {}, {})[0] == "unresolved"
     assert memory[1] == []
     monkeypatch.setattr(core, "load_profile", lambda: {"smart_answers": {"enabled": True}})
     def unavailable(*args, **kwargs):
         raise RuntimeError("index unavailable")
     monkeypatch.setattr(smart_memory, "search_similar", unavailable)
-    assert decide(field("What is your highest degree?"), {}, {})[0] == "unresolved"
+    assert decide(field("Which code editor do you use at work?"), {}, {})[0] == "unresolved"
 
 
 def test_sensitive_exact_answer_is_still_reused(memory):
@@ -166,6 +170,32 @@ def test_promoted_language_level_resolves_common_question_without_memory(memory)
     assert memory[1] == []
 
 
-def test_legacy_visa_intent_is_unchanged(memory):
+def test_a_visa_he_holds_is_not_read_from_his_sponsorship_answer(memory):
+    # changed on purpose: "needs no sponsorship" says nothing about a visa he may hold; the old "No" was a guess
     assert decide(field("Do you currently hold a valid visa?", ("Yes", "No")), {"sponsorship": "No"}, {},
-                  ask=lambda *a: pytest.fail("profile decision unexpectedly called ask")) == ("choose", 1, "yes/no")
+                  ask=lambda *a: None)[0] == "unresolved"
+
+
+@pytest.mark.parametrize("asked,saved", [
+    ("What English proficiency level do your team members have?", "What is your English proficiency level?"), ("English test score", "What is your English proficiency level?"),
+    ("Does any member of your household hold a valid driving licence?", "Do you have a valid driving licence?"), ("What was your graduation CGPA?", "What was your graduation percentage?"),
+    ("What was your post graduation percentage?", "What was your graduation percentage?"), ("Graduation rank", "What was your graduation percentage?"),
+    ("Can you stand for long hours?", "Can you sit for long hours?"), ("Do you have access to a car?", "Do you own a car?")])
+def test_a_model_that_says_same_is_not_believed_when_a_word_is_left_over(monkeypatch, asked, saved):
+    monkeypatch.setattr(form_qa, "_model_picks", lambda q, rows, *a, **k: 0 if rows else None)
+    form_qa.remember(saved, "Yes", "Acme Sample", "Pune, India")
+    assert form_qa.semantic_match(asked, "Acme Sample", [], "text", "", "Pune, India", allow_model=True) is None
+    assert form_qa._model_may_not(form_qa._plain_question(asked), form_qa._plain_question(saved), asked, saved)
+
+
+@pytest.mark.parametrize("asked,saved", [("Is Ansible a tool you have worked with?", "Do you have experience with Ansible?"), ("Do you smoke cigarettes?", "Do you smoke?"),
+                                         ("Which blood group do you belong to?", "What is your blood group?"), ("Percentage scored in graduation", "What was your graduation percentage?")])
+def test_a_model_may_still_confirm_other_words_for_the_same_thing(asked, saved):
+    assert not form_qa._model_may_not(form_qa._plain_question(asked), form_qa._plain_question(saved), asked, saved)
+
+
+@pytest.mark.parametrize("question,everywhere", [("Are you willing to work night shifts?", True), ("Who is your current employer?", True), ("Reason for job change", True), ("What are your hobbies?", True),
+                                                 ("Are you willing to work night shifts for this role?", False), ("May we contact your current employer?", False), ("Why do you want to work for us?", False),
+                                                 ("Are you willing to travel for work to our US office?", False), ("Would you like to lead a team here?", False)])
+def test_a_question_about_him_is_reused_and_one_about_the_employer_is_not(question, everywhere):
+    assert form_qa.is_portable(question) is everywhere

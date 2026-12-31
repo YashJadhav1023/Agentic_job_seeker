@@ -7,17 +7,17 @@ from __future__ import annotations
 import json
 import re
 import unicodedata
+from dataclasses import replace
 
-from career_apply_fields import (DECLINE_RX, GENDER_RX, NO_LLM, SALARY_INTENTS, SKILL_EXP_RX, best_overlap, branch_of, degree_wants, digits,
-                                 intent, money, nearest_numeric, norm, parse_days, parse_years_range, pick_option, yesno)
-from career_apply_fields import (CURRENT_EMPLOYMENT_RX, DATA_CONSENT_RX, PHONE_CODE_RX, SCREENING_BOOLEAN_INTENTS,
-                                 has_calling_code_autocomplete)
-from locale_options import _NAMES, calling_code
-from screening_answers import (NEGATION_RX, month_skill, number, skill_question, skill_threshold,
-                               total_threshold, verified_skill_years, verified_skills)
+import question_meaning as qm
+from career_apply_fields import (PHONE_CODE_RX, branch_of, has_calling_code_autocomplete,
+                                 DATA_CONSENT_RX, NO_LLM, SALARY_INTENTS, SCREENING_BOOLEAN_INTENTS, _EXPLICIT_INR_UNIT_RX,
+                                 _FOREIGN_CURRENCY_RX, intent, norm)
+from locale_options import _NAMES, CITY_ALIAS, CITY_COUNTRY
+from screening_answers import NEGATION_RX, number, skill_question, skill_threshold, total_threshold, verified_skills
 
 
-MAX_LLM_QUESTIONS = 8
+MAX_LLM_QUESTIONS = 16
 
 _DATA_CONSENT_WORDING_RX = re.compile(
     r"\b(?:privacy (?:policy|notice)|data protection notice|terms (?:and conditions|of use)|gdpr|"
@@ -26,7 +26,7 @@ _DATA_CONSENT_WORDING_RX = re.compile(
     r"agree|consent|accept|acknowledge|in accordance with|according to|as (?:described|outlined|set out|stated) in|"
     r"hereby|to|the|and|of|my|me|you|your|this|that|its|by|in|with|a|an|i|have|read|understood)\b"
 )
-_APPLICATION_CONSENT_RX = re.compile(r"\bby (?:applying|submitting)\b|\bas part of (?:this|the|my|your) (?:job )?application\b")
+_APPLICATION_CONSENT_RX = re.compile(r"\bby (?:applying|submitting)\b|\bas part of (?:this|the|my|your) (?:job )?application\b")
 # B50 review: an unmarked box is ticked only when NOTHING but data-consent wording for this application remains
 # (an allowlist). Any other clause (work authorization, background check, talent pool, future roles) keeps it unticked.
 _APPLICATION_DATA_CONSENT_WORDING_RX = re.compile(
@@ -87,19 +87,8 @@ def _strip_privacy_policy_parties(label: str, company: str, job: dict | None = N
         out = re.sub(pat, "privacy policy", out)
     return out
 
-# Words that join a calling code to the number it belongs to ("Mobile number including dialling code").
-_FULL_PHONE_RX = re.compile(r"\b(?:n[uú]m\w*|incl\w*|with|avec|mit|con|com)\b|nummer|#|番号|号码|號碼|含")
 _BRACKETS_RX = re.compile(r"[(（\[][^)）\]]*[)）\]]")
 
-
-def _code_only_label(label: str) -> bool:
-    """'Dial code', 'Mobile phone country code', '国番号': the field takes only the calling code. A code named in
-    brackets ('Phone (with dialling code)') or joined to a number ('Teléfono con código de país') belongs to a
-    phone number field. A note in brackets after the code ('Dial code (no spaces)') describes the code field."""
-    match = PHONE_CODE_RX.search(label)
-    if not match or any(b.start() <= match.start() < b.end() for b in _BRACKETS_RX.finditer(label)):
-        return False
-    return not _FULL_PHONE_RX.search(_BRACKETS_RX.sub(" ", label[:match.start()] + " " + label[match.end():]))
 
 # Localized names of the countries candidates most often answer with (folded: no accents, lower case).
 COUNTRY_ALIASES = [
@@ -133,31 +122,64 @@ def fold(s) -> str:
 
 
 def match_option(options: list, answer: str):
-    """pick_option, plus localized forms: '+91'/'91' -> 'Inde (+91)', 'India' -> 'Inde', accents and mojibake ignored.
-    Returns None unless exactly one option is a confident match (never a guess)."""
+    """The one option that says the same as a saved or typed answer, or None (never a guess, never the first of several):
+    '+91'/'91' -> 'Inde (+91)', 'India' -> 'Inde', "Bachelor's degree" -> 'Bachelor'; accents and mojibake are ignored."""
     answer = str(answer or "").strip()
     from locale_options import match_locale_option
     handled, index = match_locale_option(options, answer, _unmojibake)
     if handled:
         return index
-    ok = [i for i, o in enumerate(options) if not o.get("placeholder") and fold(o.get("text", ""))]
+    ok = [i for i, o in enumerate(options) if not o.get("placeholder") and str(o.get("text") or "").strip()]
     code = re.fullmatch(r"\+?\s*(\d{1,4})", answer) or re.match(r"\+(\d{1,3})[\s-]", answer)
     if code and any(re.search(r"\+\s*\d", o.get("text", "")) for o in options):
         hits = [i for i in ok if re.search(r"\+\s*" + code.group(1) + r"(?!\d)", fold(options[i].get("text", "")))]
         return hits[0] if len(hits) == 1 else None
     if not answer:
         return None
-    i = pick_option(options, [answer])
+    texts = {i: norm(options[i].get("text", "")).rstrip(".") for i in ok}
+    word = norm(answer).rstrip(".")
+
+    def one(test):
+        hits = [i for i in ok if test(texts[i])]
+        return hits[0] if len(hits) == 1 else None
+    bare = re.sub(r"[^a-z0-9]", "", word)
+    exact = [i for i in ok if texts[i] == word]
+    if exact:
+        return exact[0] if len(exact) == 1 else None
+    i = one(lambda t: bool(bare) and re.sub(r"[^a-z0-9]", "", t) == bare)
+    if i is None:
+        i = qm.match(options, answer)
+    if i is None:  # a form in two languages: "Nie / No"
+        halves = [n for n in ok if word in re.split(r"\s+[/|]\s+", texts[n])]
+        if len(halves) > 1:
+            return None
+        i = halves[0] if halves else None
+    if i is not None:
+        return i
+    if not re.search(r"[^\W\d_]", word):
+        return None  # "5" is not "1-5": a number belongs to a range only by its unit
+    i = one(lambda t: re.match(re.escape(word) + r"(?: |,|-)", t) is not None)  # two that start alike do not say which
+    if i is not None or word in ("yes", "no"):
+        return i
+    if any(re.match(re.escape(word) + r"(?: |,|-)", t) for t in texts.values()):
+        return None
+    i = one(lambda t: re.search(r"\b" + re.escape(word) + r"\b", t) is not None and bool(NEGATION_RX.search(t)) == bool(NEGATION_RX.search(word)))
     if i is not None:
         return i
     a = fold(answer)
     names = next((g for g in COUNTRY_ALIASES if a in g), {a})
-    bare = {i: re.sub(r"\s*\+\s*\d+\s*", " ", fold(options[i].get("text", ""))).strip() for i in ok}
+    plain = {i: re.sub(r"\s*\+\s*\d+\s*", " ", fold(options[i].get("text", ""))).strip() for i in ok}
     for test in (lambda t: t in names, lambda t: any(t.startswith(n + " ") for n in names if len(n) > 3)):
-        hits = [i for i in ok if test(bare[i])]
+        hits = [i for i in ok if test(plain[i])]
         if len(hits) == 1:
             return hits[0]
-    return None
+    # "Bachelor's degree" is the option "Bachelor" or "Bachelors": the same level, never another one.
+    level = _LEVEL_RX.fullmatch(norm(answer))
+    hits = [i for i in ok if level and (m := _LEVEL_RX.fullmatch(norm(options[i].get("text", "")))) and m[1] == level[1]]
+    return hits[0] if len(hits) == 1 else None
+
+
+_LEVEL_RX = re.compile(r"(bachelor|master|associate|doctor)(?:['\u2019]?s?['\u2019]?|ate)(?: (?:degree|level))?")
 
 # English country names for authorization questions, independent of option localization.
 _AUTH_COUNTRIES = (
@@ -172,66 +194,16 @@ _AUTH_COUNTRIES = (
 _AUTH_ALIASES = {"usa": "united states", "united states of america": "united states",
                  "uk": "united kingdom", "great britain": "united kingdom", "uae": "united arab emirates",
                  "czech republic": "czechia"}
-_AUTH_CITY_COUNTRY = {
-    "london": "united kingdom", "manchester": "united kingdom", "edinburgh": "united kingdom",
-    "birmingham": "united kingdom", "bristol": "united kingdom", "cambridge": "united kingdom",
-    "paris": "france", "orleans": "france", "lyon": "france", "toulouse": "france", "nantes": "france",
-    "berlin": "germany", "munich": "germany", "munchen": "germany", "frankfurt": "germany",
-    "hamburg": "germany", "stuttgart": "germany",
-    "amsterdam": "netherlands", "rotterdam": "netherlands", "eindhoven": "netherlands", "utrecht": "netherlands",
-    "dublin": "ireland", "cork": "ireland",
-    "zurich": "switzerland", "geneva": "switzerland", "basel": "switzerland",
-    "madrid": "spain", "barcelona": "spain",
-    "milan": "italy", "rome": "italy", "turin": "italy",
-    "stockholm": "sweden", "gothenburg": "sweden",
-    "copenhagen": "denmark", "oslo": "norway", "helsinki": "finland", "brussels": "belgium",
-    "vienna": "austria", "warsaw": "poland", "krakow": "poland", "prague": "czechia", "lisbon": "portugal",
-    "bangalore": "india", "bengaluru": "india", "mumbai": "india", "navi mumbai": "india", "thane": "india",
-    "pune": "india", "hyderabad": "india", "chennai": "india", "delhi": "india", "new delhi": "india",
-    "noida": "india", "gurgaon": "india", "gurugram": "india", "kolkata": "india", "ahmedabad": "india",
-    "kochi": "india", "jaipur": "india", "indore": "india", "coimbatore": "india", "chandigarh": "india",
-    "tokyo": "japan", "osaka": "japan",
-    "singapore": "singapore", "dubai": "united arab emirates", "abu dhabi": "united arab emirates",
-    "sydney": "australia", "melbourne": "australia", "brisbane": "australia", "perth": "australia",
-    "toronto": "canada", "vancouver": "canada", "montreal": "canada", "ottawa": "canada",
-    "new york": "united states", "san francisco": "united states", "seattle": "united states",
-    "austin": "united states", "boston": "united states", "chicago": "united states",
-    "los angeles": "united states", "denver": "united states", "atlanta": "united states",
-}
-_NATIONALITY_COUNTRY = {
-    "indian": "india", "american": "united states", "british": "united kingdom", "uk": "united kingdom",
-    "canadian": "canada", "australian": "australia", "german": "germany", "french": "france",
-    "dutch": "netherlands", "irish": "ireland", "swiss": "switzerland", "spanish": "spain",
-    "italian": "italy", "swedish": "sweden", "danish": "denmark", "norwegian": "norway",
-    "finnish": "finland", "belgian": "belgium", "austrian": "austria", "polish": "poland",
-    "czech": "czechia", "portuguese": "portugal", "japanese": "japan", "singaporean": "singapore",
-    "emirati": "united arab emirates", "brazilian": "brazil", "mexican": "mexico",
-    "chinese": "china", "korean": "south korea", "pakistani": "pakistan", "bangladeshi": "bangladesh",
-    "sri lankan": "sri lanka", "nepali": "nepal", "nepalese": "nepal", "nigerian": "nigeria",
-    "kenyan": "kenya", "south african": "south africa", "filipino": "philippines",
-    "indonesian": "indonesia", "malaysian": "malaysia", "thai": "thailand", "vietnamese": "vietnam",
-}
-
-
-def _nationality_countries(value) -> set:
-    text = fold(value)
-    if not text:
-        return set()
-    found = _authorization_countries(text, profile=True)
-    for demonym, country in _NATIONALITY_COUNTRY.items():
-        if re.search(rf"\b{re.escape(demonym)}\b", text):
-            found.add(country)
-    return found
+# {city: country} from the one city table of the project, with the country as authorization questions name it.
+_AUTH_CITY_COUNTRY = {city: _AUTH_ALIASES.get(name, name) for city, code in
+                      {**CITY_COUNTRY, **{alias: CITY_COUNTRY[city] for alias, city in CITY_ALIAS.items() if city in CITY_COUNTRY}}.items()
+                      if (name := fold(_NAMES[code][0])) in _AUTH_COUNTRIES}
 _AUTH_COUNTRY_RX = re.compile(r"\b(?:" + "|".join(sorted(_AUTH_COUNTRIES, key=len, reverse=True)) + r")\b")
 _AMBIGUOUS_COUNTRY_NAMES = {"georgia", "jersey", "chad", "jordan", "guinea", "niger", "mali", "togo", "man"}
 _UNSUPPORTED_AUTH_NAMES = {fold(names[0]) for names in _NAMES.values()} - set(_AUTH_COUNTRIES)
 _UNSUPPORTED_AUTH_COUNTRY_RX = re.compile(
     r"\b(?:" + "|".join(re.escape(name) for name in sorted(_UNSUPPORTED_AUTH_NAMES)) + r")\b"
 )
-_RESIDENCE_AUTH_RX = re.compile(r"\b(?:country of residence|country where you live|your (?:home|current) country)\b")
-_WORK_MODE_RX = re.compile(r"\b(?:remote|hybrid|on ?site|wfh|work from home)\b")
-
-
 # "US" only where it names the country ("the US", "in US", "U.S."): "let us know" is a pronoun.
 _US_RX = re.compile(r"\bu s(?: a)?\b|\b(?:the|in|within)\s+us\b")
 _COMPANY_NOISE_RX = re.compile(r"\b(?:private|pvt|limited|ltd|llp|llc|inc|incorporated|corp|corporation|co|company|plc|"
@@ -246,96 +218,6 @@ def _authorization_countries(value, profile=False):
     if _US_RX.search(text) or (profile and re.search(r"\bus\b", text)):
         found.add("united states")
     return found
-
-
-def _target_countries(label: str, job: dict, residence: set, has_country: bool) -> tuple[set, str]:
-    """Return (target_countries, error_code) for work_auth and sponsorship checks."""
-    question = fold(label)
-    if _UNSUPPORTED_AUTH_COUNTRY_RX.search(question):
-        return set(), "unsupported"
-    asks_about_residence = bool(_RESIDENCE_AUTH_RX.search(question))
-    if asks_about_residence and re.search(r"\b(?:outside|other than|except|besides|apart from|beyond)\b", question):
-        return set(), "outside_residence"
-    countries = _authorization_countries(label)
-    if countries:
-        return countries, ""
-    if asks_about_residence:
-        return (residence, "") if has_country else (set(), "no_residence")
-    location = str(job.get("location") or "")
-    if any(_authorization_countries(note, profile=True) or _UNSUPPORTED_AUTH_COUNTRY_RX.search(fold(note))
-           for note in _BRACKETS_RX.findall(location)):
-        return set(), "unsupported"
-    # Match the entire final component so a state such as New Mexico cannot supply a country.
-    parts = _BRACKETS_RX.sub(" ", location).rsplit(",", 2)
-    last = fold(parts[-1])
-    country = _WORK_MODE_RX.sub(" ", last)
-    if len(parts) > 1 and last and not country.strip():
-        country = _WORK_MODE_RX.sub(" ", fold(parts[-2]))
-    country = " ".join(country.split()).removeprefix("the ")
-    if country in _UNSUPPORTED_AUTH_NAMES and country not in _AMBIGUOUS_COUNTRY_NAMES:
-        return set(), "unsupported"
-    if _AUTH_COUNTRY_RX.fullmatch(country) or country == "us" or _US_RX.fullmatch(country):
-        return _authorization_countries(country, profile=True), ""
-    # Only match city-only locations (e.g. "London", "London, Hybrid") so homonyms
-    # with a trailing state/province ("Dublin, CA", "London, ON") stay unresolved.
-    cleaned_parts = [
-        p for p in (
-            " ".join(_WORK_MODE_RX.sub(" ", fold(part)).split()).removeprefix("the ")
-            for part in _BRACKETS_RX.sub(" ", location).split(",")
-        )
-        if p
-    ]
-    if len(cleaned_parts) == 1 and cleaned_parts[0] in _AUTH_CITY_COUNTRY:
-        return {_AUTH_CITY_COUNTRY[cleaned_parts[0]]}, ""
-    return set(), ""
-
-
-# Free-text work authorization is trusted only as a plain positive statement ("Authorized to work in India and the
-# UK", "US citizen"). Wording with any negation, condition or visa term ("not in the UK", "need no sponsorship",
-# "India: yes, UK: no") cannot be read safely, so a question about a country it names is asked, never guessed.
-_PROSE_DOUBT_RX = re.compile(r"\b(?:not|no|never|without|cannot|can t|unable|except|only|need|needs|require|requires|"
-                             r"requiring|sponsor\w*|visa|permit|pending|expired?|previously|formerly|former|past|"
-                             r"used to|was|were|had|until|till|will|after|upon|soon|future|through|thru|valid|"
-                             r"validity|expir\w*|(?:19|20)\d\d)\b")
-# ...and it must state a current right to work, not just name a country.
-_PROSE_AFFIRM_RX = re.compile(r"\b(?:authori[sz]ed|eligible|permitted|allowed|citizen|citizenship|national|"
-                              r"permanent resident|green card|right to work)\b")
-
-
-def _prose_is_plain(text) -> bool:
-    folded = fold(text)
-    return ":" not in str(text or "") and bool(_PROSE_AFFIRM_RX.search(folded)) and not _PROSE_DOUBT_RX.search(folded)
-
-
-def _company_match(a, b):
-    """'same' when two names are one employer once legal and generic words are dropped ('Google India Pvt Ltd' and
-    'Google'), 'related' when they only share words ('Tech Mahindra' and 'Mahindra & Mahindra'), else None."""
-    wa, wb = (set(_COMPANY_NOISE_RX.sub(" ", fold(x)).split()) for x in (a, b))
-    if not wa or not wb:
-        return None
-    if wa == wb:
-        return "same"
-    return "related" if wa & wb else None
-
-
-_EMPLOYMENT_TYPES = r"full[- ]time|part[- ]time|intern(?:ship)?|contract(?:or)?|permanent|temporary|freelance"
-_EMPLOYMENT_TYPE_RX = re.compile(r"\b(?:" + _EMPLOYMENT_TYPES + r")\b")
-
-
-def _employment_target(label, job, current=False):
-    wording = r"\bcurrent(?:ly)?\s+(?:an?\s+)?(?:employee|employed|working)" if current else r"\b(?:worked|employed)"
-    named = re.search(wording + r" (?:for|at|with|by|of) (?:an? |the )?(.+?)"
-                      rf"(?=\s+(?:previously|before|in the past|as (?:an?|{_EMPLOYMENT_TYPES}))\b|[?*]|$)", label)
-    if named:
-        # "our company or any of its subsidiaries" names the hiring company: keep only the first part.
-        company = re.split(r"\s+(?:or|and|including)\s+(?:any\s+)?(?:of\s+)?(?:its|our|their)\b", named.group(1))[0]
-        company = re.sub(r"\s+company$", "", company).strip()
-        if company not in {"us", "our company", "our", "this company", "the company", "your company", "company"}:
-            return fold(company)
-    return fold(job.get("company"))
-
-
-_AFFILIATE_RX = re.compile(r"\b(?:subsidiar\w*|affiliat\w*|group compan\w*|sister compan\w*|parent compan\w*)\b")
 
 
 def _device_type_choice(d: dict) -> bool:
@@ -353,19 +235,10 @@ def _device_option(options, answer):
     return matches[0] if norm(answer) and len(matches) == 1 else None
 
 
-def _decision_intent(d: dict) -> str | None:
-    it = intent(d)
-    # Keep the shared "notice" category for saved questions. This particular wording asks for a boolean.
-    if it == "notice" and re.fullmatch(
-        r"(?:are you |is (?:the )?candidate )?(?:currently )?serving (?:a |your )?notice(?: period)?[? :*]*",
-        norm((d.get("label") or "").split("|")[0]),
-    ):
-        return "serving_notice"
-    if d.get("kind") not in ("file", "checkbox") and it in (None, "skills", "language_skill"):
-        from profile_promote import language_name
-        if language_name(d.get("label", "")):
-            return "language_skill"
-    return it
+def _yes_no_choices(opts: list) -> bool:
+    """Plain Yes and No. "Yes, 1-2 years" / "Yes, 3+ years" also ask how much, which a yes/no fact cannot answer."""
+    texts = [norm(o.get("text")).rstrip(".") for o in opts if not o.get("placeholder")]
+    return texts.count("yes") == texts.count("no") == 1
 
 
 def _checkbox_option_text(d: dict) -> str:
@@ -381,16 +254,6 @@ _AMBIGUOUS_OPTION_KEYS = frozenset({
     "yes", "no", "na", "n a", "not applicable", "prefer not to say",
     "decline", "decline to answer", "unknown",
 })
-
-
-def _saved_option_bool(opt_text: str, F: dict):
-    """Per-option saved Yes/No answer (pre-Build-46 checkbox card format) in F['qa']."""
-    import form_qa
-    k = form_qa.answer_key(opt_text)
-    if k in _AMBIGUOUS_OPTION_KEYS:
-        return None
-    ans = (F.get("qa") or {}).get(k)
-    return explicit_bool(ans) if ans is not None else None
 
 
 _ROLE_FILLER = {"engineer", "engineering", "senior", "junior", "associate", "lead", "specialist", "and", "the"}
@@ -416,6 +279,15 @@ def _own_role_years(label: str, F: dict):
     return years if 0 <= years <= 50 else None
 
 
+def _saved_option_bool(opt_text: str, F: dict, group: str = ""):
+    """Per-option saved Yes/No answer (pre-Build-46 checkbox card format)."""
+    import form_qa
+    if form_qa.answer_key(opt_text) in _AMBIGUOUS_OPTION_KEYS:
+        return None
+    answer = form_qa.saved(F, {"label": opt_text, "group": group}) or form_qa.saved(F, opt_text)
+    return explicit_bool(answer) if answer is not None else None
+
+
 def _saved_for_group(opt_text: str, group: str, F: dict) -> bool:
     """The option's saved answer was given under this group's prompt (shared labels such as two salary groups)."""
     import form_qa
@@ -426,6 +298,8 @@ def _saved_for_group(opt_text: str, group: str, F: dict) -> bool:
 def _with_group_saved_yes(F: dict, descs: list) -> dict:
     """Shallow copy of F annotated with each checkbox group's saved per-option 'Yes' choices."""
     groups = _group_checkbox_members(descs)
+    if twins := _twin_boxes(descs):
+        F = dict(F, _twin_boxes=twins, _box_answers=F.setdefault("_box_answers", {}))
     if not groups:
         return F
     import form_qa
@@ -442,7 +316,7 @@ def _with_group_saved_yes(F: dict, descs: list) -> dict:
             opt for m in members
             if (opt := _checkbox_option_text(m))
             and (form_qa.answer_key(opt) not in shared or _saved_for_group(opt, grp, F))
-            and _saved_option_bool(opt, F) is True
+            and _saved_option_bool(opt, F, grp) is True
         ]
         if yes_opts:
             saved_yes[grp] = {o.casefold() for o in yes_opts}
@@ -454,189 +328,1090 @@ def _with_group_saved_yes(F: dict, descs: list) -> dict:
     return out
 
 
+# ---------------------------------------------------------------- one decision for every form, chat and bot
+# The order is the same everywhere (contract 4.6, 4.7): the owner's own answer to exactly this question, a stored fact that
+# answers it completely, his answer to the same question in other words, the skill rules, a model whose answer is proven,
+# and then the owner. Each source answers for an empty box; reconcile() compares that with what the box holds now.
+_ACTS = ("fill", "select", "choose", "check", "uncheck")
+_NOTES = {"language_level": "language_skill", "notice": "notice", "years": "years", "relevant_years": "years", "hear": "source", "degree_level": "education",
+          "skill_years": "skill_years", "skill_presence": "skill experience", "skill_threshold": "skill threshold", "based_in": "current location"}
+_ABOUT_HIM_RX = re.compile(
+    r"(?:(?:your |a )?(?:cover(?:ing)? (?:letter|note)|motivation(?:al)? letter)(?: text)?|(?:any )?(?:additional|other) (?:information|comments?)|"
+    r"(?:is there )?anything else(?: (?:that )?you(?: would| d)? (?:want|like|wish) (?:us )?to (?:share|add|tell us|mention|know))?(?: with us)?|"
+    r"(?:please )?(?:tell us (?:a (?:bit|little) )?(?:more )?about|introduce) yourself|about (?:you|yourself|me)|"
+    r"(?:your )?(?:message|note) (?:to|for) (?:the |our )?(?:hiring (?:manager|team)|recruiter|employer|company|team))")
+_SKILLS_KEY = "skill experience years:"
+
+
+def need_of(d: dict) -> str:
+    """"yes", "no" or "unknown": must this field be answered? Older callers know only `required`."""
+    return str(d.get("need") or ("yes" if d.get("required") else "no"))
+
+
 def decide(d: dict, F: dict, job: dict, ask=None) -> tuple:
     """-> (action, value, note). action: fill | select | choose | check | uncheck | upload | skip | unresolved.
 
-    Saved answers can fill gaps in the profile except for salary, which needs a validated profile amount.
-    Captchas are NEVER auto-answered by saved answers, profile, rules, or the LLM."""
-    it = _decision_intent(d)
-    if it == "captcha":
+    The answer for an empty box, compared with the value that is in it. A question in another language, with a typo or an
+    abbreviation is read in English when it is not understood as written; consent is never read through a translation.
+    A captcha is never answered from anywhere but the owner."""
+    job = job or {}
+    if d.get("trap"):
+        return ("skip", None, "a field no person sees stays empty")
+    if intent(d) == "captcha":
         if d.get("captcha_answered") and str(d.get("value") or "").strip():
             return ("skip", None, "captcha answered by owner")
         return ("unresolved", None, "captcha requires owner input")
-    # Workday uses phoneNumber--extension. The parent id and type=tel can
-    # otherwise cause a second full phone number to be entered as an extension.
-    ext_full_label = d.get("label") or ""
-    ext_label = ext_full_label.split("|")[0].strip(" *:")
-    phone_ext_id = re.compile(r"(?:.*--)?(?:[a-z0-9_-]*phone(?:Number)?)[-_]*ext(?:ension)?", re.I)
-    if d.get("kind") in ("text", "tel") and (
-            d.get("autocomplete") == "tel-extension"
-            or phone_ext_id.fullmatch(d.get("id") or "")
-            or phone_ext_id.fullmatch(d.get("name") or "")
-            or re.fullmatch(r"(?:phone|telephone)(?: number)? ext(?:ension)?\.?(?: \(optional\))?", ext_label, re.I)
-            or ((d.get("type") == "tel" or re.search(r"\b(?:phone|telephone|tel)\b", ext_full_label, re.I))
-                and re.fullmatch(r"ext(?:ension)?\.?(?: \(optional\))?", ext_label, re.I))):
-        if str(d.get("value") or "").strip():
-            return "skip", None, "prefilled"
-        import form_qa
-        qa = F.get("qa") or {}
-        saved = qa.get(form_qa.answer_key(ext_full_label)) or qa.get(form_qa.answer_key(ext_label))
-        ext = str(saved).strip() if saved is not None else ""
-        raw_max = d.get("maxlength")
-        if isinstance(raw_max, int) and not isinstance(raw_max, bool) and raw_max > 0:
-            max_len = raw_max
-        elif isinstance(raw_max, str) and raw_max.strip().isascii() and raw_max.strip().isdigit() and int(raw_max.strip()) > 0:
-            max_len = int(raw_max.strip())
-        else:
-            max_len = 6
-        if ext and re.fullmatch(r"[0-9]{1,6}", ext) and len(ext) <= max_len:
-            return "fill", ext, "saved extension"
-        return ("unresolved" if d.get("required") else "skip"), None, "phone extension unknown"
-    # Checkbox belonging to a multi-select group: check this-run owner choices first, then saved group answer.
-    if d.get("kind") == "checkbox" and (d.get("group") or "").strip():
-        import form_qa
-        grp = d["group"].strip()
-        opt_text = _checkbox_option_text(d)
-        run_ans = (F.get("_group_answers") or {}).get((grp, opt_text))
-        if run_ans is not None:
-            yes = explicit_bool(run_ans)
-            if yes is not None:
-                return ("check" if yes else "uncheck", None, "owner group answer")
-        grp_saved = (F.get("qa") or {}).get(form_qa.answer_key(grp))
-        if grp_saved:
-            from attention import parse_multi_choices
-            chosen = parse_multi_choices(grp_saved, [opt_text]) if grp_saved.strip().casefold() == opt_text.casefold() else None
-            if chosen is None and str(grp_saved).strip().startswith("["):
-                try:
-                    parsed = json.loads(grp_saved)
-                    if isinstance(parsed, list) and all(isinstance(x, str) for x in parsed):
-                        return ("check" if any(x.strip().casefold() == opt_text.casefold() for x in parsed) else "uncheck",
-                                None, "saved group answer")
-                except (ValueError, TypeError):
-                    pass
-            elif chosen is not None:
-                return ("check", None, "saved group answer")
-        # Pre-Build-46 per-option saved answers (keyed by option text + company/scope).
-        # Skip ambiguous/shared labels so two groups with e.g. "Other" never share an answer.
-        shared_opts = F.get("_shared_group_options") or _AMBIGUOUS_OPTION_KEYS
-        opt_saved = (None if form_qa.answer_key(opt_text) in shared_opts and not _saved_for_group(opt_text, grp, F)
-                     else _saved_option_bool(opt_text, F))
-        grp_yes = (F.get("_group_saved_yes") or {}).get(grp)
-        if opt_saved is True:
-            return ("check", None, "saved option answer")
-        if grp_yes:
-            return ("uncheck", None, "saved option answer")
-        # Never auto-pick a salary range checkbox via semantic match or LLM.
-        if _group_salary_intent(grp):
-            return ("unresolved", None, "salary range requires owner choice")
-        # Apply single-checkbox rules (marketing opt-in, required privacy consent, profile screening booleans).
-        single = _decide(d, F, job)
-        if it == "marketing" or single[0] in ("check", "uncheck"):
-            return single
-        if d.get("checked"):
-            return ("skip", None, "prefilled")
-        if d.get("required"):
-            return ("unresolved", None, "checkbox group requires owner choice")
-        return ("skip", None, "optional checkbox")
-    out = _decide(d, F, job)
-    if it in SALARY_INTENTS:
-        # The validated profile amount wins. A gap is filled only by this employer's answer to this exact question
-        # (asked in the app; form_qa.answers never loads a global salary row), never by meaning or by the model.
-        import form_qa
-        ans = (F.get("qa") or {}).get(form_qa.answer_key(d.get("label", ""))) if out[0] == "unresolved" else None
-        note = "saved answer for this employer"
-        if ans and d.get("options"):
-            i = match_option(d["options"], ans)
-            return ("select" if d["kind"] == "select" else "choose", i, note) if i is not None else out
-        if ans and d["kind"] in ("text", "textarea") and (not d.get("maxlength") or len(str(ans)) <= d["maxlength"]):
-            return "fill", str(ans), note
-        return out
-    # A saved amount cannot supply missing profile facts or override money's unit and currency checks.
-    if d["kind"] == "file" or it in ("marketing", "f2f_interview") or out[2] == "prefilled":
-        return out
-    if it == "skill_years" and skill_question(d.get("label", "")):
-        # Profile, saved numeric facts and explicit resume lines are resolved in _decide.
-        # Keep the owner callback available when evidence is missing.
-        return _decide(d, F, job, ask) if out[0] == "unresolved" and ask is not None else out
-    import form_qa
-    label = d.get("label", "")
-    ans = (F.get("qa") or {}).get(form_qa.answer_key(label))
-    if _device_type_choice(d):
-        # Use only an explicit answer to this question. Leave missing choices
-        # for the in-app prompt rather than semantic matching or a model guess.
-        # _ask_missing uses the visible label before any appended DOM hints.
-        answer = (F.get("qa") or {}).get(form_qa.answer_key(label.split("|")[0].strip()))
-        if d["kind"] in ("text", "textarea"):
-            return ("fill", answer, "saved answer") if answer else out
-        index = _device_option(d.get("options") or [], answer)
-        if index is None:
-            return out
-        return ("select" if d["kind"] == "select" else "choose", index, "saved answer")
-    scoped_override = it in {"work_auth", "sponsorship", "adult", "prev_employee", "relocate", "consent", "cover", "demographic"}
-    if it == "skills" and ans and job.get("company") and form_qa.scope_for(label, job["company"]):
-        scoped_override = True  # F["qa"] was loaded for this employer only.
-    note = "saved answer"
-    semantic_done = False
-    if it == "skills" and not ans and getattr(ask, "rank_skills", False) is True:
-        # A saved answer (exact or by meaning) wins over the model; ask the model only when there is none.
-        matched = _semantic(d, job, it)
-        semantic_done = True
-        if matched:
-            ans, matched_q = matched
-            note = f"saved answer (from: {matched_q})"
-            scoped_override = True
-    if it == "skills" and not ans and getattr(ask, "rank_skills", False) is True:
-        if d["kind"] in ("radio", "select") and d.get("options") and out[0] == "unresolved":
-            choices = [v.get("text", "") for v in d["options"] if not v.get("placeholder")]
-            ranked = ask(label, choices, d["kind"])
-            matches = [i for i, v in enumerate(d["options"]) if ranked and not v.get("placeholder")
-                       and norm(v.get("text")) == norm(ranked)]
-            if len(matches) == 1:
-                return ("choose" if d["kind"] == "radio" else "select"), matches[0], "llm"
-        # Only tailor a list for a specific question. Keep plain "Skills" fields deterministic.
-        if len(label.split()) >= 3 and not d.get("options") and out[0] == "fill":
-            ranked = ask(label, [], d["kind"])
-            if ranked and (not d.get("maxlength") or len(ranked) <= d["maxlength"]):
-                return "fill", ranked, "llm"
-            return ("unresolved" if d.get("required") else "skip"), None, "needs specific verified skills"
-    if out[0] != "unresolved" and not (ans and scoped_override):
-        return out
-    if not ans:
-        if skill_threshold(label) or total_threshold(label):
-            return out  # Numeric cutoffs require specific facts, never an inferred yes/no.
-        matched = None if semantic_done else _semantic(d, job, it)
-        if matched:
-            ans, matched_q = matched
-            note = f"saved answer (from: {matched_q})"
-        if not ans:
-            return _decide(d, F, job, ask) if ask is not None else out
-    if d["kind"] == "checkbox":
-        from career_apply_fields import CONSENT_RX
-        yes = explicit_bool(ans)
-        if yes is True:
-            return ("check", None, note if note != "saved answer" else "saved consent")
-        if yes is False:
-            is_consent = it == "consent" or bool(CONSENT_RX.search(label))
-            if note != "saved answer" or not is_consent:
-                return ("uncheck", None, note)
-        return ("unresolved", None, "saved answer declined this required consent") if d.get("required") else ("skip", None, "consent declined")
+    F = _with_saved_skills(F)
+    if (pair := _years_and_months(d)) is not None:
+        return reconcile(d, _one_of_two_boxes(d, *pair, F, job), F, job)
+    empty = _emptied(d)
+    if d.get("kind") not in ("text", "textarea", "radio", "select", "tel"):
+        return reconcile(d, _decide(empty, F, job, ask), F, job)
+    # The rules that keep consent, authorization and similar questions away from a model know English words only.
+    foreign = _foreign(d, job)
+    out = _decide(empty, F, job, None if foreign else ask)
+    if out[0] == "unresolved" and out[2] != _TWINS:
+        english = _in_english(empty, job, allow_model=ask is not None)
+        again = _decide_english(english, F, job, ask) if english else out
+        if again[0] == "unresolved" and ask is not None and _translate_saved():
+            out = _decide(empty, F, job, None)  # saved questions in another language can be compared now
+            again = _decide_english(english, F, job, None) if out[0] == "unresolved" and english else out
+        out = again if again[0] != "unresolved" else out
+    if out[0] == "fill" and foreign and out[1] in ("Yes", "No") and out[2] != "saved answer":
+        out = _in_form_language(d, out, job)
+    return reconcile(d, (out[0], _dated(d.get("label", ""), out[1]), out[2]) if out[0] == "fill" else out, F, job)
+
+
+_LEFT_OVER_RX = re.compile(r"\s*\(months beyond the full years\).*", re.I | re.S)  # how the page reader names the second box
+
+
+def _years_and_months(d: dict) -> tuple[str, str] | None:
+    """(question, "years" | "months") for one of two boxes that take one length of time together: 2.5 years are "2" and "6"."""
+    label = str(d.get("label") or "")
+    if _LEFT_OVER_RX.search(label):
+        return _LEFT_OVER_RX.sub("", label), "months"
+    base = re.sub(r"\s*\(years\).*", "", label, flags=re.I | re.S)
+    if base != label and any(_LEFT_OVER_RX.search(str(p)) and fold(_LEFT_OVER_RX.sub("", str(p))) == fold(base) for p in d.get("peers") or []):
+        return base, "years"
+    return None
+
+
+def _one_of_two_boxes(d: dict, base: str, part: str, F: dict, job: dict) -> tuple:
+    own = form_qa_saved(F, d, job)
+    a = qm.understand({"label": f"{base} (years)", "kind": "text"}, job)
+    if own is not None:
+        return _said(d, a, own, "saved answer", F) or _open(d, "your saved answer does not fit this field", a)
+    whole = {**{k: d.get(k) for k in ("section", "entry", "parent") if d.get(k)}, "kind": "text", "required": True}
+    if fold(str(whole.get("section") or "")) == fold(base):
+        whole.pop("section")
+    said = {unit: _decide(_tidy(dict(whole, label=f"{base} ({unit})")), F, job) for unit in ("years", "months")}
+    number = {unit: float(out[1]) for unit, out in said.items() if out[0] == "fill" and re.fullmatch(r"\d+(?:\.\d+)?", str(out[1]))}
+    if said["years"][2].startswith("saved") and number.get("years", 0.5) % 1 == 0:
+        number.pop("months", None)  # "3" typed into a years box says nothing about the months beside it
+        if part == "months":
+            number.pop("years", None)
+    total = number["months"] if "months" in number else number["years"] * 12 if "years" in number else None
+    if total is None:
+        return _open(d, "the full years and the months left over are not in the profile", a)
+    value = str(divmod(round(total), 12)[part == "months"])
     opts = d.get("options") or []
-    if opts:
-        i = match_option(opts, ans)
-        return ("select" if d["kind"] == "select" else "choose", i, note) if i is not None else out
-    return ("fill", ans[: d["maxlength"]] if d.get("maxlength") else ans, note)
+    if not opts:
+        return ("fill", value, said["years"][2] if "years" in number else said["months"][2])
+    hits = [i for i, o in enumerate(opts) if not o.get("placeholder") and re.fullmatch(rf"0*{value}(?: (?:years?|yrs?|months?|mths?))?", fold(o.get("text")))]
+    return _put(d, hits[0], "years") if len(hits) == 1 else _open(d, "no choice is exactly this number", a)
 
 
-def _semantic(d: dict, job: dict, it):
+_OWN_PAGE_RX = re.compile(r"(?:my|your) (?:experience|background|profile)|(?:voluntary )?self[- ]identif(?:y|ication)(?: (?:form|of disability|questions))?")
+
+
+def _tidy(d: dict) -> dict:
+    """The surroundings of a field without what says nothing about it: a chosen dial code beside a phone box ("India (+91)") is
+    a value, not the question of a neighbour, and a page called "My Experience" or "Self Identify" is about the applicant.
+    A help text that has the required mark of another question in it was read from more than this one box."""
+    whole, role = str(d.get("question") or "").strip(), _role_of(d)
+    if role in ("code", "number", "currency", "period") and _PART_LABEL_RX.fullmatch(norm(str(d.get("label") or "")).split("|")[0].strip(" *:")):
+        # The box is named "Code", "Number", "Currency" or "Period"; what it belongs to is the heading or the box beside it.
+        topics = ("phone",) if role in ("code", "number") else ("expected_ctc", "current_ctc")
+        near = [str(p) for p in ([str(d.get("section") or "").split(" / ")[-1]] if role in ("code", "number") else d.get("peers") or [])
+                if str(p).strip() and qm.understand({"label": str(p), "kind": "text"}).topic in topics]
+        if len(near) == 1:
+            whole, d = near[0], dict(d, section=" / ".join(str(d.get("section") or "").split(" / ")[:-1]) if role in ("code", "number") else d.get("section") or "", hint="", unit="", format="",
+                                     label=str(d.get("label") or "").split("|")[0], peers=[p for p in d.get("peers") or [] if not _PART_LABEL_RX.fullmatch(norm(str(p)).strip(" *:"))])
+    if role and whole and norm(whole).strip(" *:") != norm(str(d.get("label") or "")).strip(" *:") and _PART_LABEL_RX.fullmatch(norm(str(d.get("label") or "")).strip(" *:")):
+        same = norm(whole).strip(" *:")  # "DD", "MM" and "YYYY" under "Earliest start date": one question in several boxes
+        d = dict(d, label=whole, whole=True, peers=[p for p in d.get("peers") or [] if norm(str(p)).strip(" *:") != same],
+                 section="" if norm(str(d.get("section") or "")).strip(" *:") == same else d.get("section") or "")
+    pieces = str(d.get("hint") or "").split(" | ")
+    if len(pieces) > 3 or any(re.search(r"\w[^|]*[*\u2731]\s*$", p) for p in pieces):
+        d = dict(d, hint="")
+    if d.get("peers"):
+        others = any(rx.search(norm(str(p))) for rx in (qm._OF_A_THING, qm._OF_SOMEBODY) for p in d["peers"])
+        d = dict(d, peers=["Phone country code" if _phone_wording({}, str(p)) == "Phone country code"
+                           else "Preferred work location" if not others and _WORK_WISH_RX.fullmatch(norm(str(p)).strip(" *:?\u2731")) else p
+                           for p in d["peers"] if not _OF_THE_PHONE_RX.search(norm(str(p)).strip(" *:?\u2731"))])
+    twice = re.fullmatch(r"(.{3,}?)[\s*:]*\1[\s*:]*", str(d.get("label") or "").strip())
+    if twice:  # the visible label and its copy for screen readers: "Email address Email address"
+        d = dict(d, label=twice[1], twice=d["label"])
+    if d.get("section"):
+        parts = [p for p in str(d["section"]).split(" / ") if not _OWN_PAGE_RX.fullmatch(qm.clean(p).casefold())]
+        d = dict(d, section=" / ".join(parts))
+    return d
+
+
+def _role_of(d: dict) -> str:
+    """Which part of one answer this box takes: day, month, year, code, number, amount, currency or period; "" for all of it."""
+    return next((str(p.get("role") or "") for p in d.get("parts") or [] if p.get("i") == d.get("i")), "")
+
+
+def _emptied(d: dict) -> dict:
+    """The same field without its present value: what the page, or the site's resume reader, put there is no answer."""
+    if d.get("kind") == "file":
+        return d
+    d = _tidy(d)
+    return dict(d, value="", checked=False, options=[{k: v for k, v in o.items() if k not in ("checked", "selected")} for o in d.get("options") or []])
+
+
+def present_value(d: dict) -> str:
+    """What the box holds now, as a person sees it; "" when it is empty."""
+    options = d.get("options") or []
+    now = str(d.get("value") or "").strip()
+    if d.get("kind") == "checkbox":
+        return "Yes" if d.get("checked") else ""
+    if options:
+        if d.get("kind") == "radio" and any("checked" in o for o in options):
+            now = ""  # a radio button has a value also when it is not chosen: only the marks count
+        for o in options:
+            if o.get("placeholder"):
+                continue
+            if o.get("checked") or o.get("selected") or now and now in (str(o.get("value")), str(o.get("text"))):
+                return qm.clean(o.get("text")) or now
+        if d.get("kind") == "radio":
+            return now or ("chosen" if d.get("checked") else "")
+        return "" if any(o.get("placeholder") and str(o.get("value") or "") == now for o in options) else qm.clean(now)
+    return "" if d.get("kind") == "file" else qm.clean(now)
+
+
+def reconcile(d: dict, out: tuple, F: dict, job: dict | None = None) -> tuple:
+    """A value already in the box is a claim, not an answer (contract 4.4). `out` is what we would put into an empty box."""
+    act, value, note = out
+    now = present_value(d)
+    if act not in (*_ACTS, "unresolved", "skip") or d.get("kind") == "file":
+        return out
+    if now and d.get("origin") == "owner":
+        return ("skip", None, "typed by the owner")
+    if act in _ACTS:
+        return ("skip", None, "prefilled") if now and (qm.same_value(d, act, value) or act == "fill" and _same_place(now, value, d, F)) else out
+    if not now or note == "a field no person sees stays empty":
+        return out
+    if d.get("origin") == "ours":
+        return ("skip", None, "prefilled")
+    if fold(d.get("label")).strip(" *:") == "name" and len(fold(now).split()) > 1 and fold(now) == fold(F.get("name")) and not d.get("section"):
+        return ("skip", None, "prefilled")  # beside "First name" it may ask for the last name only, but his full name is no wrong answer
+    need = need_of(d)
+    if need == "yes" or need == "unknown" and d.get("need_why") != "unmarked":
+        private = qm.always_asked(qm.understand({"label": d.get("label") or "", "kind": "text"}, job or {}))
+        return ("unresolved", None, f"{note}; the form shows a number, please check it" if private else f"{note}; the form shows \"{now[:80]}\"")
+    if d.get("origin") == "parser" and _proven(d, now, F, job or {}):
+        return ("skip", None, "written by the site from the resume, and the profile says the same")
+    if d.get("kind") == "checkbox":
+        return ("uncheck", None, "a tick nobody confirmed")
+    if not d.get("options"):
+        return ("fill", "", "a value nobody confirmed is removed")
+    blank = next((i for i, o in enumerate(d["options"]) if o.get("placeholder")), None)
+    if d.get("kind") == "select" and blank is not None:
+        return ("select", blank, "a choice nobody confirmed is removed")
+    return ("unresolved", None, f"nobody confirmed the choice of the form, \"{now[:80]}\"")
+
+
+def _same_place(now: str, ours, d: dict, F: dict) -> bool:
+    """"Pune, Maharashtra, India" is the site's own full form of our "Pune": every part it adds is in the profile."""
+    parts = [fold(x) for x in now.split(",") if fold(x)]
+    if len(parts) < 2 or parts[0] != fold(str(ours).split(",")[0]) or qm.understand(d).topic not in ("city", "current_city", "location", "preferred_locations"):
+        return False
+    home = _authorization_countries(F.get("country"), profile=True)
+    known = {fold(F.get("state")), fold(F.get("country"))} - {""}
+    return bool(home) and all(p in known or _authorization_countries(p, profile=True) <= home and _authorization_countries(p, profile=True) for p in parts[1:-1]) \
+        and (parts[-1] in known or bool(_authorization_countries(parts[-1], profile=True)) and _authorization_countries(parts[-1], profile=True) <= home)
+
+
+def _proven(d: dict, now: str, F: dict, job: dict) -> bool:
+    """Does the profile say this for the same kind of box? A school in an employer's box is not proven by the school."""
+    topic = qm.understand(_emptied(d), job).topic
+    facts = {"company": [F.get("company"), *(F.get("past_employers") or [])], "title": [F.get("title")], "university": [F.get("university")],
+             "degree": [F.get("degree")], "branch": [F.get("branch")], "grad_year": [F.get("grad_year")], "city": [F.get("city")],
+             "state": [F.get("state")], "country": [F.get("country")], "postal_code": [F.get("postal_code")]}.get(topic, [])
+    if fold(now) and fold(now) in {fold(x) for x in facts}:
+        return True
+    # A description the site copied word for word from his own resume.
+    return d.get("kind") == "textarea" and len(now.split()) >= 8 and fold(now) in fold(F.get("resume_text"))
+
+
+def _with_saved_skills(F: dict) -> dict:
+    """The years he answered for a skill count for every question about that skill: "3+ years of Docker?" too."""
     import form_qa
-    label = d.get("label", "")
-    if skill_threshold(label) or total_threshold(label) or not form_qa.is_semantic_eligible(label, it):
+    if F.get("_skills_read"):
+        return F
+    saved = {k.removeprefix(_SKILLS_KEY): number(v, 50) for k, v in form_qa.given(F) if k.startswith(_SKILLS_KEY)}
+    saved = {k: v for k, v in saved.items() if v is not None}
+    listed = F.get("skill_years") or {}
+    return dict(F, _skills_read=True, _profile_skill_years=listed, skill_years={**saved, **listed})
+
+
+def _open(d: dict, why: str, a=None) -> tuple:
+    """Nothing answers it: ask, or leave an optional field alone."""
+    need = need_of(d)
+    if need == "no" or need == "unknown" and d.get("need_why") == "unmarked" and not _real_question(d, a):
+        return ("skip", None, why)
+    return ("unresolved", None, why)
+
+
+def _real_question(d: dict, a=None) -> bool:
+    """On a form that marks nothing as required: a yes/no, a choice or a sentence is asked, "Middle name" stays empty."""
+    label = qm.clean(d.get("label"))
+    return bool(d.get("options") or d.get("kind") in ("checkbox", "unknown") or "?" in label or a is not None and a.wants == "yesno" or len(label.split()) >= 5)
+
+
+def _put(d: dict, i, note: str) -> tuple:
+    return ("select" if d.get("kind") == "select" else "choose", i, note)
+
+
+def _decide(d: dict, F: dict, job: dict, ask=None) -> tuple:
+    """The answer for an empty box. What the owner has typed for this very box is used when nothing else answers it: a rule
+    that gives up early must not throw his reply away and ask him again."""
+    out = _answered(d, F, job, ask)
+    reply = _typed_here(d, F) if out[0] == "unresolved" else ""
+    if not reply or out[2] == _TWINS or _device_type_choice(d) or _is_extension(d) or d.get("state") == "waiting":
+        return out
+    said = _said(d, qm.understand(d, job), reply, "typed by you for this form", F)
+    # His No to a consent the form demands is an answer, but no reason to send the form without it.
+    return said if said and not (said[0] == "uncheck" and intent(d) == "consent") else out
+
+
+def _typed_here(d: dict, F: dict) -> str:
+    """His reply to this box in this form, or his choice in the group of boxes it belongs to."""
+    group = d.get("kind") == "checkbox" and (d.get("group") or "").strip()
+    chosen = (F.get("_group_answers") or {}).get((group, _checkbox_option_text(d))) if group else None
+    return str(chosen or (F.get("_only_here") or {}).get(_once_key(d)) or "")
+
+
+def _for_this_form_only(d: dict, job: dict) -> bool:
+    """A government id and a promise to come to an interview are never kept for another form."""
+    return qm.always_asked(qm.understand(d, job)) or intent(d) == "f2f_interview"
+
+
+def _answered(d: dict, F: dict, job: dict, ask=None) -> tuple:
+    kind, label, opts = d.get("kind") or "text", str(d.get("label") or ""), d.get("options") or []
+    it = intent(d)
+    if d.get("state") == "waiting":
+        return _open(d, "the field is not open yet")
+    way = _upload_way(d, F)
+    if way is not None:
+        return _put(d, way, "resume upload")
+    if kind == "file":
+        return _file(d, it, F)
+    if (extension := _phone_extension(d, F, job)) is not None:
+        return extension
+    if kind == "checkbox" and it == "marketing":
+        if need_of(d) == "yes":
+            return ("unresolved", None, "required marketing opt-in needs manual review")
+        return ("skip", None, "marketing opt-in left off")
+    # Availability is specific to this invitation, even if the form remembers a previous answer.
+    if it == "f2f_interview":
+        loc = str(job.get("location") or "").strip()
+        return ("unresolved", None, f"Confirm f2f interview availability for {loc}" if loc else "Confirm f2f interview availability")
+    a = qm.understand(d, job)
+    if a.shape == "trap":
+        return ("skip", None, "a field no person sees stays empty")
+    grouped = kind == "checkbox" and (d.get("group") or "").strip()
+    if qm.always_asked(a) or grouped and qm.always_asked(qm.understand({"label": grouped, "kind": "text"}, job)):
+        # PAN, Aadhaar, passport number: what he types for this form goes into this form and nowhere else.
+        now = _typed_here(d, F)
+        return now and _said(d, a, now, "typed by you for this form", F) or _open(d, "a government id: only you can enter it", a)
+    if grouped:
+        return _group_box(d, a, it, F, job)
+    twin = _twin(d, F, job)
+    if twin is not None:
+        return _said(d, a, twin, "owner answer for this box", F) or _open(d, "choose one of the offered answers", a) if twin else ("unresolved", None, _TWINS)
+    consent = a.shape == "consent" or it == "consent" and not (a.shape == "question" and a.topic and not a.rest)
+    own = form_qa_saved(F, d, job)
+    if _device_type_choice(d):  # "Mobile" is no choice between Personal and Work mobile: only his exact words
+        if own and opts:
+            i = _device_option(opts, own)
+            return _put(d, i, "saved answer") if i is not None else _open(d, "choose the phone device type in the app", a)
+        return ("fill", own, "saved answer") if own else _open(d, "choose the phone device type in the app", a)
+    if own is not None and a.topic in _PROFILE_FIRST and F.get(a.topic):
+        own = None  # his address is kept in the profile; a copy saved from an older form may be out of date
+    if own is not None and a.topic == "skill_years" and (listed := _listed_years(a, F)) is not None:
+        own = format(listed, "g")
+    if own is not None and not _outdated(own, a, d):
+        said = _said(d, a, own, "saved answer for this employer" if a.wants == "money" else "saved consent" if consent and kind == "checkbox" else "saved answer", F)
+        if said and not (consent and said[0] == "uncheck"):
+            return said
+        return _open(d, "saved answer declined this required consent" if consent else "your saved answer does not fit this field", a)
+    if consent:
+        # "Are you subject to a non-compete agreement?" is a question all the same: his answer to it in other words counts.
+        if kind != "checkbox" and (same := _from_other_words(d, a, it, F, job)) is not None:
+            return same
+        return _consent(d, it, F, job, a)
+    if kind == "unknown" or a.shape in ("placeholder", "ai_instruction", "instruction"):
+        return _open(d, "this field can not be read safely", a)
+    if (known := _from_profile(d, a, F, job)) is not None:
+        return known
+    if (same := _from_other_words(d, a, it, F, job, ask)) is not None:
+        return same
+    if (role := _from_role(d, a, F)) is not None:
+        return role
+    if (written := _from_model(d, a, it, F, job, ask)) is not None:
+        return written
+    return _open(d, _why_open(d, a, it, F), a)
+
+
+_PROFILE_FIRST = {"postal_code"}
+
+
+def _listed_years(a, F: dict) -> float | None:
+    """The years the profile itself lists for the one skill asked about: they are what the owner keeps up to date."""
+    years = {fold(k): number(v, 50) for k, v in (F.get("_profile_skill_years") or {}).items()}
+    return years.get(fold(a.scope.skill)) if a.unit in ("", "years") and not a.rest else None
+
+
+def form_qa_saved(F: dict, d: dict, job: dict) -> str | None:
+    import form_qa
+    own = form_qa.saved(F, d, job)
+    return own if own is not None or not d.get("twice") else form_qa.saved(F, dict(d, label=d["twice"]), job)
+
+
+def _outdated(own: str, a, d: dict) -> bool:
+    """A start date that has passed answers nothing, and a bare number says nothing beside a printed unit it was not given for."""
+    import form_qa
+    if a.topic in ("start", "last_day") and form_qa.is_past_date(own):
+        return True
+    return bool(d.get("unit")) and a.wants in ("duration", "money") and number(own, 10**10) is not None
+
+
+_TIME_UNIT_RX = re.compile(r"\b(?:how many|(?:number|no\.?) of|in|total) (?:full |completed |whole )?(days|weeks|months|years)\b|\((?:in )?(days|weeks|months|years)\)|^(days|weeks|months|years)\b", re.I)
+
+
+def _time_unit(a) -> str:
+    """The unit of time a question names itself, else ""; "Total experience" does not say what its number counts."""
+    named = _TIME_UNIT_RX.search(qm.clean(a.english))
+    if a.unit in ("days", "weeks", "months", "years") and (a.scope.period == "unit" or a.topic.startswith("skill_") or named):
+        return a.unit
+    return next(x for x in named.groups() if x).lower() if named else ""
+
+
+def _in_asked_unit(answer: str, asked: str, a, job: dict) -> str | None:
+    """His number of years is no number of months. It is converted when both questions say what they count, else he is asked."""
+    n = number(answer, 10**6)
+    theirs = qm.understand({"label": asked, "kind": "text"}, job)
+    if n is None or a.wants in ("money", "yesno") or not {_time_unit(a), _time_unit(theirs)} - {""}:
+        return answer
+    ours, saved = _time_unit(a) or a.unit, _time_unit(theirs) or theirs.unit
+    if ours == saved:
+        return answer
+    if not _time_unit(a) or not _time_unit(theirs) or a.topic != theirs.topic:
         return None
-    return form_qa.semantic_match(label, company=job.get("company", ""), options=d.get("options"),
-                                  kind=d["kind"], intent_name=it, location=job.get("location", ""))
+    converted = qm._convert(n, saved, ours)
+    return qm._amount(converted) if converted * 100 == round(converted * 100) else None
 
 
-MAX_USER_QUESTIONS = 3  # per job: the user answers in the app while the form waits
+def _once_key(d: dict) -> tuple:
+    """This box among the boxes of the form, for an answer that is not kept after it."""
+    return tuple(fold(str(d.get(k) or "")) for k in ("section", "entry", "parent", "label"))
+
+
+def _said(d: dict, a, answer, note: str, F: dict | None = None) -> tuple | None:
+    """The owner's own words written the way this field takes them; None when it can not take them. Never cut, never "about the same"."""
+    answer = str(answer or "").strip()
+    opts, kind = d.get("options") or [], d.get("kind")
+    if not answer:
+        return None
+    if d.get("whole"):  # his answer to the whole question, in the box for one part of it
+        day, role = qm._date(answer), _role_of(d)
+        if day is None or role not in ("day", "month", "year"):
+            return None
+        part = str(day.year) if role == "year" else f"{getattr(day, role):02d}"
+        i = _part_option(opts, role, part) if opts else None
+        return _put(d, i, note) if i is not None else None if opts else ("fill", part, note)
+    if kind == "checkbox":
+        yes = explicit_bool(answer)
+        return None if yes is None else ("check" if yes else "uncheck", None, note)
+    amount = number(answer, 10**10) if a.wants in ("number", "duration", "money") else None
+    if amount is None and a.wants in ("number", "duration") and (span := qm.interval(answer, a.unit)) and span[0] == span[1]:
+        amount = span[0]
+    if opts:
+        i = match_option(opts, answer)
+        if i is None or amount is not None and norm(opts[i].get("text")) != norm(answer):
+            i = qm.match(opts, amount, a, F) if amount is not None else i
+        return _put(d, i, note) if i is not None else None
+    if amount is not None and a.scope.period == "unit" and (named := qm.interval(answer)) and number(answer, 10**12) is None and named[0] != amount:
+        answer = format(amount, "g")  # "5 years" in the box "Total experience in months" is 60
+    if d.get("type") == "number" and number(answer, 10**12) is None:
+        if amount is None:
+            return None
+        answer = format(amount, "g")
+    if d.get("type") in ("date", "month") and (day := qm._date(answer)):
+        answer = qm._write_date(d, day) or ""
+    limit = _maxlength(d)
+    return ("fill", answer, note) if answer and (not limit or len(answer) <= limit) else None
+
+
+def _maxlength(d: dict) -> int:
+    raw = d.get("maxlength")
+    if isinstance(raw, bool):
+        return 0
+    text = str(raw or "").strip()
+    return int(text) if text.isascii() and text.isdigit() else 0
+
+
+def _from_profile(d: dict, a, F: dict, job: dict) -> tuple | None:
+    """The stored fact that answers this question completely. question_meaning.fact_for is the only door to the profile."""
+    import master_profile_qa
+    if _bare_start(d, a):
+        return None
+    views = [] if has_calling_code_autocomplete(d) else [(d, a, None, job)]
+    for label, only in _same_question_as(d, F, job):
+        view = dict(d, label=label, autocomplete="", asked=d.get("label"))
+        views.append((view, qm.understand(view, job), only, job))
+    if a.topic == "prev_employee" and (named := _named_company(d, a)):
+        view = dict(d, label="Have you previously worked for this company?")  # a company by its full name is no kind of employer
+        views.append((view, qm.understand(view, named), None, named))
+    where = _certain_place(job)
+    paid = _pay_place(where)
+    own = _with_nationality(F)
+    if not own.get("branch") and own.get("degree"):
+        own = dict(own, branch=branch_of(str(own["degree"])))  # "B.Tech Computer Science" names it
+    for view, asked, only, posting in views:
+        fact = qm.fact_for(asked, own, paid if asked.wants == "money" else where if posting is job else posting)
+        if fact is not None and asked.wants == "money":
+            fact = _paid(asked, fact, paid)
+        if only is not None and (fact is None or fact.type != "yesno" or fact.value is not only):
+            continue
+        if fact is None or asked.topic == "work_mode_ok" and not master_profile_qa._place_fits(str(d.get("label") or ""), asked, F, job):
+            continue
+        note = ("declined to self-identify" if fact.type == "decline" else "notice period" if fact.type == "start" and not fact.value[0]
+                else _NOTES.get(asked.topic) or ("yes/no" if fact.type == "yesno" else asked.topic or "profile"))
+        out = _shown_as(view, asked, fact, note) or _source_kind(view, asked, fact, note) or _branch_choice(view, asked, fact, note)
+        if out is not None:
+            return out
+    if not d.get("options") and d.get("kind") in ("text", "textarea") and F.get("cover_note") and a.subject == "me" and _ABOUT_HIM_RX.fullmatch(
+            re.sub(r"\s*\(?optional\)?$", "", " ".join(re.sub(r"[^a-z() ]+", " ", qm.clean(a.english).lower()).split()))):
+        text = _fit(str(F["cover_note"]), _maxlength(d))
+        return ("fill", text, "cover") if text else None
+    return None
+
+
+def _bare_start(d: dict, a) -> bool:
+    """"Start date" with nothing around it may be the start of a job in the past as well as the day he can join."""
+    return a.topic == "start" and qm.clean(a.english).strip(" *:\u2731").casefold() in ("start date", "start", "from") and not any(
+        d.get(k) for k in ("section", "hint", "parent", "group", "peers"))
+
+
+_COMPANY_FORM_RX = re.compile(r"\b(?:corp(?:oration)?|inc|ltd|limited|llc|llp|plc|gmbh|ag|sa|bv|pvt|co|company)\b\.?", re.I)
+
+
+def _named_company(d: dict, a) -> dict | None:
+    """The posting as if it were of the company the question names by its registered name ("Gamma Corp"), or None."""
+    name = a.scope.employer
+    return {"company": name} if name and name != "@job" and _COMPANY_FORM_RX.search(name) and not re.search(r"\b(?:or|and|any|other|a|an)\b|,", name) else None
+
+
+def _paid(a, fact, job: dict):
+    """An amount needs a known country: "CTC" alone does not say rupees. A monthly part is rounded down, never up."""
+    if not qm._job_country(job) and a.scope.currency != "INR":
+        return None
+    if a.unit == "INR/month" and fact.unit == "INR/year":
+        return replace(fact, value=float(fact.value) // 12 * 12)
+    return fact
+
+
+_JOB_BOARDS = {"linkedin", "naukri", "naukri com", "indeed", "glassdoor", "monster", "foundit", "instahyre", "wellfound", "hirist", "cutshort"}
+_BOARD_CHOICES = {"job board", "job boards", "online job board", "job portal", "job site", "job website"}
+
+
+def _source_kind(d: dict, a, fact, note: str) -> tuple | None:
+    """"LinkedIn" on a list that offers only kinds of sources is its one entry for job boards."""
+    opts = d.get("options") or []
+    if a.topic != "hear" or not opts or not {norm(x).replace(".", " ") for x in fact.value} & _JOB_BOARDS or any("social" in norm(o.get("text")) and "referral" not in norm(o.get("text")) for o in opts):
+        return None
+    hits = [i for i, o in enumerate(opts) if norm(o.get("text")) in _BOARD_CHOICES]
+    return _put(d, hits[0], note) if len(hits) == 1 else None
+
+
+def _branch_choice(d: dict, a, fact, note: str) -> tuple | None:
+    """"Computer Science & Engineering" is the entry for "Computer Science": the two differ only in the word for the subject."""
+    def words(text) -> frozenset:
+        return frozenset(re.findall(r"[a-z]+", fold(str(text)))) - {"and", "engineering", "technology", "studies"}
+    opts = d.get("options") or []
+    if a.topic != "branch" or not opts or not isinstance(fact.value, str) or not words(fact.value):
+        return None
+    hits = [i for i, o in enumerate(opts) if not o.get("placeholder") and words(o.get("text")) == words(fact.value)]
+    return _put(d, hits[0], note) if len(hits) == 1 else None
+
+
+_LEAD_IN_RX = re.compile(
+    r"^(?:(?:please )?(?:let us know|tell us|confirm)(?: the following)?\s*[:,-]\s*"
+    r"|this (?:position |role |job )?is (?:for )?a (?:full|part)[- ]time (?:employment )?(?:contract|position|role|job)(?: \([^()]{0,40}\))?\.\s+"
+    r"|you must be (?:legally )?(?:authori[sz]ed|eligible) to work in [^.?!]{2,40}\.\s+(?=are you interested in\b)"
+    r"|if you(?: are|'re) interested in (?:a|this|the)(?: full[- ]time)? (?:position|role|job|opportunity),\s*)", re.I)
+_OWN_COUNTRY_RX = re.compile(r"\b(?:your (?:country of residence|(?:home|current) country)|the country (?:where|in which) you (?:currently )?(?:live|reside))\b", re.I)
+_AFFILIATES_RX = re.compile(r",?\s+(?:or|and|and/or)\s+(?:any of\s+)?(?:its|our|their|the)\s+(?:subsidiar(?:y|ies)|affiliates?|group companies)(?:\s+(?:or|and)\s+(?:subsidiar(?:y|ies)|affiliates?))?\b", re.I)
+_PERMIT_RX = re.compile(r"^do you (?:have|hold) a (?:valid )?work permit (?:for|in) ([A-Za-z .]{2,40}?)\s*[?*]*$", re.I)
+_POSTAL_RX = re.compile(r"(?:(?:postal|post|zip|pin|eir) ?code|postcode|zip|pincode|eircode)(?: ?/ ?(?:(?:postal|post|zip|pin|eir) ?code|postcode|zip|pincode|eircode))*")
+_WORK_EMAIL_RX = re.compile(r"(?:your )?(?:work|business|professional) e-?mail(?: address| id)?")
+_TRAVEL_SHARE_RX = re.compile(r"^(?:what|which) (?:percentage|percent|%)(?: of (?:the |your )?time)? (?:are you (?:willing|able|open|ready) to travel|can you travel)(?: for (?:work|this (?:role|job|position)))?\s*[?*]*$", re.I)
+_MOVE_RX = re.compile(r"^((?:are|would) you (?:be )?(?:willing|comfortable|open|ready|able|okay|ok)) (?:to )?(?:(?:relocate|move) or shift|shift (?:your )?base|(?:with )?shifting (?:your )?base) to ", re.I)
+_SHIFT_TIMES_RX = re.compile(r"\b(?:the )?(UK|US|USA|EU|EMEA|APAC|EST|PST|IST|CET|GMT) shifts?(?: (?:timings?|times?|hours))?(?=\s*[?*]*$)")
+_APPLIED_COUNTRY_RX = re.compile(r"\bthe (?:country|location) (?:(?:in |to |for )?(?:which|that|where) )?you(?: are|'re) (?:currently )?applying (?:to work in|to|for|in)(?=\s*[?*]*$)", re.I)
+_TWO_COUNTRIES_RX = re.compile(r"^((?:are you )?(?:legally )?(?:authori[sz]ed|eligible|allowed|permitted) to work in) ((?:the )?[A-Za-z .]{2,30}?) and ((?:the )?[A-Za-z .]{2,30}?)\s*[?*]*$", re.I)
+_CAPACITY = r"(?:full[- ]time|part[- ]time|contract(?:or)?|intern(?:ship)?|temporary|permanent|freelance|consultant|trainee)"
+_ANY_CAPACITY_RX = re.compile(rf"\s+(?:in|as) an? (?=[^?]*\bfull[- ]time\b){_CAPACITY}(?:(?:\s*(?:,|/|\bor\b|\band\b)\s*)+{_CAPACITY}){{2,}}(?: (?:capacity|employee|role|position|basis))?(?=\s*[?*]*$)", re.I)
+_EX_EMPLOYEE_RX = re.compile(r"^are you an? (?:ex|former)[- ](.{2,40}?)[- ]employee\b\s*\?", re.I)
+_COUNTRY_WORDS = {"国", "國", "国名", "國名", "国家", "國家", "国家/地区", "國家/地區"}
+# The companions of a phone box say nothing about whose phone it is: a chosen dial code, the kind of phone, the extension.
+_OF_THE_PHONE_RX = re.compile(r"\+\d{1,4}\)?$|^(?:(?:mobile|(?:tele)?phone|contact) )?(?:device type|(?:phone|number) type|(?:number )?ext(?:ensio)?n?\.?)$|^(?:mobile|(?:tele)?phone) type$")
+# What only an applicant is asked: a box beside one of these is his. "Work city", "Preferred work shift", "Shift preference".
+_WORK_WISH_RX = re.compile(r"(?:(?:preferred|desired) )?(?:work|working|job|office|shift) (?:city|location|shift|mode|type|timings?|preference)|(?:preferred|desired) (?:shift|location|city|role)")
+# Every skill the profile proves, asked as a sentence. "Which tools do you use most often?" asks for something else.
+_SKILL_LIST_RX = re.compile(r"(?:which|what) (?:skills|tools|technologies|tech stack)(?: (?:and|or|/|&) (?:skills|tools|technologies))? (?:"
+                            r"(?:do|can) you (?:use|know|have|work with|have (?:experience|expertise) (?:with|in))|have you (?:used|worked (?:with|on))|are you (?:familiar|experienced|skilled) (?:with|in))")
+# What stands in or beside one box of several that take one answer together.
+_PART_LABEL_RX = re.compile(r"dd|mm|mmm|yy|yyyy|day|month|year|date|tag|monat|jahr|jour|mois|ann[eé]e|d[ií]a|mes|a[nñ]o|code|\+?_*|number|amount|currency|period|per|unit|years|months")
+_CODE_NOTE_RX = re.compile(r"\b(?:please|enter|select|choose|your|the)\b|[*:?\u2731]", re.I)
+_PHONE_WORDS_RX = re.compile(r"(?:電話番号|電話|手机(?:号码?)?|手機(?:號碼)?|휴대폰(?: 번호)?|전화번호|(?:mobil)?telefon(?:nummer)?|rufnummer|t[eé]l[eé]fono|t[eé]l[eé]phone|num[eé]ro de t[eé]l[eé](?:phone|fono)|n[uú]mero de tel[eé]fono|telefone)")
+_WITH_CODE_RX = re.compile(r"\b(?:with|including|includes?|incl|included|first|con|mit|avec|com)\b", re.I)
+
+
+def _same_question_as(d: dict, F: dict, job: dict) -> list[tuple[str, bool | None]]:
+    """The question in words question_meaning knows: [(label, the only answer that holds for both, or None for any)].
+    Only what does not change the question is taken away: a greeting, the kind of contract, the name of the asker."""
+    import master_profile_qa
+    label = str(d.get("label") or "").split("|")[0].strip()
+    if not label and not has_calling_code_autocomplete(d):
+        return []
+    out: list[tuple[str, bool | None]] = []
+    if (phone := _phone_wording(d, label)):
+        out.append((phone, None))
+    if label.strip(" *:\u2731") in _COUNTRY_WORDS or re.fullmatch(r"(?:work|job) country", norm(label).strip(" *:\u2731")) \
+            and qm._iso(str(F.get("country") or "")) and qm._job_country(job) == qm._iso(str(F["country"])):
+        out.append(("Country", None))
+    if _POSTAL_RX.fullmatch(norm(label).strip(" *:\u2731")):
+        out.append(("Postal code", None))
+    # "Work email" is the address to reach him at, unless the form has another box for that one.
+    if _WORK_EMAIL_RX.fullmatch(norm(label).strip(" *:\u2731")) and d.get("peers") and not any(re.search(r"e-?mail", norm(str(p))) for p in d["peers"] if norm(str(p)).strip(" *:\u2731") != norm(label).strip(" *:\u2731")):
+        out.append(("Email", None))
+    if not d.get("options") and _SKILL_LIST_RX.fullmatch(norm(label).strip(" *:?\u2731")):
+        out.append(("Skills", None))
+    if _TRAVEL_SHARE_RX.match(label):
+        out.append(("Percentage of travel", None))
+    if (two := _TWO_COUNTRIES_RX.match(label)):  # one "No" is enough for both
+        out += [(f"{two[1]} {two[2]}?", False), (f"{two[1]} {two[3]}?", False)]
+    plain, only = _LEAD_IN_RX.sub("", master_profile_qa._plain_question(label)).strip(), None
+    if F.get("country"):
+        plain = _OWN_COUNTRY_RX.sub(lambda m: str(F["country"]), plain)
+    plain = _MOVE_RX.sub(r"\1 to relocate to ", plain)
+    if (zone := _SHIFT_TIMES_RX.search(plain)):  # office hours in America are the night in India
+        far = zone[1].upper() in ("US", "USA", "EST", "PST")
+        if not far or qm._iso(str(F.get("country") or "")) == "IN":
+            plain = _SHIFT_TIMES_RX.sub("night shifts" if far else "shifts", plain)
+    plain = re.sub(r"(?i)\b(time|period|experience|duration)\s*[-(:]\s*(days|weeks|months|years)\)?(?=[\s*:?]*$)", r"\1 (in \2)", plain)
+    plain = re.sub(r"(?i)^based (?:out of|in|at) ", "Are you based in ", plain)
+    plain = _ANY_CAPACITY_RX.sub("", plain)
+    plain = re.sub(r"(?i)^(?:(?:what|how long) is )?(?:your |the )?notice period (?:in|of|under|as per) your (?:current|present|existing) (?:contract|job|role|employment)(?=\s*[?*:]*$)", "Notice period", plain)
+    if (former := _EX_EMPLOYEE_RX.match(label)) and qm._same_company(former[1], job.get("company")) is not False and fold(former[1]).split()[:1] == fold(job.get("company")).split()[:1]:
+        plain = "Have you previously worked for this company?"
+    plain = _APPLIED_COUNTRY_RX.sub("the country where this job is located", plain)
+    if (wider := _AFFILIATES_RX.sub("", plain)) != plain:
+        plain, only = wider, True  # an affiliate is a company of its own: "Yes" for the employer holds for both, a "No" does not
+    if (permit := _PERMIT_RX.match(plain)):
+        plain, only = f"Are you authorized to work in {permit[1]}?", False  # a citizen may work and holds no permit
+    if re.fullmatch(r"are you (?:currently )?a current employee(?: (?:of|with) (?:us|our company))?[?* ]*", plain, re.I) and job.get("company"):
+        plain = f"Are you currently an employee of {job['company']}?"
+    plain = re.sub(r"(?i:^(are you interested in a (?:full|part)[- ]time (?:position|role|job))) at (?:[A-Z][\w&.-]*)(?: [A-Z][\w&.-]*){0,3}(?=\s*[?*]*$)", r"\1", plain)
+    if plain and (plain != label or only is not None):
+        out.append((plain, only))
+    return out
+
+
+def _phone_wording(d: dict, label: str) -> str:
+    """Does a box that names the dial code want the code alone, or the number with it? "" when it names none."""
+    if has_calling_code_autocomplete(d):
+        return "Phone country code"
+    text = norm(label).replace("\uff08", "(").replace("\uff09", ")")
+    outside = re.sub(r"\([^()]*\)", " ", text)
+    if not PHONE_CODE_RX.search(text):
+        return ""
+    rest = _CODE_NOTE_RX.sub(" ", PHONE_CODE_RX.sub(" ", outside)).strip()
+    alone = PHONE_CODE_RX.search(outside) and not _WITH_CODE_RX.search(rest)
+    of = re.fullmatch(r"(?:del|de|du|da|do|di|des|der|della|of|for)(?: (?:the|le|la|el|o))? (.+)", rest)  # "código de país del teléfono"
+    if alone and (rest in ("", "mobile", "phone", "telephone", "country") or of and re.fullmatch(rf"{_PHONE_WORDS_RX.pattern}|(?:mobile|(?:tele)?phone)(?: number)?", of[1])):
+        return "Phone country code"
+    number = " ".join(_WITH_CODE_RX.sub(" ", rest).split())
+    if not alone and (not number or number in ("number", "the number") or _PHONE_WORDS_RX.fullmatch(number) or qm.understand({"label": number, "kind": "text"}).topic == "phone"):
+        return "Phone number with country code"
+    return ""
+
+
+def _shown_as(d: dict, a, fact, note: str) -> tuple | None:
+    role = _role_of(d)
+    if role and a.topic != "phone_code":  # (a box called "Country code" says itself which part it is) one question with several controls: each gets its own part, and only when every part is known
+        whole = qm.render(dict(d, options=[]), a, fact)
+        part = whole.get(role) if isinstance(whole, dict) else None
+        if part is None:
+            return None
+        if d.get("options"):
+            i = _part_option(d["options"], role, part)
+            return _put(d, i, note) if i is not None else None
+        return ("fill", part, note)
+    printed = re.fullmatch(r"\(?\+ ?(\d{1,4})\)?", str(d.get("unit") or "").strip())
+    if printed and a.topic == "phone" and not d.get("options"):  # "+91" stands before the box: the number goes in without it
+        digits = re.sub(r"\D", "", str(fact.value))
+        return ("fill", digits[len(printed[1]):], note) if str(fact.value).strip().startswith("+") and digits.startswith(printed[1]) and len(digits) - len(printed[1]) >= 6 else None
+    value = qm.render(d, a, fact)
+    if value is None and a.topic == "phone_code" and not d.get("options") and re.fullmatch(r"\+\d{1,4}", str(fact.value)) and _maxlength(d) == len(str(fact.value)) - 1:
+        value = str(fact.value)[1:]  # a box for the digits alone
+    if value is None or isinstance(value, dict):
+        return None
+    if d.get("options"):
+        return _put(d, value, note) if type(value) is int else None
+    if d.get("kind") == "checkbox":
+        return ("check" if value else "uncheck", None, note) if isinstance(value, bool) else None
+    if re.search(r"\bif no\b\W*(?:please )?(?:mention|enter|write|type|put|say|state)\W*n\W?a\b", norm(d.get("asked") or d.get("label"))) and value == "No":
+        value = "NA"
+    return ("fill", value, note) if isinstance(value, str) and value.strip() else None
+
+
+def _part_option(options: list, role: str, part: str) -> int | None:
+    """The entry of a day, month, year, code or currency list that is exactly this part."""
+    import calendar
+    wanted = {fold(part)}
+    if role in ("day", "month", "year") and part.isdigit():
+        wanted = {str(int(part)), part.zfill(2)}
+        if role == "month" and 1 <= int(part) <= 12:
+            wanted |= {calendar.month_name[int(part)].lower(), calendar.month_abbr[int(part)].lower()}
+    if role == "period":
+        wanted |= {"year": {"per year", "yearly", "a year", "annual", "annually", "annum", "per annum", "p a", "years"},
+                   "month": {"per month", "monthly", "a month", "p m", "months"}}.get(part, set())
+    hits = [i for i, o in enumerate(options) if not o.get("placeholder") and fold(o.get("text")) in wanted]
+    return hits[0] if len(hits) == 1 else match_option(options, part) if role in ("code", "currency") else None
+
+
+_MORE_CITIES = {"orleans": "France", "munchen": "Germany", "cork": "Ireland"}
+
+
+def _certain_place(job: dict) -> dict:
+    """The posting with the country of a city that only this file knows. question_meaning reads every other place."""
+    parts = [p for p in re.split(r"[,()-]", str(job.get("location") or "")) if p.strip()]
+    city = fold(parts[0]) if len(parts) == 1 else ""
+    return dict(job, location=_MORE_CITIES[city]) if city in _MORE_CITIES and not job.get("country") else job
+
+
+def _with_nationality(F: dict) -> dict:
+    """A citizen may work in his own country: the profile that names his nationality needs no second entry for it."""
+    home = qm._iso(str(F.get("country") or ""))
+    return dict(F, work_auth={str(F["country"]): "Yes"}) if F.get("work_auth") in (None, "") and home and qm._authorized(F, home) else F
+
+
+def _pay_place(job: dict) -> dict:
+    """The posting for a question about pay: rupees named on its page say where it is, another currency forbids rupees."""
+    page = norm(job.get("page_text") or job.get("description") or "")
+    if _FOREIGN_CURRENCY_RX.search(page):
+        return dict(job, location="Abroad, United States") if not re.search(r"\bindia\b", norm(job.get("location"))) or job.get("page_text") else job
+    if not qm._job_country(job) and (job.get("pay_currency") == "INR" or _EXPLICIT_INR_UNIT_RX.search(page)):
+        return dict(job, location="India")
+    return job
+
+
+# Questions about his own life and past work. Words such as "team", "project" or "leaving" also stand in questions about this
+# employer, so form_qa keeps answers to them with the employer who asked; read as a whole, these mean him alone.
+_HIS_LIFE_RX = re.compile(
+    r"(?:why (?:are|do|did) you (?:want to )?|(?:what is |what was )?(?:your |the )?(?:main )?reasons? (?:for|behind) (?:you )?)(?:leav(?:e|ing)|want(?:ing)? to leave) your (?:current|present|last|previous|existing) (?:job|role|position|company|employer|organi[sz]ation)|"
+    r"(?:do|did|have|can) you (?:ever |have |had )*(?:any )?(?:experience )?(?:(?:in|with|of) )?(?:led|lead|leading|managed|manage|managing|supervised|supervising) (?:a |any )?(?:small |large )?teams?(?: before| in the past)?|"
+    r"how (?:big|large) (?:is|was) your (?:current |last |previous )?team(?: currently| now)?|(?:what (?:is|was) )?(?:the )?(?:current )?(?:size of your|your team size)(?: (?:current|last|previous))?(?: team)?|how many (?:people|members|engineers) (?:are|were|do you have|did you have) (?:on|in) your (?:current |last |previous )?team|"
+    r"how (?:do|did|would) you (?:handle|resolve|deal with|manage|approach) (?:a )?(?:team conflicts?|conflicts? (?:in|within|with|on) (?:a|your|the) team)|"
+    r"(?:are|would) you (?:be )?(?:open to|comfortable|happy|fine|okay|ok)(?: with)? working (?:in|on|with) (?:a )?(?:small|large|big|remote|distributed|global|diverse|cross[- ]functional) teams?|"
+    r"(?:(?:please )?(?:describe|share|tell us about|explain) )?(?:a|one|the) project (?:that )?you are (?:most )?proud of|"
+    r"(?:what (?:is|was) )?(?:your )?(?:date of birth|birth ?date)|when were you born|"
+    r"(?:what|which) (?:size (?:of )?(?:company|organi[sz]ation)s?|(?:company|organi[sz]ation) size) do you prefer|(?:what is )?your preferred (?:company|organi[sz]ation) size|"
+    r"(?:what (?:was|is) your|which) role (?:did you have |did you play )?(?:in|on) (?:the|a|your last|your previous) [\w -]{3,40} project(?: did you have)?|"
+    r"(?:why did you choose|what made you choose) (?:engineering|your (?:career|degree|field|profession|major))|"
+    r"(?:please (?:indicate|confirm|state) (?:whether|if|that) )?(?:(?:do )?you (?:currently )?(?:hold|have|possess) a (?:valid|current) passport|(?:is )?your passport (?:is )?(?:still )?valid)|"
+    r"(?:which|what) (?:work |working )?shift do you prefer|(?:what is )?your preferred (?:work |working )?shift|(?:which|what) shift would you prefer|"
+    r"are you (?:currently |presently )?employed(?: at the moment| at present| now)?|do you (?:currently )?have a job(?: at the moment| now)?|"
+    r"(?:are you (?:physically )?able to|can you|do you have the ability to) lift [\w ]{3,25}|"
+    r"(?:which|what) clients? (?:did|have) you (?:enjoy|like|work)(?:ed|ing)? [\w ]{2,40}")
+
+
+def _is_his_life(label: str, d: dict | None = None) -> bool:
+    plain = " ".join(re.sub(r"[^\w' -]", " ", norm(label)).split())
+    if _HIS_LIFE_RX.fullmatch(plain):
+        return True
+    named = re.fullmatch(r"do you have (?:any )?((?!.*\b(?:relevant|related|similar|prior|previous|work|working|this|that|these|required|necessary|enough|such|our|years?)\b)[^\W\d][\w+#. ]{1,30}) experience", plain)
+    a = qm.understand({"label": f"Do you have experience with {named[1]}?", "kind": "text"} if named else d or {"label": label, "kind": "text"})  # "Have you ever worked with GraphQL?" is about a skill, not an employer
+    return a.topic == "skill_presence" and bool(a.scope.skill) and not a.rest
+
+
+def _from_his_life(d: dict, a, job: dict) -> tuple | None:
+    """The answer he gave another employer to the same question about himself; None when he told two employers different things."""
+    import form_qa
+    label = str(d.get("label") or "")
+    question, context = form_qa.place(d, job)
+    if context or not _is_his_life(label, d):
+        return None
+    names = {w for w in _COMPANY_NOISE_RX.sub(" ", fold(job.get("company"))).split() if len(w) > 2}
+    found = []
+    for row in form_qa.all_questions():
+        answer, asked = str(row.get("answer") or "").strip(), str(row.get("question") or "")
+        if not answer or answer.startswith("[") or not _is_his_life(asked) or form_qa.place(asked)[1]:
+            continue
+        theirs = {w for w in _COMPANY_NOISE_RX.sub(" ", fold(row.get("company"))).split() if len(w) > 2} | names
+        if theirs & {*fold(answer).split(), *fold(asked).split(), *fold(label).split()}:
+            continue  # an answer that names an employer was written for that employer
+        if form_qa.key(asked) == form_qa.key(label) or qm.same_question(dict(d, value=""), asked, job, {"company": row.get("company") or "", "location": row.get("location") or ""}) == "same":
+            found.append((answer, asked))
+    return found[0] if len({norm(x).strip(" .") for x, _ in found}) == 1 else None
+
+
+_RELATION_RX = re.compile(r"\b(?:work(?:ed|ing)?|employed|experience) (in|with|for|at|as) (?:an? |the |any )?(\w+)")
+
+
+def _other_relation(one: str, other: str) -> bool:
+    """"Working in a bank" and "working with a bank": the same words around another relation to the same thing."""
+    a, b = _RELATION_RX.search(norm(one)), _RELATION_RX.search(norm(other))
+    return bool(a and b) and a[2] == b[2] and a[1] != b[1]
+
+
+def _from_other_words(d: dict, a, it, F: dict, job: dict, ask=None) -> tuple | None:
+    """His saved answer to the same question in other words, also from another form."""
+    import form_qa
+    label, opts = str(d.get("label") or ""), d.get("options") or []
+    question, context = form_qa.place(d, job)
+    kind = d.get("kind") or "text"
+    # A saved notice of 45 days is no option of "30 days / 60 days"; _said() picks the choice by the owner's rule.
+    found = form_qa.equivalent_answer(label, job.get("company", ""), [] if a.topic in ("notice", "join_in") else opts, kind, location=job.get("location", ""), context=context)
+    if not found and not (a.wants == "money" or it in SALARY_INTENTS or skill_threshold(label) or total_threshold(label)
+                          or skill_question(label) or not form_qa.is_semantic_eligible(label, it or "")):
+        found = form_qa.semantic_match(label, company=job.get("company", ""), options=opts, kind=kind, intent_name=it or "",
+                                       location=job.get("location", ""), context=context, **({"allow_model": True} if ask is not None else {}))
+    if found and _other_relation(label, found[1]) and qm.same_question(dict(d, value=""), found[1], job) != "same":
+        found = None
+    found = found or _from_his_life(d, a, job)
+    if not found or a.wants == "money" and opts:
+        return None
+    if _outdated(found[0], a, d):
+        return None
+    own = _in_asked_unit(str(found[0]).strip(), found[1], a, job)
+    if own is None:
+        return None
+    return _said(d, a, own, f"saved answer (from: {found[1]})", F)
+
+
+def _from_role(d: dict, a, F: dict) -> tuple | None:
+    """"Years of experience in DevOps or SRE" when DevOps is his role and he never had another employer."""
+    years = _own_role_years(str(d.get("label") or ""), F) if a.subject == "me" and a.negated is False else None
+    return None if years is None else _said(d, replace(a, wants="number", unit=a.unit or "years"), format(years, "g"), "years")
+
+
+def _from_model(d: dict, a, it, F: dict, job: dict, ask) -> tuple | None:
+    """A model may answer only what the text of the profile can prove (answer_proof), and only a real question."""
+    import answer_proof
+    label, opts, kind = str(d.get("label") or ""), d.get("options") or [], d.get("kind")
+    if (ask is None or not label.strip() or it in NO_LLM or it in ("consent", "marketing") or need_of(d) != "yes" and not _real_question(d, a)
+            or not answer_proof.may_ask_model(a, kind)):
+        return None
+    reply = str(ask(label, [o.get("text", "") for o in opts if not o.get("placeholder")], kind) or "").strip()
+    if not reply:
+        return None
+    if opts:
+        hits = [i for i, o in enumerate(opts) if not o.get("placeholder") and norm(o.get("text")) == norm(reply)]
+        return _put(d, hits[0], "llm") if len(hits) == 1 else None
+    text = _fit(reply, _maxlength(d))
+    return ("fill", text, "llm") if text else None
+
+
+def _fit(text: str, limit: int) -> str:
+    """Whole sentences up to the limit of the field, or ""."""
+    if not limit or len(text) <= limit:
+        return text
+    from master_profile_qa import _fit as whole_sentences
+    return whole_sentences(text, limit) or ""
+
+
+def _why_open(d: dict, a, it, F: dict) -> str:
+    if a.negated is None:
+        return "the question can be read in two ways"
+    if a.wants == "money" or it in SALARY_INTENTS:
+        return "salary unit unclear or amount not in the profile"
+    if d.get("options") and a.topic and not a.rest and qm.fact_for(a, F, {}) is not None:
+        return "no matching option"
+    if it == "demographic":
+        return "demographic question without a decline option"
+    if d.get("kind") == "checkbox":
+        return "screening answer unknown" if a.topic else "checkbox question"
+    return f"{a.topic.replace('_', ' ')} is not in the profile" if a.topic and not a.rest else "cannot answer from the profile"
+
+
+def _consent(d: dict, it, F: dict, job: dict, a) -> tuple:
+    """Only consent to the processing of his data for this application is given for him, and only on its own box."""
+    if d.get("kind") != "checkbox":
+        return _open(d, "a consent needs the owner", a)
+    label = norm(d.get("label"))
+    if (need_of(d) == "yes" and DATA_CONSENT_RX.search(label) and not re.search(r"\w", _DATA_CONSENT_WORDING_RX.sub(" ", label))):
+        return ("check", None, "consent")
+    ours = _strip_privacy_policy_parties(label, job.get("company", ""), job=job)
+    if (DATA_CONSENT_RX.search(label) and _APPLICATION_CONSENT_RX.search(label)
+            and _DATA_PROCESSING_RX.search(label) and not _TERMS_CLAUSE_RX.search(label)
+            and not re.search(r"\w", _DATA_CONSENT_WORDING_RX.sub(" ", _APPLICATION_DATA_CONSENT_WORDING_RX.sub(" ", ours)))):
+        # B50 (Keka): "By applying, you hereby accept the data processing terms ... as part of this job
+        # application" gates Apply Now without a required mark. Consent only for this application, nothing else.
+        return ("check", None, "consent for this application")
+    return ("unresolved", None, "checkbox question") if need_of(d) == "yes" else ("skip", None, "optional checkbox")
+
+
+def _file(d: dict, it, F: dict) -> tuple:
+    if d.get("uploaded"):
+        return ("skip", None, "resume already selected")
+    if it == "resume":
+        return ("upload", F["resume_path"], "resume") if F.get("resume_path") else _open(d, "no resume file")
+    from career_apply_fields import file_doc_intent
+    import documents
+    doc_key = "cover_letter" if it == "cover_file" else file_doc_intent(d.get("label", ""))
+    if doc_key == "kyc":
+        return _open(d, "sensitive KYC document — upload manually on employer site")
+    if doc_key:
+        vault = F.get("documents")
+        if vault is None:
+            vault = documents.vault_paths()
+        entry = (vault or {}).get(doc_key)
+        tier = documents.tier_of(doc_key)
+        if tier == "auto" and entry and entry.get("path"):
+            return ("upload", entry["path"], f"vault:{doc_key}")
+        if tier == "ask":
+            if entry and entry.get("path") and doc_key in (F.get("_approved_docs") or set()):
+                return ("upload", entry["path"], f"vault_approved:{doc_key}")
+            return _open(d, f"approval required to attach {(documents.DOC_TYPES.get(doc_key) or {}).get('label') or doc_key}")
+    return _open(d, "cover letter file" if it == "cover_file" else "unidentified attachment (manual review required)")
+
+
+_PHONE_EXT_ID_RX = re.compile(r"(?:.*--)?(?:[a-z0-9_-]*phone(?:Number)?)[-_]*ext(?:ension)?", re.I)
+
+
+_EXTENSION = "Phone extension"  # what his answer is kept under, whatever the box is called
+
+
+def _is_extension(d: dict) -> bool:
+    """Workday uses phoneNumber--extension. The parent id and type=tel would otherwise put a second phone number there."""
+    full = d.get("label") or ""
+    label = full.split("|")[0].strip(" *:")
+    return d.get("kind") in ("text", "tel") and bool(
+            d.get("autocomplete") == "tel-extension"
+            or _PHONE_EXT_ID_RX.fullmatch(d.get("id") or "")
+            or _PHONE_EXT_ID_RX.fullmatch(d.get("name") or "")
+            or re.fullmatch(r"(?:phone|telephone)(?: number)? ext(?:ension)?\.?(?: \(optional\))?", label, re.I)
+            or ((d.get("type") == "tel" or re.search(r"\b(?:phone|telephone|tel)\b", full, re.I))
+                and re.fullmatch(r"ext(?:ension)?\.?(?: \(optional\))?", label, re.I)))
+
+
+def _phone_extension(d: dict, F: dict, job: dict) -> tuple | None:
+    if not _is_extension(d):
+        return None
+    saved = form_qa_saved(F, d, job) or form_qa_saved(F, {"label": _EXTENSION}, job) or ""
+    if re.fullmatch(r"[0-9]{1,6}", saved.strip()) and len(saved.strip()) <= (_maxlength(d) or 6):
+        return ("fill", saved.strip(), "saved extension")
+    return _open(d, "phone extension unknown")
+
+
+def _group_box(d: dict, a, it, F: dict, job: dict) -> tuple:
+    """One box of a "choose all that apply" question: this run's answer, the saved list, then the rules for one box."""
+    import form_qa
+    grp, opt_text = d["group"].strip(), _checkbox_option_text(d)
+    run_ans = (F.get("_group_answers") or {}).get((grp, opt_text))
+    if run_ans is not None and (yes := explicit_bool(run_ans)) is not None:
+        return ("check" if yes else "uncheck", None, "owner group answer")
+    grp_saved = form_qa.saved(F, {k: d.get(k) for k in ("section", "entry", "parent") if d.get(k)} | {"label": grp}, job)
+    if grp_saved:
+        if grp_saved.strip().casefold() == opt_text.casefold():
+            return ("check", None, "saved group answer")
+        if grp_saved.strip().startswith("["):
+            try:
+                parsed = json.loads(grp_saved)
+            except (ValueError, TypeError):
+                parsed = None
+            if isinstance(parsed, list) and all(isinstance(x, str) for x in parsed):
+                return ("check" if any(x.strip().casefold() == opt_text.casefold() for x in parsed) else "uncheck", None, "saved group answer")
+    elif not _group_salary_intent(grp) and it not in ("marketing", "consent"):
+        chosen = form_qa.equivalent_group(grp, opt_text, job.get("company", ""))
+        if chosen is not None:
+            return ("check" if chosen else "uncheck", None, "saved group answer")
+    # Answers saved per option before a group was one question. A label that two groups share answers for neither.
+    shared = F.get("_shared_group_options") or _AMBIGUOUS_OPTION_KEYS
+    ambiguous = form_qa.answer_key(opt_text) in shared and not _saved_for_group(opt_text, grp, F)
+    if not ambiguous and _saved_option_bool(opt_text, F, grp) is True:
+        return ("check", None, "saved option answer")
+    if (F.get("_group_saved_yes") or {}).get(grp):
+        return ("uncheck", None, "saved option answer")
+    if _group_salary_intent(grp):
+        return ("unresolved", None, "salary range requires owner choice")
+    if it == "consent" or a.shape == "consent":
+        out = _consent(d, it, F, job, a)
+        if out[0] == "check":
+            return out
+    elif it in SCREENING_BOOLEAN_INTENTS and (known := _from_profile(d, a, F, job)) is not None:
+        return known
+    return ("unresolved", None, "checkbox group requires owner choice") if need_of(d) == "yes" else ("skip", None, "optional checkbox")
+
+
+_TWINS = "several boxes with the same unclear label"
+
+
+def _twin(d: dict, F: dict, job: dict) -> str | None:
+    """Two boxes "Please specify" with nothing around them: None = this is none of them, "" = not answered yet."""
+    boxes = (F.get("_twin_boxes") or {}).get(d.get("i"))
+    return None if boxes is None else str((F.get("_box_answers") or {}).get(boxes) or "")
+
+
+def _twin_boxes(descs: list) -> dict:
+    """{control: (label, number)} for boxes nobody can tell apart by label, section or parent question."""
+    import form_qa
+    found: dict[tuple, list] = {}
+    for d in descs:
+        if d.get("kind") not in ("file", "checkbox") and d.get("i") is not None and d.get("label"):
+            question, context = form_qa.place(d)
+            if context.startswith(form_qa._ONCE):
+                found.setdefault(form_qa.key(question), []).append(d["i"])
+    return {i: (label, n) for label, boxes in found.items() if len(set(boxes)) > 1 for n, i in enumerate(dict.fromkeys(boxes), 1)}
+
+
+def _in_form_language(d: dict, out: tuple, job: dict) -> tuple:
+    """An English Yes is no answer in a Polish text field."""
+    try:
+        from question_canonical import canonical
+        language = canonical(str(d.get("label") or ""), [], {"company": job.get("company", ""), "allow_model": False}).language
+    except Exception:  # noqa: BLE001 - optional
+        return out
+    if language in ("en", "hi-Latn", ""):
+        return out
+    word = _yes_no_word(out[1], language)
+    return ("fill", word, out[2]) if word else ("unresolved", None, "yes/no in another language")
+
+
+def _decide_english(english: dict, F: dict, job: dict, ask) -> tuple:
+    """The answer to the English reading, written the way the form in its own language needs it."""
+    again = _decide(english, F, job, ask)
+    if again[0] not in ("unresolved", "skip") and _owner_refused(english, again[2], job):
+        return ("unresolved", None, "the owner said that the saved answer does not belong here")
+    if again[0] != "fill" or english["_language"] in ("en", "hi-Latn", ""):
+        return again
+    if again[1] in ("Yes", "No"):
+        word = _yes_no_word(again[1], english["_language"])  # an English Yes is no answer in a Polish text field
+        return ("fill", word, again[2]) if word else ("unresolved", None, "yes/no in another language")
+    if len(str(again[1]).split()) > 4 and re.search(r"[a-z]{3} [a-z]{2}", str(again[1])):
+        return ("unresolved", None, "a written answer in the language of the form is needed")
+    return again
+
+
+def _owner_refused(english: dict, note, job: dict) -> bool:
+    """His "No" to a saved answer was stored for the wording on the form, which the English reading does not have."""
+    saved = re.fullmatch(r"saved answer(?: \(from: (.*)\))?", str(note or ""), re.S)
+    if not saved:
+        return False
+    import question_guard
+    return question_guard.rejected(english["_original"], saved[1] or english["label"], job.get("company", ""))
+
+
+def _foreign(d: dict, job: dict) -> bool:
+    try:
+        from question_canonical import is_foreign
+        return is_foreign(str(d.get("label") or ""), [str(o.get("text") or "") for o in d.get("options") or []], job.get("company", ""))
+    except Exception:  # noqa: BLE001 - optional
+        return False
+
+
+def _translate_saved() -> bool:
+    """Saved questions in another language get their English reading once, all in one request. -> were there any?"""
+    import form_qa
+    try:
+        return form_qa.translate_saved_questions() > 0
+    except Exception:  # noqa: BLE001 - optional: they are compared as written
+        return False
+
+
+def _yes_no_word(answer: str, language: str) -> str:
+    try:
+        from question_canonical_data import OPTIONS, YES_NO
+        if language in YES_NO:
+            word = YES_NO[language][answer == "No"]
+        else:
+            word = next((w for w, m in OPTIONS.get(language, {}).items() if m == answer), "")
+    except Exception:  # noqa: BLE001
+        return ""
+    return word[:1].upper() + word[1:]
+
+
+def _in_english(d: dict, job: dict, allow_model: bool = False) -> dict | None:
+    import form_qa
+    label = str(d.get("label") or "")
+    options = [str(o.get("text") or "") for o in d.get("options") or []]
+    try:
+        from question_canonical import canonical
+        read = canonical(label, options, {"company": job.get("company", ""), "allow_model": allow_model})
+    except Exception:  # noqa: BLE001 - optional: the question is asked as written
+        return None
+    meanings = list(read.options)
+    meanings = [m or o for m, o in zip(meanings, options)] if len(meanings) == len(options) else options
+    if len({norm(m) for m in meanings}) != len(meanings):
+        meanings = options
+    if not read.usable or (form_qa._full_norm(read.text) == form_qa._full_norm(label) and meanings == options):
+        return None
+    return dict(d, label=read.text, _language=read.language, _original=label,
+                options=[dict(o, text=m) for o, m in zip(d.get("options") or [], meanings)])
+
+
+_DATE_HINT_RX = re.compile(r"\b(dd|tt|gg|jj|mm)([./-])(mm|dd)\2(yyyy|jjjj|aaaa|rrrr)\b", re.I)
+
+
+def _dated(label: str, value):
+    """An ISO date in the order the label asks for: 'Start date (MM/DD/YYYY)'."""
+    hint = _DATE_HINT_RX.search(str(label))
+    if not hint or hint[1].lower() == hint[3].lower():
+        return value
+    from form_qa import _parse_date
+    found = _parse_date(value)
+    if not found:
+        return value
+    year, month, day = found.strftime("%Y %m %d").split()
+    first, second = (month, day) if hint[1].lower() == "mm" else (day, month)
+    return hint[2].join((first, second, year))
+
+
+_RESUME_WAY_RX = re.compile(r"\b(?:how|method|option|way)\b.{0,60}\b(?:provide|submit|add|share|attach|send|include)\b.{0,30}\b(?:resume|résumé|cv)\b", re.I)
+
+
+def _upload_way(d: dict, F: dict) -> int | None:
+    """"How would you like to provide your resume?": the one option that uploads a file. The upload box often appears
+    only after this choice. It is a step of the form, not a question about the candidate."""
+    if d.get("kind") not in ("radio", "select") or not F.get("resume_path") or not _RESUME_WAY_RX.search(str(d.get("label") or "")):
+        return None
+    ways = [i for i, o in enumerate(d.get("options") or []) if re.match(r"(?:upload|attach)\b", str(o.get("text") or "").strip(), re.I)
+            and not re.search(r"\b(?:google|drive|dropbox|onedrive|linkedin|indeed|cover)\b", str(o.get("text") or ""), re.I)]
+    return ways[0] if len(ways) == 1 else None
+
+
+def decide_question(question: str, options: list, F: dict, job=None, *, field: dict | None = None):
+    """Chat-handler API: return the exact option text or factual text, or None. `field`: what else is known about the box
+    (section, entry, parent, hint, unit, kind). Options are strings or existing form option dicts. No model fallback."""
+    opts = [o if isinstance(o, dict) else {"text": str(o), "value": str(o)} for o in (options or [])]
+    act, value, _ = decide({**(field or {}), "kind": "radio" if opts else str((field or {}).get("kind") or "text"), "label": question,
+                            "required": True, "need": "yes", "options": opts}, F, job or {})
+    if act in ("choose", "select"):
+        return opts[value]["text"]
+    return ("Yes" if act == "check" else "No") if act in ("check", "uncheck") else value if act == "fill" else None
+
+
+MAX_USER_QUESTIONS = 12  # per job: the owner answers in the app while the form waits; the questions of one page are asked together
+
+
+_MOST_TRIES = 2  # how often one box is asked about when the reply can not be written into it
 
 
 def _group_checkbox_members(descs: list) -> dict[str, list[dict]]:
@@ -649,25 +1424,61 @@ def _group_checkbox_members(descs: list) -> dict[str, list[dict]]:
     return {g: ms for g, ms in buckets.items() if len(ms) >= 2}
 
 
+def _settled(out: tuple) -> bool:
+    """Does the field have its answer, either ready to be written or already in the box?"""
+    return out[0] not in ("unresolved", "skip") or out[2] == "prefilled"
+
+
+def _saved_meanwhile(d: dict, F: dict, job: dict, all_descs: list) -> bool:
+    """Do saved answers fill this field now? Another job, or the owner in the app, may have answered while this one
+    waited. The form's own rules decide, without the model; the found answers are put into F for the next plan."""
+    import form_qa
+    aliases = form_qa.greenhouse_company_aliases(job)
+    where = {"aliases": aliases, "location": job.get("location", "")}
+    fresh = dict(F, qa={**(F.get("qa") or {}), **form_qa.answers(job.get("company", ""), **where)},
+                 qa_context={**(F.get("qa_context") or {}), **form_qa.answer_contexts(job.get("company", ""), **where)})
+    if not _settled(decide(dict(d, required=True, need="yes"), _with_group_saved_yes(fresh, all_descs), job)):
+        return False
+    F.setdefault("qa", {}).update(fresh["qa"])
+    F.setdefault("qa_context", {}).update(fresh["qa_context"])
+    return True
+
+
+def _asked_as(d: dict, label: str, context: str, job: dict) -> str:
+    """The question as it is stored and shown: with its section when the label alone does not say whose or which one it is."""
+    import form_qa
+    if not context or context.startswith(form_qa._ONCE):
+        return label
+    names = [qm.join_label(str(d.get("section") or ""), int(d.get("entry") or 0), label), qm.join_label(str(d.get("group") or ""), 0, label),
+             qm.join_label(context, 0, label)]
+    return next((n for n in names if form_qa.place(n, job)[1] == context), names[0])
+
+
 def _ask_missing(descs: list, F: dict, job: dict, ask_user, budget: dict, ask=None, all_descs: list | None = None) -> int:
-    """Required fields the profile, saved answers and the LLM cannot fill: ask the user (app), remember the answers
-    (form_qa) and put them into F["qa"] so the next plan fills them. -> how many were answered.
+    """Fields the profile, saved answers and the LLM cannot fill: ask the user (app), remember the answers (form_qa) and
+    keep them for this form so the next plan fills them. -> how many were answered.
     ask_user(question, options) -> str | None. A reply to a choice must match one of its options.
     Checkbox groups (>=2 boxes sharing a group prompt) are asked ONCE with all options (multi-select).
-    Captcha fields are NEVER asked or saved here (apply_one handles them with a cropped image and no persistence)."""
+    A question that means something else in another section is shown with its section, and a value the form already holds is
+    shown with it. Captcha fields are NEVER asked or saved here (apply_one handles them with a cropped image)."""
     import attention
     import form_qa
-    all_groups = _group_checkbox_members(all_descs if all_descs is not None else descs)
-    F_plan = _with_group_saved_yes(F, all_descs if all_descs is not None else descs)
+    import question_guard
+    asks: list[tuple[dict, object]] = []  # (question_guard.ask arguments, what to do with the reply -> 0 or 1)
+    asked_labels: set[tuple] = set()
+    page = all_descs if all_descs is not None else descs
+    all_groups = _group_checkbox_members(page)
+    F_plan = _with_group_saved_yes(F, page)
     asked_groups: set[str] = set()
+    misfits = F.setdefault("_misfits", {})
     n = 0
     for d in descs:
         if budget["left"] <= 0:
             break
-        it = _decision_intent(d)
+        it = intent(d)
         if it == "captcha":
             continue  # handled separately by apply_one with a cropped image; never saved to form_qa
-        if d["kind"] == "file" or it == "marketing" or not d.get("required") or decide(d, F_plan, job, ask)[0] != "unresolved":
+        if d["kind"] == "file" or it == "marketing" or decide(d, F_plan, job, ask)[0] != "unresolved":
             continue
         group = (d.get("group") or "").strip()
         # Multi-checkbox group: ask ONE question with the group's real title and all its options.
@@ -682,21 +1493,34 @@ def _ask_missing(descs: list, F: dict, job: dict, ask_user, budget: dict, ask=No
             if len(opts) < 2:
                 continue
             budget["left"] -= 1
-            with attention.question_meta(key=group, choices=opts, multi=True, qtype="checkbox_group"):
-                raw_reply = ask_user(group, opts)
-            chosen = attention.parse_multi_choices(raw_reply if raw_reply is not None else "", opts)
-            if not chosen:
-                continue
-            chosen_cf = {c.casefold() for c in chosen}
-            ga = F.setdefault("_group_answers", {})
-            for m in members:
-                opt_text = _checkbox_option_text(m)
-                ga[(group, opt_text)] = "Yes" if opt_text.casefold() in chosen_cf else "No"
-            form_qa.remember(group, json.dumps(chosen), job.get("company", ""), location=job.get("location", ""),
-                             job_url=job.get("url", ""), job_id=job.get("id"), job_title=job.get("title", ""))
-            F.setdefault("qa", {})[form_qa.answer_key(group)] = json.dumps(chosen)
-            n += 1
+            whole = {k: v for k in ("section", "entry", "parent") if (v := _tidy(d).get(k))} | {"label": group}
+            context = form_qa.place(whole, job)[1]
+            shown = _asked_as(whole, group, context, job)
+
+            def keep_group(raw_reply, group=group, members=members, opts=opts, whole=whole, context=context) -> int:
+                chosen = attention.parse_multi_choices(raw_reply if raw_reply is not None else "", opts)
+                if not chosen:
+                    return 0
+                chosen_cf = {c.casefold() for c in chosen}
+                ga = F.setdefault("_group_answers", {})
+                for m in members:
+                    opt_text = _checkbox_option_text(m)
+                    ga[(group, opt_text)] = "Yes" if opt_text.casefold() in chosen_cf else "No"
+                form_qa.remember(group, json.dumps(chosen), job.get("company", ""), location=job.get("location", ""), context=context,
+                                 job_url=job.get("url", ""), job_id=job.get("id"), job_title=job.get("title", ""), options=opts)
+                form_qa.keep(F, whole, json.dumps(chosen), job)
+                return 1
+            asks.append(({"shown": shown, "options": opts,
+                          "meta": {"key": shown, "choices": opts, "multi": True, "qtype": "checkbox_group"},
+                          "resolved": lambda d=d: _saved_meanwhile(d, F, job, page)},
+                         keep_group))
             continue
+        d = _tidy(d)
+        box = _once_key(d)
+        if misfits.get(box, 0) >= _MOST_TRIES:
+            continue  # his replies do not fit this box: asking the same again only wears him out
+        if _is_extension(d):
+            d = dict(d, label=_EXTENSION, section="", entry=0, parent="")
         label = (d.get("label") or d.get("name") or "").split("|")[0].strip()
         if len(form_qa.key(label)) < 3 or form_qa.is_raw_field_key(label):
             continue  # an unreadable form key (e.g. Lever cards[<uuid>][field0]) is never asked: manual review instead
@@ -704,40 +1528,76 @@ def _ask_missing(descs: list, F: dict, job: dict, ask_user, budget: dict, ask=No
             group = ""
         opts = (["Yes", "No"] if d["kind"] == "checkbox" else
                 [o.get("text", "") for o in d.get("options") or [] if not o.get("placeholder")])
-        skill = skill_question(label)
+        context = form_qa.place(d, job)[1]
+        twin = (F_plan.get("_twin_boxes") or {}).get(d.get("i"))
+        skill = "" if context else skill_question(label)
         if skill:
-            if not form_qa.claim_skill_question(label):
-                # Already asked (possibly by another concurrent application).
+            if form_qa.claim_skill_question(label):
+                question_guard.claimed(label, job)
+            elif not question_guard.being_asked(label, job):
+                # Already asked before; it waits in the app's question list.
                 F.setdefault("qa", {}).update(form_qa.answers(
                     job.get("company", ""), aliases=form_qa.greenhouse_company_aliases(job),
                     location=job.get("location", "")))
                 continue
-            label_for_user = f"How many years of experience with {skill}? (0-50)"
+            asked, shown = label, f"How many years of experience with {skill}? (0-50)"
             opts = []
         else:
-            label_for_user = f"{group} — {label}" if group else label
+            asked = _asked_as(d, label, context, job)
+            shown = f"{group} — {label}" if group and asked == label else asked
+            if twin:
+                shown += f" (box {twin[1]} with this label)"
+        unit = qm.clean(d.get("unit"))
+        if unit and not skill and fold(unit) not in fold(shown).split() and qm.understand(d, job).wants in ("money", "duration"):
+            shown += f" (in {unit})"  # a bare number is only right for the unit printed beside the box
+        now = present_value(d) if d["kind"] != "checkbox" else ""
+        if now and not skill and not qm.always_asked(qm.understand(d, job)):  # a government id is not repeated in questions and logs
+            shown = qm.join_label("", 0, shown, "", now) if " > " not in shown else f"{shown} | now: {now[:120]}"
+        if (shown, tuple(opts)) in asked_labels:
+            continue  # the same question twice on one page: one answer fills both
+        asked_labels.add((shown, tuple(opts)))
         budget["left"] -= 1
         # The request keeps the real question and expected answer, so a late answer from the phone is checked and
         # saved against them, not against the display prompt.
         is_chip_list = d.get("widget") == "chip_list"
         meta = ({"key": f"Skill experience years: {skill}", "max_value": 50} if skill else
-                {"key": label, "choices": opts if (d["kind"] == "checkbox" or d.get("options")) else [],
+                {"key": asked, "choices": opts if (d["kind"] == "checkbox" or d.get("options")) else [],
                  "multi": is_chip_list,
                  "qtype": "chip_list" if is_chip_list else ("radio" if d["kind"] == "radio" else "")})
-        with attention.question_meta(**meta):
-            raw_reply = ask_user(label_for_user, opts)
-        reply = str(raw_reply if raw_reply is not None else "").strip()
-        option_match = _device_option if _device_type_choice(d) else match_option
-        if not reply or (skill and number(reply, 50) is None) or (not skill and d.get("options") and option_match(d["options"], reply) is None):
-            continue
-        if d["kind"] == "checkbox" and explicit_bool(reply) is None:
-            continue
-        form_qa.remember(label, reply, job.get("company", ""), location=job.get("location", ""), group=group,
-                         job_url=job.get("url", ""), job_id=job.get("id"), job_title=job.get("title", ""),
-                         multi=is_chip_list)
-        F.setdefault("qa", {})[form_qa.answer_key(label)] = reply
-        n += 1
-    return n
+
+        def keep(raw_reply, d=d, label=label, group=group, opts=opts, skill=skill, is_chip_list=is_chip_list, context=context, twin=twin, box=box) -> int:
+            def settled() -> int:
+                if decide(dict(d, value="", checked=False), F, job)[0] == "unresolved":
+                    misfits[box] = misfits.get(box, 0) + 1
+                return 1
+            reply = str(raw_reply if raw_reply is not None else "").strip()
+            option_match = _device_option if _device_type_choice(d) else match_option
+            if not reply or (skill and number(reply, 50) is None) or (not skill and d.get("options") and option_match(d["options"], reply) is None):
+                return 0
+            if d["kind"] == "checkbox" and explicit_bool(reply) is None:
+                return 0
+            F.setdefault("_only_here", {})[box] = reply  # for this form, whatever is kept for the next one
+            if _for_this_form_only(d, job):
+                return settled()
+            if twin:  # nothing tells this box from its twin on another day: the answer is for this form only
+                F.setdefault("_box_answers", {})[twin] = reply
+                return 1
+            form_qa.remember(label, reply, job.get("company", ""), location=job.get("location", ""), group=group, context=context,
+                             job_url=job.get("url", ""), job_id=job.get("id"), job_title=job.get("title", ""),
+                             multi=is_chip_list, options=opts if d.get("options") else None)
+            form_qa.keep(F, dict(d, label=label), reply, job)
+            return settled()
+        asks.append(({"shown": shown, "options": opts, "meta": meta, "label": asked, "kind": d["kind"], "group": group,
+                      "resolved": lambda d=d: _saved_meanwhile(d, F, job, page)}, keep))
+    if not asks:
+        return n
+    # RELEASED: answered for another job, or in the app; the next plan fills it.
+    kept = [0] * len(asks)
+
+    def on_reply(i, raw):  # saved at once: the answer may settle the next question too
+        kept[i] = 1 if raw is attention.RELEASED else asks[i][1](raw)
+    question_guard.ask_many(ask_user, [a for a, _ in asks], job=job, on_reply=on_reply)
+    return n + sum(kept)
 
 
 def tailored_cover(F: dict, job: dict) -> str:
@@ -752,484 +1612,37 @@ def tailored_cover(F: dict, job: dict) -> str:
     return note.strip()
 
 
-def _decide(d: dict, F: dict, job: dict, ask=None) -> tuple:
-    kind, req = d["kind"], d.get("required")
-    it = _decision_intent(d)
-    label = d.get("label", "")
-    opts = d.get("options") or []
-
-    def unresolved(why):
-        return ("unresolved", None, why) if req else ("skip", None, why)
-
-    if kind == "checkbox" and it == "marketing":
-        if req:
-            return unresolved("required marketing opt-in needs manual review")
-        return ("uncheck", None, "marketing opt-in removed") if d.get("checked") else ("skip", None, "marketing opt-in left off")
-
-    # Availability is specific to this invitation, even if the form remembers a previous answer.
-    if it == "f2f_interview":
-        loc = str(job.get("location") or "").strip()
-        note = f"Confirm f2f interview availability for {loc}" if loc else "Confirm f2f interview availability"
-        return "unresolved", None, note
-
-    # ---- already answered by the page (prefilled), leave it
-    if kind in ("text", "textarea") and d.get("value"):
-        return ("skip", None, "prefilled")
-    if kind == "radio" and d.get("checked"):
-        return ("skip", None, "prefilled")
-    if kind == "select" and d.get("value") and not any(o.get("placeholder") and o["value"] == d["value"] for o in opts):
-        return ("skip", None, "prefilled")
-    if _device_type_choice(d):
-        return unresolved("choose the phone device type in the app")
-    if kind == "checkbox" and d.get("checked"):
-        return ("skip", None, "prefilled")
-
-    threshold = skill_threshold(label) if kind in ("radio", "select", "text", "textarea") else None
-    total = total_threshold(label) if it == "years" else None
-    if threshold or total:
-        if total:
-            cutoff, strict = total
-            years = number(F.get("years"), 50)
-        else:
-            skill, cutoff, strict = threshold
-            years = verified_skill_years(F, skill)
-        if years is None:
-            return unresolved("skill threshold needs verified experience")
-        meets = years > cutoff if strict else years >= cutoff
-        answer = "Yes" if meets else "No"
-        if not opts and kind in ("text", "textarea"):
-            return ("fill", answer, "skill threshold")
-        indices = [i for i, opt in enumerate(opts) if not opt.get("placeholder") and norm(opt.get("text")) == norm(answer)]
-        if len(indices) != 1:
-            return unresolved("skill threshold needs a unique yes/no option")
-        return ("choose" if kind == "radio" else "select", indices[0], "skill threshold")
-
-    if kind == "file":
-        if d.get("uploaded"):
-            return ("skip", None, "resume already selected")
-        if it == "resume":
-            return ("upload", F["resume_path"], "resume") if F.get("resume_path") else unresolved("no resume file")
-        from career_apply_fields import file_doc_intent
-        import documents
-        doc_key = "cover_letter" if it == "cover_file" else file_doc_intent(label)
-        if doc_key == "kyc":
-            return unresolved("sensitive KYC document — upload manually on employer site")
-        if doc_key:
-            vault = F.get("documents")
-            if vault is None:
-                vault = documents.vault_paths()
-            entry = (vault or {}).get(doc_key)
-            tier = documents.tier_of(doc_key)
-            if tier == "auto" and entry and entry.get("path"):
-                return ("upload", entry["path"], f"vault:{doc_key}")
-            if tier == "ask":
-                approved = F.get("_approved_docs") or set()
-                if entry and entry.get("path") and doc_key in approved:
-                    return ("upload", entry["path"], f"vault_approved:{doc_key}")
-                spec_label = (documents.DOC_TYPES.get(doc_key) or {}).get("label") or doc_key
-                return unresolved(f"approval required to attach {spec_label}")
-        return unresolved("cover letter file" if it == "cover_file" else "unidentified attachment (manual review required)")
-    if kind == "checkbox":
-        if it in SCREENING_BOOLEAN_INTENTS:
-            # Reuse the normal boolean decision path for a single checkbox. A native checkbox's value ("on")
-            # is not an answer, so it must not read as a prefilled text field.
-            act, val, note = _decide(dict(d, kind="text", value=""), F, job)
-            answer = explicit_bool(val) if act == "fill" else None
-            if answer is not None:
-                return ("check" if answer else "uncheck", None, note)
-            return unresolved("screening answer unknown")
-        consent_label = norm(label)
-        app_consent_label = _strip_privacy_policy_parties(consent_label, job.get("company", ""), job=job)
-        if (it == "consent" and req and DATA_CONSENT_RX.search(consent_label)
-                and not re.search(r"\w", _DATA_CONSENT_WORDING_RX.sub(" ", consent_label))):
-            return ("check", None, "consent")
-        if (it == "consent" and DATA_CONSENT_RX.search(consent_label) and _APPLICATION_CONSENT_RX.search(consent_label)
-                and _DATA_PROCESSING_RX.search(consent_label) and not _TERMS_CLAUSE_RX.search(consent_label)
-                and not re.search(r"\w", _DATA_CONSENT_WORDING_RX.sub(
-                    " ", _APPLICATION_DATA_CONSENT_WORDING_RX.sub(" ", app_consent_label)))):
-            # B50 (Keka): "By applying, you hereby accept the data processing terms ... as part of this job
-            # application" gates Apply Now without a required mark. Consent only for this application, nothing else.
-            return ("check", None, "consent for this application")
-        return unresolved("checkbox question") if req else ("skip", None, "optional checkbox")
-
-    demographic = ("gender" if GENDER_RX.search(label) else "disability" if re.search(r"disabilit", label, re.I)
-                   else "veteran" if re.search(r"veteran", label, re.I) else None)
-    if it == "demographic" and demographic and F.get(demographic):
-        g = F[demographic]
-        if opts:
-            i = match_option(opts, g)
-            if i is not None:
-                return ("select" if kind == "select" else "choose", i, demographic)
-        elif kind in ("text", "textarea"):
-            return ("fill", g, demographic)
-    if it == "demographic":
-        if opts:
-            i = pick_option(opts, ["prefer not to say", "decline", "i don't wish to answer", "prefer not"])
-            if i is None:
-                i = next((k for k, o in enumerate(opts) if DECLINE_RX.search(o.get("text", ""))), None)
-            if i is not None:
-                return ("select" if kind == "select" else "choose", i, "declined to self-identify")
-        return unresolved("demographic question without a decline option")
-
-    value = None
-    want_yes = None
-    if it in ("first", "last", "name", "email", "linkedin", "github", "current_company", "current_title", "university", "degree",
-              "state", "country", "city", "postal_code", "skills", "cover", "branch"):
-        key = {"name": "name", "first": "first", "last": "last", "email": "email", "linkedin": "linkedin", "github": "github",
-               "current_company": "company", "current_title": "title", "university": "university", "degree": "degree",
-               "state": "state", "country": "country", "city": "city", "postal_code": "postal_code", "skills": "skills", "cover": "cover_note",
-               "branch": "branch"}[it]
-        value = F.get(key) or (branch_of(F.get("degree", "")) if it == "branch" else None) or None
-        if it == "skills":
-            if NEGATION_RX.search(label):
-                return unresolved("negated or excluding skills question")
-            value = ", ".join(verified_skills(F)) or None  # only skills with resume or saved-years evidence
-        if value and opts and it == "degree":
-            i = pick_option(opts, degree_wants(value))
-            if i is not None:
-                return ("select" if kind == "select" else "choose", i, "degree")
-        if value and opts and it == "branch":
-            i = pick_option(opts, [value])
-            i = best_overlap(opts, value) if i is None else i
-            if i is not None:
-                return ("select" if kind == "select" else "choose", i, "branch")
-    elif it == "website":
-        value = F.get("portfolio") or F.get("github") or F.get("linkedin") or None
-    elif it == "phone":
-        p = F.get("phone", "")
-        if kind == "text" and not opts and "tel-national" in norm(d.get("autocomplete")).split() and p:
-            # This field excludes the separately selected international prefix.
-            # Never infer a country prefix from the first digits of a local number.
-            raw = str(p).strip()
-            national = digits(raw)
-            if not re.fullmatch(r"\+?[\d ()-]+", raw):
-                return unresolved("national phone format unknown")
-            if raw.startswith(("+", "00")):
-                if raw.startswith("00"):
-                    national = national[2:]
-                code = calling_code("+" + national, "")
-                if not code or not national.startswith(code):
-                    return unresolved("calling code unknown")
-                national = national[len(code):]
-            if len(national) < 5 or (d.get("maxlength") and len(national) > d["maxlength"]):
-                return unresolved("national phone number does not fit")
-            return ("fill", national, it)
-        if has_calling_code_autocomplete(d) or (not opts and kind in ("text", "textarea") and _code_only_label(norm(label))):
-            code = calling_code(p, F.get("country"))
-            if code is None:
-                return unresolved("calling code unknown")
-            maxlength = d.get("maxlength")
-            if not opts:
-                return ("fill", code if maxlength and maxlength < len(code) + 1 else "+" + code, it)
-            value = "+" + code
-        else:
-            if p and d.get("maxlength") and len(p) > d["maxlength"]:
-                p = digits(p)[-10:]
-            value = p or None
-    elif it in SALARY_INTENTS:
-        value = money(F.get(it), label, job)
-    elif it == "notice":
-        days = F.get("notice_days")
-        if days is None:
-            return unresolved("notice period unknown")
-        if opts:
-            if any("within" in norm(o.get("text", "")) for o in opts if not o.get("placeholder")):
-                # "Within N" promises a start by N days, so never pick a window shorter than the notice period.
-                # "Less than N" needs a strictly longer N, and "not within N" is not a window at all.
-                fits = [(d, i) for i, o in enumerate(opts) if not o.get("placeholder")
-                        and (d := parse_days(o.get("text", ""))) is not None
-                        and not re.search(r"\bnot\b.*\bwithin\b", norm(o.get("text", "")))
-                        and (d > float(days) if re.search(r"less than|under|below|fewer than|<", str(o.get("text", "")).lower())
-                             else d >= float(days))]
-                i = min(fits)[1] if fits else None
-            else:
-                i = nearest_numeric(opts, float(days), parse_days)
-            return ("select" if kind == "select" else "choose", i, "notice") if i is not None else unresolved("notice options")
-        value = str(round(float(days) / 30)) if "month" in norm(label) else str(int(days))
-    elif it == "skill_years" and (skill := month_skill(label)):
-        duration = verified_skill_years(F, skill)
-        if duration is None:
-            return unresolved("skill experience unknown")
-        months = round(duration * 12, 8)
-        if opts:
-            i = containing_range(opts, months)
-            return ("select" if kind == "select" else "choose", i, "skill_months") if i is not None else unresolved("no containing month range")
-        value = format(months, "g")
-    elif it == "skill_years" and not skill_question(label):
-        # A compound requirement has no shared skill key. Keep it exact or ask the owner.
-        role_years = _own_role_years(label, F)
-        if role_years is not None:
-            if opts:
-                i = containing_range(opts, role_years)
-                return ("select" if kind == "select" else "choose", i, "years") if i is not None else unresolved("experience options")
-            return "fill", format(role_years, "g"), "years"
-        if ask is None:
-            return unresolved("compound experience question needs a saved answer")
-        ans = ask(label, [o.get("text", "") for o in opts if not o.get("placeholder")], kind)
-        if opts:
-            i = match_option(opts, ans) if ans else None
-            return ("select" if kind == "select" else "choose", i, "llm") if i is not None else unresolved("experience unknown")
-        yf = number(ans, 50)
-        return ("fill", format(yf, "g"), "llm") if yf is not None else unresolved("experience unknown")
-    elif it == "skill_years":
-        skill = skill_question(label)
-        yf = verified_skill_years(F, skill)
-        if yf is None:
-            if ask is None:
-                return unresolved("skill experience unknown")
-            ans = ask(label, [o.get("text", "") for o in opts if not o.get("placeholder")], kind)
-            if opts:
-                i = match_option(opts, ans) if ans else None
-                return ("select" if kind == "select" else "choose", i, "llm") if i is not None else unresolved("skill experience unknown")
-            yf = number(ans, 50)
-            return ("fill", format(yf, "g"), "llm") if yf is not None else unresolved("skill experience unknown")
-        if opts:
-            i = containing_range(opts, yf)
-            return ("select" if kind == "select" else "choose", i, "skill_years") if i is not None else unresolved("no containing experience range")
-        value = format(yf, "g")
-    elif it == "years":
-        yf = number(F.get("years"), 50)
-        if yf is None:
-            return unresolved("experience years unknown")
-        if re.search(r"\bmonths?\b", norm(label)):
-            if re.search(r"\b(?:years?|yrs?)\b", norm(label)):
-                return unresolved("ambiguous duration units")
-            yf = round(yf * 12, 8)
-        if opts:
-            i = containing_range(opts, yf)
-            return ("select" if kind == "select" else "choose", i, "years") if i is not None else unresolved("experience options")
-        value = str(int(yf)) if yf == int(yf) else str(yf)
-    elif it == "degree_level":
-        value = F.get("degree_level") or None
-        if opts and value:
-            i = pick_option(opts, [value, value.replace("'s", "s"), "bachelor", "graduate"])
-            return ("select" if kind == "select" else "choose", i, "education") if i is not None else unresolved("education options")
-    elif it == "grad_year":
-        value = str(F.get("grad_year") or "") or None
-    elif it == "gpa":
-        value = str(F.get("gpa") or "") or None
-    elif it == "hear":
-        raw_source = norm(F.get("how_did_you_hear") or job.get("source") or job.get("application_method") or "linkedin")
-        source = "career" if not F.get("how_did_you_hear") and raw_source.startswith("career") else raw_source
-        wants = {"linkedin": ["linkedin"], "naukri": ["naukri"], "career": ["company website", "career", "website"]}.get(source, [raw_source])
-        if opts:
-            i = pick_option(opts, wants)
-            return ("select" if kind == "select" else "choose", i, "source") if i is not None else unresolved("source options")
-        value = F.get("how_did_you_hear") or ("Company career page" if source == "career" else "LinkedIn" if source == "linkedin" else raw_source)
-    elif it in ("nationality", "earliest_start_date", "last_working_day", "work_mode", "reason_for_change"):
-        value = F.get(it)
-        if it == "work_mode" and norm(value) == "any" and opts:
-            modes = {"remote", "hybrid", "onsite"}
-            def mode(text):
-                return re.sub(r"[\s-]+", "", norm(text))
-            available = [(i, mode(o.get("text"))) for i, o in enumerate(opts)
-                         if not o.get("placeholder") and mode(o.get("text")) in modes]
-            preferred = mode(job.get("work_mode"))
-            i = next((i for i, m in available if m == preferred), available[0][0] if available else None)
-            return ("select" if kind == "select" else "choose", i, it) if i is not None else unresolved("no matching work mode")
-    elif it == "language_skill":
-        from profile_promote import language_name
-        question = norm(label)
-        named = re.search(r"language (?:skills?|proficiency|level)\s*[(（]\s*([\w -]+)|"
-                          r"(?:proficiency|fluency|skill level) (?:in|of) ([\w -]+)", question)
-        language = language_name(label) or (norm(named.group(1) or named.group(2)) if named else "")
-        if not language:
-            return unresolved("language not identified")
-        for entry in F.get("languages") or []:
-            parts = re.split(r"\s*(?:[-:–]|\()\s*", str(entry), maxsplit=1)
-            if norm(parts[0]) == language:
-                value = parts[1].rstrip(") ").strip() if len(parts) > 1 else None
-                break
-        if not value:
-            return unresolved("language proficiency not recorded")
-    elif it in ("languages", "preferred_locations"):
-        values = F.get(it) or []
-        if opts:
-            # Single-choice fields may only select an actual listed preference.
-            i = next((i for v in values if (i := match_option(opts, v)) is not None), None)
-            return ("select" if kind == "select" else "choose", i, it) if i is not None else unresolved("no matching preference")
-        value = ", ".join(values)
-    elif it == "willing_to_travel_percent":
-        pct = number(F.get(it), 100)
-        if pct is not None:
-            if opts:
-                i = containing_range(opts, pct)
-                return ("select" if kind == "select" else "choose", i, it) if i is not None else unresolved("no matching travel percentage")
-            value = format(pct, "g")
-    elif it in ("can_join_immediately", "notice_negotiable", "serving_notice", "shift_ok", "night_shift_ok", "has_valid_passport"):
-        want_yes = explicit_bool(F.get(it))
-        if it == "can_join_immediately" and want_yes is None and F.get("notice_days") not in (None, ""):
-            want_yes = number(F["notice_days"], 180) == 0
-    elif it in ("work_auth", "sponsorship", "adult"):
-        want_yes = explicit_bool(F.get(it))
-        residence = _authorization_countries(F.get("country"), profile=True)
-        if it == "work_auth":
-            countries, err = _target_countries(label, job, residence, bool(F.get("country")))
-            if err == "unsupported":
-                return unresolved("country-specific work authorization unknown")
-            if err == "outside_residence":
-                return unresolved("work authorization outside the country of residence unknown")
-            if err == "no_residence":
-                return unresolved("country of residence unknown")
-            authorization = F.get("work_auth")
-            if countries and want_yes is False and F.get("master_prompt") and not countries <= residence:
-                return unresolved("country-specific work authorization unknown")
-            if countries and want_yes is not False:
-                allowed = set()
-                denied = set()
-                if want_yes is True:
-                    allowed = residence
-                elif isinstance(authorization, dict):
-                    allowed = {c for name, answer in authorization.items() if explicit_bool(answer) is True
-                               for c in _authorization_countries(name, profile=True)}
-                    denied = {c for name, answer in authorization.items() if explicit_bool(answer) is False
-                              for c in _authorization_countries(name, profile=True)}
-                elif _prose_is_plain(authorization):
-                    allowed = _authorization_countries(authorization, profile=True)
-                elif authorization in (None, "") and residence:
-                    # Residence alone is not authorization (e.g. visa holders). Only use it
-                    # when the applicant's stated nationality confirms citizenship there.
-                    nat = _nationality_countries(F.get("nationality"))
-                    if nat & residence:
-                        allowed = nat & residence
-                if countries & denied:
-                    want_yes = False
-                elif countries <= allowed:
-                    want_yes = True
-                elif not allowed or (countries - allowed) & residence or F.get("master_prompt"):
-                    # A verified Master Profile is not a complete list of
-                    # countries where the applicant has or lacks work rights.
-                    want_yes = None
-                else:
-                    want_yes = False
-        if it == "sponsorship" and F.get("master_prompt"):
-            if not F.get("country"):
-                return unresolved("country of residence unknown")
-            target, err = _target_countries(label, job, residence, True)
-            if err == "no_residence":
-                return unresolved("country of residence unknown")
-            if err or (target - residence):
-                return unresolved("country-specific sponsorship unknown")
-            if not target and re.search(r"\bcountry where (?:this|the) (?:job|role|position) is located\b", fold(label)):
-                return unresolved("country-specific sponsorship unknown")
-        if it == "sponsorship" and re.search(r"without .*sponsor|without sponsorship|(?:do|will) not (?:need|require).*sponsor", norm(label)):
-            want_yes = not want_yes if want_yes is not None else None
-        if it == "work_auth" and re.search(r"sponsor|visa", norm(label)):
-            sponsor = explicit_bool(F.get("sponsorship"))
-            if re.search(r"without (?:a |visa )?sponsor", norm(label)) and want_yes is not None and sponsor is not None:
-                want_yes = want_yes and not sponsor
-            else:
-                want_yes = None  # a compound legal question needs an explicit answer for the exact wording
-        if it == "work_auth" and re.search(r"not (?:legally )?authori[sz]ed", norm(label)):
-            want_yes = not want_yes if want_yes is not None else None
-    elif it == "relocate":
-        want_yes = explicit_bool(F.get("relocate"))
-    elif it == "full_time_interest":
-        types = F.get("job_types") or []
-        if isinstance(types, str):
-            types = [types]
-        if types:
-            want_yes = any(re.fullmatch(r"full[\s-]*time(?: employment)?", norm(t)) for t in types)
-    elif it == "prev_employee":
-        employment_label = norm(label)
-        if _EMPLOYMENT_TYPE_RX.search(employment_label):
-            return unresolved("employment type is not in the profile")
-        asks_current = bool(CURRENT_EMPLOYMENT_RX.search(employment_label))
-        company = _employment_target(employment_label, job, current=asks_current)
-        current = fold(F.get("company"))
-        if asks_current:
-            # Only a question about the hiring company itself is answered; another name (or "at this time") is asked.
-            hiring = fold(job.get("company"))
-            if company and current and hiring and _company_match(company, hiring) == "same":
-                match = _company_match(company, current)
-                if match == "same":
-                    want_yes = True
-                elif match != "related" and not _AFFILIATE_RX.search(employment_label):
-                    want_yes = False
-        else:
-            past = {fold(name) for name in F.get("past_employers") or [] if fold(name)}
-            supplied = next((v for k, v in (F.get("employer_answers") or {}).items() if fold(k) == company), {})
-            confirmed = explicit_bool(supplied.get("previously_employed")) if isinstance(supplied, dict) else None
-            matches = {_company_match(company, p) for p in past} | ({_company_match(company, current)} if current else set())
-            if company and "same" in matches:
-                want_yes = True
-            elif company and confirmed is not None:
-                want_yes = confirmed
-            elif company and ("related" in matches or _AFFILIATE_RX.search(employment_label)):
-                want_yes = None  # a related name, or a question that also covers affiliates: ask, never guess
-            elif company and past:
-                want_yes = False
-            elif company and current and explicit_bool(F.get("previously_employed_here")) is not None:
-                want_yes = False
-            elif not past and not current and explicit_bool(F.get("previously_employed_here")) is False:
-                want_yes = False
-    if want_yes is not None:
-        if opts:
-            i = yesno(opts, want_yes)
-            if i is None:
-                return unresolved("yes/no options not recognised")
-            return ("select" if kind == "select" else "choose", i, "yes/no")
-        return ("fill", "Yes" if want_yes else "No", "yes/no")
-    if value:
-        if opts:
-            i = match_option(opts, value)
-            if i is not None:
-                return ("select" if kind == "select" else "choose", i, it or "")
-            return unresolved("no matching option")
-        if kind == "textarea" or kind == "text":
-            if d.get("maxlength"):
-                value = value[: d["maxlength"]]
-            return ("fill", value, it or "")
-
-    # ---- nothing in the profile answers it: ask the model (free text and choices only, never identity/number facts)
-    if it in NO_LLM:
-        return unresolved("salary unit unclear or amount not in the profile" if it in SALARY_INTENTS
-                          else f"{it} is not in the profile")
-    if ask is not None and (label.strip() or opts):
-        ans = ask(label, [o.get("text", "") for o in opts if not o.get("placeholder")], kind)
-        if ans:
-            if opts:
-                i = pick_option(opts, [ans])
-                return ("select" if kind == "select" else "choose", i, "llm") if i is not None else unresolved("llm answer not an option")
-            return ("fill", ans[: d["maxlength"]] if d.get("maxlength") else ans, "llm")
-    return unresolved("cannot answer from the profile")
-
-
-def containing_range(options: list, value: float):
-    """Choose a range only when it contains the real number; never round up."""
-    for i, option in enumerate(options):
-        if option.get("placeholder"):
-            continue
-        text = norm(option.get("text")).replace("%", "")
-        bounds = parse_years_range(text)
-        if bounds is None:
-            continue
-        lo, hi = bounds
-        if re.search(r"more than|over|above|>", text) and value == lo:
-            continue
-        if re.search(r"less than|under|below|<", text) and value == hi:
-            continue
-        if lo <= value <= hi:
-            return i
-    return None
-
-
-def decide_question(question: str, options: list, F: dict, job=None):
-    """Chat-handler API: return the exact option text or factual text, or None.
-
-    Options are strings or existing form option dicts. No model fallback.
-    """
-    opts = [o if isinstance(o, dict) else {"text": str(o), "value": str(o)} for o in (options or [])]
-    act, value, _ = decide({"kind": "radio" if opts else "text", "label": question,
-                            "required": True, "options": opts}, F, job or {})
-    if act == "choose":
-        return opts[value]["text"]
-    return value if act == "fill" else None
+def _notice_start(F: dict) -> str:
+    """The first day the candidate can start (YYYY-MM-DD): today plus his notice, or the day after his last working day. '' when unknown."""
+    from datetime import date, timedelta
+    days = qm._notice(F)
+    if days is None or days > 180:
+        return ""
+    return (date.today() + timedelta(days=int(days))).isoformat()
 
 
 # ---------------------------------------------------------------- LLM helper
+_SKILL_NOUNS = frozenset("skill skills tool tools technology technologies stack expertise".split())
+_SKILL_WORDS = _SKILL_NOUNS | frozenset(
+    "what which are is your you do have had use used using most often the a an in with at and or of for to this that role job position suitable fit make makes best "
+    "top key main core primary strongest strong technical tech professional relevant proficient comfortable familiar experienced know known work working worked "
+    "please list name mention share tell us any all good daily regularly currently usually frequently "
+    "testing test automation cloud devops monitoring programming database security networking scripting deployment container".split())
+
+
+_ONE_SKILL_RX = re.compile(r"(?:(?:your|the|please|enter|add|name of|key|main|core|primary|secondary|top|best|strongest|first|second|third|technical|other) )*"
+                           r"(?:skill|tool|technology|(?:skill|tool|technology)s?(?: name)? ?[#(.-]? ?(?:no\.? ?|number ?)?\d{1,2}\)?|(?:skill|tool|technology) name)")
+
+
+def _asks_for_skills(question: str) -> bool:
+    """"What are your key technical skills?": nothing in it limits which skills are meant, and it is no yes/no."""
+    words = re.findall(r"[a-z]+", norm(question))
+    return bool(words) and words[0] not in ("do", "are", "is", "have") and set(words) <= _SKILL_WORDS and bool(_SKILL_NOUNS & set(words))
+
+
 def make_asker(F: dict, job: dict):
     """Use Master Profile Prompt QA when configured, else the approved Groq skill-ranker."""
+    import answer_proof
     import form_qa
     import llm
 
@@ -1270,7 +1683,10 @@ def make_asker(F: dict, job: dict):
                 or not related.search(question) or len(options) > 30 or any(not safe(x, 100) for x in options)):
             return None
         it = intent({"kind": kind, "label": question})
-        if it in NO_LLM or skill_threshold(question):
+        asked = qm.understand({"kind": kind, "label": question, "options": [{"text": x} for x in options]}, job)
+        if _ONE_SKILL_RX.fullmatch(norm(question).strip(" *:?")) and not options:
+            return None  # a box for one skill of several: which one goes there is his choice
+        if it in NO_LLM or skill_threshold(question) or not answer_proof.may_ask_model(asked, kind):
             return None
         key = (question, tuple(options), kind)
         if key in cache:
@@ -1306,6 +1722,10 @@ def make_asker(F: dict, job: dict):
                 answer = f"My skills include {answer}."
             if len(answer) > (900 if kind == "textarea" else 200):
                 return None
+        # A list of skills answers a plain question for his skills. "Communication skills", a story or a kind of tool needs proof.
+        listed = "Skills: " + ", ".join(skills)
+        if not _asks_for_skills(asked.english) and answer_proof.supports(asked, ", ".join(skills[i] for i in ids), listed, listed, options):
+            return None
         cache[key] = answer
         ask.answered = True
         return answer

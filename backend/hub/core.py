@@ -138,18 +138,46 @@ def _positive_whole(value):
     return int(number) if type(value) is not bool and number.is_integer() and number > 0 else None
 
 
+# "No limit" is one explicit value everywhere: null in profile.yaml. Internally it is this very large whole number, so
+# every `used < cap`, min() and int() keeps working. 0 still means none, and a missing daily cap still blocks live runs.
+UNLIMITED = 10 ** 9
+
+
+def run_limit(value, default: int = UNLIMITED) -> int:
+    """One per-run limit from the profile: null = UNLIMITED, a whole number >= 0 as saved, anything else `default`."""
+    if value is None:
+        return UNLIMITED
+    if type(value) is not bool:
+        try:
+            number = float(value)
+            if number.is_integer() and number >= 0:
+                return int(number)
+        except (TypeError, ValueError, OverflowError):
+            pass
+    return default
+
+
+def _daily_cap(section, key: str):
+    """A daily cap: explicit null = UNLIMITED, a positive whole number as saved, None when missing or invalid."""
+    section = section if isinstance(section, dict) else {}
+    if key in section and section[key] is None:
+        return UNLIMITED
+    return _positive_whole(section.get(key))
+
+
 def apply_limits(p: dict):
-    """(applications per day, career forms per day) set by the owner in the profile, or None when either is not a
-    positive whole number. Daily caps come only from the profile, never from a code default."""
-    total = _positive_whole((p.get("limits") or {}).get("max_applies_per_day_total"))
-    career = _positive_whole((p.get("autopilot") or {}).get("career_apply_max_per_day"))
+    """(applications per day, career forms per day) set by the owner in the profile, or None when either is missing or
+    not valid. An explicit null means no limit and is returned as UNLIMITED, so both parts are always whole numbers.
+    Daily caps come only from the profile, never from a code default."""
+    total = _daily_cap(p.get("limits"), "max_applies_per_day_total")
+    career = _daily_cap(p.get("autopilot"), "career_apply_max_per_day")
     return (total, career) if total and career else None
 
 
 def daily_cap_message(cap: int) -> str:
     """Owner-facing notice when the profile's daily total application cap is reached."""
     noun = "application" if cap == 1 else "applications"
-    return f"Daily cap reached: {cap} {noun} today. Sending resumes tomorrow. Change the cap in Profile > Limits."
+    return f"Daily cap reached: {cap} {noun} today. Sending resumes tomorrow. Change the limit in Profile > Daily limit."
 
 
 def _claim_daily_kv(c: sqlite3.Connection, key: str, today: str) -> bool:
@@ -168,7 +196,7 @@ def notify_daily_cap(profile: dict | None = None) -> str:
     """Send the daily cap phone alert at most once per local day and return the notice text."""
     p = profile if profile is not None else load_profile()
     caps = apply_limits(p)
-    if not caps:
+    if not caps or caps[0] >= UNLIMITED:
         return ""
     msg = daily_cap_message(caps[0])
     today = start_of_today_iso()[:10]
@@ -196,7 +224,7 @@ def notify_daily_cap_if_reached(profile: dict | None = None) -> str:
     """Notify once today and return the notice text only when today's used slots reached the profile's daily cap."""
     p = profile if profile is not None else load_profile()
     caps = apply_limits(p)
-    if not caps:
+    if not caps or caps[0] >= UNLIMITED:
         return ""
     import selected_apply
     with db() as c:
@@ -216,15 +244,16 @@ def real_actions_allowed(p: dict) -> tuple:
 
 
 def live_apply_allowed(p: dict) -> tuple:
-    """Real applications also need both daily application caps set by the owner (emails have their own caps)."""
+    """Real applications also need both daily application caps set by the owner: a positive whole number, or null for
+    no limit (emails have their own caps)."""
     ok, why = real_actions_allowed(p)
     if not ok:
         return ok, why
     bad = [f"{section}.{key}" for section, key in (("limits", "max_applies_per_day_total"),
                                                    ("autopilot", "career_apply_max_per_day"))
-           if not _positive_whole((p.get(section) or {}).get(key))]
+           if not _daily_cap(p.get(section), key)]
     if bad:
-        return False, "profile.yaml needs a positive whole number for: " + ", ".join(bad)
+        return False, "profile.yaml needs a positive whole number (or null for no limit) for: " + ", ".join(bad)
     return True, ""
 
 
@@ -264,10 +293,13 @@ class _ClosingConnection(sqlite3.Connection):
             self.close()
 
 
+BUSY_TIMEOUT_MS = 10000  # durable.patient() raises it for application workers
+
+
 def db() -> sqlite3.Connection:
     c = sqlite3.connect(DB_PATH, timeout=15.0, factory=_ClosingConnection)
     c.row_factory = sqlite3.Row
-    c.execute("PRAGMA busy_timeout = 10000;")
+    c.execute(f"PRAGMA busy_timeout = {int(BUSY_TIMEOUT_MS)};")
     db_key = str(DB_PATH)
     if db_key not in _INITIALIZED_DBS:
         try:
@@ -324,6 +356,7 @@ def db() -> sqlite3.Connection:
     CREATE UNIQUE INDEX IF NOT EXISTS one_active_application_per_target ON application_tasks(target_url)
       WHERE state IN ('queued','running');
     CREATE INDEX IF NOT EXISTS application_task_history ON application_tasks(job_id,id);
+    CREATE INDEX IF NOT EXISTS application_task_target ON application_tasks(target_url,id);
     CREATE INDEX IF NOT EXISTS form_attempts_job_id ON form_attempts(job_id,id);
     CREATE INDEX IF NOT EXISTS runs_started ON runs(started);
     CREATE INDEX IF NOT EXISTS jobs_status ON jobs(status);
@@ -335,7 +368,8 @@ def db() -> sqlite3.Connection:
 
 
 # columns added after the first release: (table, column, type)
-LATER_COLUMNS = [("jobs", "apply_url", "TEXT"), ("jobs", "resolve_note", "TEXT")]
+LATER_COLUMNS = [("jobs", "apply_url", "TEXT"), ("jobs", "resolve_note", "TEXT"), ("application_tasks", "stage", "TEXT"),
+                 ("application_tasks", "by_owner", "INTEGER")]
 
 
 def _migrate(c: sqlite3.Connection) -> None:
@@ -379,8 +413,10 @@ def start_of_today_iso() -> str:
 
 
 def sent_today() -> int:
+    """Mails that used one of today's slots: the sent ones and those that may have been sent (durable.MAYBE_SENT)."""
+    import durable
     with db() as c:
-        return c.execute("SELECT COUNT(*) FROM emails_sent WHERE result='sent' AND julianday(sent_at)>=julianday(?)",
+        return c.execute(f"SELECT COUNT(*) FROM emails_sent WHERE result IN {durable.MAYBE_SENT} AND julianday(sent_at)>=julianday(?)",
                          (start_of_today_iso(),)).fetchone()[0]
 
 
@@ -448,6 +484,8 @@ def today_activity(limit: int = 100) -> dict:
         apps = c.execute("SELECT id, platform, title, company, location, url, status, at FROM applications "
                          "WHERE status='applied' AND julianday(at)>=julianday(?) ORDER BY julianday(at) DESC, id DESC LIMIT ?",
                          (start, cap)).fetchall()
+        bounced = [r[0] for r in c.execute("SELECT key FROM suppression WHERE reason='bounced' AND julianday(at)>=julianday(?) "
+                                           "ORDER BY key", (start,))]
         mails_n = c.execute("SELECT COUNT(*) FROM emails_sent WHERE result='sent' AND julianday(sent_at)>=julianday(?)",
                             (start,)).fetchone()[0]
         mails = c.execute("SELECT id, to_email, domain, subject, sent_at, result FROM emails_sent "
@@ -460,6 +498,9 @@ def today_activity(limit: int = 100) -> dict:
                           "location": r["location"], "url": redact_url(r["url"] or ""), "status": r["status"], "at": r["at"]}
                          for r in apps],
         "emails_count": mails_n,
+        "bounced": bounced,
+        "notes": [f"{len(bounced)} address{'es' if len(bounced) != 1 else ''} did not accept mail and will not be written to again: "
+                  + ", ".join(bounced[:5]) + ("." if len(bounced) <= 5 else ", ...")] if bounced else [],
         "emails_sent": [{"id": r["id"], "to_email": r["to_email"], "domain": r["domain"], "subject": redact(r["subject"] or ""),
                          "sent_at": r["sent_at"], "result": r["result"]} for r in mails],
     }
@@ -731,6 +772,9 @@ def clear_stale_browser_locks(profile_dir: Path | str | None = None) -> list:
 def _launch(rid: str, kind: str, argv: list, cwd, env_extra: dict, dry_run: bool, args: dict) -> dict:
     """Start the process for a run right now (capacity and conflicts were checked by the caller)."""
     clear_stale_browser_locks()
+    for site in _profile_groups(kind, args) & {"linkedin", "naukri", "indeed"}:  # no other run uses these profiles now
+        import login_helper
+        login_helper.keep_session(site, ROOT / ".profiles" / site)
     log = RUNS / f"{rid}.log"
     env = {k: v for k, v in os.environ.items() if k in ("PATH", "HOME", "DISPLAY", "WAYLAND_DISPLAY",
                                                          "XAUTHORITY", "XDG_RUNTIME_DIR", "LANG", "TZ", "SYSTEMROOT", "WINDIR",
@@ -1211,7 +1255,9 @@ NOT_SENT_CODES = ("resume_upload_failed",)
 
 # B46: the one state, label and next action every screen (Jobs, Review, Runs) shows for an application.
 _COMPANY_SITE_CODES = ("manual_review", "account_required", "ambiguous_posting", "company_site_manual", "route_unverified", "external_route",
-                       "external_route_unresolved", "unverified_redirect", "apply_yourself", "unsupported_control")
+                       "external_route_unresolved", "unverified_redirect", "apply_yourself", "unsupported_control",
+                       # The bot stopped before sending and no answer in the app helps: the owner finishes on the page.
+                       "consent_required", "second_confirmation", "several_forms", "value_replaced")
 _ANSWER_CODES = ("ats_unanswered", "input_required", "naukri_question", "answer_pending")
 DISPLAY = {
     "running": ("Applying…", "view_progress"),
@@ -1286,6 +1332,10 @@ def _application_outcomes_db(c: sqlite3.Connection, rid: str) -> list:
             or (r["state"] == "requires_input" and data.get("status") == "unresolved"
                 and code not in ("step_stuck", "resume_not_selected", "mail_challenge_busy") + NOT_SENT_CODES)
         )
+        page = ""
+        if code in _COMPANY_SITE_CODES and data.get("external_evidence"):
+            import selected_apply  # the employer page the board posting names, not the board itself
+            page = selected_apply.advertised_employer_page(r["method"], data, r["target_url"] or "")
         out.append({
             **data,
             "task_id": r["id"],
@@ -1293,7 +1343,7 @@ def _application_outcomes_db(c: sqlite3.Connection, rid: str) -> list:
             "title": r["title"] or "",
             "company": r["company"] or "",
             "state": r["state"],
-            "display": application_display(r["state"], data, url=r["target_url"] or ""),
+            "display": application_display(r["state"], data, url=page or r["target_url"] or ""),
             "needs_answer": needs_answer,
             "application_method": r["method"],
             "dry_run": bool(r["dry_run"]),
@@ -1780,6 +1830,7 @@ CONF_RANK = {"low": 0, "medium": 1, "high": 2}
 def eligible_contacts(p: dict, limit: int, diagnostics: dict | None = None, *, only_emails=None) -> list:
     import autopilot
     import contacts
+    import durable
     if diagnostics is not None:
         diagnostics.update(examined=0, eligible=0, excluded={})
 
@@ -1816,7 +1867,7 @@ def eligible_contacts(p: dict, limit: int, diagnostics: dict | None = None, *, o
                 exclude("non_recruiting")
                 continue
             # 60-day company/domain deduplication
-            if c.execute("SELECT 1 FROM emails_sent WHERE domain=? AND result='sent' AND sent_at>=?",
+            if c.execute(f"SELECT 1 FROM emails_sent WHERE domain=? AND result IN {durable.MAYBE_SENT} AND sent_at>=?",
                          (r["domain"], cutoff)).fetchone():
                 exclude("recently_emailed")
                 continue
@@ -1865,9 +1916,11 @@ def email_dispatch_guard():
 
 
 def dispatch_outreach(p: dict, to: str, subject: str, body: str, attach_resume: bool = True) -> None:
-    """Serialize preflight, SMTP and recording across all outreach entry points."""
+    """Serialize preflight, SMTP and recording across all outreach entry points. The message is recorded here, also
+    when it fails: SendUncertain = it may have left, any other SMTP error = it did not (durable.send_fault says why)."""
     import autopilot
     import contacts
+    import durable
     if not isinstance(to, str) or not contacts.EMAIL_RE.fullmatch(to):
         raise EmailRejected("Exactly one valid recipient email address is required.")
     to = to.lower()
@@ -1889,13 +1942,14 @@ def dispatch_outreach(p: dict, to: str, subject: str, body: str, attach_resume: 
             raise EmailRejected("recipient is suppressed (opt-out / bounce)")
         if autopilot.domain_recently_emailed(domain, h["one_email_per_company_days"]):
             raise EmailRejected("domain already emailed within the configured duplicate window")
+        with db() as c:  # whatever the window is: only the owner can say that it did not arrive (unsure.py)
+            if c.execute("SELECT 1 FROM emails_sent WHERE LOWER(to_email)=? AND result IN (?,?)", (to, durable.SENDING, durable.UNCERTAIN)).fetchone():
+                raise EmailRejected("domain already emailed: an earlier message to this address may have been sent and waits for your decision")
         if not mailbox_allowed:
             raise EmailRejected("Mailbox verification is no longer valid or recipient is suppressed.")
         check_email_not_paused()
-        send_via_gmail(p, to, subject, body, attach_resume=attach_resume)
-        with db() as c:
-            c.execute("INSERT INTO emails_sent(to_email,domain,subject,sent_at,result) VALUES(?,?,?,?,?)",
-                      (to, domain, subject, now_iso(), "sent"))
+        durable.recorded_send("emails_sent", {"to_email": to, "domain": domain, "subject": subject, "sent_at": now_iso()},
+                              lambda: send_via_gmail(p, to, subject, body, attach_resume=attach_resume))
 
 
 def check_email_not_paused() -> None:
@@ -1907,7 +1961,9 @@ def send_via_gmail(p: dict, to: str, subject: str, body: str, attach_resume: boo
     check_email_not_paused()
     pw = read_secret("gmail_app_password")
     if not pw:
-        raise RuntimeError(f"Gmail app password missing: put it in {SECRETS/'gmail_app_password'} (chmod 600)")
+        missing = RuntimeError(f"Gmail app password missing: put it in {SECRETS/'gmail_app_password'} (chmod 600)")
+        missing.delivery = "service"
+        raise missing
     user = p["hr_outreach"]["gmail_user"]
     msg = EmailMessage()
     msg["From"] = f"{p['applicant']['name']} <{user}>"
@@ -1918,9 +1974,26 @@ def send_via_gmail(p: dict, to: str, subject: str, body: str, attach_resume: boo
     if attach_resume:
         rp = Path(p["applicant"]["resume_path"])
         import resume  # lazy: resume imports core
-        msg.add_attachment(rp.read_bytes(), maintype="application", subtype="pdf", filename=resume.attachment_name(p))
+        try:
+            pdf = rp.read_bytes()
+        except OSError as exc:  # nothing was sent, and no other mail can go out either
+            exc.delivery = "service"
+            raise
+        msg.add_attachment(pdf, maintype="application", subtype="pdf", filename=resume.attachment_name(p))
     ctx = ssl.create_default_context()
-    with smtplib.SMTP_SSL("smtp.gmail.com", 465, context=ctx, timeout=30) as s:
-        s.login(user, pw.replace(" ", ""))
-        check_email_not_paused()
-        s.send_message(msg)
+    step = "service"  # what an error means: Gmail not reachable or no login; then "unknown"; then accepted
+    try:
+        with smtplib.SMTP_SSL("smtp.gmail.com", 465, context=ctx, timeout=30) as s:
+            s.login(user, pw.replace(" ", ""))
+            check_email_not_paused()
+            step = ""
+            s.send_message(msg)
+            step = "accepted"
+    except EmailPaused:
+        raise
+    except Exception as exc:
+        if step == "accepted":  # Gmail took the message; only the goodbye failed
+            return
+        if step and isinstance(exc, OSError):
+            exc.delivery = step
+        raise

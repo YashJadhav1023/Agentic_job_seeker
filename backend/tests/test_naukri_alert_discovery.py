@@ -26,7 +26,7 @@ def isolated(monkeypatch):
 
 
 def test_cooldown_applies_to_mixed_and_naukri_only_jobspy_calls():
-    autopilot.block_platform("naukri_search", 6, "BLOCKED naukri navigation timeout")
+    autopilot.block_platform("naukri_search", 6, "BLOCKED naukri access denied")
     scrape = MagicMock(return_value=[{"site": "indeed", "title": "Cloud Engineer"}])
     result = jobspy_tool.multi_board_search({"sites": ["naukri", "indeed"]}, scrape=scrape)
     assert scrape.call_args.kwargs["site_name"] == ["indeed"]
@@ -70,11 +70,11 @@ def test_render_timeout_does_not_retry_or_assume_success():
 def test_alerts_only_mode_is_persistent_and_leaves_board_cooldown_intact(monkeypatch):
     import naukri_alerts as alerts
     monkeypatch.setattr(autopilot.subprocess, "run", lambda *a, **k: pytest.fail("browser started"))
-    autopilot.block_platform("naukri_search", 6, "timed out")
+    autopilot.block_platform("naukri_search", 6, "access denied")
     alerts.configure(PROFILE, True)
     assert alerts.status(PROFILE)["enabled"]
     assert not autopilot.discover_naukri(PROFILE, autopilot.cfg(PROFILE), 1)
-    assert autopilot.platform_blocked("naukri_search") == "timed out"
+    assert autopilot.platform_blocked("naukri_search") == "access denied"
     with core.db() as db:
         db.execute("UPDATE platform_state SET blocked_until='' WHERE platform='naukri_search'")
     assert not autopilot.discover_naukri(PROFILE, autopilot.cfg(PROFILE), 1)
@@ -160,7 +160,7 @@ def test_no_mail_access_without_opt_in_with_stop_or_zero_budget(monkeypatch):
 def test_autopilot_fetches_alerts_even_during_pause_and_does_not_start_board(monkeypatch):
     import naukri_alerts as alerts
     alerts.configure(PROFILE, True)
-    autopilot.block_platform("naukri_search", 6, "BLOCKED naukri navigation timeout")
+    autopilot.block_platform("naukri_search", 6, "BLOCKED naukri access denied")
     monkeypatch.setattr(autopilot, "discover_naukri", lambda *a: pytest.fail("board started"))
     monkeypatch.setattr(autopilot, "score_new", lambda *a: {"scored": 0, "skipped": 0})
     monkeypatch.setattr(autopilot, "sync_existing_job_contacts", lambda: 0)
@@ -267,7 +267,7 @@ def test_legacy_scanner_honours_search_hold_but_keeps_employer_route(monkeypatch
     profile = {**PROFILE, "limits": {"max_applies_per_run_per_platform": 1}}
     monkeypatch.setattr(core, "load_profile", lambda: profile)
     monkeypatch.setattr(core, "spawn", lambda *a, **kw: pytest.fail("scanner started"))
-    autopilot.block_platform("naukri_search", 6, "BLOCKED naukri navigation timeout")
+    autopilot.block_platform("naukri_search", 6, "BLOCKED naukri access denied")
     assert "cooldown" in server.apply_jobs({"platform": "naukri", "dry_run": True})["error"]
     monkeypatch.setattr(naukri_routes, "employer_jobs", lambda *a: [1])
     monkeypatch.setattr(selected_apply, "enqueue", lambda p, ids, dry: {"ids": ids})
@@ -278,7 +278,10 @@ def test_banner_preserves_hold_without_claiming_an_ip_block():
     import naukri_alerts as alerts
     import server
     reason = "BLOCKED naukri navigation timeout"
-    autopilot.block_platform("naukri_search", 6, reason)
+    until = (autopilot.datetime.now() + autopilot.timedelta(hours=6)).isoformat()
+    with core.db() as db:  # a pause saved by an older build: a timeout no longer creates one
+        db.execute("INSERT INTO platform_state(platform,blocked_until,reason,at) VALUES('naukri_search',?,?,?)",
+                   (until, reason, core.now_iso()))
     message = server._cooldown_display("naukri_search", reason)
     assert "took too long" in message and "Resumes" in message and "Naukri alerts" in message
     alerts.configure(PROFILE, True)

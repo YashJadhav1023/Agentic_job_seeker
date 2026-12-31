@@ -185,18 +185,25 @@ def test_linkedin_bot_runs_local_and_worldwide_remote_search_per_keyword(li_bot,
 
 
 # ---------------------------------------------------------------- 6. work authorization only from the profile
-def test_foreign_job_work_authorization_is_never_invented(li_bot):
+def _legal_answer(li_bot, monkeypatch, question, personal, auth):
+    """The bot has no rule of its own any more: find_answer asks the shared decision with the values of its config."""
+    monkeypatch.setattr(li_bot.config, "PERSONAL", personal)
+    monkeypatch.setattr(li_bot.config, "WORK_AUTH", auth)
+    return li_bot.find_answer(question, location="India")
+
+
+def test_foreign_job_work_authorization_is_never_invented(li_bot, monkeypatch):
     personal = {"city": "Pune", "country": "India"}
     empty = {"authorized_to_work": "", "require_sponsorship": ""}
-    assert li_bot._legal_answer("Are you legally authorized to work in Argentina?", personal, empty) == ""
-    assert li_bot._legal_answer("Will you require visa sponsorship to work in Canada?", personal, empty) == ""
+    assert _legal_answer(li_bot, monkeypatch, "Are you legally authorized to work in Argentina?", personal, empty) == ""
+    assert _legal_answer(li_bot, monkeypatch, "Will you require visa sponsorship to work in Canada?", personal, empty) == ""
     india_only = {"authorized_to_work": {"India": "Yes"}, "require_sponsorship": ""}
-    assert li_bot._legal_answer("Are you legally authorized to work in Argentina?", personal, india_only) != "Yes"
-    assert li_bot._legal_answer("Will you require visa sponsorship to work in Canada?", personal, india_only) == ""
+    assert _legal_answer(li_bot, monkeypatch, "Are you legally authorized to work in Argentina?", personal, india_only) != "Yes"
+    assert _legal_answer(li_bot, monkeypatch, "Will you require visa sponsorship to work in Canada?", personal, india_only) == ""
 
 
-def test_foreign_job_work_authorization_uses_the_profile_value_when_given(li_bot):
+def test_foreign_job_work_authorization_uses_the_profile_value_when_given(li_bot, monkeypatch):
     personal = {"city": "Pune", "country": "India"}
     auth = {"authorized_to_work": {"India": "Yes", "Canada": "Yes", "Mexico": "No"}, "require_sponsorship": ""}
-    assert li_bot._legal_answer("Are you legally authorized to work in Canada?", personal, auth) == "Yes"
-    assert li_bot._legal_answer("Are you legally authorized to work in Mexico?", personal, auth) == "No"
+    assert _legal_answer(li_bot, monkeypatch, "Are you legally authorized to work in Canada?", personal, auth) == "Yes"
+    assert _legal_answer(li_bot, monkeypatch, "Are you legally authorized to work in Mexico?", personal, auth) == "No"

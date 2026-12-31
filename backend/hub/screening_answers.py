@@ -22,6 +22,14 @@ ALIASES = {
     "microsoft azure": "azure",
     "docker containers": "docker",
     "ci/cd pipelines": "ci/cd",
+    "software as a service": "saas",
+    "infrastructure as code": "iac",
+    "continuous integration and continuous delivery": "ci/cd",
+    "continuous integration and continuous deployment": "ci/cd",
+    "azure kubernetes service": "aks",
+    "elastic kubernetes service": "eks",
+    "google kubernetes engine": "gke",
+    "microsoft 365": "m365",
 }
 
 BOOL_FIELDS = ("can_join_immediately", "notice_negotiable", "shift_ok", "night_shift_ok",
@@ -47,37 +55,147 @@ def skill_key(skill):
     return ALIASES.get(key, key)
 
 
+_QUALIFIER = (r"(?:work|working|hands.on|professional|practical|relevant|in.depth|industry|commercial|total|overall|"
+              r"related|prior|direct)")
+_QUALS = rf"(?:{_QUALIFIER}(?: and|,)? )*"
+_USING = r"(?:with|in|on|using|(?:of )?working (?:with|on|in))"
+_YEARS_PATTERNS = tuple(re.compile(p) for p in (
+    rf"how much {_QUALS}experience do you have {_USING} (.+)",
+    r"(?:for )?how (?:long|many years) have you (?:(?:worked|been working) (?:with|in|on)|used|been using|(?:programmed|coded|developed|been (?:programming|coding|developing)) (?:with|in)) (.+?)(?: \(?in years\)?)?",
+    r"(?:years?|yrs?) (?:you have (?:used|worked with|worked on|been using)|(?:spent )?(?:working with|using)) (.+)",
+    rf"how many years of (.+?) {_QUALS}experience (?:do )?you have",
+    r"(.+?) experience (?:in years?|\((?:in )?years?\))",
+    rf"(?:how (?:many|much) )?(?:years?|yrs?)(?: of)? {_QUALS}experience(?: do you have)? {_USING} (.+)",
+    rf"what is your {_QUALS}experience {_USING} (.+?) (?:in )?years?",
+    r"(?:how many )?(?:years?|yrs?)(?: of)? (.+?) (?:work )?experience(?: do you have)?",
+    rf"(?:your )?experience {_USING} (.+?) \((?:in )?years?\)",
+    rf"(?:your )?experience {_USING} (.+?) (?:in )?years?",
+))
+_NOT_ONE_SKILL_RX = re.compile(r"\b(?:and|or|at least|minimum|this|our|the role|years|months|experience)\b")
+
+
+def _experience_text(question):
+    q = re.sub(r"\s+", " ", str(question or "").split("|")[0].strip().lower())
+    q = re.sub(r"\s*\(\d+\s*[-–]\s*\d+\)\s*[?*]*\s*$", "", q)  # an input range such as "(0-50)"
+    q = q.lstrip("* ").rstrip(" ?*:.✱")
+    q = re.sub(r"^([a-z0-9.+#/ -]{1,40}?) ?[-–:] (?:total )?((?:years?|yrs?) of experience)$", r"\2 with \1", q)
+    return re.sub(r"^(?:please )?(?:(?:mention|enter|specify|state|provide|indicate|share) )?(?:(?:the|your) )?"
+                  r"(?:total )?(?:number of )?(?=years?\b|yrs?\b|how many years\b)", "", q)
+
+
+def _experience_subject(question):
+    """What a request for an amount of experience is about: 'kubernetes, docker'. None when it is not such a request."""
+    q = _experience_text(question)
+    for pattern in _YEARS_PATTERNS:
+        m = pattern.fullmatch(q)
+        if m:
+            return re.sub(r"\s*\((?:in )?years?\)$", "", m[1]).strip()
+    return None
+
+
+def _expand_acronym(skill):
+    """'software as a service (saas)' -> 'saas'. A bracket that is not the same name in short form is kept."""
+    m = re.fullmatch(r"([^()]+?)\s*\(([a-z0-9/+.# -]{2,12})\)", skill)
+    if not m:
+        return skill
+    words = re.findall(r"[a-z0-9]+", m[1])
+    short = re.sub(r"[^a-z0-9]", "", m[2])
+    initials = {"".join(w[0] for w in words), "".join(w[0] for w in words if w not in ("and", "as", "a", "of", "the", "for"))}
+    if skill_key(m[1]) == skill_key(m[2]) or len(words) > 1 and short in initials:
+        return m[2].strip()
+    return skill
+
+
+def _one_skill(skill):
+    # "What is your Docker experience in years" is about docker; "... using Docker professionally" as well.
+    skill = re.sub(r"^(?:(?:what is|what's) )?(?:your|the|my) |^what is | (?:professionally|commercially)$", "", _expand_acronym(skill)).strip()
+    if skill in ALIASES:
+        return ALIASES[skill]
+    if all(re.fullmatch(_QUALIFIER, word) for word in re.sub(r"\b(?:and|of|experience)\b", " ", skill).split()):
+        return None  # "years of total professional experience" names no skill
+    if skill == "it":
+        return None  # "experience in IT" is the whole career
+    if not re.fullmatch(r"\.?[a-z0-9][a-z0-9 .+#/_-]{0,60}", skill) or _NOT_ONE_SKILL_RX.search(skill):
+        return None
+    if re.search(r"\b(?:developer|engineer|architect|specialist|lead)s?$", skill) \
+            or re.search(r"\b(?:project|product|engineering|devops|account|hiring|delivery|program|team|operations|it)\s+(?:manager|admin|administrator)s?$", skill):
+        return None  # a job title ("terraform developer", "engineering manager"), not a skill
+    return skill_key(skill)
+
+
 def skill_question(question):
     """Recognize requests for an amount, never compound requirements or yes/no thresholds."""
-    q = re.sub(r"\s+", " ", str(question or "").split("|")[0].strip().lower()).rstrip(" ?*:.")
-    canonical = re.fullmatch(r"skill experience years: (.+)", q)
+    canonical = re.fullmatch(r"skill experience years: (.+)", _experience_text(question))
     if canonical:
         return skill_key(canonical[1])
-    patterns = (
-        r"how much (?:work |hands.on |professional |practical )?experience do you have (?:with|in|using|on) (.+)",
-        r"how (?:long|many years) have you (?:(?:worked|been working) (?:with|in|on)|used|been using) (.+)",
-        r"(.+?) experience (?:in years?|\((?:in )?years?\))",
-        r"(?:how many )?(?:years?|yrs?)(?: of)? (?:work |hands.on |professional |practical |relevant )?experience(?: do you have)? (?:with|in|using|on|(?:of )?working (?:with|on)) (.+)",
-        r"what is your (?:relevant |work )?experience (?:in|with|on|using) (.+?) (?:in )?years?",
-        r"(?:how many )?(?:years?|yrs?)(?: of)? (.+?) (?:work )?experience(?: do you have)?",
-        r"(?:your )?experience (?:with|in|using|on) (.+?) \((?:in )?years?\)",
-        r"(?:your )?experience (?:with|in|using|on) (.+?) (?:in )?years?",
-    )
-    for pattern in patterns:
-        m = re.fullmatch(pattern, q)
-        if not m:
+    subject = _experience_subject(question)
+    return _one_skill(subject) if subject else None
+
+
+_SLASH_NAMES = ("ci/cd", "tcp/ip", "pl/sql", "qemu/kvm")
+_SKILL_NOISE_RX = re.compile(r"\s+(?:services?|infrastructure|(?<!azure )(?<!data )pipelines?|implementation|technologies|tools?|"
+                             r"platforms?|concepts?|scripting|programming)$")
+_OPTIONAL_NOTE_RX = re.compile(r"\s*\([^()]*\b(?:prefer\w*|optional|nice to have|a plus)\b[^()]*\)")
+
+
+def _skill_list(text):
+    """-> (skills, any_of) for 'docker, kubernetes and aws' / 'powershell, python or bash'; None if a part is not a skill.
+    Every named skill is kept, so nothing is answered from only some of them."""
+    text = _OPTIONAL_NOTE_RX.sub("", text)
+    text = re.sub(r"^(?:the )?(?:scripting|programming|coding) (?:using|with|in) ", "", text)
+    text = re.sub(r"[^,;/()]+?\s*\([a-z0-9/+.# -]{2,12}\)", lambda m: " " + _expand_acronym(m[0].strip()), text).strip()
+    for alias in ALIASES:
+        if " and " in alias:
+            text = re.sub(rf"\b{re.escape(alias)}\b", ALIASES[alias], text)
+    for name in _SLASH_NAMES:
+        text = text.replace(name, name.replace("/", "\0"))
+    any_of = bool(re.search(r"\bor\b", text)) and not re.search(r"\band\b|[&/()]", text)
+    skills = []
+    for part in re.split(r"\s*(?:[,;/&()]|\band\b|\bor\b)\s*", text):
+        part = part.replace("\0", "/").strip()
+        while part and part not in ALIASES and (short := _SKILL_NOISE_RX.sub("", part)) != part:
+            part = short
+        if part.endswith(" cloud") and skill_key(part[:-6]) in ("aws", "azure", "gcp"):
+            part = part[:-6]  # "Oracle Cloud" and "Oracle" are different products, "Azure cloud" is Azure
+        if not part:
             continue
-        skill = re.sub(r"\s*\((?:in )?years?\)$", "", m[1]).strip()
-        if skill in {"work", "professional", "total", "overall", "relevant", "related", "industry", "experience",
-                     "total work", "overall work", "total professional", "overall professional"}:
+        skill = _one_skill(part)
+        if not skill or len(skill.split()) > 4:
             return None
-        if not re.fullmatch(r"\.?[a-z0-9][a-z0-9 .+#/_-]{0,60}", skill) or re.search(r"\b(?:and|or|at least|minimum|this|our|the role|years|months|experience)\b", skill):
-            return None
-        if re.search(r"\b(?:developer|engineer|architect|specialist|lead)s?$", skill) \
-                or re.search(r"\b(?:project|product|engineering|devops|account|hiring|delivery|program|team|operations|it)\s+(?:manager|admin|administrator)s?$", skill):
-            return None  # a job title ("terraform developer", "engineering manager"), not a skill
-        return skill_key(skill)
-    return None
+        if skill not in skills:
+            skills.append(skill)
+    return (tuple(sorted(skills)), any_of) if skills and len(skills) <= 25 else None
+
+
+def experience_skills(question):
+    """Skills named by one 'how many years' question: ('docker', 'kubernetes') for 'Kubernetes, Docker'. None if unclear."""
+    if NEGATION_RX.search(str(question or "")) or re.search(r"\bmonths?\b", str(question or ""), re.I):
+        return None
+    single = skill_question(question)
+    if single:
+        return (single,)
+    subject = _experience_subject(question)
+    found = _skill_list(subject) if subject else None
+    return found[0] if found else None
+
+
+_PRESENCE_RX = re.compile(
+    r"(?P<ask>do you have |have you got |i have )?(?:any |some |prior |previous )?"
+    r"(?P<strong>(?:(?:strong|solid|extensive|proven|deep|expert|advanced|in.depth|significant)(?:,| and)? )*)"
+    rf"{_QUALS}experience {_USING} (?P<skills>.+)|(?P<used>have you (?:ever )?(?:worked (?:hands.on )?(?:with|on)|used) |are you experienced (?:in|with) )(?P<more>.+?)(?: before| at work| professionally)?")
+
+
+def skill_presence(question):
+    """-> {'skills', 'any_of', 'strong', 'asks'} for a yes/no question or statement about having experience, else None.
+    'strong' marks a claim about depth that a duration cannot prove; 'asks' is False for a bare 'Experience with X'."""
+    text = _experience_text(question)
+    if NEGATION_RX.search(text) or re.search(r"\b(?:years?|yrs?|months?|how|what|which|if|our|this|such as|like)\b|[?.!] |\d+\s*\+", text):
+        return None
+    m = _PRESENCE_RX.fullmatch(text)
+    found = _skill_list(m["skills"] or m["more"]) if m else None
+    if not found or any(re.match(r"(?:us|you|them|me)\b", skill) for skill in found[0]):  # "worked with us before"
+        return None
+    return {"skills": found[0], "any_of": found[1], "strong": bool(m["strong"]), "asks": bool(m["ask"] or m["used"])}
 
 
 def month_skill(question):
@@ -181,6 +299,21 @@ def merge_identical_skill_aliases(profile):
     return bool(duplicates)
 
 
+_RULE_WORDS = {"", "none", "true", "yes", "1", "on", "false", "no", "0", "off"}  # what the readers of these settings understand
+
+
+def _validate_rules(profile) -> str | None:
+    """A decision nobody can read would silently count as "not decided": the owner is told instead."""
+    from question_meaning import ANSWER_RULES
+    rules = profile.get("answer_rules")
+    if rules is not None and not isinstance(rules, dict):
+        return "answer_rules must be an object"
+    for name in (*ANSWER_RULES, "replace_old_resume", "follow_company"):
+        if str((rules or {}).get(name)).strip().casefold() not in _RULE_WORDS:
+            return f"answer_rules.{name} must be true, false, or null (null = ask me)"
+    return None
+
+
 def validate(profile):
     """Return a validation error string or None; no implicit defaults for unknown facts."""
     s = profile.get("screening") or {}  # a bare "screening:" key in profile.yaml is None
@@ -216,6 +349,11 @@ def validate(profile):
             n = number(v, maximum)
             if n is None or (whole and not n.is_integer()):
                 return f"{key} must be between 0 and {maximum}" + (" (whole days)" if whole else "")
+    amount = (profile.get("compensation") or {}).get("current_fixed_ctc_inr")
+    if amount not in (None, "") and number(amount, 10**10) is None:
+        return "compensation.current_fixed_ctc_inr must be an amount in rupees a year, or null"
+    if error := _validate_rules(profile):
+        return error
     skills = s.get("skill_years") or {}  # a bare "skill_years:" key is None
     if not isinstance(skills, dict):
         return "screening.skill_years must be an object"

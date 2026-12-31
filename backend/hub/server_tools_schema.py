@@ -306,6 +306,14 @@ TOOLS = {
                     "country is needed only for country-specific questions.",
                     _s("", id={"type": "integer"}, answer={"type": "string", "maxLength": 1000},
                        country={"type": "string", "maxLength": 100})),
+    "waiting_decisions": ("What only you can decide: messages that may or may not have been sent (messages), and jobs that failed only "
+                          "because mail did not work (outage_jobs). Nothing is sent or retried by looking.", _s("")),
+    "decide_message": ("After you looked in the Sent folder or chat: sent=true records the message as sent, sent=false gives its job or "
+                       "contact back to the normal queue. Take kind and id from waiting_decisions. Sends nothing itself.",
+                       _s("", kind={"type": "string", "enum": ["email", "whatsapp", "reply"]}, id={"type": "integer"}, sent={"type": "boolean"})),
+    "retry_outage_jobs": ("Put jobs that failed only because mail did not work back in line; the next run handles them within your limits. "
+                          "Give job_ids, or all=true for every one that was certainly not sent.",
+                          _s("", job_ids={"type": "array", "items": {"type": "integer"}, "maxItems": 100}, all={"type": "boolean"})),
     "attention_resolve": ("Close a 'needs you' request: skipped = the bot gives up on that job now; done = you finished it; "
                           "value = the code or answer the bot asked for (otp / question rows).",
                           _s("", id={"type": "integer"}, status={"type": "string", "enum": ["done", "skipped"]},
@@ -330,9 +338,9 @@ ANNOT = {"hub_status": READ, "list_hr_contacts": READ, "run_status": READ, "trac
          "whatsapp_status": READ_NET, "whatsapp_link": dict(WRITE, openWorldHint=True), "whatsapp_unlink": dict(WRITE, destructiveHint=True),
          "whatsapp_settings": dict(WRITE, idempotentHint=True), "whatsapp_import_numbers": WRITE, "whatsapp_contacts": READ, "whatsapp_send": ACT,
          "alarm_list": READ, "alarm_set": dict(WRITE, idempotentHint=True), "alarm_delete": dict(WRITE, destructiveHint=True),
-         "alarm_run_now": ACT, "attention_list": READ, "attention_history": READ, "form_questions": READ, "form_answer": dict(WRITE, idempotentHint=True), "attention_resolve": dict(WRITE, idempotentHint=True)}
+         "alarm_run_now": ACT, "attention_list": READ, "attention_history": READ, "waiting_decisions": READ, "form_questions": READ, "form_answer": dict(WRITE, idempotentHint=True), "attention_resolve": dict(WRITE, idempotentHint=True)}
 
-REQUIRED = {"apply_jobs": ["platform"], "attention_resolve": ["id"], "form_answer": ["id", "answer"], "run_status": ["run_id"], "send_email": ["to", "subject", "body"],
+REQUIRED = {"decide_message": ["kind", "id", "sent"], "apply_jobs": ["platform"], "attention_resolve": ["id"], "form_answer": ["id", "answer"], "run_status": ["run_id"], "send_email": ["to", "subject", "body"],
             "login_platform": ["platform"], "add_hr_contact": ["email", "source_url"], "job_detail": ["id"], "tailor_application": ["job_url_or_id"],
             "verify_email": ["email"], "guard_job_posting": ["jd_text"], "cancel_run": ["run_id"], "autopilot_stop": ["on"], "suppress_contact": ["email_or_domain"],
             "mailscout_find_emails": ["domain"], "unlink_platform": ["platform"],

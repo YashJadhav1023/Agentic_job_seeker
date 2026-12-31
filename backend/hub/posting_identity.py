@@ -2,10 +2,12 @@
 from __future__ import annotations
 
 from collections import defaultdict
+from functools import lru_cache
 import hashlib
 import importlib.util
 from pathlib import Path
 import re
+from urllib.parse import parse_qsl, urlsplit
 
 _spec = importlib.util.spec_from_file_location(
     "_jobhub_posting_keys", Path(__file__).resolve().parent.parent / "ai-job-search" / "tools" / "job_key.py")
@@ -14,6 +16,74 @@ if _spec is None or _spec.loader is None:
 _keys = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(_keys)
 canonical_posting_url = _keys.canonical_posting_url
+
+# Applicant systems that many employers share: the employer and the vacancy are in the path, never in the host.
+# Each pattern gives (employer, vacancy). The Copilot page scripts use the same patterns, so keep them valid in JavaScript.
+SHARED_ATS = {
+    "greenhouse": [r"^/embed/job_app/?\?(?!.*[?&]for=.*&for=)(?!.*[?&]token=.*&token=)(?=(?:.*&)?for=([\w-]+))(?=(?:.*&)?token=(\d+))",
+                   r"^/(?!embed/)([\w-]+)/jobs/(\d+)"],
+    "lever": [r"^/([\w.-]+)/([0-9a-f]{8}-[0-9a-f-]{27})"],
+    "ashby": [r"^/([\w.%-]+)/([0-9a-f]{8}-[0-9a-f-]{27})"],
+    "workable": [r"^/([\w-]+)/j/([\w-]+)"],
+    "smartrecruiters": [r"^/oneclick-ui/company/([\w-]+)/publication/([\w-]+)", r"^/(?!oneclick-ui/)([\w-]+)/(\d+)"],
+    "jobvite": [r"^/([\w-]+)/job/([\w-]+)"],
+    "rippling": [r"^/(?:[a-z]{2}-[a-z]{2}/)?([\w-]+)/jobs/([\w-]+)"],
+    "gem": [r"^/([\w-]+)/([\w-]{4,})"],
+}
+_UUID_RX = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}", re.I)
+# Systems that number vacancies across all employers. The number alone names the vacancy, whichever board shows it.
+_GLOBAL_ID = {"greenhouse": re.compile(r"\d{7,}"), "lever": _UUID_RX, "ashby": _UUID_RX}
+# An employer's own careers page passes the applicant system's number in one of these parameters.
+_EMBEDDED_ID = {"gh_jid": "greenhouse", "ashby_jid": "ashby"}
+
+
+@lru_cache(maxsize=16384)
+def requisition(url: str) -> tuple | None:
+    """The employer requisition a link names: (system, employer, number), or None when the link does not prove one.
+
+    The same vacancy keeps one value on every address of its applicant system: other host names, embedded forms, apply
+    steps, tracking parameters and the employer's own page (?gh_jid=). No request is made. A Greenhouse short link is
+    known by its own code until an attempt has stored the address it leads to."""
+    import ats
+    from ats import portals
+    try:
+        u = urlsplit(str(url or "").strip())
+        host = (u.hostname or "").lower().rstrip(".")
+        if u.scheme not in ("http", "https") or not host or u.username or u.password:
+            return None
+        query = parse_qsl(u.query)
+    except ValueError:
+        return None
+    if host == "grnh.se":
+        code = u.path.strip("/")
+        return ("grnh.se", "", code) if re.fullmatch(r"[\w-]{4,}", code) else None
+    kind, employer, number = ats.detect(url), "", ""
+    if kind == "workday":
+        import ats_preflight
+        path = re.sub(r"/apply(?:/.*)?$", "", u.path, flags=re.I)
+        endpoint = ats_preflight.endpoint(f"https://{host}{path}")
+        found = ats_preflight.WORKDAY_REQ_RX.search(path)
+        if endpoint and found:
+            employer, number = urlsplit(endpoint).path.split("/")[3], found[1]
+    elif kind in SHARED_ATS:
+        where = u.path + (f"?{u.query}" if u.query else "")
+        found = next((m for rx in SHARED_ATS[kind] if (m := re.search(rx, where, re.I))), None)
+        if found:
+            employer, number = found[1], found[2]
+    elif kind:
+        employer, number = portals.identity(kind, url) or ("", "")
+    if not number:
+        # A Greenhouse form can be embedded without its board name; any other site passes the number on.
+        names = {**_EMBEDDED_ID, **({"token": "greenhouse"} if kind == "greenhouse" else {})}
+        ids = {(names[k.lower()], v.strip().lower()) for k, v in query if k.lower() in names}
+        if len(ids) != 1:
+            return None
+        kind, number = next(iter(ids))
+        return (kind, "", number) if _GLOBAL_ID[kind].fullmatch(number) else None
+    number = number.lower()
+    if kind in _GLOBAL_ID and _GLOBAL_ID[kind].fullmatch(number):
+        employer = ""
+    return kind, employer.lower(), number
 
 
 def identity(job: dict) -> dict:

@@ -34,6 +34,21 @@ def attention_list(_):
     return {"requests": items, "available": attention.available()}
 
 
+def waiting_decisions(_):
+    import unsure
+    return unsure.waiting()
+
+
+def decide_message(a):
+    import unsure
+    return unsure.decide(a.get("kind"), a.get("id"), a.get("sent"))
+
+
+def retry_outage_jobs(a):
+    import unsure
+    return unsure.retry_outage(a.get("job_ids"), every=a.get("all") is True)
+
+
 def attention_history(a):
     import attention
     return attention.history(int((a or {}).get("hours") or 24))
@@ -55,7 +70,10 @@ def form_answer(a):
             rows = [q for q in form_qa.all_questions() if q.get("id") == qid]
             comp = rows[0].get("company", "") if rows else ""
             scope = rows[0].get("scope", "") if rows else ""
-            selected_apply.release_qa_holds(company=comp, scope=scope)
+            if not rows or str(rows[0].get("answer") or "").strip():  # a "No" to a confirmation answers nothing yet
+                import question_guard
+                selected_apply.release_qa_holds(company=comp, scope=scope)
+                question_guard.release_waiting(qid)
         return {"saved": saved}
     except ValueError as e:
         return {"error": str(e)}
@@ -118,7 +136,7 @@ def tracker_report(_):
         apps_by_day = {r["d"]: r["n"] for r in c.execute(
             "SELECT substr(at,1,10) d, COUNT(*) n FROM applications WHERE status='applied' GROUP BY d")}
         total_sent = c.execute("SELECT COUNT(*) FROM emails_sent WHERE result='sent'").fetchone()[0]
-        failed = c.execute("SELECT COUNT(*) FROM emails_sent WHERE result!='sent'").fetchone()[0]
+        failed = c.execute("SELECT COUNT(*) FROM emails_sent WHERE result LIKE 'error%'").fetchone()[0]
         top = [dict(r) for r in c.execute(
             "SELECT id,title,company,score,status FROM jobs WHERE status IN ('scored','queued') ORDER BY score DESC LIMIT 5")]
     return {"applications_today": core.applied_today(), "emails_sent_today": core.sent_today(),

@@ -2,22 +2,35 @@
 from __future__ import annotations
 
 from contextlib import ExitStack, contextmanager
-import email as emaillib
 import hashlib
-import imaplib
+import imaplib  # noqa: F401 - tests replace the connection here
 import json
 import re
 import threading
 import time
 from datetime import datetime, timedelta
 from email.utils import parsedate_to_datetime, parseaddr
+from html import unescape
 from pathlib import Path
 from urllib.parse import urlparse
 
 import core
-from email_scanner import _decode_str
+import mail_reader
+from mail_reader import text as _decode_str
 
-CODE_RX = re.compile(r"(?:code|otp|passcode|pin|verification|one[- ]time)\D{0,40}?\b(\d{4,8})\b", re.I)
+CODE_WORD_RX = re.compile(r"\b\w*code\b|\bc[oó]digo\b|\botp\b|\bpin\b|\bverification\b|\bone[- ]time\b", re.I)  # "code" ends many words: passcode, Bestätigungscode
+CODE_SHAPE_RX = re.compile(r"(?<![\w@/#.,+-])(?:(?P<d>\d{4,8})|(?P<s>\d{3}[ -]\d{3})|(?P<m>(?=[A-Z0-9]*\d)(?=[A-Z0-9]*[A-Z])[A-Z0-9]{5,8}))(?![\w@/%]|[.,-]\d)")
+_MONTH = r"(?:jan|feb|m[aä]r|apr|ma[iy]|jun|jul|aug|sep|o[ck]t|nov|de[cz]|ene|abr|ago|dic|f[eé]v|avr|ao[uû]|d[eé]c)[^\W\d_]*"
+# A number in one of these is a date, a price, a phone number, a postal code or the number of a job, whatever stands near it.
+NOT_CODE_RX = re.compile(
+    r"\b(?:pin|zip|post|postal|area|country|job|req|requisition|ref|reference|vacancy|position|posting|employee|company|branch|"
+    r"promo|discount|coupon|referral|offer|product|project|tracking|error)[ -]?code\b(?:\W{0,4}(?=[\w-]*\d)[\w-]{3,12}\b(?: \d{3}\b)?)?|"
+    r"\b(?:india|pune|mumbai|bangalore|bengaluru|hyderabad|chennai|delhi|kolkata|noida|gurgaon|gurugram|ahmedabad|maharashtra|karnataka|telangana|"
+    r"tamil nadu|gujarat|haryana|uttar pradesh|west bengal|kerala)[ .,\u2013-]{1,4}(?:pin\W{0,4})?\d{3} ?\d{3}\b|\b1[89]00[ -]\d{2,4}[ -]\d{2,4}\b|"
+    r"https?://\S+|\+\d[\d ()-]{7,}|(?:[$€£₹]|\b(?:rs|inr|usd|eur)\b\.?)\s*[\d.,]+|"
+    rf"\b\d{{1,2}}(?:st|nd|rd|th)?[ ./-](?:\d{{1,2}}|{_MONTH})\.?,?[ ./-]\d{{2,4}}\b|\b{_MONTH}\.? \d{{1,2}},? \d{{4}}\b|" r"\b\d{4}-\d{2}-\d{2}\b|"
+    r"(?:\(c\)|©|copyright)\W*\d{4}(?:\W+\d{4})?|\b\d{4} (?:\(c\)|©)", re.I)
+CODE_NEAR = 120  # characters between the code and the word that names it
 # Greenhouse's "Security code for your application to <Company>" mail carries 8 letters/digits after '#'
 # (same rule as deepmroot/log-apply, MIT). Only used for that subject, from the site's own sender.
 SECURITY_SUBJECT_RX = re.compile(r"security code for your application", re.I)
@@ -105,6 +118,26 @@ def _site(host: str) -> str:
     return ".".join(parts[-2:])
 
 
+def _find_code(text: str) -> str | None:
+    """The one code of the mail: of everything shaped like a code, the one nearest to a word that names it. None when two
+    different ones are equally near: the owner is asked instead of guessing."""
+    text = NOT_CODE_RX.sub(lambda m: " " * len(m.group()), text)
+    words = [(m.start(), m.end()) for m in CODE_WORD_RX.finditer(text)]
+    found: dict[str, int] = {}
+    for m in CODE_SHAPE_RX.finditer(text):
+        value = re.sub(r"[ -]", "", m.group())
+        after = min((m.start() - e for s, e in words if e <= m.start()), default=CODE_NEAR + 1)
+        before = min((s - m.end() for s, e in words if s >= m.end()), default=CODE_NEAR + 1)
+        near = min(after, before + 10)  # "code: 1234" is more usual than "1234 is your code"
+        if near > CODE_NEAR or re.fullmatch(r"(?:19|20)\d\d", value) and after > 6:  # a bare year needs "code: 2026"
+            continue
+        found[value] = min(near, found.get(value, near))
+    ranked = sorted(found.items(), key=lambda kv: kv[1])
+    if not ranked or len(ranked) > 1 and ranked[1][1] == ranked[0][1]:
+        return None
+    return ranked[0][0]
+
+
 def extract(subject: str, body: str, host: str, sender: str = "") -> dict:
     """-> {"code": str|None, "link": str|None}. A link counts only on the site's own domain and when it looks like a
     verification action; a number counts only next to a word like code / OTP / verification, and only in a mail from
@@ -112,8 +145,7 @@ def extract(subject: str, body: str, host: str, sender: str = "") -> dict:
     text = f"{subject}\n{body}"
     plain = re.sub(r"<[^>]+>", " ", re.sub(r"<(style|script)\b.*?</\1\s*>", " ", text, flags=re.I | re.S))
     from_site = _from_site(sender, plain, host)
-    m = CODE_RX.search(plain) if from_site else None
-    code = m.group(1) if m else None
+    code = _find_code(unescape(plain)) if from_site else None
     if from_site and SECURITY_SUBJECT_RX.search(subject or ""):
         g = SECURITY_CODE_RX.search(plain)
         code = g.group(1) if g else code
@@ -129,14 +161,10 @@ def extract(subject: str, body: str, host: str, sender: str = "") -> dict:
 def _body(msg) -> str:
     plain, html = "", ""
     for part in msg.walk():
-        payload = part.get_payload(decode=True)
-        if not payload:
-            continue
-        cs = part.get_content_charset() or "utf-8"
         if part.get_content_type() == "text/plain":
-            plain += payload.decode(cs, errors="replace")
+            plain += mail_reader.payload(part)
         elif part.get_content_type() == "text/html":
-            html += payload.decode(cs, errors="replace")
+            html += mail_reader.payload(part)
     stripped_plain = plain.strip()
     if html and (
         not stripped_plain
@@ -152,8 +180,8 @@ def _body(msg) -> str:
 
 def _sent_at(msg) -> float:
     try:
-        return parsedate_to_datetime(msg.get("Date", "")).timestamp()
-    except (TypeError, ValueError):
+        return parsedate_to_datetime(_decode_str(msg.get("Date", ""))).timestamp()
+    except (TypeError, ValueError, OverflowError):
         return 0.0
 
 
@@ -188,8 +216,8 @@ def _binding(subject: str, text: str, company: str, extra_companies: tuple[str, 
 
 
 def _message_key(msg, got: dict) -> str:
-    mid = (msg.get("Message-ID") or "").strip()
-    raw = mid or "|".join([msg.get("From", ""), msg.get("Subject", ""), msg.get("Date", ""), str(got)])
+    raw = _decode_str(msg.get("Message-ID", "")).strip() or "|".join(
+        [_decode_str(msg.get(h, "")) for h in ("From", "Subject", "Date")] + [str(got)])
     return "verify_mail_claim:" + hashlib.sha256(raw.encode("utf-8", "replace")).hexdigest()
 
 
@@ -235,73 +263,59 @@ def challenge(host: str, timeout: float = CHALLENGE_WAIT_SEC):
 
 def _scan(m, host: str, since: float, company: str = "", take_unbound: bool = True,
           extra_companies: tuple[str, ...] = ()) -> dict:
-    day = (datetime.fromtimestamp(since) - timedelta(days=1)).strftime("%d-%b-%Y")
+    found: dict = {}
+
+    def look(msg) -> None:
+        if _sent_at(msg) < since - 60:  # older than this sign-up (one minute of clock skew allowed)
+            return
+        subject, body = _decode_str(msg.get("Subject", "")), _body(msg)
+        got = extract(subject, body, host, _decode_str(msg.get("From", "")))
+        if not (got["code"] or got["link"]):
+            return
+        key = _message_key(msg, got)
+        if _claimed(key):
+            return  # another application already used this mail
+        binding = _binding(subject, f"{subject}\n{body}", company, extra_companies=extra_companies)
+        if binding == "foreign" or (binding == "unbound" and not take_unbound):
+            return
+        if _claim(key):
+            found.update(got)
     for box in BOXES:
-        typ, _ = m.select(box, readonly=True)
-        if typ != "OK":
-            continue
-        typ, data = m.search(None, f'(SINCE "{day}")')
-        if typ != "OK" or not data or not data[0]:
-            continue
-        for num in reversed(data[0].split()[-20:]):
-            typ, msg_data = m.fetch(num, "(RFC822)")
-            if typ != "OK" or not msg_data or not msg_data[0]:
-                continue
-            msg = emaillib.message_from_bytes(msg_data[0][1])
-            if _sent_at(msg) < since - 60:  # older than this sign-up (one minute of clock skew allowed)
-                continue
-            subject, body = _decode_str(msg.get("Subject", "")), _body(msg)
-            got = extract(subject, body, host, _decode_str(msg.get("From", "")))
-            if not (got["code"] or got["link"]):
-                continue
-            key = _message_key(msg, got)
-            if _claimed(key):
-                continue  # another application already used this mail
-            binding = _binding(subject, f"{subject}\n{body}", company, extra_companies=extra_companies)
-            if binding == "foreign" or (binding == "unbound" and not take_unbound):
-                continue
-            if _claim(key):
-                return got
+        for msg in mail_reader.messages(m, box, since, 20):
+            mail_reader.guarded(look, msg, "code search")
+            if found:
+                return found
     return {}
+
+
+class Unread(list):
+    """No mails, because Gmail could not be read: `error` says why. Equal to [] for callers that only want mails."""
+    error = ""
 
 
 def fetch_since(profile: dict, since: float, imap_factory=None, limit: int = 100) -> list | None:
     """Read-only: mails sent at/after `since` (one minute of clock skew), inbox then spam, newest first.
-    -> [{"message_id", "sent_at", "sender", "subject", "body"}], [] when Gmail cannot be reached,
-    None when Gmail is not linked. Mailboxes are selected read-only, so nothing is marked as read."""
-    pw = core.read_secret("gmail_app_password")
-    user = (profile.get("hr_outreach") or {}).get("gmail_user", "")
-    if not pw or not user:
+    -> [{"message_id", "sent_at", "sender", "subject", "body"}], an empty Unread with its error when Gmail cannot be
+    read, None when Gmail is not linked. Mailboxes are selected read-only, so nothing is marked as read."""
+    if not mail_reader.linked(profile)[0]:
         return None
-    factory = imap_factory or (lambda: imaplib.IMAP4_SSL("imap.gmail.com", timeout=25))
-    day = (datetime.fromtimestamp(since) - timedelta(days=1)).strftime("%d-%b-%Y")
     out = []
+
+    def keep(msg) -> None:
+        sent = _sent_at(msg)
+        if sent >= since - 60:
+            out.append({"message_id": _decode_str(msg.get("Message-ID", "")).strip(), "sent_at": sent,
+                        "sender": _decode_str(msg.get("From", "")),
+                        "subject": _decode_str(msg.get("Subject", "")), "body": _body(msg)})
     try:
-        m = factory()
-        m.login(user, pw.replace(" ", ""))
-        try:
+        with mail_reader.session(profile, imap_factory) as m:
             for box in BOXES:
-                typ, _ = m.select(box, readonly=True)
-                if typ != "OK":
-                    continue
-                typ, data = m.search(None, f'(SINCE "{day}")')
-                if typ != "OK" or not data or not data[0]:
-                    continue
-                for num in reversed(data[0].split()[-limit:]):
-                    typ, msg_data = m.fetch(num, "(RFC822)")
-                    if typ != "OK" or not msg_data or not msg_data[0]:
-                        continue
-                    msg = emaillib.message_from_bytes(msg_data[0][1])
-                    sent = _sent_at(msg)
-                    if sent < since - 60:
-                        continue
-                    out.append({"message_id": (msg.get("Message-ID") or "").strip(), "sent_at": sent,
-                                "sender": _decode_str(msg.get("From", "")),
-                                "subject": _decode_str(msg.get("Subject", "")), "body": _body(msg)})
-        finally:
-            m.logout()
-    except (imaplib.IMAP4.error, OSError):
-        return []
+                for msg in mail_reader.messages(m, box, since, limit):
+                    mail_reader.guarded(keep, msg, "receipts")
+    except mail_reader.MailFault as fault:
+        unread = Unread()
+        unread.error = str(fault)
+        return unread
     return out
 
 
@@ -316,12 +330,9 @@ def wait_for(profile: dict, host: str, since: float, timeout: float = 180, poll:
     mail is claimed once, so one code is used once. stop() true (the STOP switch, N1): {} at once, even when a code
     has just been found, so nothing is typed in after STOP."""
     import site_accounts
-    pw = core.read_secret("gmail_app_password")
-    user = (profile.get("hr_outreach") or {}).get("gmail_user", "")
-    if not pw or not user:
+    if not mail_reader.linked(profile)[0]:
         return {}
     stopped = stop or (lambda: False)
-    factory = imap_factory or (lambda: imaplib.IMAP4_SSL("imap.gmail.com", timeout=25))
     start = now()
     with ExitStack() as held:
         locked = (_site(host) or "unknown") in getattr(_held, "sites", ())
@@ -335,13 +346,11 @@ def wait_for(profile: dict, host: str, since: float, timeout: float = 180, poll:
                 except TimeoutError:
                     pass  # another lane waits on this platform: take only mails naming this employer
             try:
-                m = factory()
-                m.login(user, pw.replace(" ", ""))
-                try:
+                with mail_reader.session(profile, imap_factory) as m:
                     got = _scan(m, host, since, company, take_unbound=locked, extra_companies=extra_companies)
-                finally:
-                    m.logout()
-            except (imaplib.IMAP4.error, OSError):
+            except mail_reader.MailFault as fault:
+                if fault.kind == "login":  # waiting cannot help, and repeated refused logins can lock the mailbox
+                    return {}
                 got = {}
             if stopped():
                 return {}

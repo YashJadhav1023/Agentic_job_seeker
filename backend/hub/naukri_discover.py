@@ -69,7 +69,8 @@ def _visit(page, url, settle_ms):
             if response.status == 403:
                 return "access denied"
             if response.status == 429:
-                return "rate limited"
+                wait = str((getattr(response, "headers", None) or {}).get("retry-after") or "").strip()
+                return "rate limited" + (f" (retry-after {wait})" if wait.isdigit() else "")
             if response.status >= 500:
                 return "service unavailable"
         remaining = NAVIGATION_TIMEOUT_MS - int((time.monotonic() - start) * 1000)
@@ -88,6 +89,15 @@ def _visit(page, url, settle_ms):
         if failure:
             return failure
         raise
+
+
+def _says_jobs(page) -> bool:
+    """The results page counts jobs in its title although no listing could be read."""
+    try:
+        counts = re.findall(r"(\d[\d,]*)\+?\s+[^|]*?(?:jobs?|vacanc)", str(page.title() or ""), re.I)
+    except Exception:  # noqa: BLE001
+        return False
+    return any(int(n.replace(",", "")) > 0 for n in counts)
 
 
 def _blocked(cards, remaining, reason="access denied"):
@@ -125,12 +135,15 @@ def main(params):
     per_query, max_total, age = params.get("per_query", 8), params.get("max_total", 30), params.get("age", 7)
     experience = int(params.get("experience", 0))
     found = 0
+    seen_cards, unreadable, pages_read = 0, 0, 0
     inc = re.compile(params["include"], re.I) if params.get("include") else None
     exc = re.compile(params["exclude"], re.I) if params.get("exclude") else None
     sys.path.insert(0, str(ROOT / "hub"))
     import browser_runtime
     import obscura_client
     with sync_playwright() as p:
+        import login_helper
+        login_helper.keep_session("naukri")
         ctx = obscura_client.sync_obscura_context(p, platform="naukri")
         if not ctx:
             ctx = p.chromium.launch_persistent_context(
@@ -154,7 +167,12 @@ def main(params):
                     if blocked:
                         blocked_reason = blocked
                         break
-                    for c in page.query_selector_all("div.srp-jobtuple-wrapper, article.jobTuple")[:25]:
+                    listed = page.query_selector_all("div.srp-jobtuple-wrapper, article.jobTuple")[:25]
+                    pages_read += 1
+                    seen_cards += len(listed)
+                    if not listed and _says_jobs(page):
+                        unreadable += 1
+                    for c in listed:
                         a = c.query_selector("a.title")
                         if not a or len(cards) >= per_query:
                             continue
@@ -217,6 +235,8 @@ def main(params):
                         return
                     log(f"detail failed: {type(e).__name__}")
         ctx.close()
+    # The caller must be able to tell a quiet day from a page this program can no longer read.
+    print("PAGES " + json.dumps({"read": pages_read, "cards": seen_cards, "unreadable": unreadable}), flush=True)
     log(f"done: {found} jobs")
 
 

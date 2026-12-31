@@ -3,11 +3,12 @@ from __future__ import annotations
 
 import json
 import re
+import time
 
 import career_apply
-from career_apply_browser import _public_external_url
 import conversion
 import core
+import durable
 import form_qa
 import indeed_routes
 import naukri_routes
@@ -52,6 +53,10 @@ _PLAIN_REASONS = {
     "browser_action_error": "The browser ran into an error while filling this form.",
     "browser_start_failed": "The browser could not start for this attempt. Retry later.",
     "retryable_error": "A temporary error stopped this attempt before submission. You can retry.",
+    "consent_required": "The site asks you to accept an agreement first. The bot does not accept it for you. Nothing was sent.",
+    "second_confirmation": "After Submit the site asked one more question. The bot did not confirm it, so nothing was sent.",
+    "several_forms": "The page shows several forms and it is not clear which one is the application. Nothing was sent.",
+    "value_replaced": "The site keeps changing one of your answers to its own value, so the bot did not send the form.",
     "unstable_form": "The form kept changing while the bot was filling it.",
     "step_stuck": "The form got stuck on a step. Open it to see why.",
     "job_timeout": "The application took too long and timed out before finishing.",
@@ -109,21 +114,53 @@ def _plain_reason(state: str, result: dict, questions: list[dict], detail: str) 
         # Legacy attempts could only see the utility header, which does not prove a login wall.
         return _PLAIN_REASONS["workday_apply_missing"]
     status = str(result.get("status") or "").strip()
-    if code in _ANSWER_CODES or (not code and status in _ANSWER_CODES):
+    if (code in _ANSWER_CODES or (not code and status in _ANSWER_CODES)
+            or (_need_for(state, result) == "answer" and missing_labels(result))):
         if questions and all(str(q.get("answer") or "").strip() for q in questions):
             if any(isinstance(f, dict) and f.get("required") for f in (result.get("field_failure_detail") or [])):
                 return "Your saved answer could not be filled on this form (the page did not accept it). Open the posting or retry."
             return f"Check your saved answer{'s' if len(questions) != 1 else ''} for this form, then retry."
-        n = _answer_count(questions, detail)
+        missing = missing_labels(result)
+        n = len(missing) or _answer_count(questions, detail)
+        if result.get("submission_attempted") is False and n:
+            return f"Not sent: {n} answer{'s' if n != 1 else ''} missing."
         if not n:
             return "The bot needs your answers to finish this form."
         return f"The bot needs {n} answer{'s' if n != 1 else ''} to finish this form."
+    receipt = result.get("maybe_receipt")
+    if _need_for(state, result) == "check_sent" and isinstance(receipt, dict):
+        return (f'Is this for this job? {receipt.get("from")} wrote on {str(receipt.get("at"))[:10]}: "{receipt.get("subject")}". '
+                "If yes, mark it applied.")
+    if _need_for(state, result) == "check_sent" and selected_apply.likely_not_sent(result):
+        return ("The form still asked for required answers after Submit, so this was most likely not sent. "
+                "Check your mail, then choose Not sent to try again.")
     if _need_for(state, result) == "check_sent" and code == "unsupported_control":
         return "The bot hit an unsupported control and may have submitted — check on the employer site."
+    if code == "route_unverified" and (why := _route_reason(result)):
+        return why
     for key in (code, status, state):
         if key in _PLAIN_REASONS:
             return _PLAIN_REASONS[key]
     return "Something went wrong while the bot tried to apply."
+
+
+def missing_labels(result: dict) -> list[str]:
+    """The questions the form still needed when the attempt stopped, as the form words them."""
+    out = []
+    for field in result.get("missing_fields") or result.get("missing_questions") or []:
+        text = (field.get("label") or field.get("group")) if isinstance(field, dict) else field
+        label = " ".join(str(text or "").split())
+        if label and label not in out:
+            out.append(label[:300])
+    return out
+
+
+def _route_reason(result: dict) -> str:
+    """Why the bot did not trust the employer page it found: the detail that differs, or what the check ran into."""
+    why = (selected_apply.mismatch_text(result.get("route_check"))
+           or selected_apply._VERIFY_DETAIL_MESSAGES.get(str(result.get("verify_detail") or ""))
+           or str(result.get("fallback_reason") or "").strip())
+    return f"{why} The bot did not apply. If it is the right job, apply there yourself." if why else ""
 
 
 def _detail_parts(detail: str) -> list[str]:
@@ -151,7 +188,52 @@ def _location_scope_matches(scope: str, company_key: str, location: str) -> bool
     return scope_loc in ("", "__unknown_location__") or form_qa.location_country_key(location) == scope_loc
 
 
+def live_questions() -> list[dict]:
+    """The questions a form waits for right now, first and with a negative id, in the shape of the saved ones: an alert
+    about one opens this list."""
+    import attention
+    out = []
+    for r in attention.pending():
+        if r["kind"] != "question" or r.get("has_image") or (r.get("qtype") or "") == "captcha":
+            continue
+        try:
+            expect = json.loads(r.get("expect") or "{}")
+        except ValueError:
+            expect = {}
+        job = str(r.get("job") or "")
+        choices = [str(c) for c in (expect.get("choices") or [])] if isinstance(expect, dict) else []
+        out.append({"id": -r["id"], "live": True, "attention_id": r["id"], "question": r["reason"], "original_question": r.get("qkey") or r["reason"], "options": choices,
+                    "company": job.rpartition(" @ ")[2] or r.get("site") or "", "answer": None, "scope": "", "location": "",
+                    "context": "", "multi": bool(r.get("multi")), "qtype": r.get("qtype") or "",
+                    "seconds_left": max(0, int(float(r["expires"]) - time.time()))})
+    return out
+
+
+def waiting_questions() -> list[dict]:
+    """Every question without an answer. One that is live and saved is shown once, where the answer still reaches the form."""
+    def words(q):
+        return " ".join(re.sub(r"[*:?]", " ", str(q.get("original_question") or q.get("question") or "")).casefold().split())
+    live = live_questions()
+    asked = {(words(q), q["company"].casefold()) for q in live} | {words(q) for q in live}
+    return live + [q for q in form_qa.pending_for_display()
+                   if ((words(q), str(q.get("company") or "").casefold()) if q.get("scope") else words(q)) not in asked]
+
+
+def answer_live(rid: int, value: str) -> dict:
+    """The answer to a live question, in the reply shape of a saved one."""
+    import attention
+    if (row := attention.get(rid)) is None or row["kind"] != "question":
+        raise ValueError("id must be a positive integer")
+    res = attention.answer_or_remember(rid, value)
+    if res.get("invalid"):
+        raise ValueError("This answer does not fit the question.")
+    return {**res, "saved": bool(res.get("closed") or res.get("saved_for_next_time") or res.get("already_answered"))}
+
+
 def _question_dict(q: dict) -> dict:
+    if q.get("suggestion") and not q.get("answer"):  # shown as the confirmation the server will read the reply as
+        import question_guard
+        q = question_guard.for_display([dict(q)])[0]
     opts = q.get("options") or []
     is_multi = bool(q.get("multi"))
     qtype = str(q.get("qtype") or "")
@@ -167,12 +249,13 @@ def _question_dict(q: dict) -> dict:
         "location": q.get("location") or "",
         "multi": is_multi,
         "qtype": qtype,
+        **({"suggestion": q["suggestion"], "original_question": q["original_question"]} if q.get("suggestion") else {}),
     }
 
 
 def _scope_matches(q: dict, company_key: str, location: str = "") -> bool:
     scope = q.get("scope") or ""
-    if not scope:
+    if not scope or company_key in (q.get("also_for") or ()):
         return True
     if "@" in scope:
         return _location_scope_matches(scope, company_key, location)
@@ -190,7 +273,10 @@ def _questions_for(
     all_rows: list[dict] | None = None,
     location: str = "",
     groups: list[tuple[str, list[str]]] | None = None,
+    urls: tuple = (),
 ) -> list[dict]:
+    if urls:  # "Please specify" belongs to the form it stood on
+        pending_rows, all_rows = ([q for q in rows or [] if form_qa.belongs_to(q, *urls)] for rows in (pending_rows, all_rows))
     matched = _matched_questions(pending_rows, company, detail, need=need, all_rows=all_rows, location=location)
     return matched + _group_option_questions(groups or [], all_rows or [], form_qa.key(company), location,
                                              {q["id"] for q in matched})
@@ -245,7 +331,8 @@ def _matched_questions(
         elif scope:
             if form_qa.is_location_dependent(q.get("question") or ""):
                 continue  # legacy bare-company location-dependent row; never leak across countries
-            if not company_key or (scope != company_key and form_qa.key(q.get("company") or "") != company_key):
+            if not company_key or (scope != company_key and form_qa.key(q.get("company") or "") != company_key
+                                   and company_key not in (q.get("also_for") or ())):
                 continue
         else:
             q_key = form_qa.key(q.get("question") or "")
@@ -341,6 +428,7 @@ def items() -> list[dict]:
     out = []
     descs: dict[int, str] = {}
     with core.db() as db:
+        copies = selected_apply.elsewhere(db, [{**dict(r), "id": r["job_id"], "description": r["job_description"]} for r in rows])
         for row in rows:
             result = _parse_result(row["result"])
             detail = str(result.get("reason") or row["job_reason"] or "")
@@ -359,14 +447,9 @@ def items() -> list[dict]:
                     route = {"application_method": row["method"], "target_url": row["target_url"]}
                 cool = selected_apply.active_retry_cooldown(
                     db, route["application_method"], route["target_url"], job=job)
-                if (row["method"] == "linkedin" and route["application_method"] == "linkedin"
-                        and result.get("reason_code") in selected_apply.EXTERNAL_ROUTES
-                        and result.get("submission_attempted") is False and result.get("submission_confirmed") is not True
-                        and result.get("external_evidence") == "explicit_apply_link"):
+                if route["application_method"] != "career":
                     # Owner-only destination. Do not promote an unverified redirect to jobs.apply_url.
-                    link = _public_external_url(result.get("external_url"), row["url"])
-                    if link.startswith("https://"):
-                        manual_link = link
+                    manual_link = selected_apply.advertised_employer_page(row["method"], result, row["url"])
             questions = _questions_for(
                 pending_rows,
                 row["company"] or "",
@@ -375,10 +458,12 @@ def items() -> list[dict]:
                 all_rows=all_rows,
                 location=row["location"] or "",
                 groups=_waiting_groups(row["run_id"]) if need == "answer" else None,
+                urls=(row["url"] or "", row["apply_url"] or ""),
             )
             # Older clients could time out before the missing question was saved.
             # An explicit retry can recapture it, but only before any submission.
             reopen = (need == "answer" and not questions and not phone and not cool and not manual_link
+                      and row["job_id"] not in copies
                       and row["state"] == "requires_input" and result.get("status") == "unresolved"
                       and result.get("reason_code") == "answer_pending"
                       and result.get("submission_attempted") is False
@@ -388,8 +473,9 @@ def items() -> list[dict]:
             raw_score = row["score"]
             import funnel as _funnel
             fit = _funnel.fit_band(raw_score)
+            copy = copies.get(row["job_id"]) if need != "check_sent" else None
             copilot_ok = bool(
-                (apply_dest or row["url"] or "").startswith(("http://", "https://"))
+                not copy and (apply_dest or row["url"] or "").startswith(("http://", "https://"))
                 and result.get("reason_code") != "posting_redirected"
                 and need in ("company_site", "human_check", "sign_in", "error")
             )
@@ -405,14 +491,22 @@ def items() -> list[dict]:
                 "score": raw_score if isinstance(raw_score, (int, float)) else None,
                 "fit_band": fit,
                 "copilot_eligible": copilot_ok,
-                **({"manual_employer_link": True} if manual_link else {}),
+                # The employer page to open, and the board posting it came from, each under its own name.
+                **({"manual_employer_link": True, "employer_url": manual_link, "board_url": row["url"] or ""}
+                   if manual_link else {}),
+                **({"route_check": result["route_check"]} if manual_link and result.get("route_check") else {}),
+                **({"duplicate_of": copy} if copy else {}),
+                **({"not_sent": True, "missing": missing} if (missing := missing_labels(result)) and need == "answer"
+                   and result.get("submission_attempted") is False else {}),
                 **({"handoff_url": phone} if phone else {}),
                 **({"retry_blocked_reason": cool["reason"], "retry_after": cool["until"]} if cool else {}),
                 "need": need,
                 **({"can_reopen_form": True} if reopen else {}),
+                **({"maybe_receipt": result["maybe_receipt"]} if need == "check_sent" and result.get("maybe_receipt") else {}),
+                **({"likely_not_sent": True} if need == "check_sent" and selected_apply.likely_not_sent(result) else {}),
                 # B46: the same state, label and next action as Jobs and Runs show for this task.
-                "display": core.application_display(row["state"], result, url=row["target_url"] or ""),
-                "reason": (detail or (indeed_routes.PHONE_REASON if row["method"] == "indeed" else _plain_reason(row["state"], result, questions, detail)))
+                "display": core.application_display(row["state"], result, url=manual_link or row["target_url"] or ""),
+                "reason": copy["message"] if copy else (detail or (indeed_routes.PHONE_REASON if row["method"] == "indeed" else _plain_reason(row["state"], result, questions, detail)))
                 if phone
                 else _plain_reason(row["state"], result, questions, detail),
                 "detail": detail,
@@ -450,6 +544,22 @@ def _close_review_tasks(db, job_id: int, new_state: str, now: str) -> None:
     )
 
 
+BEING_SENT = "This application is already being sent. Its result appears in a moment."
+
+
+def _decide(db, job_id: int, decision: str, now: str) -> bool:
+    """Keep the owner's decision and take the job's waiting application out of the queue; a running one reads the
+    decision before it sends anything. False when Submit was already pressed (durable stage): too late to decide."""
+    task = db.execute("SELECT * FROM application_tasks WHERE job_id=? AND state='running' AND dry_run=0", (job_id,)).fetchone()
+    if task and durable.may_be_sent(durable.attempt(task["stage"])):
+        return False
+    durable.decide_job(db, job_id, decision)
+    db.execute("UPDATE application_tasks SET state='cancelled',result=?,updated_at=? WHERE job_id=? AND state='queued'",
+               (json.dumps({"status": "cancelled", "reason_code": "owner_decided", "submission_attempted": False, "submission_confirmed": False,
+                            "reason": "You decided about this job before it was opened. Nothing was sent."}), now, job_id))
+    return True
+
+
 def _platform_for(job: dict, task: dict | None) -> str:
     if task and task.get("method") in ("career", "linkedin", "naukri", "indeed"):
         return task["method"]
@@ -460,9 +570,9 @@ def _platform_for(job: dict, task: dict | None) -> str:
 
 
 def act(action: str, job_ids, dry_run: bool | None = None, *, task_ids: dict | None = None) -> dict:
-    """Apply an owner review action (retry, skip, mark_applied, not_applied) to up to 100 job IDs."""
-    if action not in ("retry", "skip", "mark_applied", "not_applied"):
-        raise ValueError("action must be retry, skip, mark_applied, or not_applied")
+    """Apply an owner review action to up to 100 job IDs. not_this_mail: the offered receipt mail belongs to another job."""
+    if action not in ("retry", "skip", "mark_applied", "not_applied", "not_this_mail"):
+        raise ValueError("action must be retry, skip, mark_applied, not_applied, or not_this_mail")
     ids = selected_apply.job_ids(job_ids)
     placeholders = ",".join("?" for _ in ids)
     with core.db() as db:
@@ -485,11 +595,25 @@ def act(action: str, job_ids, dry_run: bool | None = None, *, task_ids: dict | N
         else:
             known_ids.append(jid)
 
+    if action == "not_this_mail":
+        import apply_confirm
+        with core.db() as db:
+            db.execute("BEGIN IMMEDIATE")
+            for jid in known_ids:
+                if apply_confirm.refuse_receipt(db, jid):
+                    done.append(jid)
+                else:
+                    skipped.append({"job_id": jid, "reason": "no mail is waiting for an answer"})
+        return {"done": done, "skipped": skipped, "run_id": None}
+
     if action == "skip":
         now = core.now_iso()
         with core.db() as db:
             db.execute("BEGIN IMMEDIATE")
             for jid in known_ids:
+                if not _decide(db, jid, "skip", now):
+                    skipped.append({"job_id": jid, "reason": BEING_SENT})
+                    continue
                 db.execute("UPDATE jobs SET status='skip', reason=?, updated_at=? WHERE id=?",
                            ("Skipped by owner in review inbox", now, jid))
                 _close_review_tasks(db, jid, "cancelled", now)
@@ -512,6 +636,9 @@ def act(action: str, job_ids, dry_run: bool | None = None, *, task_ids: dict | N
                 live_job = db.execute("SELECT * FROM jobs WHERE id=?", (jid,)).fetchone()
                 if live_job and live_job["status"] == "applied":
                     skipped.append({"job_id": jid, "reason": "already applied"})
+                    continue
+                if not _decide(db, jid, "applied", now):
+                    skipped.append({"job_id": jid, "reason": BEING_SENT})
                     continue
                 latest = db.execute(
                     "SELECT * FROM application_tasks WHERE job_id=? ORDER BY id DESC LIMIT 1",

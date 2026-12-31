@@ -38,7 +38,7 @@ _KEY_SHAPES = re.compile(r"(jina_[A-Za-z0-9]{30,}|gsk_[A-Za-z0-9]{8,}|ksk_[A-Za-
                          r"Bearer\s+[A-Za-z0-9._\-]{12,})")
 _AUTH_RX = re.compile(r"\b(401|403)\b|unauthori[sz]ed|forbidden|invalid[ _-]*(api[ _-]*)?(key|token)|expired[ _-]*(api[ _-]*)?(key|token)|"
                       r"authentication (failed|required)|not logged in", re.I)
-_CREDIT_RX = re.compile(r"\b402\b|insufficient[ _-]*(credits?|funds|balance)|out of credits|credits? (exhausted|used up)|"
+_CREDIT_RX = re.compile(r"\b402\b|insufficient[ _-]*(credits?|funds|balance)|credit balance|out of credits|credits? (exhausted|used up)|"
                         r"searches?.*(?:exhausted|used|run out)|run out of searches|quota|usage limit|limit exceeded|"
                         r"payment required|billing|subscription (required|expired)|upgrade your plan", re.I)
 _RATE_LIMIT_RX = re.compile(r"rate[ _-]?limit(?:ed|s|ing)?|too many requests|tokens? per minute|"
@@ -114,10 +114,31 @@ def redact(text) -> str:
     return _KEY_SHAPES.sub("***", out)
 
 
+_BLOCKED_RX = re.compile(r"cloudflare|error code:? *10\d\d|<html|<!doctype|\bwaf\b|firewall|captcha|vpn", re.I)
+_TOO_LARGE_RX = re.compile(r"context[ _-]*(length|window)|reduce (the length|your message)|request too large|too many tokens|"
+                           r"(input|prompt|context)[ _-]*(tokens?|length)?[ _-]*(limit exceeded|is too long|too long)|maximum context", re.I)
+_MODEL_GONE_RX = re.compile(r"model[ _-]*(not[ _-]*found|decommissioned|deprecated)|"
+                            r"\bmodel\b.{0,80}(decommissioned|does not exist|no longer (supported|available)|is not supported)", re.I | re.S)
+_MODEL_REFUSED_RX = re.compile(r"model_permission|\bmodel\b.{0,80}(is blocked|not enabled|not available|does not have access|not allowed)", re.I | re.S)
+
+
 def classify(status: int | None = None, text: str = "") -> str:
-    """"invalid" | "rate_limited" | "credits" | "" for an HTTP status and/or provider message."""
+    """"invalid" | "rate_limited" | "credits" | "blocked" | "too_large" | "model_gone" | "" for an HTTP status and/or the
+    provider's own message (never a model's reply). Only "invalid" and "credits" are about the key. The status decides;
+    the text is read only where the status leaves it open, because an error text can quote or link anything."""
+    text = text or ""
+    if status == 403 and _BLOCKED_RX.search(text):  # a page of the network in between, not an answer about the key
+        return "blocked"
+    if status == 403 and _MODEL_REFUSED_RX.search(text):  # the key works, this model is switched off for it
+        return "model_gone"
     if status in (401, 403):
         return "invalid"
+    if status is not None and status >= 500:
+        return ""
+    if status == 413 or status in (400, 422) and _TOO_LARGE_RX.search(text):
+        return "too_large"
+    if status in (400, 404, 410) and _MODEL_GONE_RX.search(text):
+        return "model_gone"
     if status == 429:
         return "rate_limited"
     if status == 402:

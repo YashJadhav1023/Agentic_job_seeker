@@ -45,9 +45,8 @@ from career_apply_js import COLLECT_JS, BLOCKERS_JS, BUTTONS_JS  # noqa: E402,F4
 from career_apply_fields import (  # noqa: E402,F401
     APPLY_RX, NEXT_RX, SUBMIT_RX, COOKIE_RX, SUCCESS_RX, LOGIN_WALL_RX, CLOSED_RX, SUCCESS_URL_RX, ALREADY_APPLIED_RX, FORM_HOST_RX,
     GENDER_RX, is_form_host, STOPWORDS, title_matches, digits, _as_dict, education_from_text, DEGREE_ALIASES,
-    degree_wants, branch_of, best_overlap, facts, norm, blob, SKILL_EXP_RX, NO_LLM, DEMOGRAPHIC_RX, DECLINE_RX,
-    MARKETING_RX, CONSENT_RX, RULES, intent, parse_days, parse_years_range, pick_option, nearest_numeric, money,
-    yesno)
+    degree_wants, branch_of, facts, norm, blob, SKILL_EXP_RX, NO_LLM, DEMOGRAPHIC_RX, DECLINE_RX,
+    MARKETING_RX, CONSENT_RX, RULES, intent, parse_days, parse_years_range, money)
 from career_apply_decide import (  # noqa: E402,F401
     MAX_LLM_QUESTIONS, explicit_bool, decide, MAX_USER_QUESTIONS, _ask_missing, tailored_cover, _decide, make_asker)
 from career_apply_browser import (  # noqa: E402,F401
@@ -273,6 +272,7 @@ def run_batch(profile: dict, jobs: list, dry: bool, emit=print, pause=(6, 14), l
         tid = task_ids.get(j["id"])
         if tid:
             r.update(selected_apply.normalize_outcome(r, dry))
+            selected_apply.stamp_answers(j, r, dry, profile)
             r.update(state=selected_apply.result_state(r), application_method="career", dry_run=dry)
         if on_result is not None:
             on_result(j, r)

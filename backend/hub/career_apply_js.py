@@ -1,496 +1,14 @@
 """Page-side scripts of the career-page form filler (career_apply.py): read form controls, blockers and buttons."""
 from __future__ import annotations
 
+import page_reader_js
 
-# Use the same application root for fields, navigation and validation. Prefer the
-# actual application dialog over unrelated cookie, sign-in or messaging popups.
-_SURFACE_HELPERS = r"""
-  const vis = el => {
-    if (!el || el.closest('[hidden],[aria-hidden=true],[inert]')) return false;
-    if (!(el.offsetWidth || el.offsetHeight || el.getClientRects().length)) return false;
-    const cs = getComputedStyle(el);
-    if (cs.visibility === 'hidden' || cs.display === 'none' || parseFloat(cs.opacity) === 0) return false;
-    const r = el.getBoundingClientRect();
-    if (r.width < 2 || r.height < 2 || r.right < 0 || r.left > window.innerWidth + 50) return false;   // off-screen honeypot
-    return true;
-  };
-  const txt = n => ((n && (n.innerText || n.textContent)) || '').replace(/\s+/g, ' ').trim();
-  const known = '.jobs-easy-apply-modal,.jobs-easy-apply-content,[data-test-modal-id="easy-apply-modal"],.apply-form,#apply-form,#application-form,.application-form,.application-modal,.apply-modal';
-  const application = e => {
-    if (!e || e === document) return false;
-    const headings = [e.getAttribute('aria-label') || '', ...[...e.querySelectorAll('h1,h2,h3,legend,[role=heading]')].filter(vis).map(txt)].join(' ');
-    const ab = (e.getAttribute('aria-labelledby') || '').split(/\s+/).map(id => txt(document.getElementById(id))).join(' ');
-    // LinkedIn's Easy Apply screen marker holds in every UI language (live markup, 15 Dec 2026)
-    return e.matches(known) || !!e.querySelector('[data-sdui-screen*=".easyapply." i]') || /easy apply|apply to |job application|application (?:form|review)|review (?:your )?application|screening questions/i.test(headings + ' ' + ab);
-  };
-  // Cookie/privacy popups are never the application surface, and their toggles are not application fields.
-  const cookieNamed = '[id*=cookie i],[class*=cookie i],[aria-label*=cookie i],#onetrust-banner-sdk,#onetrust-consent-sdk,#CybotCookiebotDialog,#didomi-notice,#truste-consent-track,#usercentrics-root,.qc-cmp2-container,.cky-consent-container,.osano-cm-window';
-  const dialogSel = '[role=dialog],[role=alertdialog],dialog,[aria-modal=true]';
-  const cookiePopup = e => {
-    if (e === document.body || e === document.documentElement) return false;
-    if (e.matches('#onetrust-banner-sdk,#onetrust-consent-sdk,#onetrust-pc-sdk,.onetrust-pc-dark-filter,#CybotCookiebotDialog,#CybotCookiebotDialogUnderlay,#didomi-notice,#truste-consent-track,#usercentrics-root,.qc-cmp2-container,.cky-consent-container,.osano-cm-window')) return true;
-    const named = e.matches(cookieNamed), dialog = e.matches(dialogSel);
-    if (!named && !dialog) return false;
-    // A page or form wrapper whose class merely mentions cookies is not a popup.
-    if (e.matches(known) || e.querySelector('textarea,select,input:not([type]),input[type=text],input[type=email],input[type=tel],input[type=file],' + known)
-        || !dialog && e.querySelector('main,[role=main],h1,input[type=radio]')) return false;
-    if (named && (e.querySelector('button,[role=button],input[type=button],input[type=submit]')
-        || !e.closest('form') && e.querySelector('a[href]'))) return true;
-    if (!dialog || application(e)) return false;
-    const title = [e.getAttribute('aria-label') || '', ...(e.getAttribute('aria-labelledby') || '').split(/\s+/).map(id => txt(document.getElementById(id))),
-      ...[...e.querySelectorAll('h1,h2,h3,[role=heading]')].map(txt)].join(' ');
-    if (/\bcookies?\b/i.test(title)) return true;
-    const actions = [...e.querySelectorAll('button,[role=button],a[href],input[type=button],input[type=submit]')]
-      .map(b => (txt(b) || b.value || b.getAttribute('aria-label') || '').trim()).filter(Boolean);
-    // Toggle-style consent dialogs: a cookie-specific action plus cookie text.
-    if (/\bcookies?\b/i.test(txt(e)) && actions.some(a => /^(?:(?:accept|allow|reject|decline) (?:all(?: cookies)?|cookies)|(?:save|confirm) (?:my )?(?:choices|cookie (?:preferences|settings)))$/i.test(a))) return true;
-    if (e.querySelector('input:not([type=hidden]):not([type=button]):not([type=submit])')
-        || actions.some(a => /^(?:(?:easy )?apply(?: now| for (?:this )?(?:job|position|role))?|(?:save (?:and|&) )?(?:next|continue)|review(?: (?:your )?application)?|(?:submit|send)(?: (?:your )?application)?|finish|confirm)$/i.test(a))) return false;
-    const privacy = /^(?:(?:view |read )?(?:our )?(?:privacy|cookies?) (?:statement|policy|notice|settings|preferences)|(?:accept|allow|reject|decline) (?:all(?: cookies)?|cookies))$/i;
-    const body = txt(e);
-    return (body.length < 2000 && /\bcookies?\b/i.test(body))
-      || actions.some(a => privacy.test(a)) && actions.every(a => privacy.test(a) || /^(?:close(?: dialog)?|dismiss|got it|ok(?:ay)?|[×✕x])$/i.test(a));
-  };
-  // Reuse the classification during this scan only. Re-evaluate after any page update.
-  const popupCache = new WeakMap();
-  const inCookie = el => {
-    for (let e = el; e && e.nodeType === 1; e = e.parentElement || e.getRootNode().host) {
-      if (!popupCache.has(e)) popupCache.set(e, cookiePopup(e));
-      if (popupCache.get(e)) return true;
-    }
-    return false;
-  };
-  // Tier 2: bounded, cycle-safe traversal into open Shadow DOM trees so custom web components
-  // (Stencil, Lit, UKG, Salesforce LWC) expose their labels, inputs, and buttons transparently.
-  const queryDeep = (start, selector, maxDepth = 6) => {
-    const found = [];
-    const seenRoots = new WeakSet();
-    const walk = (node, depth) => {
-      if (!node || depth > maxDepth || seenRoots.has(node)) return;
-      seenRoots.add(node);
-      if (node.querySelectorAll) {
-        for (const el of node.querySelectorAll(selector)) found.push(el);
-        for (const host of node.querySelectorAll('*')) {
-          if (host.shadowRoot) walk(host.shadowRoot, depth + 1);
-        }
-      }
-    };
-    walk(start, 0);
-    return found;
-  };
-  const labelInRoot = el => {
-    const rn = el.getRootNode && el.getRootNode();
-    if (el.id && rn && rn.querySelector) {
-      try { const l = rn.querySelector('label[for="' + CSS.escape(el.id) + '"]'); if (l) return txt(l); } catch (_) {}
-    }
-    return '';
-  };
-  // One root for fields, buttons, errors and surface info. A modal stays the root even while empty, so
-  // nothing behind it is ever filled or submitted.
-  // A non-modal popup counts only if it has fields or a form action, so a chat widget never hides a page form.
-  const modal = e => e.matches('[aria-modal=true],:modal');
-  const usable = e => modal(e) || (application(e) && !!e.querySelector('button,[role=button],input[type=submit]'))
-    || queryDeep(e, 'input:not([type=hidden]):not([type=button]):not([type=submit]),textarea,select,[role=radiogroup],[role=checkbox],[role=listbox],[contenteditable="true"],[role="textbox"]')
-      .some(x => !unrelated(x))
-    || queryDeep(e, 'button,a[href],[role=button],input[type=submit],input[type=button],ukg-button')
-      .some(x => !unrelated(x) && /\b(?:apply|next|continue|review|submit|finish|confirm|done)\b|^ok(?:ay)?$/i.test(txt(x) || x.value || x.getAttribute('aria-label') || ''));
-  // Phenom's chat composer can ask for a name. Its Send button is not
-  // an application submission. Keep a real form usable beside the chat.
-  const inChat = e => !!e.closest('#PhenomChatbotWidgetWindow,.chatbot-widget-window');
-  const unrelated = e => inCookie(e) || inChat(e);
-  const surfaces = [...document.querySelectorAll('[role=dialog],dialog,[aria-modal=true],' + known)]
-      .filter(e => vis(e) && !unrelated(e) && usable(e));
-  // Prefer a dialog to a full-page form behind it. Keep the outer wrapper so
-  // that a navigation footer outside the inner form remains reachable.
-  const dialogs = surfaces.filter(e => e.matches(dialogSel));
-  const entry = e => [...e.querySelectorAll('button,[role=button],a[href]')].some(x =>
-    vis(x) && !unrelated(x) && /^(?:easy )?apply(?: now| manually| for this job)?$/i.test(txt(x)));
-  const root = dialogs.filter(modal).pop() || dialogs.filter(application).pop()
-      || dialogs.filter(entry).pop() || surfaces.find(application) || dialogs.pop() || document;
-"""
+_SURFACE_HELPERS = page_reader_js.SEEN + page_reader_js.SURFACE   # one meaning of "visible" and one root for every script
 
 # ---------------------------------------------------------------- page-side scripts
-COLLECT_JS = r"""() => {
-""" + _SURFACE_HELPERS + r"""
-  queryDeep(document, '[data-ajs]').forEach(e => e.removeAttribute('data-ajs'));   // tags from an earlier step would collide
-  const out = [], seenGroup = new Set();
-  let n = 0;
-  // Only a group that holds this one file input and no other VISIBLE input/select/textarea names it (a hidden or
-  // collapsed "enter manually" box does not count).
-  const shown = x => x.type !== 'hidden' && x.getClientRects().length > 0 && getComputedStyle(x).visibility !== 'hidden';
-  const fileGroup = el => { const g = el.closest('[role=group][aria-labelledby]');
-    return g && g.querySelectorAll('input[type=file]').length === 1
-      && ![...g.querySelectorAll('input,select,textarea')].some(x => x.type !== 'file' && shown(x)) ? g : null; };
-  const labelOf = el => {
-    const p = [];
-    // Zoho nests an input several custom elements below its row label.
-    // A section can also be a row; never borrow another control's label.
-    const row = el.closest('form .crc-form-row');
-    if (row && (el.matches('[name^="rec-form_"],lyte-autocomplete input,input[type=file],rec-captcha-component input'))
-        && !row.querySelector('.crc-form-row')
-        && ![...row.querySelectorAll('input,textarea,select')].some(x => x !== el && x.type !== 'hidden' && shown(x))) {
-      const label = row.querySelector(':scope > label.crm-from-label');
-      if (label) p.push(txt(label));
-    }
-    if (el.id) { const l = document.querySelector('label[for="' + CSS.escape(el.id) + '"]'); if (l) p.push(txt(l)); }
-    const shadowLab = labelInRoot(el); if (shadowLab) p.push(shadowLab);
-    const w = el.closest('label'); if (w) p.push(txt(w));
-    const ab = el.getAttribute('aria-labelledby');
-    if (ab) ab.split(/\s+/).forEach(id => { const x = document.getElementById(id); if (x) p.push(txt(x)); });
-    p.push(el.getAttribute('aria-label') || '', el.placeholder || '', el.getAttribute('title') || '');
-    if (!p.join('').trim()) {
-      // Lever puts the label box beside the field box, one or two wrappers up. Go on only while the box holds
-      // this control alone, so a field never borrows another field's label.
-      let w = el.closest('div,li,p,fieldset');
-      for (let i = 0; i < 3 && w && w !== root && w !== document.body; i++, w = w.parentElement) {
-        if ([...w.querySelectorAll('input,select,textarea')].filter(x => x.type !== 'hidden').length !== 1) break;
-        const q = w.querySelector('label,legend,[class*=label],[class*=question]');
-        if (q && !q.contains(el) && txt(q)) { p.push(txt(q)); break; }
-      }
-    }
-    if (!p.join('').trim() && (el.type === 'checkbox' || el.type === 'radio')) {
-      // B50 (Keka, live 26 Dec 2026): the consent text is a sibling <span>, not a <label>. Take the text of the
-      // nearest box that holds this control alone, so the box never borrows another field's label.
-      let w = el.parentElement;
-      for (let i = 0; i < 3 && w && w !== root && w !== document.body; i++, w = w.parentElement) {
-        if ([...w.querySelectorAll('input,select,textarea')].filter(x => x.type !== 'hidden').length !== 1) break;
-        const t = txt(w);
-        if (t && t.length <= 400) { p.push(t); break; }
-      }
-    }
-    // Greenhouse job boards (live, 25 Dec 2026): the hidden input's own label says "Attach"; the field name sits on the
-    // role=group wrapper's aria-labelledby. Use it only when that group holds this one file input.
-    const fg = el.type === 'file' ? fileGroup(el) : null;
-    if (fg) p.unshift(...(fg.getAttribute('aria-labelledby') || '').split(/\s+/)
-      .map(id => txt(document.getElementById(id))).filter(Boolean));   // document order of the ids
-    if (el.type === 'file' && !/resume|résumé|curriculum|\bcv\b|cover[ _-]?letter|passport|identity|certificate|transcript|photograph|photo|portfolio/i.test(p.join(' '))) {
-      // Custom upload widgets often put "Curriculum" in a sibling heading or
-      // text node instead of a real label. Inspect only the nearby widget.
-      let w = el.parentElement;
-      for (let i = 0; i < 3 && w && w !== root && w !== document.body; i++, w = w.parentElement) {
-        const t = txt(w);
-        if (w.querySelectorAll('input,select,textarea').length !== 1 || t.length > 250) break;
-        if (/resume|résumé|curriculum|\bcv\b|cover[ _-]?letter|passport|identity|certificate|transcript|photograph|photo|portfolio/i.test(t)) { p.push(t); break; }
-      }
-    }
-    // Same text twice ("Q*" from the label, "Q" from aria-label) is one part: compare without a trailing * or :.
-    const seenP = new Set();
-    return p.filter(x => { const k = x.toLowerCase().replace(/[\s*:\u2731]+$/, '').replace(/\s+/g, ' ').trim();
-      if (!k || seenP.has(k)) return false; seenP.add(k); return true; }).join(' | ').slice(0, 300);
-  };
-  // Ashby marks a required question with a CSS ::after asterisk or a "required" class on its label, not in the text.
-  const isReqEl = l => {
-    if (!l || !l.matches('label,legend,[class*=label],[class*=question-title]')) return false;
-    const c = typeof l.className === 'string' ? l.className : '';
-    if (/(?:^|[\s_-])required(?:$|[\s_-])/i.test(c) && !/optional|not[-_\s]*required|unrequired/i.test(c)) return !/optional/i.test(txt(l));
-    return ['::after', '::before'].some(p => { const v = getComputedStyle(l, p).content;
-      return !!v && v !== 'none' && v !== 'normal' && /[*\u2731]/.test(v); }) && !/optional/i.test(txt(l));
-  };
-  const reqLabel = el => {
-    const ls = [];
-    if (el.id) { const l = document.querySelector('label[for="' + CSS.escape(el.id) + '"]'); if (l) ls.push(l); }
-    (el.getAttribute('aria-labelledby') || '').split(/\s+/).forEach(id => { const x = document.getElementById(id); if (x) ls.push(x); });
-    const g = el.closest('fieldset,[role=radiogroup],[role=group]');
-    if (g) {
-      if (g.querySelector('legend')) ls.push(g.querySelector('legend'));
-      if (g.id) { const gl = document.querySelector('label[for="' + CSS.escape(g.id) + '"]'); if (gl) ls.push(gl); }
-    }
-    const fe = el.closest('[class*=fieldEntry],[class*=field-entry]');
-    if (fe) ls.push(...fe.querySelectorAll(':scope > label,:scope > legend,:scope > [class*=question-title]'));
-    return ls.some(isReqEl);
-  };
-  const isOptionLabel = (node, container) => {
-    if (!node) return true;
-    if (node.closest('[class*=radio-module_selector],[class*=selector-label],[class*=option-label],[role=option]')) return true;
-    const forId = node.tagName === 'LABEL' ? node.getAttribute('for') : '';
-    if (forId) {
-      const target = document.getElementById(forId);
-      if (target && ['radio', 'checkbox'].includes((target.type || '').toLowerCase()) && (!container || container.contains(target))) return true;
-    }
-    return false;
-  };
-  const promptIn = (box, el, skipBox) => {
-    if (!box) return '';
-    for (const q of box.querySelectorAll('legend,label:not(:has(input)),[class*=question],[class*=label],h3,h4,p')) {
-      if (el && q.contains(el)) continue;
-      if (skipBox && skipBox.contains(q)) continue;
-      if (isOptionLabel(q, box)) continue;
-      const t = txt(q);
-      if (t) return t;
-    }
-    return '';
-  };
-  const groupQuestion = el => {
-    const g = el.closest('fieldset,[role=radiogroup],[role=group]');
-    if (g) {
-      const lg = g.querySelector('legend'); if (lg && txt(lg)) return txt(lg);
-      const a = g.getAttribute('aria-label'); if (a && a.trim()) return a.trim();
-      const ab = g.getAttribute('aria-labelledby');
-      if (ab) {
-        const parts = ab.split(/\s+/).map(id => { const n = document.getElementById(id); return n ? txt(n) : ''; }).filter(Boolean);
-        if (parts.length) return parts.join(' ').trim();
-      }
-      if (g.id) {
-        const gl = document.querySelector('label[for="' + CSS.escape(g.id) + '"]');
-        if (gl && txt(gl)) return txt(gl);
-      }
-    }
-    const own = el.name || el.id;
-    let w = (g && g.parentElement) || el.closest('div,li');
-    for (let i = 0; i < 3 && w && w !== root && w !== document.body; i++, w = w.parentElement) {
-      if (own && [...w.querySelectorAll('input,select,textarea')].some(x => x.type !== 'hidden' && (x.name || x.id) !== own)) break;
-      const t = promptIn(w, el, g);
-      if (t) return t;
-    }
-    // Lever cards put the question text one or two boxes higher. Go on only while the box holds this question alone,
-    // so a group never borrows another field's label.
-    for (let i = 0; own && i < 3 && w && w !== document.body; i++, w = w.parentElement) {
-      if ([...w.querySelectorAll('input,select,textarea')].some(x => x.type !== 'hidden' && (x.name || x.id) !== own)) break;
-      const t = promptIn(w, el, g);
-      if (t) return t;
-    }
-    return '';
-  };
-  // Skip embedded job-alert / newsletter signup widgets (e.g. Cardinal Health's af__Form with Interest Picker)
-  // so they are never mistaken for the job application form. Real forms with a resume upload or Apply/Submit stay.
-  const isAlertForm = form => {
-    if (!form || form.querySelector('input[type=file]')) return false;
-    const cls = typeof form.className === 'string' ? form.className : '';
-    const btns = [...form.querySelectorAll('button,input[type=submit],input[type=button]')];
-    const hasApplyBtn = btns.some(b => /\bapply\b|\bsubmit application\b|\bnext\b|\bcontinue\b/i.test(txt(b) + ' ' + (b.value || '') + ' ' + (b.getAttribute('aria-label') || '')));
-    if (hasApplyBtn) return false;
-    if (/\baf__Form\b/.test(cls) && form.querySelector('[name="interestPicker"],#interestpicker-add-button,[aria-label*="job alert" i]')) return true;
-    const hasAlertBtn = btns.some(b => /\b(?:add job alert|create (?:a )?job alert|sign up for (?:job )?alerts?|subscribe|join (?:our )?talent (?:community|network))\b/i.test(txt(b) + ' ' + (b.value || '') + ' ' + (b.getAttribute('aria-label') || '')));
-    return hasAlertBtn && !!form.querySelector('input[name*="interestPicker" i],input[id*="jobalert" i],[class*="interest-picker" i],[class*="job-alert" i]');
-  };
-  const unnamedRadioGroups = new Map();
-  for (const el of queryDeep(root, 'input,textarea,select')) {
-    if (el.closest('nav,[role=search],[role=banner]') || (root === document && el.closest('header,footer'))) continue;
-    if (el.closest('[data-ajs-skip]') || unrelated(el)) continue;
-    // Zoho exposes both a parser and the actual resume attachment. Only attach
-    // to the latter so autofill cannot overwrite reviewed answers.
-    if (el.matches('input[type=file][name="rec-easyresume_file"]')
-        && [...root.querySelectorAll('.crc-form-row input[type=file][name^="rec-form_"]')]
-          .some(file => !file.disabled && /^(?:resume|résumé|cv)\b/i.test(labelOf(file)))) continue;
-    if (el.matches('.ashby-application-form-autofill-input-root input[type=file]')
-        && root.querySelector('input[type=file]#_systemfield_resume')) continue;
-    if (el.closest('rec-skills-component') && el.placeholder === 'Search and add skills') continue;
-    if (isAlertForm(el.closest('form'))) continue;
-    const type = (el.type || 'text').toLowerCase();
-    if (['hidden','submit','button','image','reset','search'].includes(type) || el.disabled) continue;
-    const visible = vis(el);
-    const labelledControl = ['radio','checkbox'].includes(type) && [...(el.labels || [])].some(vis);
-    const fileLabel = type === 'file' ? labelOf(el) : '';
-    const fileHint = /resume|résumé|curriculum|\bcv\b|cover[ _-]?letter|attachment|upload/i.test([fileLabel,el.name,el.id].join(' ').replace(/([a-z])([A-Z])/g,'$1 $2').replace(/_/g,' '));
-    const labelledFile = type === 'file' && fileHint && (vis(el.parentElement) || [...(el.labels || [])].some(vis));
-    if (!visible && !labelledFile && !labelledControl) continue;   // hidden text inputs and unlabelled file inputs are honeypots
-    if (el.parentElement?.closest('[hidden],[aria-hidden=true],[inert]')) continue;
-    if (type !== 'file' && (el.closest('[hidden],[aria-hidden=true],[inert]') || el.tabIndex === -1 && type !== 'radio' && type !== 'checkbox')) continue;
-    // Per HTML spec, readonly only applies to text-editing inputs; UI kits (e.g. Eightfold)
-    // put readonly="" on radio/checkbox/file/select controls that are still interactive.
-    if (el.readOnly && el.tagName !== 'SELECT' && !['radio','checkbox','file'].includes(type)) continue;
-    const d = {tag: el.tagName.toLowerCase(), type, name: el.name || '', id: el.id || '', required: false, value: el.value || '',
-               checked: !!el.checked, maxlength: el.maxLength > 0 ? el.maxLength : 0, role: el.getAttribute('role') || '',
-               autocomplete: el.getAttribute('autocomplete') || '', options: [], label: ''};
-    if (type === 'radio') {
-      const group = el.closest('fieldset,[role=radiogroup],[role=group]');
-      let key = el.name || '';
-      let radios;
-      if (key) {
-        if (seenGroup.has(key)) continue;
-        seenGroup.add(key);
-        radios = [...root.querySelectorAll('input[type=radio]')].filter(r => (r.name || '') === key && !r.disabled);
-      } else if (group) {
-        if (unnamedRadioGroups.has(group)) continue;
-        unnamedRadioGroups.set(group, true);
-        radios = [...group.querySelectorAll('input[type=radio]')].filter(r => !r.name && !r.disabled);
-      } else {
-        radios = [el];
-      }
-      const optText = r => {
-        const t = txt(r.closest('label') || (r.id ? document.querySelector('label[for="' + CSS.escape(r.id) + '"]') : null) || r.parentElement);
-        if (t) return t;
-        // LinkedIn 2026: an empty <label> and the option text in a sibling box; use the nearest box holding only this radio
-        for (let w = r.parentElement, i = 0; i < 4 && w && w !== document.body; i++, w = w.parentElement) {
-          if (w.querySelectorAll('input,select,textarea').length !== 1) break;
-          const x = txt(w); if (x) return x;
-        }
-        const aria = (r.getAttribute('aria-label') || '').split(',')[0].trim();
-        return aria || r.value;
-      };
-      d.options = radios.map(r => { r.setAttribute('data-ajs', 'o' + (++n)); return {i: r.getAttribute('data-ajs'), text: optText(r), value: r.value, checked: r.checked}; });
-      d.label = groupQuestion(el);
-      d.required = radios.some(r => r.required || r.getAttribute('aria-required') === 'true')
-          || group?.getAttribute('aria-required') === 'true' || /[*\u2731]|required/i.test(d.label) || reqLabel(el);
-      d.checked = radios.some(r => r.checked);
-      d.linkedin_resume = radios.some(r => r.hasAttribute('data-ajs-li-resume'));
-      d.i = d.options.length ? d.options[0].i : null;
-      d.kind = 'radio';
-    } else {
-      el.setAttribute('data-ajs', 'e' + (++n)); d.i = el.getAttribute('data-ajs');
-      d.label = type === 'checkbox' ? (labelOf(el) || groupQuestion(el)) : type === 'file' ? fileLabel : labelOf(el);
-      d.placeholder = (el.getAttribute('placeholder') || '').trim();
-      // A checkbox that is one option of a "select all that apply" group: remember the group's prompt so the app can
-      // show ONE multi-select question instead of separate Yes/No cards. Single boxes (e.g. consent) stay standalone.
-      if (type === 'checkbox') {
-        const cg = el.closest('fieldset,[role=group]');
-        const sameName = el.name ? [...root.querySelectorAll('input[type=checkbox]')].filter(x => x.name === el.name && !x.disabled && (vis(x) || [...(x.labels || [])].some(vis))) : [];
-        const inFieldsetGroup = cg && cg.querySelectorAll('input[type=checkbox]').length > 1;
-        if (inFieldsetGroup || sameName.length > 1) {
-          const gq = groupQuestion(el);
-          // Phenom wraps notification opt-ins and a separate data agreement
-          // in one fieldset headed "You are applying for - <role>".
-          if (gq && gq !== d.label && !/^you are applying for\b/i.test(gq)) {
-            d.group = gq;
-            d.group_key = el.name || gq;
-          }
-        }
-      }
-      d.captcha_answered = el.hasAttribute('data-ajs-captcha-answered');
-      d.required = el.required || el.getAttribute('aria-required') === 'true' || ((/[*\u2731]/.test(d.label) || reqLabel(el)) && !/optional/i.test(d.label));
-      d.kind = el.tagName === 'SELECT' ? 'select' : el.tagName === 'TEXTAREA' ? 'textarea' : type === 'file' ? 'file' : type === 'checkbox' ? 'checkbox' : 'text';
-      // Multi-value skill/tag chip input (e.g. Keka #skills-container with #skillCheck onclick="addNewSkill()").
-      if (d.kind === 'text') {
-        const singleInputBox = el => {
-          let best = el.parentElement;
-          for (let w = el.parentElement; w && w !== root && w !== document.body; w = w.parentElement) {
-            const inputs = [...w.querySelectorAll('input[type=text],input:not([type]),input[type=email],input[type=tel],textarea,select')].filter(x => !x.disabled && x.type !== 'hidden');
-            if (inputs.length > 1) break;
-            if (w.matches('[id*="skills" i],[class*="skill" i],[class*="chip" i],[class*="tag-input" i],[class*="tags-input" i],[class*="token-input" i]')) {
-              best = w;
-              break;
-            }
-          }
-          return (best && best !== root && best !== document.body) ? best : el.parentElement;
-        };
-        const box = singleInputBox(el);
-        const hasSkillAdd = !!(box && box.querySelector('#skillCheck,[onclick*="addNewSkill" i],[aria-label*="add skill" i],[aria-label*="add tag" i]'));
-        const hasAddBtn = !!(box && [...box.querySelectorAll('button,span[onclick],a[role=button]')].some(b => {
-          const t = txt(b).trim();
-          const a = (b.getAttribute('aria-label') || '').trim();
-          const rx = /^(?:\+|add(?: (?:a |new )?(?:skill|tag|keyword))?)$/i;
-          return rx.test(t) || rx.test(a);
-        }));
-        const hasList = !!(box && box.querySelector('[id$="-list"],[class*="skills-list" i],[class*="skill-list" i],[class*="chip" i],[class*="tag-input" i],[class*="tags-input" i],[class*="token-input" i]'));
-        if (hasSkillAdd || /\badd (?:a |new )?(?:skill|tag|keyword)\b/i.test(d.placeholder) || (hasAddBtn && hasList)) {
-          d.multi = true;
-          d.widget = 'chip_list';
-          if (!d.value && box) {
-            const chips = [...box.querySelectorAll('[id^="skill-"]:not([id$="-input-field"]),[class*="chip-label" i],[class*="tag-label" i]')]
-              .map(node => {
-                const clone = node.cloneNode(true);
-                clone.querySelectorAll('input,textarea,select,button,[onclick*="remove" i],[class*="close" i]').forEach(x => x.remove());
-                return (clone.textContent || '').replace(/\s+/g, ' ').trim();
-              })
-              .filter(Boolean);
-            if (chips.length) d.value = [...new Set(chips)].join(', ');
-          }
-        }
-      }
-      if (d.role === 'combobox' && !d.value) {
-        // React Select and similar comboboxes clear <input>.value after selection and render the chosen label in a sibling single-value element.
-        const box = el.closest('[class*="valueContainer" i],[class*="value-container" i],[class*="ValueContainer"],[class*="control" i],[class*="selectBox" i],[class*="select-box" i]');
-        if (box && box !== root && box !== document.body) {
-          const boxInputs = [...box.querySelectorAll('input:not([type=hidden]),[role=combobox]')].filter(x => !x.disabled);
-          if (boxInputs.length === 1) {
-            const vals = [...box.querySelectorAll('[class*="singleValue" i],[class*="single-value" i],[class*="selectedValue" i],[class*="selected-value" i]')]
-              .filter(vis).map(txt).filter(Boolean);
-            if (vals.length === 1 && !/^(?:select|choose|please)\b/i.test(vals[0])) d.value = vals[0];
-          }
-        }
-      }
-      if (el.tagName === 'SELECT') d.options = [...el.options].map(o => ({text: txt(o), value: o.value, placeholder: !o.value || /^(select|choose|please|--|—)/i.test(txt(o))}));
-      if (type === 'file') { d.accept = el.accept || ''; d.uploaded = !!el.files?.length; d.linkedin_resume = el.hasAttribute('data-ajs-li-resume');
-        d.resume_done = el.hasAttribute('data-ajs-resume-done');
-        if (fileGroup(el)?.getAttribute('aria-required') === 'true') d.required = true; }
-    }
-    out.push(d);
-  }
-  for (const group of root.querySelectorAll('[role=radiogroup]')) {
-    if (!vis(group) || group.querySelector('input[type=radio]') || group.closest('[data-ajs-skip]') || unrelated(group)) continue;
-    const radios = [...group.querySelectorAll('[role=radio]')].filter(r => vis(r) && r.getAttribute('aria-disabled') !== 'true');
-    if (!radios.length) continue;
-    const label = group.getAttribute('aria-label') || (group.getAttribute('aria-labelledby') || '').split(/\s+/)
-      .map(id => txt(document.getElementById(id))).join(' ').trim() || txt(group.querySelector('legend,label,h3,h4'));
-    const options = radios.map(r => { r.setAttribute('data-ajs', 'o' + (++n)); return {i: r.getAttribute('data-ajs'),
-      text: txt(r) || r.getAttribute('aria-label') || '', value: r.getAttribute('data-value') || txt(r),
-      checked: r.getAttribute('aria-checked') === 'true'}; });
-    out.push({kind:'radio', type:'radio', label, options, i:options[0].i, checked:options.some(o => o.checked),
-      required:group.getAttribute('aria-required') === 'true' || /[*\u2731]|required/i.test(label), value:'', name:group.id || '',
-      linkedin_resume:radios.some(r => r.hasAttribute('data-ajs-li-resume'))});
-  }
-  for (const el of root.querySelectorAll('[role=checkbox]')) {
-    if (!vis(el) || el.tagName === 'INPUT' || el.querySelector('input') || el.getAttribute('aria-disabled') === 'true'
-        || el.closest('[data-ajs-skip]') || unrelated(el)) continue;
-    el.setAttribute('data-ajs', 'e' + (++n));
-    const label = labelOf(el) || txt(el);
-    const cd = {kind:'checkbox', type:'checkbox', i:el.getAttribute('data-ajs'), label, name:el.id || '',
-      checked:el.getAttribute('aria-checked') === 'true', required:el.getAttribute('aria-required') === 'true' || /[*\u2731]/.test(label),
-      options:[], value:''};
-    const cg = el.closest('fieldset,[role=group]');
-    if (cg && cg.querySelectorAll('input[type=checkbox],[role=checkbox]').length > 1) {
-      const gq = groupQuestion(el);
-      if (gq && gq !== label && !/^you are applying for\b/i.test(gq)) { cd.group = gq; cd.group_key = gq; }
-    }
-    out.push(cd);
-  }
-  // Google Forms dropdowns: a div[role=listbox] that is not an ATS combobox menu (those are referenced by aria-controls).
-  const cleanTxt = e => (e.textContent || '').replace(/\s+/g, ' ').trim();
-  for (const el of root.querySelectorAll('[role=listbox]')) {
-    if (!vis(el) || el.tagName === 'SELECT' || el.querySelector('input,select,textarea') || el.closest('[data-ajs-skip]') || el.getAttribute('aria-disabled') === 'true' || unrelated(el)) continue;
-    if (el.id && document.querySelector('[aria-controls~="' + CSS.escape(el.id) + '"],[aria-owns~="' + CSS.escape(el.id) + '"]')) continue;
-    const opts = [...el.querySelectorAll('[role=option]')];
-    if (!opts.length) continue;
-    el.setAttribute('data-ajs', 'e' + (++n));
-    const label = labelOf(el);
-    const chosen = opts.find(o => o.getAttribute('aria-selected') === 'true');
-    out.push({kind:'select', type:'select', tag:'div', role:'listbox', i:el.getAttribute('data-ajs'), label, name:el.id || '', id:el.id || '',
-      required: el.getAttribute('aria-required') === 'true' || (/[*\u2731]/.test(label) && !/optional/i.test(label)) || reqLabel(el),
-      value: chosen ? (chosen.getAttribute('data-value') ?? cleanTxt(chosen)) : '', checked:false, maxlength:0, autocomplete:'',
-      options: opts.map(o => { const text = cleanTxt(o), value = o.getAttribute('data-value') ?? text;
-        return {text, value, placeholder: value === '' || /^(select|choose|please|--|—)/i.test(text)}; })});
-  }
-  for (const el of queryDeep(root, '[contenteditable="true"],[role="textbox"]')) {
-    if (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' || el.closest('[data-ajs-skip]') || unrelated(el)) continue;
-    if (!vis(el) || el.closest('nav,[role=search],[role=banner]') || (root === document && el.closest('header,footer'))) continue;
-    if (el.getAttribute('aria-disabled') === 'true' || el.getAttribute('aria-readonly') === 'true') continue;
-    el.setAttribute('data-ajs', 'e' + (++n));
-    const label = labelOf(el);
-    out.push({kind:'textarea', type:'textarea', widget:'contenteditable', tag:el.tagName.toLowerCase(),
-      role:el.getAttribute('role') || 'textbox', i:el.getAttribute('data-ajs'), label, name:el.id || '', id:el.id || '',
-      value: cleanTxt(el), checked:false, maxlength:0, autocomplete:'', options:[],
-      required: el.getAttribute('aria-required') === 'true' || (/[*\u2731]/.test(label) && !/optional/i.test(label)) || reqLabel(el)});
-  }
-  // Tier 2: generic Yes/No two-button pairs on any career site (not only Ashby).
-  const seenYN = new Set();
-  for (const yes of queryDeep(root, 'button')) {
-    if (!vis(yes) || txt(yes) !== 'Yes' || yes.closest('[data-ajs-skip],[data-ajs-yn],[role=radiogroup]') || unrelated(yes)) continue;
-    if (yes.getAttribute('role') === 'radio' || yes.hasAttribute('data-ajs')) continue;
-    const box = yes.parentElement;
-    if (!box || seenYN.has(box)) continue;
-    const btns = [...box.querySelectorAll(':scope > button')];
-    if (btns.length !== 2 || btns[0] !== yes || txt(btns[1]) !== 'No') continue;
-    if (box.querySelector('input[type=radio],[role=radio]')) continue;
-    seenYN.add(box);
-    const entry = box.closest('[class*=fieldEntry],[class*=field-entry],fieldset,[role=group]') || box.parentElement;
-    const lab = entry && (entry.querySelector('label,legend') || null);
-    const label = (entry && entry.getAttribute('aria-label')) || txt(lab) || groupQuestion(yes);
-    const sel = b => b.getAttribute('aria-pressed') === 'true' || b.getAttribute('aria-checked') === 'true'
-      || b.getAttribute('data-selected') === 'true' || b.getAttribute('data-active') === 'true'
-      || /^(?:active|selected|checked)$/i.test(b.getAttribute('data-state') || '')
-      || /(?:^|[\s_-])(?:active|selected|pressed|checked)(?:$|[\s_-])/i.test(typeof b.className === 'string' ? b.className : '');
-    const options = btns.map(b => {
-      b.setAttribute('data-ajs', 'o' + (++n));
-      return {i: b.getAttribute('data-ajs'), text: txt(b), value: txt(b), checked: sel(b)};
-    });
-    out.push({kind:'radio', type:'radio', widget:'yesno_buttons', label, options, i:options[0].i,
-      checked: options.some(o => o.checked),
-      required: (entry && entry.getAttribute('aria-required') === 'true') || /[*\u2731]|required/i.test(label) || (lab ? isReqEl(lab) : false),
-      value:'', name:(entry && entry.id) || ''});
-  }
-  return out;
-}
-"""
+# The fields of the page as the filler takes them: what page_reader_js.READER_JS returns, without the controls nobody
+# can answer yet (unknown, waiting, read-only, traps).
+COLLECT_JS = page_reader_js.script(False, "offered.map(c => c.d)")
 
 # Visible prose for salary currency checks: walks live visible text nodes, skips <select>/<option>/listbox/
 # script/style/noscript/hidden subtrees, and appends only the SELECTED option of visible currency selects.
@@ -582,7 +100,7 @@ BUTTONS_JS = r"""() => {
 """ + _SURFACE_HELPERS + r"""
   queryDeep(document, '[data-ajsb]').forEach(e => e.removeAttribute('data-ajsb'));
   const out = []; let n = 0;
-  const btnSel = 'button,input[type=submit],input[type=button],a[role=button],[role=button],a[href],a.js-oneclick[data-sr-track="apply"],a#st-apply,ukg-button,[data-automation="apply-now-button"]';
+  const btnSel = 'button,input[type=submit],input[type=button],input[type=image],a[role=button],[role=button],a[href],a.js-oneclick[data-sr-track="apply"],a#st-apply,ukg-button,[data-automation="apply-now-button"]';
   const candidates = [...root.querySelectorAll(btnSel)];
   const seenEls = new Set(candidates);
   const shadowHosts = new Set();
@@ -608,21 +126,81 @@ BUTTONS_JS = r"""() => {
   if (root !== document) {
     for (const el of queryDeep(document, btnSel)) if (!seenEls.has(el) && inCookie(el)) candidates.push(el);
   }
+  // Tier 2b: clickable div/span/anchor controls without button semantics. Only short action wording counts, and
+  // never a wrapper around a real control.
+  const action = /\b(?:apply|submit|send|next|continue|proceed|finish|complete)\b|bewerb|absenden|einreichen|weiter|postul|envoyer|soumettre|suivant|enviar|solicit|candidat|aplic|siguiente|seguinte|próximo|invia|avanti|sollicit|verstu|verzend|volgende|ansök|skicka|ansøg|søk|aplikuj|wyślij|応募|送信|次へ|申请|提交|지원|제출/i;
+  const softEls = new Set();
+  for (const el of queryDeep(root, '[onclick],[tabindex],[class*=btn i],[class*=button i],a:not([href])')) {
+    if (seenEls.has(el) || !/^(?:DIV|SPAN|A|LI)$/.test(el.tagName) || el.closest(btnSel) || el.querySelector(btnSel + ',input,select,textarea')) continue;
+    const t = txt(el);
+    if (!t || t.length > 60 || !action.test(t) || getComputedStyle(el).cursor !== 'pointer') continue;
+    if ([...softEls].some(x => x.contains(el) || el.contains(x))) continue;
+    softEls.add(el); seenEls.add(el); candidates.push(el);
+  }
+  // A form's action bar may sit outside the recognised application box (a sticky footer beside it). Those controls are
+  // reported as `outside` and used only by the final-control detector, never as an ordinary button.
+  const outside = new Set();
+  if (root !== document && !root.matches(dialogSel)) {
+    const pager = '[class*=carousel i],[class*=slider i],[class*=slick i],[class*=swiper i],[class*=pagination i],[aria-roledescription=carousel]';
+    for (const el of queryDeep(document, btnSel)) {
+      if (seenEls.has(el) || inCookie(el) || el.closest(pager)) continue;
+      outside.add(el); seenEls.add(el); candidates.push(el);
+    }
+  }
+  // header/footer inside article, main or section belongs to that content; only the page's own ones are site chrome.
+  const siteChrome = el => {
+    let c = el.closest('header,footer');
+    while (c && c.parentElement?.closest('article,main,section,aside,[role=main]')) c = c.parentElement.closest('header,footer');
+    return c;
+  };
+  const formOf = el => el.form || el.closest('form');
+  const typed = 'input:not([type=hidden]):not([type=submit]):not([type=button]):not([type=image]):not([type=reset]),textarea,select';
+  // A form of another purpose (search, newsletter, job alert, sign-in): its button is never the application's Submit.
+  const auxCache = new WeakMap();
+  const auxiliary = f => {
+    if (!f) return false;
+    if (!auxCache.has(f)) {
+      const fields = [...f.querySelectorAll(typed)].filter(vis);
+      const what = [f.id, f.getAttribute('name'), f.getAttribute('class'), f.getAttribute('action'), f.getAttribute('aria-label')].join(' ');
+      auxCache.set(f, !f.querySelector('input[type=file],textarea') && (f.matches('[role=search]')
+        || fields.length <= 4 && fields.some(x => x.type === 'search' || x.type === 'password')
+        || fields.length > 0 && fields.length <= 2 && /newsletter|subscri|job-?alert|talent-?(?:community|network)|search|log-?in|sign-?in/i.test(what)));
+    }
+    return auxCache.get(f);
+  };
+  // Which form holds the fields the last field scan found. Another form with fields of its own (contact, feedback) is a
+  // rival; a control in no form while all those fields are in one form is only `beside` it.
+  const owners = queryDeep(document, 'input[data-ajs],textarea[data-ajs],select[data-ajs]').map(formOf);
+  const held = f => owners.filter(o => o === f).length;
+  const most = Math.max(0, ...[...new Set(owners)].filter(Boolean).map(held));
+  const oneOwner = owners.length > 0 && !!owners[0] && owners.every(o => o === owners[0]);
   for (const el of candidates) {
     // Phenom renders steps (including Review) as clickable carousel items.
     // They jump between steps and are not the form's Next/Submit action.
     if (el.matches('li.slick-slide[role=button], [role=progressbar] [role=button]') || inChat(el)) continue;
     const cookie = el.matches(cookieNamed) || inCookie(el);
-    const inPageChrome = el.closest('header,footer');
+    const inPageChrome = siteChrome(el);
     const inFormChrome = !!(inPageChrome && inPageChrome.closest('form'));
-    if (!vis(el) || el.getAttribute('aria-hidden') === 'true'
-        || !cookie && (el.closest('nav,[role=search]') || (root === document && inPageChrome && !inFormChrome))) continue;
+    if (!vis(el) || el.getAttribute('aria-hidden') === 'true' || !cookie && el.closest('nav,[role=search]')) continue;
+    const barred = !cookie && !inFormChrome && !!inPageChrome && (root === document || outside.has(el));
+    if (barred) {
+      // Site chrome stays out, except a header that is the posting's own (it holds the page's h1) and a bottom
+      // action bar, which only the final-control detector may use.
+      const own = root === document && inPageChrome.tagName === 'HEADER' && !!inPageChrome.querySelector('h1');
+      const bar = inPageChrome.tagName === 'FOOTER' && [...inPageChrome.querySelectorAll('a[href]')].filter(vis).length < 4;
+      if (!own && !bar) continue;
+      if (!own && !action.test([txt(el), el.value, el.getAttribute('aria-label')].join(' '))) continue;
+      if (!own) outside.add(el);
+    }
     if (['radio','checkbox','option','tab'].includes(el.getAttribute('role'))) continue;
     const shadowCtrl = el.shadowRoot ? el.shadowRoot.querySelector('button,[role=button],a[href]') : null;
     const isShadow = !!(el.tagName.includes('-') && shadowCtrl);
     const aria = (el.getAttribute('aria-label') || (el.getAttribute('aria-labelledby') || '').split(/\s+/)
-      .map(id => txt(document.getElementById(id))).join(' ') || el.getAttribute('title') || shadowCtrl?.getAttribute('aria-label') || '').trim().slice(0,250);
-    const t = ((el.innerText || el.value || (isShadow ? el.textContent : '') || aria) + '').replace(/\s+/g, ' ').trim();
+      .map(id => txt(document.getElementById(id))).join(' ') || el.getAttribute('title') || shadowCtrl?.getAttribute('aria-label')
+      || el.getAttribute('alt') || el.querySelector('img[alt]')?.getAttribute('alt') || el.querySelector('svg title')?.textContent || '').trim().slice(0,250);
+    // The browser itself labels a submit input that has no value attribute.
+    const t = ((el.innerText || (el.type === 'image' ? '' : el.value) || (isShadow ? el.textContent : '') || aria
+      || (el.tagName === 'INPUT' && el.type === 'submit' ? 'Submit' : '')) + '').replace(/\s+/g, ' ').trim();
     if (!t || t.length > 250) continue;
     el.setAttribute('data-ajsb', 'b' + (++n));
       const card = el.closest('article,li,[data-job-id],[itemtype$="/JobPosting"],.job-card,.job-listing');
@@ -646,6 +224,11 @@ BUTTONS_JS = r"""() => {
         card_company: single('[itemprop="hiringOrganization"],[data-company-name],.company-name,.job-company'),
         card_location: single('[itemprop="jobLocation"],[data-job-location],.job-location'),
       type: el.type || (isShadow ? (shadowCtrl.type || 'button') : ''), form: !!el.form, id:el.id || '',
+      soft: softEls.has(el), outside: outside.has(el), aux: auxiliary(formOf(el)),
+      form_key: formOf(el) ? [...document.forms].indexOf(formOf(el)) : -1, form_action: el.getAttribute('formaction') || '',
+      form_fields: formOf(el) ? [...formOf(el).querySelectorAll(typed)].filter(vis).length : 0,
+      owns_fields: !!formOf(el)?.querySelector('[data-ajs]'), beside: oneOwner && !formOf(el),
+      rival: !!formOf(el) && held(formOf(el)) < most && [...formOf(el).querySelectorAll(typed)].some(vis),
       data_urls: ['data-company-apply-url', 'data-offsite-apply-url', 'data-apply-url',
                   'data-external-url', 'data-redirect-url', 'data-url', 'data-href']
         .map(a => (el.getAttribute(a) || '').trim()).filter(Boolean),
@@ -739,7 +322,7 @@ UPLOAD_BUSY_JS = r"""() => {
   const rx = /^(?:analy[sz]ing|uploading|parsing|processing|reading|scanning)\b[^.!?…]{0,40}?(?:\.{3}|…|(?<!\d)(\d{1,3})\s*%)$/i;
   const resumeInput = f => /resume|résumé|\bcv\b|curriculum/i.test([f.id, f.name, f.getAttribute('aria-label'),
     ...[...(f.labels || [])].map(txt)].join(' '));
-  const boxes = [...document.querySelectorAll('[data-ajs-resumebox]')];
+  const boxes = [...document.querySelectorAll('[data-ajs-resumebox],[data-ajs-ctrlbox]')];
   for (const f of document.querySelectorAll('input[type=file]')) {
     if (!resumeInput(f)) continue;
     let box = null;
@@ -754,8 +337,10 @@ UPLOAD_BUSY_JS = r"""() => {
       if (e.children.length > 3 || !vis(e)) continue;
       const t = txt(e), m = t.length <= 60 && rx.exec(t);
       if (m && !(m[1] && Number(m[1]) >= 100)) return t;
+      // "Uploading", "Upload in progress", "Uploading resume.pdf": the same status without dots.
+      if (t.length <= 80 && /^(?:(?:uploading|parsing|processing|analy[sz]ing|scanning)(?: (?:your |the )?(?:file|resume|cv|document)| \S+\.(?:pdf|docx?))?|upload in progress|please wait)$/i.test(t)) return t;
     }
-    if ((box.getAttribute('aria-busy') === 'true' && vis(box)) || [...box.querySelectorAll('[aria-busy=true]')].some(vis))
+    if ((box.getAttribute('aria-busy') === 'true' && vis(box)) || [...box.querySelectorAll('[aria-busy=true],[role=progressbar]:not([aria-valuenow])')].some(vis))
       return 'busy';
   }
   return '';
@@ -875,7 +460,7 @@ UNANSWERED_REQUIRED_JS = r"""() => {
     byKey.get(k).items.push(r);
   }
   for (const {g, items} of byKey.values()) {
-    const anyVis = items.some(r => vis(r) || [...(r.labels || [])].some(vis));
+    const anyVis = items.some(shown);
     if (!anyVis) continue;
     const isReq = items.some(r => r.required || r.getAttribute('aria-required') === 'true')
       || g?.getAttribute('aria-required') === 'true';
@@ -894,7 +479,7 @@ UNANSWERED_REQUIRED_JS = r"""() => {
   }
   for (const c of queryDeep(root, 'input[type=checkbox]')) {
     if (c.disabled || unrelated(c) || c.closest('[hidden],[aria-hidden=true],[inert]')) continue;
-    if (!(vis(c) || [...(c.labels || [])].some(vis))) continue;
+    if (!shown(c)) continue;
     const isReq = c.required || c.getAttribute('aria-required') === 'true';
     if (!isReq || c.checked || c.getAttribute('data-ajs-answered') === 'no') continue;
     const g = c.closest('fieldset,[role=group]');

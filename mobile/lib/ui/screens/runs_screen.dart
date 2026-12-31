@@ -52,12 +52,17 @@ String runTitle(String kind) => switch (kind) {
   'career' => 'Company job discovery',
   'autopilot' => 'Automatic mode',
   'autopilot-email' => 'Automatic emails',
-  'post-scan' => 'Hiring post discovery',
+  'posts' || 'post-scan' => 'Hiring post discovery',
+  'career-page-scan' => 'Company page scan',
+  _ when kind == 'hr' || kind.startsWith('hr-') => 'Recruiter search',
+  'indeed-search' => 'Indeed job search',
+  'task-whatsapp_send' => 'WhatsApp messages',
+  'prepare-linkedin' => 'LinkedIn preparation',
   'naukri-resume' => 'Naukri resume update',
   _ =>
     kind.isEmpty
         ? 'Background task'
-        : kind.replaceAll('-', ' ').replaceAll('_', ' '),
+        : friendlyPlatformName(kind.replaceAll('-', ' ')),
 };
 
 List<Map<String, dynamic>> runOutcomes(Map<String, dynamic> run) {

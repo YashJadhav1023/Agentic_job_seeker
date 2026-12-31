@@ -6,6 +6,7 @@ import 'package:agentic_job_seeker/state/providers.dart';
 import 'package:agentic_job_seeker/ui/app.dart';
 import 'package:agentic_job_seeker/ui/screens/home_screen.dart';
 import 'package:agentic_job_seeker/ui/widgets/job_widgets.dart';
+import 'package:agentic_job_seeker/ui/widgets/nextrole_nav.dart';
 import 'package:agentic_job_seeker/ui/widgets/nextrole.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -56,6 +57,7 @@ class _World {
   List<Map<String, dynamic>> questions = const [];
   List<Map<String, dynamic>> runs = const [];
   List<Map<String, dynamic>> jobs = [for (var i = 1; i < 4; i++) _job(i)];
+
   /// Jobs of the Applied group when they are not the same as [jobs].
   List<Map<String, dynamic>>? applied;
   Set<String> broken = const {};
@@ -414,12 +416,7 @@ void main() {
         final card = tester.getRect(find.byType(NrGroup).last);
         await _close(tester);
 
-        await _open(
-          tester,
-          _World()..wait = true,
-          at: '/jobs',
-          text: scale,
-        );
+        await _open(tester, _World()..wait = true, at: '/jobs', text: scale);
         final bars = find.byType(JobListSkeleton);
         expect(bars, findsOneWidget);
         expect(tester.getRect(bars).topLeft, card.topLeft);
@@ -537,10 +534,41 @@ void main() {
             .where((s) => s.isNotEmpty),
         isEmpty,
       );
+      // Orange says "needs you": only while a question is open.
+      Color? line() {
+        final text = tester.widget<Text>(
+          find.textContaining('We never guess your answers.'),
+        );
+        return ((text.textSpan! as TextSpan).children!.first as TextSpan)
+            .style!
+            .color;
+      }
+
+      final c = NrColors.of(tester.element(find.text('Yes')));
+      expect(line(), c.needsYouText);
+      final yes = tester.getRect(find.text('Yes'));
       await tester.tap(find.text('Yes'));
       await tester.pumpAndSettle();
+      expect(line(), c.text2);
       expect(save().kind, NrButtonKind.primary);
-      expect(find.textContaining('still open'), findsNothing);
+      expect(find.textContaining('still open').hitTestable(), findsNothing);
+      expect(find.semantics.byLabel(RegExp('still open')), findsNothing);
+      // The choices stay under the finger although the line gets shorter.
+      expect(tester.getRect(find.text('Yes')).center.dy, yes.center.dy);
+      await _close(tester);
+    });
+
+    testWidgets('a message on a page is not hidden by the bar below', (
+      tester,
+    ) async {
+      await _open(tester, _World(), at: '/jobs');
+      ScaffoldMessenger.of(tester.element(find.byType(NrPage).last))
+          .showSnackBar(const SnackBar(content: Text('Applying 1 job')));
+      await tester.pumpAndSettle(const Duration(milliseconds: 100));
+      expect(
+        tester.getRect(find.byType(SnackBar)).bottom,
+        lessThanOrEqualTo(tester.getRect(find.byType(NextRoleNavBar)).top + 1),
+      );
       await _close(tester);
     });
   });

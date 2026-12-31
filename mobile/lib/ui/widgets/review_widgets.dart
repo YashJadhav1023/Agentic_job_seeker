@@ -1117,21 +1117,24 @@ class _ReviewWhatsNeededSectionState
   List<Widget> _asked(
     BuildContext context, {
     required List<Map<String, dynamic>> questions,
+    required int open,
     required String reason,
     required bool hasApplyUrl,
   }) {
     final c = NrColors.of(context);
     final small = nrType(context, NrType.small);
+    // Orange says "needs you": it goes when every question has its answer.
+    final asks = open > 0 ? c.needsYouText : c.text2;
     final n = questions.length;
     final missing = missingAnswers(widget.job);
     final retryBlocked = retryBlockedReason(widget.job);
-    Widget line(String icon, InlineSpan text) => Padding(
+    Widget line(String icon, InlineSpan text, Color color) => Padding(
       padding: const EdgeInsets.fromLTRB(s16, 0, s16, s16),
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.start,
         spacing: s8,
         children: [
-          LucideIcon(icon, size: s16, color: c.needsYouText),
+          LucideIcon(icon, size: s16, color: color),
           Expanded(child: Text.rich(text, style: small)),
         ],
       ),
@@ -1144,16 +1147,12 @@ class _ReviewWhatsNeededSectionState
           children: [
             TextSpan(
               text: '$n question${n == 1 ? '' : 's'}.',
-              style: nrType(
-                context,
-                NrType.small,
-                strong: true,
-                color: c.needsYouText,
-              ),
+              style: nrType(context, NrType.small, strong: true, color: asks),
             ),
             const TextSpan(text: ' We never guess your answers.'),
           ],
         ),
+        asks,
       ),
       if (jobText(widget.job, 'location').isEmpty)
         line(
@@ -1164,6 +1163,7 @@ class _ReviewWhatsNeededSectionState
                 : 'Location not listed — verify before answering',
             style: TextStyle(color: c.needsYouText),
           ),
+          c.needsYouText,
         ),
       if (missing.length > n)
         _padded(
@@ -1239,10 +1239,28 @@ class _ReviewWhatsNeededSectionState
     );
     final confirming = isCompanySite && _confirmingCompanySite && !duplicate;
     final showDetail = detail.isNotEmpty && !(need == 'answer' && !answering);
-    final open = questions
-        .map((q) => int.tryParse('${q['id'] ?? ''}'))
-        .where((id) => id != null && _answerFor(id).isEmpty)
-        .length;
+    final ids = questions.map((q) => int.tryParse('${q['id'] ?? ''}')).nonNulls;
+    final asked = ids.length;
+    final open = ids.where((id) => _answerFor(id).isEmpty).length;
+    Widget note(int open) => Text.rich(
+      TextSpan(
+        children: [
+          if (open > 0)
+            TextSpan(
+              text: '$open question${open == 1 ? '' : 's'} still open. ',
+              style: nrType(
+                context,
+                NrType.small,
+                strong: true,
+                color: NrColors.of(context).needsYouText,
+              ),
+            ),
+          TextSpan(text: answerScopeSummary(questions, job)),
+        ],
+      ),
+      textAlign: nrVeryLargeText(context) ? null : TextAlign.center,
+      style: nrType(context, NrType.small),
+    );
     final asking = answering && !confirming;
     return widget.layout(context, (
       body: [
@@ -1250,6 +1268,7 @@ class _ReviewWhatsNeededSectionState
           ..._asked(
             context,
             questions: questions,
+            open: open,
             reason: reason,
             hasApplyUrl: hasApplyUrl,
           )
@@ -1270,25 +1289,21 @@ class _ReviewWhatsNeededSectionState
         ].indexed) ...[if (i > 0) _rowLine(context), row],
       ],
       note: asking
-          ? Text.rich(
-              TextSpan(
-                children: [
-                  if (open > 0)
-                    TextSpan(
-                      text:
-                          '$open question${open == 1 ? '' : 's'} still open. ',
-                      style: nrType(
-                        context,
-                        NrType.small,
-                        strong: true,
-                        color: NrColors.of(context).needsYouText,
-                      ),
-                    ),
-                  TextSpan(text: answerScopeSummary(questions, job)),
-                ],
-              ),
-              textAlign: nrVeryLargeText(context) ? null : TextAlign.center,
-              style: nrType(context, NrType.small),
+          ? Stack(
+              alignment: Alignment.topCenter,
+              children: [
+                // Keeps the room of the longer line. The sheet would shrink
+                // on the last answer and move the buttons under the finger.
+                if (open < asked)
+                  Visibility(
+                    visible: false,
+                    maintainSize: true,
+                    maintainAnimation: true,
+                    maintainState: true,
+                    child: note(asked),
+                  ),
+                note(open),
+              ],
             )
           : null,
       main: asking

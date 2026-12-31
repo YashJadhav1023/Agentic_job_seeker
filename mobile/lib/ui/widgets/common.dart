@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter/material.dart';
@@ -104,23 +105,62 @@ bool isUnreachableError(Object error) {
   ].any(lower.contains);
 }
 
-class ErrorPanel extends ConsumerWidget {
+/// The words of the system behind an error, for whoever fixes it.
+String technicalDetail(Object error) =>
+    error is ApiException ? error.detail ?? '$error' : '$error';
+
+class ErrorPanel extends ConsumerStatefulWidget {
   const ErrorPanel({super.key, required this.error, required this.onRetry});
   final Object error;
   final VoidCallback onRetry;
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  ConsumerState<ErrorPanel> createState() => _ErrorPanelState();
+}
+
+class _ErrorPanelState extends ConsumerState<ErrorPanel> {
+  /// Runs while the next try is under way: the panel stays until it is over,
+  /// and without a sign the tap seems to do nothing.
+  Timer? _trying;
+
+  void _retry() {
+    _trying?.cancel();
+    setState(() {
+      _trying = Timer(const Duration(seconds: 15), _tried);
+    });
+    widget.onRetry();
+  }
+
+  void _tried() {
+    _trying?.cancel();
+    if (mounted) setState(() => _trying = null);
+  }
+
+  @override
+  void didUpdateWidget(ErrorPanel old) {
+    super.didUpdateWidget(old);
+    if (!identical(old.error, widget.error)) {
+      _trying?.cancel();
+      _trying = null;
+    }
+  }
+
+  @override
+  void dispose() {
+    _trying?.cancel();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final error = widget.error;
     final raw = '$error';
     final lower = raw.toLowerCase();
-    final unauth =
-        error is ApiException && (error as ApiException).unauthorized;
+    final unauth = error is ApiException && error.unauthorized;
     final notConfigured = lower.contains('not configured');
     final timedOut = lower.contains('timeout') || lower.contains('timed out');
     final serverError =
-        error is ApiException &&
-        (error as ApiException).status != null &&
-        (error as ApiException).status! >= 500;
+        error is ApiException && error.status != null && error.status! >= 500;
     final unreachable =
         !notConfigured && !unauth && !serverError && isUnreachableError(error);
     // Show the host that was tried so a stale saved address is obvious. The
@@ -158,7 +198,8 @@ class ErrorPanel extends ConsumerWidget {
           );
     final retry = NrButton(
       label: 'Try again',
-      onPressed: onRetry,
+      onPressed: _retry,
+      busy: _trying != null,
       kind: settingsFirst ? NrButtonKind.plain : NrButtonKind.primary,
     );
     return Center(
@@ -219,7 +260,8 @@ class ErrorPanel extends ConsumerWidget {
                 if (settings != null) ...[const SizedBox(height: s8), settings],
               ],
               // The technical line helps whoever fixes it, not the owner.
-              if (unreachable) _ErrorDetails(raw, host: host),
+              if (unreachable)
+                NrErrorDetails(technicalDetail(error), host: host),
             ],
           ),
         ),
@@ -230,16 +272,16 @@ class ErrorPanel extends ConsumerWidget {
 
 /// The technical line of an error and the address that was tried, closed until
 /// asked for.
-class _ErrorDetails extends StatefulWidget {
-  const _ErrorDetails(this.text, {required this.host});
+class NrErrorDetails extends StatefulWidget {
+  const NrErrorDetails(this.text, {super.key, required this.host});
   final String text;
   final String host;
 
   @override
-  State<_ErrorDetails> createState() => _ErrorDetailsState();
+  State<NrErrorDetails> createState() => _NrErrorDetailsState();
 }
 
-class _ErrorDetailsState extends State<_ErrorDetails> {
+class _NrErrorDetailsState extends State<NrErrorDetails> {
   bool _open = false;
 
   @override

@@ -1252,6 +1252,36 @@ class _ProfileEditorScreenState extends ConsumerState<_ConnectedProfile> {
     });
   }
 
+  /// Something typed here that the server does not have yet. The years the app
+  /// read from the resume by itself do not count: they come back.
+  bool get _wouldLose =>
+      !_loadFailed &&
+      (_editedBesides(_prefilledExpFromResume ? _experienceYearsCtrl : null) ||
+          _yamlCtrl.text != _rawYaml);
+
+  /// The page keeps what was typed only while it is open.
+  Future<void> _askToLeave() async {
+    final leave = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        scrollable: true,
+        title: const Text('Leave without saving?'),
+        content: const Text('Your changes are not saved and would be lost.'),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext, true),
+            child: const Text('Leave'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(dialogContext, false),
+            child: const Text('Keep editing'),
+          ),
+        ],
+      ),
+    );
+    if (leave == true && mounted) Navigator.of(context).pop();
+  }
+
   void _back() {
     FocusManager.instance.primaryFocus?.unfocus();
     setState(() => _page = _entry);
@@ -1260,9 +1290,16 @@ class _ProfileEditorScreenState extends ConsumerState<_ConnectedProfile> {
   FocusNode _focusFor(TextEditingController controller) =>
       _focusNodes.putIfAbsent(controller, FocusNode.new);
 
-  bool get _hasUnsavedEdits {
+  bool get _hasUnsavedEdits => _editedBesides(null);
+
+  bool _editedBesides(TextEditingController? skip) {
     final before = _initialFormDraft;
     if (before == null) return false;
+    final skipped = skip == null ? -1 : _formControllers.indexOf(skip);
+    List<String> texts(_FormDraft d) => [
+      for (var i = 0; i < d.texts.length; i++)
+        if (i != skipped) d.texts[i],
+    ];
     final now = _captureFormDraft();
     return before.liveConfirmed != now.liveConfirmed ||
         before.autopilotSends != now.autopilotSends ||
@@ -1275,7 +1312,7 @@ class _ProfileEditorScreenState extends ConsumerState<_ConnectedProfile> {
         before.veteran != now.veteran ||
         before.jobYearsMode != now.jobYearsMode ||
         !mapEquals(before.screeningChoices, now.screeningChoices) ||
-        !listEquals(before.texts, now.texts) ||
+        !listEquals(texts(before), texts(now)) ||
         !_sameSkills(before.skills, now.skills);
   }
 
@@ -1373,11 +1410,25 @@ class _ProfileEditorScreenState extends ConsumerState<_ConnectedProfile> {
   @override
   Widget build(BuildContext context) {
     final sub = _page != _entry;
-    return PopScope(
-      canPop: !sub,
-      onPopInvokedWithResult: (didPop, _) {
-        if (!didPop) _back();
-      },
+    final edits = Listenable.merge([
+      ..._formControllers,
+      _yamlCtrl,
+      for (final r in _skillRows) ...[r.$1, r.$2],
+    ]);
+    return ListenableBuilder(
+      listenable: edits,
+      builder: (context, page) => PopScope(
+        canPop: !sub && !_wouldLose,
+        onPopInvokedWithResult: (didPop, _) {
+          if (didPop) return;
+          if (_page != _entry) {
+            _back();
+          } else {
+            _askToLeave();
+          }
+        },
+        child: page!,
+      ),
       child: Scaffold(
         extendBody: true,
         body: NrPage(
@@ -1428,10 +1479,7 @@ class _ProfileEditorScreenState extends ConsumerState<_ConnectedProfile> {
         bottomNavigationBar: _loadFailed || _initialFormDraft == null
             ? null
             : ListenableBuilder(
-                listenable: Listenable.merge([
-                  ..._formControllers,
-                  for (final r in _skillRows) ...[r.$1, r.$2],
-                ]),
+                listenable: edits,
                 builder: (context, _) => Padding(
                   // Above the keyboard.
                   padding: MediaQuery.viewInsetsOf(context),

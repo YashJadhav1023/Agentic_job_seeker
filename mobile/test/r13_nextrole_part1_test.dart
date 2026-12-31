@@ -636,6 +636,9 @@ void main() {
         ),
       );
       await tester.pumpAndSettle();
+      // Only the required details are known here; Profile lists the others.
+      expect(find.text('Required details are filled in'), findsOneWidget);
+      expect(find.text('Profile complete'), findsNothing);
       await tester.scrollUntilVisible(
         find.text('Sending hours'),
         200,

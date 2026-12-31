@@ -297,10 +297,13 @@ class _GlobalSearchScreenState extends ConsumerState<GlobalSearchScreen>
         _error = null;
       });
       if (run['queued'] != true && run['running'] != true) {
-        _timer?.cancel();
         if (run['state'] == 'ok' || run['state'] == 'failed') {
+          // Asking goes on until the results are here: one lost answer must
+          // not leave the page searching for ever.
           await _loadResults(id, generation);
+          if (generation == _generation) _timer?.cancel();
         } else {
+          _timer?.cancel();
           _fail(
             'Search ${statusLabel('${run['state'] ?? 'stopped'}').toLowerCase()}. Open Progress for details, then try again.',
           );
@@ -319,11 +322,11 @@ class _GlobalSearchScreenState extends ConsumerState<GlobalSearchScreen>
     final result = await requireClientFrom(ref)
         .call('search_results', {'run_id': id});
     if (!mounted || generation != _generation) return;
-    if (_run?['state'] == 'failed' &&
-        result.isError &&
-        result.error == 'no results yet') {
+    if (result.isError && result.error == 'no results yet') {
       _fail(
-        'Search failed before saving results. Open Progress for details, then try again.',
+        _run?['state'] == 'failed'
+            ? 'Search failed before saving results. Open Progress for details, then try again.'
+            : 'The search ended without saving results. Open Progress for details, then try again.',
       );
       return;
     }

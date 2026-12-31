@@ -22,7 +22,13 @@ String jobText(Map<String, dynamic> job, String key, [String fallback = '']) {
 /// One-line JD experience summary from the backend (empty when JD states no years).
 String jobExperienceLine(Map<String, dynamic> job) {
   final exp = job['experience'];
-  if (exp is Map) return '${exp['text'] ?? ''}'.trim();
+  // "you have 6" stays together: a number alone on a line says nothing.
+  if (exp is Map) {
+    return '${exp['text'] ?? ''}'.trim().replaceAllMapped(
+      RegExp(r'you have \d+'),
+      (m) => m[0]!.replaceAll(' ', '\u00a0'),
+    );
+  }
   return '';
 }
 
@@ -426,7 +432,7 @@ String jobSource(Map<String, dynamic> job) {
     'google' => 'Google Jobs',
     final s when s.startsWith('career') => 'Career',
     'post' => 'Hiring post',
-    _ => source.replaceAll('_', ' '),
+    _ => friendlyPlatformName(source),
   };
 }
 

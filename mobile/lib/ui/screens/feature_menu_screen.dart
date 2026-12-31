@@ -648,7 +648,7 @@ class _ProfileRow extends ConsumerWidget {
         subtitle: missing == null
             ? 'The facts the agent uses on every form and email.'
             : missing.isEmpty
-            ? 'Profile complete'
+            ? 'Required details are filled in'
             : null,
         lines: [
           if (missing != null && missing.isNotEmpty)

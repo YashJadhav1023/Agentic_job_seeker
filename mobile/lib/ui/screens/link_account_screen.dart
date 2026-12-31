@@ -355,7 +355,7 @@ class _LinkAccountScreenState extends ConsumerState<LinkAccountScreen> {
           transientErrors++;
           if (transientErrors >= 5 || queuePolls >= 150) {
             finishStopped(
-              'Lost connection while waiting for sign-in (${e.message}). Tap Link to try again.',
+              'Lost connection while waiting for sign-in. Tap Link to try again.',
             );
           }
           return;

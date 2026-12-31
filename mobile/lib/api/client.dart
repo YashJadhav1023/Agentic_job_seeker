@@ -37,9 +37,12 @@ class RemoteViewFrame {
 
 /// Error returned by the Agentic Job Seeker API (HTTP error or transport failure).
 class ApiException implements Exception {
-  ApiException(this.message, {this.status});
+  ApiException(this.message, {this.status, this.detail});
   final String message;
   final int? status;
+
+  /// What the system reported, for "Technical details" only.
+  final String? detail;
 
   bool get unauthorized => status == 401;
 
@@ -90,6 +93,56 @@ class ToolResult {
   );
 }
 
+/// Connections for reading. They stay open for a minute, because a new secure connection costs about three round trips on
+/// a phone network.
+///
+/// Dart does not notice when the server closes a secure connection that is not in use, or when the network drops it
+/// while the phone sleeps: the next request on it fails at once. Reading twice does no harm, so that request is
+/// repeated on a new connection.
+class _ReadClient extends http.BaseClient {
+  _ReadClient(this._fixed);
+
+  /// The client of a test. Null: own connections.
+  final http.Client? _fixed;
+  HttpClient? _pool;
+
+  static bool _staleConnection(http.ClientException e) => const [
+    'closed before full header',
+    'connection reset',
+    'broken pipe',
+  ].any(e.message.toLowerCase().contains);
+
+  @override
+  Future<http.StreamedResponse> send(http.BaseRequest request) async {
+    final fixed = _fixed;
+    if (fixed != null) return fixed.send(request);
+    HttpClient open() => ApiClient._newPool(const Duration(minutes: 1));
+    final body = request is http.Request ? request.bodyBytes : null;
+    final pool = _pool ??= open();
+    try {
+      return await IOClient(pool).send(request);
+    } on http.ClientException catch (e) {
+      if (!_staleConnection(e) || body == null) rethrow;
+      // The others are as old. Requests under way finish on them.
+      if (identical(pool, _pool)) {
+        _pool = open();
+        pool.close();
+      }
+      return IOClient(_pool!).send(
+        http.Request(request.method, request.url)
+          ..headers.addAll(request.headers)
+          ..bodyBytes = body,
+      );
+    }
+  }
+
+  @override
+  void close() {
+    _fixed?.close();
+    _pool?.close(force: true);
+  }
+}
+
 /// Thin typed client over the FastAPI backend (hub/api.py). All calls send the bearer token.
 class ApiClient {
   ApiClient({
@@ -97,21 +150,40 @@ class ApiClient {
     required this.token,
     http.Client? httpClient,
   }) : baseUrl = baseUrl.replaceAll(RegExp(r'/+$'), ''),
-       _http = httpClient ?? _keepAliveClient();
+       _http = httpClient ?? IOClient(_newPool(const Duration(seconds: 4))),
+       _reads = _ReadClient(httpClient);
 
-  /// One client for the whole app. Sockets stay open for a minute between requests (the default is 15 seconds), because
-  /// a new TLS connection costs about three round trips on a phone network.
-  static http.Client _keepAliveClient() => IOClient(
-    HttpClient()
-      ..idleTimeout = const Duration(minutes: 1)
-      ..connectionTimeout = const Duration(seconds: 15),
-  );
+  static HttpClient _newPool(Duration idle) => HttpClient()
+    ..idleTimeout = idle
+    ..connectionTimeout = const Duration(seconds: 15);
 
   final String baseUrl;
   final String token;
+
+  /// For everything that changes something. A request like that must never be sent twice, so it cannot be repeated when
+  /// it meets a connection the server has already closed (see [_ReadClient]). Its connections are therefore given up
+  /// before a server does: uvicorn, the shortest, closes them after 5 seconds.
   final http.Client _http;
 
-  void close() => _http.close();
+  /// For everything that only reads.
+  final _ReadClient _reads;
+
+  /// Tools that only read, although every tool is a POST.
+  static const _readTools = {
+    'hub_status',
+    'attention_list',
+    'alarm_list',
+    'list_jobs',
+    'list_hr_contacts',
+    'search_results',
+    'tracker_report',
+    'whatsapp_status',
+  };
+
+  void close() {
+    _http.close();
+    _reads.close();
+  }
 
   static const _timeout = Duration(
     seconds: 300,
@@ -135,7 +207,10 @@ class ApiClient {
     try {
       r = await req().timeout(timeout);
     } on Exception catch (e) {
-      throw ApiException('Cannot reach server: $e');
+      throw ApiException(
+        'Cannot reach server. Check that this phone is online and your server is running.',
+        detail: '$e',
+      );
     }
     dynamic body;
     try {
@@ -153,12 +228,12 @@ class ApiClient {
   }
 
   Future<Map<String, dynamic>> health() async =>
-      (await _send(() => _http.get(_u('/health')), timeout: _statusTimeout))
+      (await _send(() => _reads.get(_u('/health')), timeout: _statusTimeout))
           as Map<String, dynamic>;
 
   Future<List<Map<String, dynamic>>> tools() async {
     final j = await _send(
-      () => _http.get(_u('/api/v1/tools'), headers: _headers),
+      () => _reads.get(_u('/api/v1/tools'), headers: _headers),
       timeout: _statusTimeout,
     ) as Map<String, dynamic>;
     return (j['tools'] as List).cast<Map<String, dynamic>>();
@@ -169,7 +244,7 @@ class ApiClient {
     Map<String, dynamic> args = const {},
   ]) async {
     final j = await _send(
-      () => _http.post(
+      () => (_readTools.contains(tool) ? _reads : _http).post(
         _u('/api/v1/tools/$tool'),
         headers: {..._headers, 'Content-Type': 'application/json'},
         body: jsonEncode(args),
@@ -181,15 +256,17 @@ class ApiClient {
 
   Future<List<Map<String, dynamic>>> runs({int limit = 30}) async {
     final j = await _send(
-      () =>
-          _http.get(_u('/api/v1/runs', {'limit': '$limit'}), headers: _headers),
+      () => _reads.get(
+        _u('/api/v1/runs', {'limit': '$limit'}),
+        headers: _headers,
+      ),
     ) as Map<String, dynamic>;
     return (j['runs'] as List).cast<Map<String, dynamic>>();
   }
 
   Future<Map<String, dynamic>> run(String id, {int tail = 120}) async =>
       (await _send(
-        () => _http.get(
+        () => _reads.get(
           _u('/api/v1/runs/${Uri.encodeComponent(id)}', {'tail': '$tail'}),
           headers: _headers,
         ),
@@ -197,7 +274,7 @@ class ApiClient {
       )) as Map<String, dynamic>;
 
   Future<Map<String, dynamic>> profile() async =>
-      (await _send(() => _http.get(_u('/api/v1/profile'), headers: _headers)))
+      (await _send(() => _reads.get(_u('/api/v1/profile'), headers: _headers)))
           as Map<String, dynamic>;
 
   Future<Map<String, dynamic>> saveProfile(String yaml) async => (await _send(
@@ -229,7 +306,7 @@ class ApiClient {
 
   Future<List<dynamic>> formQuestions({bool all = false}) async {
     final res = (await _send(
-      () => _http.get(
+      () => _reads.get(
         _u('/api/v1/form-questions', {'all': '$all'}),
         headers: _headers,
       ),
@@ -254,7 +331,7 @@ class ApiClient {
 
   /// Today's applications and sent HR emails (GET /api/v1/today).
   Future<Map<String, dynamic>> todayActivity() async =>
-      (await _send(() => _http.get(_u('/api/v1/today'), headers: _headers)))
+      (await _send(() => _reads.get(_u('/api/v1/today'), headers: _headers)))
           as Map<String, dynamic>;
 
   Future<bool> addCustomFormQuestion(String question, String answer) async {
@@ -278,7 +355,7 @@ class ApiClient {
   /// Learned structural form layouts (GET /api/v1/form-layouts — no PII or answers).
   Future<List<dynamic>> formLayouts({int limit = 100}) async {
     final res = (await _send(
-      () => _http.get(
+      () => _reads.get(
         _u('/api/v1/form-layouts', {'limit': '$limit'}),
         headers: _headers,
       ),
@@ -290,7 +367,7 @@ class ApiClient {
   /// passwords or cookies. Older servers send only host, status and created.
   Future<List<dynamic>> siteAccounts() async {
     final res = (await _send(
-      () => _http.get(_u('/api/v1/site-accounts'), headers: _headers),
+      () => _reads.get(_u('/api/v1/site-accounts'), headers: _headers),
     )) as Map<String, dynamic>;
     return (res['accounts'] as List?) ?? const [];
   }
@@ -323,13 +400,13 @@ class ApiClient {
   }
 
   Future<Map<String, dynamic>> resumeInfo() async =>
-      (await _send(() => _http.get(_u('/api/v1/resume'), headers: _headers)))
+      (await _send(() => _reads.get(_u('/api/v1/resume'), headers: _headers)))
           as Map<String, dynamic>;
 
   /// List Document Vault categories (auto / ask / blocked tiers) and upload status.
-  Future<Map<String, dynamic>> listDocuments() async =>
-      (await _send(() => _http.get(_u('/api/v1/documents'), headers: _headers)))
-          as Map<String, dynamic>;
+  Future<Map<String, dynamic>> listDocuments() async => (await _send(
+    () => _reads.get(_u('/api/v1/documents'), headers: _headers),
+  )) as Map<String, dynamic>;
 
   /// Upload a non-resume application document into the vault (KYC types are rejected server-side).
   Future<Map<String, dynamic>> uploadDocument(
@@ -378,7 +455,7 @@ class ApiClient {
 
   /// Run queue: what is running, what waits (FIFO) and the limit.
   Future<Map<String, dynamic>> queue() async =>
-      (await _send(() => _http.get(_u('/api/v1/queue'), headers: _headers)))
+      (await _send(() => _reads.get(_u('/api/v1/queue'), headers: _headers)))
           as Map<String, dynamic>;
 
   /// Starts the sign-in browser for [platform] on the server.
@@ -397,7 +474,7 @@ class ApiClient {
   /// Poll the in-app login `attention_id` bound to a running `login_platform` run (no VNC ticket minted).
   Future<Map<String, dynamic>> browserSessionAttention(String runId) async =>
       (await _send(
-        () => _http.get(
+        () => _reads.get(
           _u('/api/v1/browser/session/${Uri.encodeComponent(runId)}/attention'),
           headers: _headers,
         ),
@@ -405,7 +482,7 @@ class ApiClient {
       )) as Map<String, dynamic>;
 
   Future<Map<String, dynamic>> naukriAlertStatus() async => (await _send(
-    () => _http.get(_u('/api/v1/naukri-alerts'), headers: _headers),
+    () => _reads.get(_u('/api/v1/naukri-alerts'), headers: _headers),
     timeout: _statusTimeout,
   )) as Map<String, dynamic>;
 
@@ -426,7 +503,7 @@ class ApiClient {
 
   /// Phone alert channels: {ntfy: {configured, server, topic_hint}, telegram: {configured}, last_test}.
   Future<Map<String, dynamic>> notificationStatus() async => (await _send(
-    () => _http.get(_u('/api/v1/notifications/status'), headers: _headers),
+    () => _reads.get(_u('/api/v1/notifications/status'), headers: _headers),
   )) as Map<String, dynamic>;
 
   /// Creates (or with [rotate] replaces) the ntfy topic; returns topic, subscribe_url and install links.
@@ -483,7 +560,7 @@ class ApiClient {
   }
 
   Future<Map<String, dynamic>> accounts() async =>
-      (await _send(() => _http.get(_u('/api/v1/accounts'), headers: _headers)))
+      (await _send(() => _reads.get(_u('/api/v1/accounts'), headers: _headers)))
           as Map<String, dynamic>;
 
   /// Link Gmail: the address is saved in the profile, the app password as a write-only secret. [test] checks the
@@ -505,12 +582,12 @@ class ApiClient {
   )) as Map<String, dynamic>;
 
   Future<Map<String, dynamic>> secrets() async =>
-      (await _send(() => _http.get(_u('/api/v1/secrets'), headers: _headers)))
+      (await _send(() => _reads.get(_u('/api/v1/secrets'), headers: _headers)))
           as Map<String, dynamic>;
 
   Future<List<Map<String, dynamic>>> recruiterReplies({String? status}) async {
     final response = await _send(
-      () => _http.get(
+      () => _reads.get(
         _u('/api/v1/emails/replies', {'limit': '50', 'status': ?status}),
         headers: _headers,
       ),
@@ -564,7 +641,7 @@ class ApiClient {
 
   Future<Map<String, dynamic>> conversion() async {
     final res = await _send(
-      () => _http.get(_u('/api/v1/conversion'), headers: _headers),
+      () => _reads.get(_u('/api/v1/conversion'), headers: _headers),
     );
     if (res is! Map<String, dynamic> ||
         res['platforms'] is! List ||
@@ -586,7 +663,7 @@ class ApiClient {
 
   /// Needs-review inbox grouped by what the owner must do.
   Future<Map<String, dynamic>> review() async =>
-      (await _send(() => _http.get(_u('/api/v1/review'), headers: _headers)))
+      (await _send(() => _reads.get(_u('/api/v1/review'), headers: _headers)))
           as Map<String, dynamic>;
 
   /// Run a batch or single action on needs-review jobs (`retry`, `skip`, `mark_applied`, `not_applied`).
@@ -615,12 +692,12 @@ class ApiClient {
 
   /// Read-only zero-PII conversion funnel analytics over existing hub.db tables.
   Future<Map<String, dynamic>> funnel() async => (await _send(
-    () => _http.get(_u('/api/v1/analytics/funnel'), headers: _headers),
+    () => _reads.get(_u('/api/v1/analytics/funnel'), headers: _headers),
   )) as Map<String, dynamic>;
 
   /// Safe autofill payload for the in-app WebView Copilot (no KYC or unapproved HR docs).
   Future<Map<String, dynamic>> copilotPayload(int jobId) async => (await _send(
-    () => _http.get(
+    () => _reads.get(
       _u('/api/v1/copilot/payload', {'job_id': '$jobId'}),
       headers: _headers,
     ),
@@ -640,7 +717,10 @@ class ApiClient {
           )
           .timeout(const Duration(seconds: 60));
     } on Exception catch (e) {
-      throw ApiException('Cannot reach server: $e');
+      throw ApiException(
+        'Cannot reach server. Check that this phone is online and your server is running.',
+        detail: '$e',
+      );
     }
     if (r.statusCode == 404) {
       throw ApiException('No resume is saved yet', status: 404);
@@ -725,7 +805,7 @@ class ApiClient {
     String location = '',
     bool globalOnly = true,
   }) async => (await _send(
-    () => _http.get(
+    () => _reads.get(
       _u('/api/v1/master-prompt/additions', {
         if (company.isNotEmpty) 'company': company,
         if (location.isNotEmpty) 'location': location,
@@ -808,7 +888,10 @@ class ApiClient {
           )
           .timeout(_remoteViewTimeout);
     } on Exception catch (e) {
-      throw ApiException('Cannot reach server: $e');
+      throw ApiException(
+        'Cannot reach server. Check that this phone is online and your server is running.',
+        detail: '$e',
+      );
     }
     if (r.statusCode >= 400) {
       throw ApiException(
@@ -833,7 +916,7 @@ class ApiClient {
   /// while the frame request occupies the other one. Never throws.
   Future<bool> warmUp() async {
     try {
-      await _http.get(_u('/health')).timeout(_statusTimeout);
+      await _reads.get(_u('/health')).timeout(_statusTimeout);
       return true;
     } catch (_) {
       return false; // Only a head start; the real request reports any problem.
@@ -882,7 +965,10 @@ class ApiClient {
           .timeout(_remoteViewTimeout + Duration(milliseconds: waitMs));
     } on Exception catch (e) {
       if (!timedOut.isCompleted) timedOut.complete();
-      throw ApiException('Cannot reach server: $e');
+      throw ApiException(
+        'Cannot reach server. Check that this phone is online and your server is running.',
+        detail: '$e',
+      );
     }
     final features = _remoteFeatures(r.headers);
     if (r.statusCode == 204) {
@@ -960,7 +1046,10 @@ class ApiClient {
           )
           .timeout(_remoteViewTimeout);
     } on Exception catch (e) {
-      throw ApiException('Cannot reach server: $e');
+      throw ApiException(
+        'Cannot reach server. Check that this phone is online and your server is running.',
+        detail: '$e',
+      );
     }
     dynamic body;
     try {

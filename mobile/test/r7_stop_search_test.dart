@@ -524,6 +524,100 @@ void main() {
     expect(searchCalls, 2);
   });
 
+  testWidgets('a lost answer while loading the results does not end the search', (
+    tester,
+  ) async {
+    phoneSize(tester);
+    var resultCalls = 0;
+    await tester.pumpWidget(
+      testApp(
+        const GlobalSearchScreen(),
+        client: testClient(
+          handler: (request) async {
+            final tool = request.url.path.split('/').last;
+            if (tool == 'profile') return http.Response('{"profile":{}}', 200);
+            if (tool == 'global_search') {
+              return response(tool, {'run_id': 'search-fixture'});
+            }
+            if (tool == 'search-fixture') {
+              return http.Response(
+                '{"state":"ok","running":false,"queued":false}',
+                200,
+              );
+            }
+            if (++resultCalls == 1) throw http.ClientException('lost');
+            return response('search_results', {
+              'search_status': 'ok',
+              'jobs': [
+                {
+                  'id': 1,
+                  'title': 'Cloud Engineer',
+                  'company': 'Northwind Labs',
+                  'status': 'new',
+                  'score': 90,
+                },
+              ],
+            });
+          },
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    final start = find.text('Find jobs');
+    await reveal(tester, start);
+    await tester.tap(start);
+    await tester.pump();
+    expect(find.byKey(const ValueKey('search-progress')), findsOneWidget);
+    await tester.pump(const Duration(seconds: 5));
+    await tester.pump();
+    expect(resultCalls, 2);
+    expect(find.text('Cloud Engineer'), findsOneWidget);
+    await tester.pump(const Duration(seconds: 9));
+    expect(resultCalls, 2, reason: 'asking ends with the results');
+    await tester.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('a search that saved nothing returns to the form', (
+    tester,
+  ) async {
+    phoneSize(tester);
+    await tester.pumpWidget(
+      testApp(
+        const GlobalSearchScreen(),
+        client: testClient(
+          handler: (request) async {
+            final tool = request.url.path.split('/').last;
+            if (tool == 'profile') return http.Response('{"profile":{}}', 200);
+            if (tool == 'global_search') {
+              return response(tool, {'run_id': 'search-fixture'});
+            }
+            if (tool == 'search-fixture') {
+              return http.Response(
+                '{"state":"ok","running":false,"queued":false}',
+                200,
+              );
+            }
+            return response('search_results', {
+              'error': 'no results yet',
+              'state': 'ok',
+            }, error: true);
+          },
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    final start = find.text('Find jobs');
+    await reveal(tester, start);
+    await tester.tap(start);
+    await tester.pump();
+    expect(find.byKey(const ValueKey('search-form')), findsOneWidget);
+    expect(
+      find.textContaining('The search ended without saving results.'),
+      findsOneWidget,
+    );
+    await tester.pumpWidget(const SizedBox());
+  });
+
   testWidgets(
     'failed search retrieves saved provider reasons and retry guidance',
     (tester) async {

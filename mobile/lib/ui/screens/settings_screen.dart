@@ -148,6 +148,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
           scrollable: true,
           content: Column(
             mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               Text(
                 file.name,
@@ -825,8 +826,9 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
         : isUnreachableError(error!)
         ? 'Server not reached'
         : 'Server check failed';
-    void connectedTo(Map<String, dynamic> health) =>
-        setState(() => _healthFuture = Future.value(health));
+    void connectedTo(Map<String, dynamic> health) => setState(() {
+      _healthFuture = Future.value(health);
+    });
     void change() => showNrSheet<void>(
       context,
       builder: (_) => NrSheet(
@@ -1616,6 +1618,9 @@ class _ServerFormState extends ConsumerState<_ServerForm> {
   bool _asking = false;
   bool _loaded = false;
   String? _testMsg;
+
+  /// The technical line of a failed test, closed until asked for.
+  String? _testDetail;
   String? _urlError;
   String? _tokenError;
   bool _testSuccess = false;
@@ -1690,6 +1695,8 @@ class _ServerFormState extends ConsumerState<_ServerForm> {
       });
       return;
     }
+    // The result appears below the button, where the keyboard would hide it.
+    FocusManager.instance.primaryFocus?.unfocus();
     final saved = ref.read(settingsProvider).value ?? const ServerSettings();
     final token = _token.text.trim();
     final savedUri = Uri.tryParse(saved.baseUrl);
@@ -1743,8 +1750,13 @@ class _ServerFormState extends ConsumerState<_ServerForm> {
       _urlError = null;
       _tokenError = null;
       _testMsg = null;
+      _testDetail = null;
     });
-    final c = ApiClient(baseUrl: url, token: token);
+    final c = ApiClient(
+      baseUrl: url,
+      token: token,
+      httpClient: ref.read(httpClientProvider),
+    );
     try {
       final h = await c.health();
       if (!mounted) return;
@@ -1769,9 +1781,14 @@ class _ServerFormState extends ConsumerState<_ServerForm> {
       final triedHost = Uri.tryParse(url)?.host ?? url;
       setState(() {
         _testSuccess = false;
-        _testMsg = isUnreachableError(e)
-            ? 'Could not reach $triedHost: $e\nIf your server moved, update the web address above and confirm your access code. Your code is never forwarded to another host automatically.'
-            : 'Connection failed: $e';
+        _testDetail = technicalDetail(e);
+        _testMsg = e is ApiException && e.unauthorized
+            ? 'The server answered, but it did not accept this access code. Check the code and try again.'
+            : isUnreachableError(e)
+            ? 'Could not reach $triedHost. If your server moved, update the web address above and confirm your access code. Your code is never forwarded to another host automatically.'
+            : e is ApiException && e.status != null && e.status != 404
+            ? 'The server answered with an error. Wait a moment and try again.'
+            : 'This address answered, but not like a NextRole server. Check the web address and try again.';
       });
     } finally {
       c.close();
@@ -1853,6 +1870,8 @@ class _ServerFormState extends ConsumerState<_ServerForm> {
           _testMsg!,
           tone: _testSuccess ? NrTone.success : NrTone.danger,
         ),
+        if (!_testSuccess && _testDetail != null)
+          NrErrorDetails(_testDetail!, host: ''),
       ],
     ],
   );

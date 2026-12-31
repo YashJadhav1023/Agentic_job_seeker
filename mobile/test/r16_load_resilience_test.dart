@@ -366,7 +366,7 @@ void main() {
       await runWith(
         tester,
         (_) async => throw const SocketLikeException('Failed host lookup'),
-        'Cannot reach server',
+        'Failed host lookup',
       );
     });
   });

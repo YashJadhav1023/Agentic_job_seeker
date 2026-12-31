@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -316,34 +317,56 @@ class _ShellState extends ConsumerState<_Shell> {
       return Scaffold(
         body: Row(
           children: [
-            SafeArea(
-              child: LayoutBuilder(
-                builder: (context, constraints) => SingleChildScrollView(
-                  child: ConstrainedBox(
-                    constraints: BoxConstraints(
-                      minHeight: constraints.maxHeight,
-                    ),
-                    child: IntrinsicHeight(
-                      child: NavigationRail(
-                        selectedIndex: shell.currentIndex,
-                        onDestinationSelected: select,
-                        extended: width >= 1120 && !largeText,
-                        labelType: width >= 1120 && !largeText
-                            ? NavigationRailLabelType.none
-                            : NavigationRailLabelType.all,
-                        leading: Padding(
-                          padding: EdgeInsets.symmetric(
-                            vertical: constraints.maxHeight < 520 ? s8 : s16,
-                          ),
-                          child: const NrBrandMark(),
+            // The rail's colour reaches the edges of the screen, also behind
+            // the system bars.
+            ColoredBox(
+              color: NrColors.of(context).card,
+              child: SafeArea(
+                child: LayoutBuilder(
+                  builder: (context, constraints) => SingleChildScrollView(
+                    child: ConstrainedBox(
+                      constraints: BoxConstraints(
+                        minHeight: constraints.maxHeight,
+                      ),
+                      child: IntrinsicHeight(
+                        child: NavigationRail(
+                          selectedIndex: shell.currentIndex,
+                          onDestinationSelected: select,
+                          extended: width >= 1120 && !largeText,
+                          labelType: width >= 1120 && !largeText
+                              ? NavigationRailLabelType.none
+                              : NavigationRailLabelType.all,
+                          // A phone on its side has room for the five names or
+                          // for the mark, not for both.
+                          leading: constraints.maxHeight < 440
+                              ? null
+                              : const Padding(
+                                  padding: EdgeInsets.symmetric(vertical: s16),
+                                  child: NrBrandMark(),
+                                ),
+                          destinations: [
+                            for (final (i, item) in nextRoleNavItems.indexed)
+                              NavigationRailDestination(
+                                icon: i == 2 && pending > 0
+                                    ? Stack(
+                                        clipBehavior: Clip.none,
+                                        children: [
+                                          LucideIcon(item.icon, size: s24),
+                                          Positioned(
+                                            top: -2,
+                                            right: -6,
+                                            child: Semantics(
+                                              label: 'Needs you',
+                                              child: const NrDot(),
+                                            ),
+                                          ),
+                                        ],
+                                      )
+                                    : LucideIcon(item.icon, size: s24),
+                                label: Text(item.label),
+                              ),
+                          ],
                         ),
-                        destinations: [
-                          for (final item in nextRoleNavItems)
-                            NavigationRailDestination(
-                              icon: LucideIcon(item.icon, size: s24),
-                              label: Text(item.label),
-                            ),
-                        ],
                       ),
                     ),
                   ),
@@ -362,7 +385,24 @@ class _ShellState extends ConsumerState<_Shell> {
       listenable: Listenable.merge([openSheets, _bars]),
       builder: (context, _) => Scaffold(
         extendBody: true,
-        body: shell,
+        // A page places its messages by the view padding, which knows nothing
+        // of the bar the page runs under.
+        body: Builder(
+          builder: (context) {
+            final media = MediaQuery.of(context);
+            return MediaQuery(
+              data: media.copyWith(
+                viewPadding: media.viewPadding.copyWith(
+                  bottom: math.max(
+                    media.viewPadding.bottom,
+                    media.padding.bottom,
+                  ),
+                ),
+              ),
+              child: shell,
+            );
+          },
+        ),
         bottomNavigationBar: onlyPage || _bars.hasActionBar
             ? null
             : openSheets.value > 0
@@ -466,6 +506,9 @@ class _JobSeekerAppState extends ConsumerState<JobSeekerApp> {
     super.initState();
     _lastRouteUri = _router.routerDelegate.currentConfiguration.uri;
     _router.routerDelegate.addListener(_onRouteChanged);
+    // Android 15 draws behind the system bars by itself. Older versions leave
+    // a white strip under the glass bar unless they are asked.
+    unawaited(SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge));
   }
 
   void _startAlerts() {
@@ -528,13 +571,16 @@ class _JobSeekerAppState extends ConsumerState<JobSeekerApp> {
       }
       return Directionality(
         textDirection: TextDirection.ltr,
-        child: ColoredBox(
-          // The saved theme is not known yet.
-          color: _opening.ground,
-          child: Center(
-            child: Text(
-              'Opening NextRole…',
-              style: NrType.title.style(color: _opening.button),
+        child: AnnotatedRegion<SystemUiOverlayStyle>(
+          value: nrOverlayStyle(Brightness.light),
+          child: ColoredBox(
+            // The saved theme is not known yet.
+            color: _opening.ground,
+            child: Center(
+              child: Text(
+                'Opening NextRole…',
+                style: NrType.title.style(color: _opening.button),
+              ),
             ),
           ),
         ),

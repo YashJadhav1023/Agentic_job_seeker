@@ -349,7 +349,10 @@ class _ToolRunScreenState extends ConsumerState<ToolRunScreen> {
     final description = practice == null
         ? t.plainDescription
         : t.plainDescription
-              .replaceAll(RegExp(r'\s*Practice mode is on by default[^.]*\.'), '')
+              .replaceAll(
+                RegExp(r'\s*Practice mode is on by default[^.]*\.'),
+                '',
+              )
               .trim();
     final small = nrType(
       context,
@@ -360,11 +363,7 @@ class _ToolRunScreenState extends ConsumerState<ToolRunScreen> {
       padding: const EdgeInsets.only(top: s8),
       child: Row(
         children: [
-          LucideIcon(
-            icon,
-            size: s16,
-            color: AppTheme.textSecondaryOf(context),
-          ),
+          LucideIcon(icon, size: s16, color: AppTheme.textSecondaryOf(context)),
           const SizedBox(width: s8),
           Expanded(child: Text(text, style: small)),
         ],
@@ -679,9 +678,11 @@ class _ToolRunScreenState extends ConsumerState<ToolRunScreen> {
                             }),
                           ),
                       ];
-                      final beside = SiteChoice.threeFit(context, box.maxWidth, [
-                        for (final id in sites) boardLabel(id),
-                      ]);
+                      final beside = SiteChoice.threeFit(
+                        context,
+                        box.maxWidth,
+                        [for (final id in sites) boardLabel(id)],
+                      );
                       return Flex(
                         direction: beside ? Axis.horizontal : Axis.vertical,
                         mainAxisSize: MainAxisSize.min,
@@ -812,7 +813,14 @@ class _ToolRunScreenState extends ConsumerState<ToolRunScreen> {
         notes: [
           if (emailCheck && res is Map && res['suppressed'] == true)
             'This address is on your do-not-email list.',
-          if (res is Map && res['note'] != null) '${res['note']}',
+          // The server's own note on a started task is written for programs
+          // ("stop with cancel_run"); it stays in the technical response.
+          if (r.runId != null && !r.isError)
+            res is Map && (res['queued'] == true || res['state'] == 'queued')
+                ? 'It starts by itself as soon as there is room.'
+                : 'It has started. You can follow it and stop it here.'
+          else if (res is Map && res['note'] != null)
+            '${res['note']}',
         ],
       ),
       const SizedBox(height: s16),
@@ -876,8 +884,10 @@ class _ToolRunScreenState extends ConsumerState<ToolRunScreen> {
     ];
   }
 
-  static Widget _next(Widget button) =>
-      Padding(padding: const EdgeInsets.only(bottom: s16), child: button);
+  static Widget _next(Widget button) => Padding(
+    padding: const EdgeInsets.only(bottom: s16),
+    child: button,
+  );
 }
 
 /// What came back, on a fill that says how it went.
@@ -996,7 +1006,9 @@ class BoardBar extends StatelessWidget {
         onSelected: (b) {
           if (b == _all) return onChanged(all ? <String>{} : boards.toSet());
           onChanged(
-            selected.contains(b) ? ({...selected}..remove(b)) : {...selected, b},
+            selected.contains(b)
+                ? ({...selected}..remove(b))
+                : {...selected, b},
           );
         },
       ),
@@ -1123,10 +1135,7 @@ class _AutopilotAccountsCard extends StatelessWidget {
     return NrSection(
       title: 'Linked accounts',
       child: ids.isEmpty
-          ? NrPartError(
-              'Your sign-ins could not be checked.',
-              onRetry: onRetry,
-            )
+          ? NrPartError('Your sign-ins could not be checked.', onRetry: onRetry)
           : NrGroup(
               children: [
                 for (final id in ids)

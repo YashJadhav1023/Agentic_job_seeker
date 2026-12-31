@@ -4,7 +4,8 @@ the employer would have received. On top of that:
   - what is reported must be true: "applied" only when the page was sent once, never "maybe sent" when the site refused
   - text nobody can see never reaches the owner's question (nor the AI, which gets the same question)
 KNOWN_* list the pages that fail today, with the number of the finding in reports/hunt-layouts. Strict: a page that works
-again fails the run until its line is removed. `--runxfail` shows the failures. LAYOUT_RESULTS=<file> keeps a line per page."""
+again fails the run until its line is removed. `--runxfail` shows the failures. With the five fix branches joined three lines of
+KNOWN_SERVER must go: site_says_already_applied, site_says_job_is_closed (work/forms), required_word_glued_to_the_label (work/answers). LAYOUT_RESULTS=<file> keeps a line per page."""
 import functools
 import http.server
 import json

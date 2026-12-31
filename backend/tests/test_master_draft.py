@@ -109,7 +109,7 @@ def test_draft_strips_contact_from_multifield_line_and_rejects_bad_dates():
 
 
 def test_verified_master_does_not_infer_foreign_work_rights_or_sponsorship():
-    from career_apply_decide import _target_countries, decide_question
+    from career_apply_decide import decide_question
     f = qa.facts({"applicant": {"master_prompt": "Current city: Pune", "location": {"country": "India"},
                                 "work_authorization": "Yes", "requires_sponsorship": "No"}})
     opts = ["Yes", "No"]
@@ -120,8 +120,10 @@ def test_verified_master_does_not_infer_foreign_work_rights_or_sponsorship():
         assert decide_question("Will you require sponsorship?", opts, f, {"location": loc}) is None, loc
     assert decide_question("Will you require sponsorship in Estonia?", opts, f) is None
     # "New Mexico" must not be misread as Mexico.
-    assert _target_countries("Will you require sponsorship?", {"location": "Albuquerque, New Mexico"}, {"mexico"}, True) == (set(), "")
-    assert _target_countries("Will you require sponsorship?", {"location": "New Mexico"}, {"mexico"}, True) == (set(), "")
+    mexican = dict(f, country="Mexico", work_auth="Yes", sponsorship="No")
+    assert decide_question("Will you require sponsorship?", opts, mexican, {"location": "Mexico City, Mexico"}) == "No"
+    for loc in ("Albuquerque, New Mexico", "New Mexico"):
+        assert decide_question("Will you require sponsorship?", opts, mexican, {"location": loc}) is None, loc
     # Empty F["country"] must stay unresolved for foreign/residence sponsorship and work authorization.
     no_country = qa.facts({"applicant": {"master_prompt": "Current city: Pune",
                                          "work_authorization": "Yes", "requires_sponsorship": "No"}})

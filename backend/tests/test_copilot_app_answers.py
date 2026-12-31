@@ -10,6 +10,7 @@ import copilot
 import core
 import form_qa
 from test_b81_funnel_copilot import _seed_job
+from test_copilot_filler import App
 
 URL = "https://boards.greenhouse.io/acme/jobs/4001"
 PROFILE = {"applicant": {"name": "Taylor Example"}}
@@ -60,7 +61,7 @@ def test_next_step_of_the_same_page_is_noticed_but_not_filled(page, job):
 
 
 def test_answers_given_on_the_page_are_no_longer_open(page, job):
-    load(page, '<label>First name<input id=a></label><label>Team size*<input id=c required></label>'
+    load(page, '<label>First name<input id=a></label><label>Last name<input></label><label>Team size*<input id=c required></label>'
                '<label>Resume<input type=file id=f></label>')
     question = run(page, copilot.payload(job)["js"])["questions"][0]
     seen = page.evaluate(PEEK)
@@ -72,7 +73,7 @@ def test_answers_given_on_the_page_are_no_longer_open(page, job):
 
 
 def test_saved_answers_are_reused_for_one_and_for_many_choices(page, job):
-    body = """<label>First name<input></label><label for=s>Shirt size*</label><select id=s required><option value="">Select</option><option>Small</option>
+    body = """<label>First name<input></label><label>Last name<input></label><label for=s>Shirt size*</label><select id=s required><option value="">Select</option><option>Small</option>
       <option>Large</option></select><fieldset><legend>Which clouds have you used?*</legend>
       <label><input type=checkbox name=cloud value=a>AWS</label><label><input type=checkbox name=cloud value=b>Azure, or similar</label>
       <label><input type=checkbox name=cloud value=c>GCP</label></fieldset>"""
@@ -85,7 +86,9 @@ def test_saved_answers_are_reused_for_one_and_for_many_choices(page, job):
     assert out["saved"] is True
     for js in (out["js"], copilot.payload(job)["js"]):  # now, and on the next form
         load(page, body)
-        assert run(page, js)["questions"] == []
+        app = App(page, job, PROFILE)
+        app.payload["js"] = js
+        assert app.tap()["questions"] == []
         assert page.input_value("#s") == "Large"
         assert page.evaluate("[...document.querySelectorAll('[name=cloud]')].map(c => c.checked)") == [True, True, False]
 

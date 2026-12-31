@@ -8,7 +8,7 @@ import career_apply_browser as cb
 import career_apply_js as js
 import page_reader_js as reader
 from conftest import launch_chromium
-from unusual_pages import CASES, KITS
+from unusual_pages import CASES, KITS, SHAPES
 
 
 @pytest.fixture(scope="module")
@@ -362,6 +362,30 @@ def test_a_mark_without_a_control_is_only_counted(page):
     page.evaluate("() => document.querySelector('input').setAttribute('data-ajs', 'e77')")
     page.evaluate(reader.INVENTORY_JS)
     assert page.evaluate(tags) == ["e77"]   # a measurement never renumbers what the filler is working on
+
+
+@pytest.mark.parametrize("case", SHAPES, ids=[c["id"] for c in SHAPES])
+def test_a_page_shape_is_described_completely(page, case):
+    page.set_content(case["html"])
+    at = page
+    if case.get("frame"):
+        page.wait_for_selector(f"iframe[name={case['frame']}]", state="attached")
+        at = page.frame(case["frame"])
+        at.wait_for_selector("input", state="attached")
+    if case.get("late"):
+        at.evaluate(reader.READER_JS)
+        at.evaluate(case["late"])
+    fields, offered, report = look(at), at.evaluate(js.COLLECT_JS), at.evaluate(reader.INVENTORY_JS)
+    key = lambda d: d.get("name") or d.get("id")  # noqa: E731
+    wanted = {name: (says[0], says[1], says[2] if len(says) > 2 else {}) for name, says in case["says"].items()}
+    assert {key(d) for d in offered} == {n for n, (_, _, more) in wanted.items() if n[0] != "?" and more.get("offer", True)}
+    for name, (question, need, more) in wanted.items():
+        d = next(d for d in fields if (d["question"] == name[1:] if name[0] == "?" else key(d) == name))
+        assert question[1:] in d["question"].lower() if question[0] == "~" else d["question"] == question
+        assert d["need"] in need.split("|"), (name, d["need"], d["need_why"])
+        got = {**d, "roles": [p["role"] for p in d["parts"]]}
+        assert {k: got.get(k) for k in more if k != "offer"} == {k: v for k, v in more.items() if k != "offer"}, name
+    assert [x["text"] for x in report["unmatched"]] == case["unmatched"] and report["error"] == ""
 
 
 def test_a_large_form_is_read_quickly(page):

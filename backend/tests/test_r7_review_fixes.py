@@ -5,6 +5,15 @@ from career_apply_decide import decide, decide_question
 from career_apply_fields import facts
 
 
+# The owner's rule (contract section 10, decision 3): outside the countries the profile names he may not work without a
+# sponsor. Without the rule nobody knows, and the question is asked.
+OUTSIDE = {"sponsorship_needed_outside_authorized_countries": True}
+
+
+def with_rule(f, expected="No"):
+    return dict(f, answer_rules=OUTSIDE) if expected == "No" else f
+
+
 def india_facts(**applicant):
     return facts({"applicant": {"work_authorization": "Yes", "requires_sponsorship": "No",
                                 "location": {"country": "India"}, **applicant}})
@@ -17,14 +26,16 @@ def test_pronoun_us_is_not_the_united_states():
     assert decide_question("Tell us: are you authorized to work in India?", [], f) == "Yes"
     # The country, written the usual ways, still counts.
     for wording in ("in the US", "in the U.S.", "in the USA", "in the United States", "in US"):
-        assert decide_question(f"Are you authorized to work {wording}?", ["Yes", "No"], f) == "No", wording
+        assert decide_question(f"Are you authorized to work {wording}?", ["Yes", "No"], with_rule(f)) == "No", wording
 
 
 def test_unknown_home_country_asks_instead_of_saying_no():
     # Possible issue 2: with no country in the profile the bot cannot know; it must not claim "No".
     f = facts({"applicant": {"work_authorization": "Yes", "requires_sponsorship": "No"}})
     assert decide_question("Are you authorized to work in Japan?", ["Yes", "No"], f) is None
-    assert decide_question("Are you authorized to work?", [], f) == "Yes"
+    # No country in the question, the posting or the profile: asked (contract section 10, decision 3), with one it is answered.
+    assert decide_question("Are you authorized to work?", [], f) is None
+    assert decide_question("Are you authorized to work?", [], india_facts(), {"location": "Pune, India"}) == "Yes"
 
 
 def test_past_employer_matches_without_legal_suffixes():
@@ -97,7 +108,7 @@ def test_residence_is_not_authorization(residence, authorization, answers):
         applicant["work_authorization"] = authorization
     f = facts({"applicant": applicant})
     for country, expected in answers.items():
-        assert decide_question(f"Are you authorized to work in {country}?", ["Yes", "No"], f) == expected, country
+        assert decide_question(f"Are you authorized to work in {country}?", ["Yes", "No"], with_rule(f, expected)) == expected, country
 
 
 def test_dated_authorization_is_not_current():
@@ -130,7 +141,7 @@ def test_unrecorded_language_never_claims_a_level():
     assert decide_question("Language skill (Japanese)", ["None", "Basic", "Fluent"], f) is None
     plain = india_facts(work_authorization="Authorized to work in India and the UK")
     assert decide_question("Are you legally authorized to work in the UK?", ["Yes", "No"], plain) == "Yes"
-    assert decide_question("Are you legally authorized to work in Japan?", ["Yes", "No"], plain) == "No"
+    assert decide_question("Are you legally authorized to work in Japan?", ["Yes", "No"], with_rule(plain)) == "No"
 
 
 def test_explicit_language_level_is_used():
@@ -147,7 +158,8 @@ def test_bare_us_in_the_profile_still_means_the_united_states():
     us_home = facts({"applicant": {"work_authorization": "Yes", "requires_sponsorship": "No",
                                    "location": {"country": "US"}}})
     assert decide_question(q, ["Yes", "No"], us_home) == "Yes"
-    assert decide_question("Are you authorized to work in Japan?", ["Yes", "No"], us_home) == "No"
+    assert decide_question("Are you authorized to work in Japan?", ["Yes", "No"], with_rule(us_home)) == "No"
+    assert decide_question("Are you authorized to work in Japan?", ["Yes", "No"], us_home) is None
 
 
 @pytest.mark.parametrize("label, attrs, expected", [
@@ -207,7 +219,8 @@ def test_review_data_consent_scope(label, action):
 @pytest.mark.parametrize("question, job, expected", [
     ("Are you legally authorized to work in the country where this position is based?", {"location": "Tokyo, Japan"}, "No"),
     ("Are you legally authorized to work in the country where this position is based?", {"location": "Pune, India"}, "Yes"),
-    ("Are you legally authorized to work in the country where this position is based?", {}, "Yes"),
+    # Nobody knows the country of the position: asked (contract section 10, decision 3).
+    ("Are you legally authorized to work in the country where this position is based?", {}, None),
     ("Are you authorized to work in Luxembourg?", {}, None),
     ("Are you authorized to work in Malta?", {}, None),
     ("Are you authorized to work in Iceland?", {}, None),
@@ -219,7 +232,7 @@ def test_review_data_consent_scope(label, action):
     ("Are you legally authorized to work?", {"location": "Atlanta, Georgia, United States"}, "No"),
 ])
 def test_r7_job_country_authorization(question, job, expected):
-    f = india_facts()
+    f = with_rule(india_facts(), expected)
     assert decide_question(question, ["Yes", "No"], f, job) == expected
     if expected is None:
         assert decide({"kind": "text", "label": question, "required": True}, f, job)[0] == "unresolved"
@@ -228,13 +241,14 @@ def test_r7_job_country_authorization(question, job, expected):
 def test_r7_sponsorship_with_full_time_preamble():
     f = dict(india_facts(), job_types=["Full Time"])
     q = "This is a full-time employment contract (not B2B). Do you require sponsorship?"
-    assert decide_question(q, ["Yes", "No"], f) == "No"
+    assert decide_question(q, ["Yes", "No"], f, {"location": "Pune, India"}) == "No"
+    assert decide_question(q, ["Yes", "No"], f) is None  # for which country? (contract section 10, decision 3)
 
 
 def test_r7_authorization_with_full_time_preamble():
     f = dict(india_facts(), job_types=["Full Time"])
     q = "This is a full-time employment contract (not B2B). Are you eligible to work in Japan?"
-    assert decide_question(q, ["Yes", "No"], f) == "No"
+    assert decide_question(q, ["Yes", "No"], with_rule(f)) == "No"
 
 
 @pytest.mark.parametrize("autocomplete", ["section-contact tel-country-code", "shipping tel-country-code"])
@@ -293,7 +307,7 @@ def test_r7_neutral_authorization_uses_final_location_part():
         ("Pune", "Yes"),
     ):
         job = {"location": location}
-        assert decide_question(question, ["Yes", "No"], f, job) == expected, location
+        assert decide_question(question, ["Yes", "No"], with_rule(f, expected), job) == expected, location
         if expected is None:
             assert decide({"kind": "text", "label": question, "required": True}, f, job)[0] == "unresolved"
 
@@ -338,7 +352,7 @@ def test_r7_named_unsupported_country_requires_an_answer(country):
 ])
 def test_r7_work_mode_in_job_location(location, expected):
     question = "Are you authorized to work?"
-    f = india_facts()
+    f = with_rule(india_facts(), expected)
     job = {"location": location}
     assert decide_question(question, ["Yes", "No"], f, job) == expected
     if expected is None:
@@ -377,5 +391,5 @@ def test_r7_residence_authorization_exclusion(wording, expected):
 ])
 def test_r7_full_time_lead_in_to_work_eligibility(asking_clause):
     question = f"If you are interested in a full-time position, {asking_clause}"
-    f = dict(india_facts(requires_sponsorship="No"), job_types=["Full Time"])
-    assert decide_question(question, ["Yes", "No"], f) == "No"
+    f = with_rule(dict(india_facts(requires_sponsorship="No"), job_types=["Full Time"]))
+    assert decide_question(question, ["Yes", "No"], f, {"location": "Pune, India"}) == "No"

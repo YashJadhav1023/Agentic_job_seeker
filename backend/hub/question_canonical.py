@@ -878,6 +878,51 @@ def _lookup_misspelled(text: str, language: str, vocabulary: _Vocabulary) -> tup
     return _lookup(fixed, vocabulary, (language,)).get(language, ""), corrections
 
 
+def _label_key(text: str) -> str:
+    """A label in the writing of data.IDENTITY_LABELS: letters and digits, one spelling of alef, no vowel signs of Arabic and
+    Hebrew, no spaces where a script does without them."""
+    out = re.sub("[\u0591-\u05c7\u064b-\u065f\u0670\u0640\"'\u05f3\u05f4]", "", re.sub("[\u0622\u0623\u0625\u0671]", "\u0627", unicodedata.normalize("NFC", _fold(_clean(text)))))
+    out = " ".join(_words(out.replace("-", " ")))
+    return re.sub(r" ?([\u1100-\u11ff\u3040-\u30ff\u3130-\u318f\u3400-\u9fff\uac00-\ud7af]) ?", r"\1", out)
+
+
+@lru_cache(maxsize=1)
+def _identity_table() -> dict:
+    """{label: (language, English)} of data.IDENTITY_LABELS."""
+    return {_label_key(label): (language, english) for english, rows in data.IDENTITY_LABELS.items() for language, labels in rows.items() for label in labels.split("|")}
+
+
+@lru_cache(maxsize=1)
+def _identity_around() -> list:
+    return [(language, re.compile(rf"(?:{before})?(.+?)(?:{after})?")) for language, (before, after) in data.IDENTITY_AROUND.items()]
+
+
+def _identity_label(label: str) -> str:
+    """English of a complete label for the applicant's own name, email or phone in another script; '' for anything else.
+    A label in two languages ('\uc774\ub984 (First name)') counts when both name the same thing; the English one is the narrower."""
+    table = _identity_table()
+
+    def read(text) -> tuple:
+        key = _label_key(text)
+        if key in table:
+            return table[key]
+        for language, rx in _identity_around():
+            if (m := rx.fullmatch(key)) and (hit := table.get(m[1].strip())) and (hit[0] == language or hit[0] in ("zh", "ja") and language in ("zh", "ja")):
+                return hit
+        return "", ""
+    language, english = read(label)
+    if english:
+        return english if language != "en" else ""
+    halves = [p.strip() for p in re.split(r"\s*[()|/]\s*", label) if p.strip()]
+    if len(halves) != 2:
+        return ""
+    (one, a), (other, b) = map(read, halves)
+    if not a or not b or (one == "en") == (other == "en"):
+        return ""
+    foreign, own = (a, b) if other == "en" else (b, a)
+    return own if foreign == own or foreign == "Full name" and own == "First name" and _label_key(halves[0] if other == "en" else halves[1]) in data.BARE_NAMES else ""
+
+
 # ------------------------------------------------------------------------------------------------ language
 _SCRIPTS = (("HIRAGANA", "ja"), ("KATAKANA", "ja"), ("HANGUL", "ko"), ("CJK", "zh"), ("DEVANAGARI", "hi"), ("ARABIC", "ar"), ("CYRILLIC", "ru"),
             ("GREEK", "el"), ("HEBREW", "he"), ("THAI", "th"), ("TAMIL", "ta"), ("TELUGU", "te"), ("BENGALI", "bn"), ("GUJARATI", "gu"),
@@ -1314,6 +1359,8 @@ def _segment(text: str, hint: str, company: str, vocabulary: _Vocabulary) -> Can
         repaired = {w for a, _ in english.corrections for w in _words(_fold(a))}
         if _english_share(english.text, vocabulary) == 1 and not (set(_words(_fold(label))) - repaired) & _foreign_words():
             return english
+    if script and len(label) < 60 and (known := _identity_label(label)):
+        return replace(base, text=known, language=script, source="table", confidence=0.95)  # a complete label, so nothing in it can deny or limit
     if script and len(label) < 30:
         import question_english
         if known := question_english.english(label):

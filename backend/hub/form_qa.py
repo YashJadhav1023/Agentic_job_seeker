@@ -157,7 +157,7 @@ def is_semantic_eligible(question: str, intent_name: str = "") -> bool:
     return bool(question and not is_sensitive(question, intent_name) and not _CONTEXTUAL.search(question))
 
 
-_TELL_US_RX = re.compile(r"^\s*(?:please )?tell us(?: briefly)? about\b", re.I)
+_TELL_US_RX = re.compile(r"^\s*(?:please )?tell us(?: briefly)? about\b|^\s*(?:please )?tell us (?=your\b)", re.I)
 
 
 def guards_pass(query: str, candidate_question: str, query_scope: str, candidate_scope: str) -> bool:
@@ -427,13 +427,30 @@ def canonical_question(question: str) -> tuple | None:
 _ONE_WORD_FACTS = {"school", "university", "college", "degree", "discipline", "major", "specialization", "specialisation"}
 
 
+# The lists below know single words ("team", "certified", "rate"). In these phrases the word is about his own past and present,
+# not about the employer who asks, a declaration or an amount of money.
+_HIS_OWN = r"(?:last|previous|current|latest|most recent|first|biggest|largest)"
+_HIS_OWN_RX = re.compile(
+    rf"\b(?:(?:your|you are in a) {_HIS_OWN} (?:project|team|client)s?\b|{_HIS_OWN} team (?:that |which )?you(?: have|'ve)? (?:ever )?(?:led|managed|supervised)\b|"
+    rf"start date (?:of|in|at) your {_HIS_OWN}\b|ever worked (?:remotely|from home)\b|up[ -]to[ -]date\b|rate your\b|home office\b|"
+    r"manag(?:e|ed|ing) (?:a |the |any |your )?budgets?\b|earned (?=(?:a|an|any|your) [\w' ]{0,30}degree))", re.I)
+_CREDENTIAL_RX = re.compile(r"\b(?:certified|certifications?|certificates?)\b", re.I)
+_CREDENTIAL_ASKED_RX = re.compile(r"^(?:are you|(?:do|did) you (?:have|hold|possess|earn|obtain)|have you (?:earned|obtained|completed)|what|which|please (?:list|name)|list|name|(?:your )?(?:professional )?certifications?\b)"
+                                  r"(?!.*\b(?:that|to work|we|us|our|this|these|required|true|correct|accurate|complete)\b)", re.I)
+
+
+def _without_own_matters(question: str) -> str:
+    text = _HIS_OWN_RX.sub(" own ", str(question or ""))
+    return _CREDENTIAL_RX.sub("credential", text) if _CREDENTIAL_ASKED_RX.search(text.strip()) else text
+
+
 @lru_cache(maxsize=8192)
 def is_portable(question: str, company: str = "", answer: str = "") -> bool:
     """True when the question is about the candidate alone, so an answer given to one employer holds for another."""
     from career_apply_decide import _COMPANY_NOISE_RX, fold
-    plain = fold(question)
-    if (not is_semantic_eligible(question) or is_location_dependent(question) or _POSTING_RX.search(plain)
-            or _MONEY_RX.search(str(question))):
+    plain, rest = fold(question), _without_own_matters(question)
+    if (not is_semantic_eligible(rest) or is_location_dependent(question) or _POSTING_RX.search(fold(rest))
+            or _MONEY_RX.search(rest)):
         return False
     names = {w for w in _COMPANY_NOISE_RX.sub(" ", fold(company)).split() if len(w) > 2}
     return not names & set(plain.split()) and not names & set(fold(answer).split())

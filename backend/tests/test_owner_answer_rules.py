@@ -104,3 +104,18 @@ def test_another_licence_is_no_driving_licence(line):
 
 def test_two_lines_that_disagree_give_no_fact():
     assert facts.parse_master_facts("Driving licence: Yes\nValid driving license: No")[0]["driving_licence"] is None
+
+
+def test_the_app_drafts_follow_the_stored_rules_and_facts(profile, monkeypatch):
+    import llm
+    import master_profile_qa
+    monkeypatch.setattr(llm, "available", lambda *a: (False, "off"))
+    data = {"applicant": {"name": "Asha Rao", "experience_years": 3, "master_prompt": "Driving licence: Yes"}, "experience": {"current_title": "DevOps Engineer"}}
+    job = {"company": "Acme", "title": "DevOps Engineer", "location": "Pune, India"}
+
+    def said(question, options=(), **more):
+        found, = master_profile_qa.answer_questions([{"question": question, "kind": "radio" if options else "text", "options": list(options)}], profile={**data, **more}, job=job)
+        return found["answer"]
+    relevant = "How many years of relevant work experience do you have?"
+    assert not said(relevant) and not said(relevant, answer_rules={RULES[0]: False}) and said(relevant, answer_rules={RULES[0]: True}) == "3"
+    assert said("Do you have a driving licence?", YN) == "Yes" and not said("Driving licence number")

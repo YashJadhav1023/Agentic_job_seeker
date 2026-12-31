@@ -67,6 +67,25 @@ def _selected(loc) -> str:
         return ""
 
 
+def _chips(scope, loc):
+    """The chosen values of this search prompt, as elements."""
+    return loc.locator('xpath=ancestor::*[position()<=4][descendant::*[@data-automation-id="selectedItem"]][1]').locator('[data-automation-id="selectedItem"]')
+
+
+def _drop_chip(scope, loc) -> bool:
+    """Take the one chosen value out, so that ours can be chosen."""
+    try:
+        chips = _chips(scope, loc)
+        remove = chips.locator('[data-automation-id="DELETE_charm"]')
+        if chips.count() != 1 or remove.count() != 1:
+            return False
+        remove.click(timeout=3000)
+        kit.pause(scope, 300)
+        return not _selected(loc)
+    except Exception:  # noqa: BLE001
+        return False
+
+
 def pending_step(scope) -> str:
     """Only an explicitly numbered, non-final Workday step can reject a Next click."""
     active = _step(scope).partition(" :: ")[0].strip()
@@ -198,17 +217,6 @@ def national_phone_fields(scope, descs, facts):
     return True
 
 
-def _fill_if_empty(scope, element_id: str, value) -> None:
-    """log-apply fillIf: a known Workday id the generic labels miss (postal code)."""
-    loc = scope.locator(f'[id="{element_id}"]')
-    try:
-        if value and loc.count() and not loc.first.input_value():
-            loc.first.fill(str(value), timeout=6000)
-            kit.mark(loc.first)
-    except Exception:  # noqa: BLE001
-        pass
-
-
 def _prompt_search(w: dict, F: dict):
     """What to type into a search prompt so the right leaf shows; None = open the list without typing."""
     b = w["id"] + " " + w["label"]
@@ -220,6 +228,10 @@ def _prompt_search(w: dict, F: dict):
     if it == "branch":
         return F.get("branch") or None
     return None
+
+
+def _is_source(w: dict) -> bool:
+    return bool(re.search(r"how did you (?:hear|find|learn)|source--source", w["id"] + " " + w["label"], re.I))
 
 
 def _alt_labels(w: dict) -> tuple:
@@ -265,7 +277,7 @@ def _source_selection(scope, loc, opts, aliases, facts, missing_options, path=()
     # the path without replacing "Job Board" with a portal name.
     question = "Which application source under " + " / ".join(path) + "?"
     missing_options[question] = choices
-    saved = (facts.get("qa") or {}).get(form_qa.answer_key(question))
+    saved = form_qa.saved(facts, question)
     if not saved or not any(form_qa.key(o) == form_qa.key(saved) for o in choices):
         return question
     result = _source_selection(scope, loc, children, {form_qa.key(saved)}, facts, missing_options, path)
@@ -276,7 +288,7 @@ def _source_prompt(scope, loc, w, F, job, missing_options):
     """Use the owner's answer for this employer, then the profile's source, then the job origin."""
     import form_qa
     label = w["label"]
-    saved = (F.get("qa") or {}).get(form_qa.answer_key(label))
+    saved = form_qa.saved(F, kit.text_field(w), job)
     source = str(saved or F.get("how_did_you_hear") or "").strip()
     if not source:
         origin = norm(job.get("source") or job.get("application_method"))
@@ -336,6 +348,17 @@ def _saved_start_date(answer):
     return parts if date.fromisoformat("-".join(parts)) >= date.today() else None
 
 
+def _saved_date(raw) -> dict:
+    """{"Year": "2021", "Month": "05"}: the parts a date he answered for a past role or school has; {} when it is unclear."""
+    m = re.fullmatch(r"(?:(\d{1,2})[/.-])?(\d{4})|(\d{4})-(\d{1,2})(?:-(\d{1,2}))?", str(raw or "").strip())
+    if not m:
+        return {}
+    month, day = m[1] or m[4], m[5]
+    if month and not 1 <= int(month) <= 12 or day and not 1 <= int(day) <= 31:
+        return {}
+    return {"Year": m[2] or m[3], **({"Month": f"{int(month):02d}"} if month else {}), **({"Day": f"{int(day):02d}"} if day else {})}
+
+
 def _date_part(w: dict) -> str:
     section = re.search(r"dateSection(Month|Day|Year)", w.get("section") or w["id"])
     return section[1] if section else ""
@@ -354,14 +377,14 @@ def _same_date_part(actual: str, expected: str) -> bool:
     return a == b
 
 
-def _date_value(w: dict, F: dict) -> str:
+def _date_value(w: dict, F: dict, job: dict | None = None) -> str:
     """Value for one date-section input (Month / Day / Year), or "" when the profile does not know it."""
     b = w["id"] + " " + w["label"]
     part = _date_part(w)
+    import form_qa
     if re.search(r"(?:start|joining|available).{0,20}date|date.{0,20}(?:start|join|available)|earliestStart|availableFrom", b, re.I) \
             and not re.search(r"birth|end|attended|workExperience|education|school|employ|previous|prior", b, re.I):
-        import form_qa
-        saved = (F.get("qa") or {}).get(form_qa.answer_key(w["label"]))
+        saved = form_qa.saved(F, kit.text_field(w), job)
         parts = _saved_start_date(saved) if saved else kit.start_date_parts(F, bool(w.get("required")))
         return dict(zip(("Year", "Month", "Day"), parts)).get(part, "") if parts else ""
     today = date.today()
@@ -369,7 +392,7 @@ def _date_value(w: dict, F: dict) -> str:
         return {"Month": f"{today.month:02d}", "Day": f"{today.day:02d}", "Year": str(today.year)}.get(part, "")
     if re.search(r"lastYearAttended|graduat", b, re.I) and part == "Year":
         return str(F.get("grad_year") or "")
-    return ""
+    return _saved_date(form_qa.saved(F, kit.text_field(w), job)).get(part, "")
 
 
 def _prefilled_signature_ok(sig_parts: dict, today: date) -> bool:
@@ -394,7 +417,13 @@ def _fill_date_section(scope, loc, value):
     # miss or focus a sibling. Type only with verified focus, then read back.
     try:
         loc.focus(timeout=2000)
-        if not loc.evaluate("e => e === document.activeElement && !e.readOnly && !e.disabled && !e.value"):
+        ready = "e => e === document.activeElement && !e.readOnly && !e.disabled"
+        if not loc.evaluate(ready):
+            return False
+        if loc.input_value(timeout=1500):  # another value stands there: ours replaces it
+            kit.keyboard(scope).press("Control+A")
+            kit.keyboard(scope).press("Backspace")
+        if not loc.evaluate(ready + " && !e.value"):
             return False
         kit.keyboard(scope).type(value, delay=125)
         kit.pause(scope, 300)
@@ -464,24 +493,26 @@ def prepare(kind, scope, F: dict, job: dict, ask=None) -> list:
     missing = []
     missing_options = job.setdefault("_missing_options", {})
     step = _step(scope)
-    _fill_if_empty(scope, "address--postalCode", F.get("postal_code"))
 
     # listbox buttons: Country, Phone Device Type, Degree, every "Select One" question
     for w in kit.widgets(scope, 'button[aria-haspopup=listbox]'):
         loc = kit.at(scope, w)
-        if w["value"] and not kit.PLACEHOLDER_RX.match(w["value"]):
+        shown = "" if kit.PLACEHOLDER_RX.match(w["value"]) else w["value"]
+        if shown and kit.confirmed(w["label"], shown, w["required"], F, job, _alt_labels(w), **w["where"]):
             kit.mark(loc)
             continue
 
-        def chosen(loc=loc):
+        def holds(loc=loc):
             try:
-                v = loc.inner_text(timeout=2000).strip()
+                return loc.inner_text(timeout=2000).strip()
             except Exception:  # noqa: BLE001
-                return False
-            return bool(v) and not kit.PLACEHOLDER_RX.match(v)
+                return ""
+
+        def chosen(holds=holds):
+            return bool(holds()) and not kit.PLACEHOLDER_RX.match(holds())
         ok = kit.choose(scope, loc, w["label"], w["required"], F, job, ask, alt_labels=_alt_labels(w),
-                        verify=chosen, missing_options=missing_options)
-        if not ok and w["required"]:
+                        verify=None if shown else chosen, holds=holds if shown else None, missing_options=missing_options, **w["where"])
+        if not ok and (w["required"] or shown):
             missing.append(w["label"])
         else:
             kit.mark(loc)
@@ -492,11 +523,20 @@ def prepare(kind, scope, F: dict, job: dict, ask=None) -> list:
         if w["id"].endswith("countryPhoneCode") and _align_phone_code(scope, w, F):
             kit.mark(loc)
             continue
-        if _selected(loc):
-            kit.mark(loc)
-            continue
+        shown = _selected(loc)
+        if shown:
+            try:
+                chips = _chips(scope, loc).all_inner_texts() or [shown]
+            except Exception:  # noqa: BLE001
+                chips = [shown]
+            if all(kit.confirmed(w["label"], c.strip(), w["required"], F, job, _alt_labels(w), **w["where"]) for c in chips):
+                kit.mark(loc)
+                continue
+            if not _drop_chip(scope, loc):
+                missing.append(w["label"])
+                continue
         typed = _prompt_search(w, F)
-        if re.search(r"how did you (?:hear|find|learn)|source--source", w["id"] + " " + w["label"], re.I):
+        if _is_source(w):
             ok = _source_prompt(scope, loc, w, F, job, missing_options)
             if isinstance(ok, str):
                 if w["required"]:
@@ -505,7 +545,7 @@ def prepare(kind, scope, F: dict, job: dict, ask=None) -> list:
         else:
             ok = kit.choose(scope, loc, w["label"], w["required"], F, job, ask, typed=typed, enter=bool(typed),
                             alt_labels=_alt_labels(w), depth=3, verify=lambda loc=loc: bool(_selected(loc)),
-                            missing_options=missing_options)
+                            missing_options=missing_options, **w["where"])
         if not ok and w["required"]:
             missing.append(w["label"])
         else:
@@ -531,7 +571,7 @@ def prepare(kind, scope, F: dict, job: dict, ask=None) -> list:
         ready_dates.append((w, loc))
     today = date.today()
     for w, loc in ready_dates:
-        value = _date_value(w, F)
+        value = _date_value(w, F, job)
         if w["value"]:
             if _is_signature_date(w):
                 sig_parts = sig_groups.get(norm(w["label"] or "date"), {})
@@ -539,6 +579,10 @@ def prepare(kind, scope, F: dict, job: dict, ask=None) -> list:
                     missing.append(w["label"] or "date")
                     continue
             elif value and not _same_date_part(w["value"], value):
+                if not _fill_date_section(scope, loc, value):  # the date we know replaces another one
+                    missing.append(w["label"] or "date")
+                    continue
+            elif not value and w["required"]:  # nobody confirmed the date the form shows
                 missing.append(w["label"] or "date")
                 continue
         elif value:
@@ -550,17 +594,9 @@ def prepare(kind, scope, F: dict, job: dict, ask=None) -> list:
             continue
         kit.mark(loc)
 
-    # My Experience: resume and the company of an already open work-experience block
+    # My Experience: the resume. The boxes of each employer and school are plain fields of their own entry.
     if re.search(r"experience", step, re.I):
         _upload_resume(scope, F)
-        for w in kit.widgets(scope, 'input[id$="--companyName"]'):
-            loc = kit.at(scope, w)
-            if not w["value"] and F.get("company"):
-                try:
-                    loc.fill(F["company"], timeout=6000)
-                except Exception:  # noqa: BLE001
-                    pass
-            kit.mark(loc)
 
     if re.search(r"self.?identify|disabilit", step, re.I):
         _decline_self_identify(scope)

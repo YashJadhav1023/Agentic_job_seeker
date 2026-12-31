@@ -873,6 +873,7 @@ def _plain_question(question: str) -> str:
     q = re.sub(r"^where (?:are|do) you (?:currently|presently|now) (?:based|located|live|living|reside|residing)\b", "Current location", q, flags=re.I)
     q = re.sub(r"^how many days (?:do|will|would) you (?:need|take|require) (?:to|before you can) join\b.*", "Notice period in days", q, flags=re.I)
     q = re.sub(r"^(?:what|how much) (salary|compensation|ctc|pay) (?:are|do|would) you (?:be )?expect(?:ing)?\b", r"Expected \1", q, flags=re.I)
+    q = re.sub(r"^willing(?:ness)? to travel\s*(?:\((?:in )?(?:%|percent(?:age)?)\)|,?\s*in (?:%|percent(?:age)?))[?*: ]*$", "Percentage of travel", q, flags=re.I)
     # How many days of the week are on site does not change whether he works on site at all.
     q = re.sub(r"\b(on.?site|hybrid|(?:from|in) (?:the|our) office)(?: for)? (?:\d|one|two|three|four|five)(?: (?:to|-) \d)? days? (?:a|per|each|every) week\b", r"\1", q, flags=re.I)
     language = re.fullmatch(r"(?:(?:please )?rate |what is )?(?:your )?(?:level of )?([a-z]+) (?:language )?(?:proficiency|fluency)(?: level)?[ ?:*]*", q, re.I)
@@ -998,7 +999,9 @@ def _local_answer(q: dict, candidate: dict, job: dict) -> dict | None:
         return None
     threshold = skill_threshold(label)
     skill = threshold[0] if threshold else skill_question(label) or month_skill(label)
-    answer = decide_question(label, options, candidate, job)
+    # The profile was read above, through fact_for. Here only his own saved answer is written the way this field takes it:
+    # rules that look for a word would give his own name for "Father's name".
+    answer = decide_question(label, options, {**facts({}), "qa": candidate.get("qa") or {}, "qa_context": candidate.get("qa_context") or {}}, job) if own else None
     if skill and answer is None:
         if skill in candidate["skill_years"] and candidate["skill_years"][skill] is None:
             reason = f"Your Master Profile gives different durations for {skill.upper()}. Keep one duration and try again."
@@ -1113,6 +1116,10 @@ def _answer_english(
     results: dict[str, dict[str, Any]] = {}
     eligible: list[dict[str, Any]] = []
     candidate = facts({**prof, "applicant": {**(prof.get("applicant") or {}), "master_prompt": mp}})
+    import master_profile_facts
+    candidate["answer_rules"] = master_profile_facts.answer_rules(prof)
+    if candidate.get("driving_licence") is None:
+        candidate["driving_licence"] = master_profile_facts.parse_master_facts(mp)[0].get("driving_licence")
     candidate["qa"] = form_qa.answers(str(job_info.get("company") or ""), location=str(job_info.get("location") or ""))
     # The worker already has resume text. Read it at most once here, only for a missing skill duration.
     for q in normalized:

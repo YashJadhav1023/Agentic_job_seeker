@@ -28,10 +28,16 @@ class _Handler(http.server.BaseHTTPRequestHandler):
 
     def _answer(self, body: bytes):
         path = self.path.split("?")[0]
-        status, text, delay = self.server.routes.get(path, (200, "{}", 0))
         self.server.seen.append((self.command, self.path, body.decode("utf-8", "replace")))
+        route = self.server.routes.get(path, (200, "{}", 0))
+        status, text, delay, *headers = route(self) if callable(route) else route
         time.sleep(delay)
+        if not status:  # the line is cut
+            self.close_connection = True
+            return
         self.send_response(status)
+        for name, value in (headers[0] if headers else {}).items():
+            self.send_header(name, value)
         self.send_header("content-type", "text/javascript" if path.endswith(".js") else "text/html; charset=utf-8")
         self.end_headers()
         self.wfile.write(text.encode())
@@ -66,7 +72,7 @@ def site(browser, tmp_path, monkeypatch, F):  # noqa: F811
         srv.seen = []
         ctx = browser.new_context()
         try:
-            ctx.route("**/*", lambda r: r.continue_() if r.request.url.startswith("http://127.0.0.1:") else r.abort())
+            ctx.route("**/*", lambda r: r.continue_() if r.request.url.startswith(("http://127.0.0.1:", "http://localhost:")) else r.abort())
             res = ca.apply_one(ctx, {"id": 91, "url": f"http://127.0.0.1:{srv.server_address[1]}/form.html", "title": "DevOps Engineer",
                                      "company": "Acme"}, facts or F, dry, platform=platform, shot_dir=tmp_path / "shots",
                                step_pause_ms=PAUSE_MS, **kw)

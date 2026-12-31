@@ -13,6 +13,7 @@ import time
 
 from career_apply_blanks import HELD_JS, SKIP_ATTR  # career_apply_js.COLLECT_JS ignores controls carrying it
 from career_apply_decide import decide
+import page_reader_js
 
 PLACEHOLDER_RX = re.compile(r"^(select( one)?|choose|please select|--|—|search)\b", re.I)
 
@@ -51,17 +52,22 @@ _LAB_JS = r"""
     || /\brequired\b/i.test(e.getAttribute('aria-label') || '') || e.hasAttribute('data-ajs-required');
 """
 
+# The page reader says what a control asks, in which section and entry it stands and whether it must be answered. A widget
+# it does not list (it is part of a control the reader knows as a whole) is read by its label alone.
 WIDGETS_JS = r"""([sel, hiddenOk]) => {""" + _VIS + IS_REQ_JS + r"""
 """ + _LAB_JS + r"""
+  const known = new Map();
+  try { for (const [e, box, d] of (""" + page_reader_js.script(True, "offered.map(c => [c.el, c.box, c.d])", tag=False) + r""")()) { known.set(e, d); if (box && !known.has(box)) known.set(box, d); } } catch (e) {}
   const out = [];
   for (const e of document.querySelectorAll(sel)) {
     if (e.closest('[data-ajs-skip]') || e.closest('.iti') || (!hiddenOk && !vis(e))) continue;
     const k = 'w' + Math.random().toString(36).slice(2, 10);
     e.setAttribute('data-ajs-w', k);
-    const [labText, labEl] = lab(e), label = labText.slice(0, 300);
+    const [labText, labEl] = lab(e), label = labText.slice(0, 300), d = known.get(e);
     out.push({k, id: e.id || '', name: e.name || '', tag: e.tagName.toLowerCase(), label,
       value: e.tagName === 'BUTTON' ? txt(e) : (e.value || ''),
-      required: needed(e, label, labEl)});
+      required: needed(e, label, labEl) || !!d && d.need === 'yes',
+      where: d ? {section: d.section || '', entry: d.entry || 0, parent: d.parent || '', hint: d.hint || '', origin: d.origin || ''} : {}});
   }
   return out;
 }"""
@@ -173,32 +179,46 @@ def click_option(scope, text: str) -> bool:
 
 
 def first_match(opts: list, patterns: list):
-    """First option matching the first pattern that matches any option (log-apply firstMatch)."""
+    """The one option matching the first pattern that matches any option; None when several match it (never the first of them)."""
     for src in patterns:
         try:
             rx = re.compile(src, re.I)
         except re.error:
             continue
-        hit = next((o for o in opts if rx.search(o)), None)
-        if hit:
-            return hit
+        hits = [o for o in opts if rx.search(o)]
+        if hits:
+            return hits[0] if len(hits) == 1 else None
     return None
 
 
-def desc(label: str, opts: list, required: bool, kind: str = "select") -> dict:
-    """A field description in career_apply_js.COLLECT_JS's shape, so decide() reads it like any other field."""
+def desc(label: str, opts: list, required: bool, kind: str = "select", **where) -> dict:
+    """A field description in career_apply_js.COLLECT_JS's shape, so decide() reads it like any other field.
+    `where`: the section, entry or id of the control, when they are known."""
     return {"kind": kind, "type": kind, "label": label, "name": "", "id": "", "autocomplete": "", "required": bool(required),
             "value": "", "checked": False, "maxlength": 0, "role": "", "i": "",
-            "options": [{"text": o, "value": o, "placeholder": bool(PLACEHOLDER_RX.match(o))} for o in opts]}
+            "options": [{"text": o, "value": o, "placeholder": bool(PLACEHOLDER_RX.match(o))} for o in opts], **where}
 
 
-def answer(label: str, opts: list, required: bool, F: dict, job: dict, ask=None, alt_labels=(), kind: str = "select"):
+def answer(label: str, opts: list, required: bool, F: dict, job: dict, ask=None, alt_labels=(), kind: str = "select", **where):
     """Index into opts that decide() picks for this question, or None (no guessing)."""
     for lab in (label, *alt_labels):
-        act, val, _ = decide(desc(lab, opts, required, kind), F, job, ask)
+        act, val, _ = decide(desc(lab, opts, required, kind, **where), F, job, ask)
         if act in ("select", "choose") and isinstance(val, int) and 0 <= val < len(opts):
             return val
     return None
+
+
+def text_field(w: dict) -> dict:
+    """A widget as an empty text box: what decide() would write there is our answer, whatever the site offers to choose."""
+    return desc(w["label"], [], bool(w.get("required")), "text", **{**(w.get("where") or {}), "name": w.get("name") or "", "id": w.get("id") or ""})
+
+
+def confirmed(label: str, shown: str, required: bool, F: dict, job: dict, alt_labels=(), **where) -> bool:
+    """Is the value a control already shows our answer? A value on the page is a claim of the site, not an answer."""
+    # The chosen value stands beside the control as text of its own: it is no explanation of the question.
+    hint = " | ".join(h for h in str(where.get("hint") or "").split(" | ") if h.strip().casefold() != shown.strip().casefold())
+    field = dict(desc(label, [shown], required, **{**where, "hint": hint}), value=shown)
+    return any(decide(dict(field, label=lab), F, job)[0] == "skip" for lab in (label, *alt_labels))
 
 
 def open_list(scope, loc, typed: str | None = None, enter: bool = False, wait_ms: int = 2500) -> list:
@@ -224,9 +244,10 @@ def open_list(scope, loc, typed: str | None = None, enter: bool = False, wait_ms
 
 
 def choose(scope, loc, label: str, required: bool, F: dict, job: dict, ask=None, typed: str | None = None, enter: bool = False,
-           alt_labels=(), depth: int = 1, verify=None, missing_options=None) -> bool:
+           alt_labels=(), depth: int = 1, verify=None, missing_options=None, holds=None, **where) -> bool:
     """Open the widget, let decide() pick one of its options, click it. depth > 1 follows drill-down lists (Workday
-    prompts: "Job Board" -> "LinkedIn"). verify() -> bool confirms the widget now holds a value."""
+    prompts: "Job Board" -> "LinkedIn"). verify() -> bool confirms the widget now holds a value. holds() -> its text now:
+    for a widget that showed another value before, only the chosen option itself counts."""
     try:
         opts = open_list(scope, loc, typed, enter)
         for _ in range(depth):
@@ -234,10 +255,12 @@ def choose(scope, loc, label: str, required: bool, F: dict, job: dict, ask=None,
                 break
             if missing_options is not None:
                 missing_options[label] = opts
-            i = answer(label, opts, required, F, job, ask, alt_labels)
+            i = answer(label, opts, required, F, job, ask, alt_labels, **where)
             if i is None or not click_option(scope, opts[i]):
                 break
             pause(scope, 600)
+            if holds is not None:
+                return " ".join(str(holds() or "").split()).casefold() == " ".join(opts[i].split()).casefold()
             if verify is None or verify():
                 return True
             opts = options(scope)

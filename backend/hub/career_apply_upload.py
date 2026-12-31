@@ -7,6 +7,7 @@ again before the bot moves on and filled again when it is gone, a bounded number
 from __future__ import annotations
 
 import base64
+import json
 import re
 import time
 from pathlib import Path
@@ -161,6 +162,7 @@ class _Traffic:
 
     def __init__(self, page):
         self.page, self.files, self.other, self.ok, self.status, self.failed = page, [], [], False, 0, ""
+        self.replies = []
         self._hooks = [("request", self._start), ("response", self._answer), ("requestfinished", self._end), ("requestfailed", self._fail)]
         for event, fn in self._hooks:
             try:
@@ -194,8 +196,30 @@ class _Traffic:
             if (response.request.method, response.url) in self.files:
                 self.status = response.status
                 self.ok = self.ok or response.status < 400
+                self.replies.append(response)
         except Exception:  # noqa: BLE001
             pass
+
+    def refusal(self) -> str:
+        """The server took the request and its answer still says that the file was not accepted ({"ok": false, "error": ...})."""
+        said = []
+        for response in self.replies:
+            if response.status >= 400:
+                continue
+            try:
+                body = json.loads(response.text()[:20_000])
+            except Exception:  # noqa: BLE001 - no JSON, or the page has moved on
+                return ""
+            if not isinstance(body, dict):
+                return ""
+            body = {str(k).casefold(): v for k, v in body.items()}
+            error = next((body[k] for k in ("error", "errors", "errormessage", "error_message") if body.get(k)), None)
+            if error is None and not any(body.get(k) is False for k in ("ok", "success", "succeeded", "valid", "uploaded")) \
+                    and str(body.get("status")).casefold() not in ("error", "failed", "failure", "rejected"):
+                return ""  # one good answer is enough
+            text = error if isinstance(error, str) else body.get("message") if isinstance(body.get("message"), str) else ""
+            said.append(" ".join(text.split())[:120] or "the file was not accepted")
+        return said[-1] if said else ""
 
     def _fail(self, r):
         try:
@@ -294,6 +318,10 @@ def attach(scope, d: dict, path, why: dict | None = None) -> bool:
         return False
     allow_box = not cb._box_shows(scope, name)
     traffic = _Traffic(page)
+    from career_apply_blanks import traffic_of
+    whole = traffic_of(page)
+    if whole is not None:
+        whole.attaching = True
 
     def refused(now) -> str:
         fresh = [p for p in now.get("problems") or [] if p not in before["problems"]] if "problems" in before else []
@@ -348,6 +376,8 @@ def attach(scope, d: dict, path, why: dict | None = None) -> bool:
             problem = f"the upload did not finish within {(time.monotonic() - start):.0f} seconds"
         elif not problem and traffic.failed and not traffic.ok and not holds():
             problem = f"the upload was cut off ({traffic.failed})"
+        elif not problem and traffic.ok and not holds() and (said := traffic.refusal()):
+            problem = f'the site answered the upload with "{said}"'
         if problem:
             why["reason"] = problem
             return None
@@ -390,6 +420,9 @@ def attach(scope, d: dict, path, why: dict | None = None) -> bool:
         raise
     finally:
         traffic.close()
+        d["named_on_page"] = (_state(scope, name).get("count") or 0) > (before.get("count") or 0)
+        if whole is not None:
+            whole.attaching = False
 
 
 # A resume input that is still switched off: the scan of the form leaves it out, so it must not be forgotten.
@@ -601,7 +634,7 @@ class FormState:
         slot["ok" if ok else "failed"] += 1
         if ok:
             slot["at"] = self.last_upload = time.monotonic()
-        slot.update(path=str(path), desc=d, problems=d.get("upload_problems"))
+        slot.update(path=str(path), desc=d, problems=d.get("upload_problems"), named=bool(ok and d.get("named_on_page")))
 
     def turn(self, scope, d, path) -> str:
         """"go", "held" (the page still shows the file), "failed" (this slot refused it) or "dropped" (twice taken, gone)."""
@@ -612,7 +645,9 @@ class FormState:
         if not slot:
             return "go"
         if slot["ok"]:
-            now = {} if d.get("uploaded") or d.get("resume_done") and not _copied(scope, d) else _state(scope, name)
+            # A slot that showed the file's name must go on showing it; one that never did is trusted once.
+            sure = d.get("uploaded") or d.get("resume_done") and not _copied(scope, d) and not slot.get("named")
+            now = {} if sure else _state(scope, name)
             if not now or now.get("count") or now.get("done"):
                 return "held"
             return "go" if slot["ok"] < MAX_UPLOADS else "dropped"
@@ -708,16 +743,31 @@ _OLD_RESUME_JS = r"""() => {
   const leaves = [...document.querySelectorAll('span,a,div,p,li,td,label,strong,b,button,h4,h5')].filter(e => seen(e) && names(e)
     && ![...e.children].some(c => seen(c) && names(c)) && !e.closest('nav,header,footer,[data-ajs-li-resume]'));
   const inputWords = b => [...b.querySelectorAll('input[type=file]')].map(f => [f.id, f.name, f.getAttribute('aria-label') || ''].join(' ').replace(/([a-z])([A-Z])/g, '$1 $2').replace(/[_-]/g, ' ')).join(' ');
-  const strip = t => t.replace(new RegExp(fileRx.source, 'gi'), ' ');
+  // Take the file names out of a text, never the words before them ("Resume asha.pdf" is a heading and a file).
+  const known = [...new Set(leaves.map(names))].sort((a, b) => b.length - a.length);
+  const strip = t => known.reduce((s, n) => s.split(n).join(' '), t).replace(/\S{1,120}\.(?:pdf|docx?|rtf|odt|txt)\b/gi, ' ');
   const heads = 'h1,h2,h3,h4,h5,h6,legend,label,strong,b,dt,th,[class*=label i],[class*=title i],[class*=heading i]';
+  // A heading that only describes the file itself ("Uploaded file", "Current", "Name") does not say which document it is.
+  const plainRx = /^(?:(?:your|the|my|a|current(?:ly)?|uploaded|attached|selected|saved|chosen|existing|last|latest|new|file|files|name|attachment|document|on|at|in|date|size|types?|formats?|accepted|allowed|supported|only|maximum|up|to|you|have|already|this|was|is|been|we|upload|choose|select|attach|browse|replace|change|remove|delete|view|download|or|and|drag|drop|here|max|kb|mb|pdf|docx?|required|optional)\b|[\W\d_]+)+$/i;
+  const elsewhereRx = /\b(?:other|another|previous|past|earlier|different|all) (?:job )?applications?\b|\b(?:saved|stored|all|my) (?:resum[eé]s|résumés|cvs|files|documents)\b|\b(?:andere[nr]?|frühere[nr]?|bisherige[nr]?|vorherige[nr]?|eerdere|vorige|autres?|anciennes?|otras?|otros|outras?|altre|precedenti|anteriores) (?:bewerbung|candidature|candidatura|solicitud|sollicitatie|postulacion)|\b(?:candidatures?|candidaturas?|solicitudes?|postulaciones) (?:précédent|antérieur|anterior|precedent|passad|pasad)|\b(?:gespeicherte|opgeslagen|enregistrés?|guardados?|salvos|salvati)\b/i;
+  // Many sites draw a heading as a plain line: a short text of its own counts as one too.
+  const line = h => h.matches(heads) || !h.children.length && txt(h).length <= 40 && txt(h).split(' ').length <= 4;
+  const headOf = (w, leaf) => [...w.querySelectorAll(heads + ',div,span,p')].filter(h => line(h) && !h.contains(leaf) && !leaf.contains(h) && seen(h) && !h.closest('button,[role=button]')
+    && (h.compareDocumentPosition(leaf) & Node.DOCUMENT_POSITION_FOLLOWING) && /\p{L}/u.test(strip(txt(h))) && !names(h) && !plainRx.test(strip(txt(h)).trim())).pop();
   const slots = new Map();
   for (const leaf of leaves) {
     let box = null;
     for (let w = leaf, i = 0; i < 8 && w && w !== document.body; i++, w = w.parentElement) {
+      // The nearest heading above the file names its document. Any heading but the resume's own means: not ours.
+      const head = headOf(w, leaf), said = head ? strip(txt(head)) : '';
+      if (head && (!resumeRx.test(said) || otherRx.test(said) || elsewhereRx.test(said))) break;
       if ([...w.querySelectorAll('input,select,textarea')].some(x => !['file', 'hidden', 'radio', 'button', 'submit', 'checkbox'].includes(x.type) && seen(x))) break;
       const words = strip(txt(w)) + ' ' + inputWords(w);
       if (words.length > 1200) break;
       if (!resumeRx.test(words) && !otherRx.test(words)) { if (w.tagName === 'FORM') break; continue; }
+      // A box that also holds the file of another document is no resume slot: only this file's own row is.
+      const mixed = leaves.some(l => l !== leaf && w.contains(l) && (h => h && !resumeRx.test(strip(txt(h))))(headOf(w, l)));
+      if (mixed) { if (head) box = leaf.closest('li,tr,[class*=item i],[class*=file i],[class*=row i]') || leaf.parentElement; break; }
       if (!otherRx.test(words)) { box = w; break; }
       if (!resumeRx.test(words)) break;                       // another document's own slot
       // Both in one box: the last heading before the file says which one it is.
@@ -848,6 +898,7 @@ def replace_old_resume(scope, slot: dict, path, state: FormState, why: dict) -> 
     why["reason"] says what happened. Nothing is removed while the site offers any other way, and never before the current
     file was checked. A slot that lost its old file stays marked (state.old_resume) until the current one is shown."""
     from urllib.parse import urlsplit
+    import career_apply_browser as cb
     page, path, name = getattr(scope, "page", scope), str(path), Path(str(path)).name
     select_only = bool(_SELECT_ONLY_RX.search(urlsplit(page.url).hostname or ""))
     at = lambda i: scope.locator(f'[data-ajs-old="{i}"]').first
@@ -893,6 +944,8 @@ def replace_old_resume(scope, slot: dict, path, state: FormState, why: dict) -> 
 
     def drop_old(s: dict) -> bool:
         """The current file is attached and stands beside the old one, without a choice between them."""
+        if len(slot["old"]) > 1:
+            return False  # which of them is the old resume is not clear
         for old in slot["old"]:
             control = next((r for r in s.get("removes") or [] if r["name"].casefold() == old.casefold() and not _same_file(old, name)), None)
             if control is None:
@@ -915,6 +968,9 @@ def replace_old_resume(scope, slot: dict, path, state: FormState, why: dict) -> 
             return ""
         with open(path, "rb") as f:
             f.read(1)
+        if cb._stop_requested():
+            why.update(stopped=True, reason="stopped")
+            return ""
         for i, chooser in ((slot["file"], False), (slot["replace"], True)):
             if not i or not at(i).count():
                 continue
@@ -939,6 +995,12 @@ def replace_old_resume(scope, slot: dict, path, state: FormState, why: dict) -> 
         if select_only or not controls:
             why.setdefault("reason", "the site offers no way to replace the older resume")
             return ""
+        if len(slot["old"]) > 1:
+            why["reason"] = "the site holds several files there and it is not clear which one is the old resume, so none was removed"
+            return ""
+        if cb._stop_requested():
+            why.update(stopped=True, reason="stopped")
+            return ""
         for r in controls:
             state.old_resume["removed"] = True
             at(r["i"]).click(timeout=4000)
@@ -946,7 +1008,6 @@ def replace_old_resume(scope, slot: dict, path, state: FormState, why: dict) -> 
                 state.old_resume["removed"] = False
                 why["reason"] = "the older resume could not be removed"
                 return ""
-        import career_apply_browser as cb
         end, d = time.monotonic() + SHOW_MS / 1000, None
         while d is None and time.monotonic() < end:
             d = next((x for x in cb._collect(scope) if x.get("kind") == "file" and cb.intent(x) == "resume" and not x.get("disabled")), None)

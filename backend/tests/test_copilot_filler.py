@@ -10,6 +10,7 @@ from fastapi.testclient import TestClient
 import api
 import copilot
 import core
+import form_qa
 import resume
 from test_b81_funnel_copilot import _seed_job
 
@@ -62,9 +63,90 @@ def settle(page, key=None):
     pytest.fail("the page script did not settle")
 
 
+def profile_of(fields):
+    """The profile whose facts are these plain values."""
+    f = fields.get
+    return {"applicant": {k: v for k, v in {
+                "name": " ".join(filter(None, (f("first_name"), f("last_name")))), "email": f("email"), "phone": f("phone"), "linkedin": f("linkedin"), "cover_note": f("cover_note"),
+                "location": {"city": f("city"), "state": f("state"), "country": f("country")}, "experience_years": f("experience_years"),
+                "willing_to_relocate": f("willing_to_relocate"),
+                "education": {"degree": f("degree"), "highest_level": f("degree_level"), "university": f("university")}}.items() if v},
+            "compensation": {"notice_period_days": f("notice_period_days"), "expected_ctc_inr": f("expected_ctc_inr")},
+            "experience": {"current_company": f("current_company")}, "screening": {"earliest_start_date": f("earliest_start_date")}}
+
+
 def fill(page, posting, **kw):
+    """Only the page script, as an app without the questions feature runs it."""
     first = json.loads(page.evaluate(script(posting, **kw)))
     return settle(page) if first["state"] == "form" else first
+
+
+def autofill(page, posting, fields=FIELDS, saved=(), wait=0):
+    """One tap on Autofill in the app: the page script, the listed questions to the server, and the script it returns."""
+    with core.db() as db:
+        known = db.execute("SELECT id FROM jobs WHERE url=?", (posting,)).fetchone()
+    job_id = known["id"] if known else _seed_job("DevOps Engineer", "Acme", posting)[0]
+    for a in saved:
+        form_qa.remember(a["key"], a["answer"], "Acme", location="India", job_url=posting)
+    app = App(page, job_id, profile_of(fields))
+    status = app.tap(wait)
+    return {**status, "filled": app.filled} if status["state"] == "form" else status
+
+
+class App:
+    """The phone app on one page: the page check at load, Autofill, the listed questions to the server, the script it returns,
+    then the owner's own answers. The scripts run without a user gesture, as they do in the app's web view."""
+
+    def __init__(self, page, job_id, profile=None, reply=None):
+        self.page, self.job_id, self.profile, self.reply = page, job_id, profile, reply
+        self.cdp = page.context.new_cdp_session(page)
+        self.payload, self.sent, self.answers, self.status, self.filled = copilot.payload(job_id, profile), {}, {}, {}, 0
+        self.probe = self.run(self.payload["probe_js"])
+
+    def run(self, js):
+        out = self.cdp.send("Runtime.evaluate", {"expression": js, "returnByValue": True, "userGesture": False})
+        assert "exceptionDetails" not in out, out["exceptionDetails"]
+        return json.loads(out["result"]["value"]) if isinstance(out["result"].get("value"), str) else out["result"].get("value")
+
+    def script(self, js, wait=0):
+        self.status = self.run(js)
+        if self.status["state"] == "form":
+            self.page.wait_for_timeout(wait)
+            for _ in range(250):
+                self.status = self.run(copilot.copilot_js.STATUS)
+                if not self.status.get("pending"):
+                    break
+                self.page.wait_for_timeout(80)
+            self.filled += self.status["filled"]
+        return self.status
+
+    def tap(self, wait=0):
+        """One tap on Autofill: the script, one request for at most 25 questions not sent before, and the script it returns."""
+        self.script(self.payload["js"], wait)
+        ask = [{k: v for k, v in q.items() if k != "now"} for q in self.status.get("questions") or [] if q["id"] not in self.sent][:25]
+        if ask:
+            self.sent.update({q["id"]: q for q in ask})
+            out = copilot.draft_answers(self.job_id, ask, self.profile)
+            self.answers.update({a["id"]: a for a in out["answers"]})
+            if out["js"]:
+                self.payload["js"] = out["js"]
+                self.script(out["js"], wait)
+        return self.status
+
+    def finish(self, wait=0, taps=3):
+        """Taps until nothing new is listed, and the owner's reply to each question that is left."""
+        given = set()
+        for _ in range(taps):
+            self.tap(wait)
+            if self.status["state"] != "form":
+                break
+            for q in list(self.status.get("questions") or []):
+                if self.reply and q["id"] not in given and (answer := self.reply(q)) is not None:
+                    given.add(q["id"])
+                    self.script(copilot.owner_answer(self.job_id, {k: v for k, v in q.items() if k != "now"}, answer)["js"])
+            if not given and all(q["id"] in self.sent for q in self.status.get("questions") or []):
+                break
+        return self.status
 
 
 def attach(page, posting, data=B64):
@@ -127,7 +209,7 @@ def test_greenhouse_form_fills_react_inputs_comboboxes_and_resume_but_never_subm
       <script>for (const i of ['first_name','last_name','email']) controlled(document.getElementById(i));
       reactSelect('country', ['Indonesia','India','British Indian Ocean Territory']); reactSelect('q1', ['Yes','No']);
       reactSelect('q2', ['LinkedIn','Friend']); reactSelect('loc', ['Pune, Maharashtra, India','Pune, Texas, United States']);</script>""")
-    result = fill(page, GH)
+    result = autofill(page, GH)
     assert page.evaluate("['first_name','last_name','email'].map(i => document.getElementById(i).state())") == ["Taylor", "Example", "taylor@example.com"]
     assert page.locator(".select__single-value").all_inner_texts() == ["India", "Yes", "Pune, Maharashtra, India"]
     assert result["filled"] == 6 and result["missing"] == 1
@@ -159,14 +241,16 @@ def test_lever_radio_groups_ranges_and_owner_answers(page):
         return "<ul>" + "".join(f'<li><label><input type=radio name="cards[{name}]" value="{o}"> {o}</label></li>' for o in opts) + "</ul>"
 
     show(page, url + "/apply", "<form><ul>"
-         + card("Full name", "<input name=name required>") + card("Current company", '<input name=org value="Typed by me">')
+         + card("Full name", "<input name=name required>") + card("Current company", "<input name=org>")
          + card("Are you willing to relocate?", radios("a", "Yes", "No"))
          + card("Total years of experience", radios("b", "0-2 years", "3-5 years", "6+ years"))
          + card("Notice period", "<select><option value=''>Select...</option><option>15 days or less</option><option>1 Month</option><option>2 Months</option></select>")
          + card("How many years of experience do you have with Kubernetes?", "<input name=k8s required>")
          + card("Do you agree to a background check?", radios("c", "Yes", "No"))
          + "</ul><label><input type=checkbox name=mail> Email me about future roles</label><input type=file name=resume><button>Submit application</button></form>")
-    result = fill(page, url)
+    page.evaluate("() => {" + copilot.copilot_js.WATCH + "}")  # the page check of the app at load
+    page.locator("[name=org]").press_sequentially("Typed by me")
+    result = autofill(page, url)
     assert page.evaluate("[...document.querySelectorAll('input:checked')].map(i => i.value)") == ["Yes", "3-5 years"]
     assert page.input_value("select") == "1 Month" and page.input_value("[name=org]") == "Typed by me"
     assert page.input_value("[name=k8s]") == "", "total experience must not answer a question about one skill"
@@ -182,7 +266,7 @@ def test_workday_listbox_buttons_phone_code_dates_and_drop_zone(page):
         return (f'<div><label for={ident}>{label}*</label><button type=button id={ident} aria-haspopup=listbox '
                 'aria-expanded=false>Select One</button></div>')
 
-    show(page, url + "/apply/applyManually", "<form>" + box("country", "Country") + box("degree", "Degree") + box("device", "Phone Device Type") + """
+    show(page, url + "/apply/applyManually", "<form><label>First Name*<input required></label>" + box("country", "Country") + box("degree", "Degree") + box("device", "Phone Device Type") + """
       <button aria-haspopup=listbox id=trap>Select One</button>
       <div><label for=code>Country Phone Code*</label><select id=code><option value="">Select One</option><option>Indonesia (+62)</option><option>India (+91)</option></select></div>
       <div><label for=phone>Phone Number*</label><input id=phone required></div>
@@ -201,7 +285,7 @@ def test_workday_listbox_buttons_phone_code_dates_and_drop_zone(page):
         ul.onscroll = draw; document.body.append(ul); draw(); }; }
       document.querySelector('[type=file]').onchange = e => { const f = e.target.files[0]; e.target.value = ''; files.textContent = 'Uploading...';
         setTimeout(() => files.textContent = f.name, 700); };</script>""")
-    result = fill(page, url)
+    result = autofill(page, url)
     assert page.inner_text("#country") == "India" and page.inner_text("#degree") == "Bachelors"
     assert page.input_value("#code") == "India (+91)" and page.input_value("#phone") == "9999900000"
     assert page.input_value("#start") == "02/15/2031" and page.input_value("#iso") == "2031-02-15"
@@ -278,12 +362,12 @@ def test_naukri_question_drawer(page):
                 f'<li class=botItem><div class=botMsg>{question}</div></li></ul>{field}<div class=sendMsg tabindex=0>Save</div></div>')
 
     show(page, url, drawer("What is your notice period?", '<div class=textArea contenteditable=true data-placeholder="Type message here..."></div>'))
-    assert fill(page, url)["filled"] == 1 and page.inner_text(".textArea") == "30 days"
+    assert autofill(page, url)["filled"] == 1 and page.inner_text(".textArea") == "30 days"
     show(page, url, drawer("Are you willing to relocate?", '<div><input type=radio id=Yes name=x value=Yes><label for=Yes>Yes</label>'
                            '<input type=radio id=No name=x value=No><label for=No>No</label></div>'))
-    assert fill(page, url)["filled"] == 1 and page.is_checked("#Yes")
+    assert autofill(page, url)["filled"] == 1 and page.is_checked("#Yes")
     show(page, url.replace("000001", "000002"), drawer("Notice period?", "<input class=textArea>"))
-    assert fill(page, url)["state"] == "other_job" and page.input_value(".textArea") == ""
+    assert autofill(page, url)["state"] == "other_job" and page.input_value(".textArea") == ""
 
 
 @pytest.mark.parametrize("fixture, posting, step, saved, check", [
@@ -298,7 +382,7 @@ def test_naukri_question_drawer(page):
 def test_recorded_ats_widgets(page, fixture, posting, step, saved, check):
     page.pages[posting + step] = (Path(__file__).parent / "fixtures" / fixture).read_text(encoding="utf-8-sig")
     page.goto(posting + step)
-    result = fill(page, posting, saved=saved)
+    result = autofill(page, posting, saved=saved)
     assert result["state"] == "form" and result["filled"] >= 1 and page.evaluate(check)
     if "ashby" in fixture:  # the asterisk exists only in the style sheet
         assert "Why this company" in result["missingLabels"] and "Nickname" not in result["missingLabels"]
@@ -307,7 +391,7 @@ def test_recorded_ats_widgets(page, fixture, posting, step, saved, check):
 def test_app_can_list_show_and_answer_one_open_field(page, monkeypatch):
     monkeypatch.setattr(core, "load_profile", lambda: {"applicant": {"name": "Taylor Example"}})
     jid, _ = _seed_job("DevOps Engineer", "Acme", GH, score=80)
-    show(page, GH, """<form><label>First name<input id=a></label><label for=s>Shirt size*</label><select id=s required><option value="">Select</option>
+    show(page, GH, """<form><label>First name<input id=a></label><label>Email<input value="taylor@example.com"></label><label for=s>Shirt size*</label><select id=s required><option value="">Select</option>
       <option>Small</option><option>Large</option></select><label>I agree<input type=checkbox id=t></label></form>""")
     asked = fill(page, GH)["questions"]
     assert [(q["label"], q["options"]) for q in asked] == [("Shirt size", ["Small", "Large"])]
@@ -341,7 +425,7 @@ def test_private_consent_and_ambiguous_fields_stay_with_the_owner(page):
       <fieldset><legend>Emergency contact</legend><label>Phone<input id=e></label></fieldset>
       <label>Country<select id=c><option>Select</option><option>India</option><option>India</option></select></label>
       <label><input type=checkbox id=t> I certify that this is accurate</label><label><input type=checkbox id=w> I am willing to relocate</label></form>""")
-    result = fill(page, GH)
+    result = autofill(page, GH)
     for ident in "fmpsre":
         assert page.input_value("#" + ident) == "", ident
     assert page.input_value("#dob") == "" and page.input_value("#l") == "18" and page.input_value("#c") == "Select"
@@ -351,9 +435,10 @@ def test_private_consent_and_ambiguous_fields_stay_with_the_owner(page):
 
 
 @pytest.mark.parametrize("answer, options, fact, expected", [
-    ("India", ["IN", "Indiana"], "country", None), ("India", ["Bharat", "India (+91)"], "country", "India (+91)"),
+    ("India", ["IN", "Indiana"], "country", "IN"),  # the code of the country is its declared short form
+    ("India", ["Bharat", "India (+91)"], "country", "India (+91)"),
     ("United States", ["USA", "UK"], "country", "USA"), ("yes", ["Yes, I am", "No"], "", "Yes, I am"),
-    ("Yes", ["Yes, now", "Yes, later", "No"], "", None), ("5", ["3-5 years", "5-7 years"], "experience_years", None),
+    ("Yes", ["Yes, now", "Yes, later", "No"], "", None), ("5", ["3-5 years", "5-7 years"], "experience_years", "3-5 years"),  # both are true, the lower one never overstates
     ("5", ["Less than 5 years", "5+ years"], "experience_years", "5+ years"), ("0", ["Fresher", "1-2 years"], "experience_years", "Fresher"),
     ("30", ["Immediate", "2 weeks", "30 days", "More than 30 days"], "notice_period_days", "30 days"),
     ("B.E.", ["Bachelor's or Master's", "Bachelor's degree"], "degree", "Bachelor's degree"),
@@ -364,7 +449,7 @@ def test_option_matching(page, answer, options, fact, expected):
     show(page, GH, "<form><label>First name<input></label><label for=s>" + label + "</label><select id=s><option value=''>Select</option>"
          + "".join(f"<option value='v{i}'>{o}</option>" for i, o in enumerate(options)) + "</select></form>")
     fields = {"country": "India", **({fact: answer} if fact else {})}
-    page.evaluate(script(GH, fields=fields, saved=[] if fact else [{"key": "custom item", "answer": answer}]))
+    autofill(page, GH, fields=fields, saved=[] if fact else [{"key": "custom item", "answer": answer}])
     assert page.evaluate("s.selectedOptions[0].text") == (expected or "Select")
 
 
@@ -431,7 +516,7 @@ def test_payload_resume_and_draft_answers_api(page, tmp_path, monkeypatch):
     file = client.get(data["resume"]["url"], headers=token)
     assert file.content == PDF and file.headers["cache-control"] == "no-store"
 
-    show(page, GH, """<form><label>First name<input id=a></label><label>How many years of experience do you have with Kubernetes?*<input id=k required></label>
+    show(page, GH, """<form><label>First name<input id=a></label><label>Email<input></label><label>How many years of experience do you have with Kubernetes?*<input id=k required></label>
       <label>What is your shoe size?*<input id=z required></label></form>""")
     page.evaluate(data["js"])
     asked = settle(page)["questions"]

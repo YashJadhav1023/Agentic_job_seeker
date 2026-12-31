@@ -3237,9 +3237,18 @@ def _unfilled_labels(descs: list[dict], limit: int = 8) -> list[str]:
     return out[:limit]
 
 
+# The visible text; what a web component draws is not part of its page's innerText.
+_TEXT_JS = """() => { const parts = [document.body ? document.body.innerText : ''];
+  const walk = (root, deep) => { for (const e of root.querySelectorAll('*')) if (e.shadowRoot) {
+    if (e.getClientRects().length || getComputedStyle(e).display === 'contents') for (const c of e.shadowRoot.children) if (c.innerText && !c.matches('style,script,template')) parts.push(c.innerText);
+    if (deep < 5) walk(e.shadowRoot, deep + 1); } };
+  if (document.body) walk(document.body, 0);
+  return parts.join('\\n'); }"""
+
+
 def _body_text(page) -> str:
     try:
-        return "\n".join(sc.evaluate("() => document.body ? document.body.innerText : ''") for sc in _scopes(page))
+        return "\n".join(sc.evaluate(_TEXT_JS) for sc in _scopes(page))
     except Exception:  # noqa: BLE001
         return ""
 
@@ -4500,6 +4509,7 @@ def apply_one(ctx, job: dict, F: dict, dry: bool, ask=None, shot_dir: Path = SHO
     asked = set()
     opened_pages = set()
     import career_apply_blanks as blanks
+    itself = None
     traffic = blanks.Traffic(ctx)  # from before the first page: proof of what a press of Submit sent
     budget = {"left": MAX_USER_QUESTIONS}
     advanced = set()
@@ -4751,9 +4761,35 @@ def apply_one(ctx, job: dict, F: dict, dry: bool, ask=None, shot_dir: Path = SHO
             blanks.require(scope, refusals.values)
             res.update(status="error", reason="", reason_code="")
             return "again"
+
+        def sent_itself() -> bool:
+            """The page sent the application while it was being filled, without a press: never press after that."""
+            if platform != "career" or res["submission_attempted"] or not traffic.alone:
+                return False
+            left = traffic.left_alone(page.url, [F.get("email"), F.get("first"), F.get("last")])
+            said = _finished(step_text["was"], _body_text(page)) if left else ""
+            if left != "sent" and not said:
+                return False
+            res.update(submission_attempted=True, maybe_sent=True, reason_code="", status="unconfirmed",
+                       reason="The site sent the application by itself while the form was being filled. The bot did not press Submit.")
+            if said and not _this_form(scope):
+                res.update(status="applied", submission_confirmed=True, evidence=said, confirmation_url=page.url)
+            return True
+        itself, step_text = sent_itself, {"step": -1, "was": ""}
+
+        def sent_with(evidence: str) -> dict:
+            if platform == "career" and step_hash and filled_items:
+                form_layouts.record_step(kind or "", step_host, step_hash,
+                                         form_layouts.build_form_recipe(descs, filled_items, submit, nav_kind="submit"), status="applied")
+            res.update(status="applied", reason="new application confirmation shown", submission_confirmed=True,
+                       evidence=evidence, confirmation_url=page.url)
+            return res
         while step < MAX_STEPS:
             res["steps"] = step + 1
             mark("form_scan")
+            if platform == "career" and step_text["step"] != step:
+                step_text.update(step=step, was=_body_text(page))
+                traffic.alone.clear()
             if (ROOT / "data" / "STOP").exists():
                 res.update(status="stopped", reason="kill switch requested before submission")
                 return res
@@ -5087,6 +5123,9 @@ def apply_one(ctx, job: dict, F: dict, dry: bool, ask=None, shot_dir: Path = SHO
             uploads_left = sum(act == "upload" and intent(d) == "resume" for d, act, _ in plan) if platform == "career" else 0
             plan_again = False
             for d, act, val in plan:
+                if act == "upload" and _stop_requested():  # the switch keeps files off the employer's server too
+                    res.update(status="stopped", reason="kill switch requested before submission")
+                    return res
                 why: dict = {}
                 resume_slot = platform == "career" and act == "upload" and intent(d) == "resume"
                 if resume_slot and form_state.rerenders < 3 and not scope.locator(f'[data-ajs="{d["i"]}"]').count():
@@ -5399,7 +5438,7 @@ def apply_one(ctx, job: dict, F: dict, dry: bool, ask=None, shot_dir: Path = SHO
                     continue  # a question that came up at the last moment
                 if blank:
                     return needs_answers(blank, "Required choices are still unanswered before Submit: ")
-                if refused_final and traffic.sent_later():
+                if refused_final and traffic.sent_later([blanks.value(d) for d in _this_form(scope) if d.get("kind") in ("text", "textarea")]):
                     res.update(status="unconfirmed", submission_attempted=True, maybe_sent=True,
                                reason="The site showed an error and then sent the application by itself. Submit was not pressed a second time.")
                     return res
@@ -5407,16 +5446,22 @@ def apply_one(ctx, job: dict, F: dict, dry: bool, ask=None, shot_dir: Path = SHO
                     still = _untick_follow(scope, F)
                     if still:
                         res["note"] = f'"{still[:80]}" could not be unticked'
-                press = pressed = blanks.Submission(page, scope, traffic)
+                if sent_itself():
+                    return res
+                press = pressed = blanks.Submission(page, scope, traffic, submit)
                 before = _body_text(page)
                 native = _watch_native_dialogs(page)
+                if _stop_requested():  # switched on during the last checks above
+                    native.stop()
+                    res.update(status="stopped", reason="kill switch requested before submission")
+                    return res
                 res["submission_attempted"] = True  # a click error can occur after the browser dispatched the event
                 submitted_at = time.time()
                 mark("apply_click")
                 held.callback(native.stop)
                 _click_button(nav_scope, submit)
                 mark("confirmation")
-                after = before
+                after, claim, doubt = before, "", ""
                 for round_ in range(2):  # round 2 only after an ATS post-Submit step (Greenhouse security code)
                     deadline = time.monotonic() + CONFIRMATION_WAIT_MS / 1000
                     extended = platform != "career"
@@ -5429,19 +5474,20 @@ def apply_one(ctx, job: dict, F: dict, dry: bool, ask=None, shot_dir: Path = SHO
                         page.wait_for_timeout(min(500, max(1, int((deadline - time.monotonic()) * 1000))))
                         if _route_changed(job, res, page, shot_dir=shot_dir):
                             return res
-                        after = _body_text(page)
+                        after = "\n".join([_body_text(page), *native.messages, *_popup_texts(page, native.pages)])
                         evidence = submission_evidence(before, after) or _may_be_sent(before, after) and submission_evidence(
                             before, after, form_gone=pressed.form_gone(), sent=traffic.accepted())
-                        if evidence:
-                            if platform == "career" and step_hash and filled_items:
-                                form_layouts.record_step(
-                                    kind or "", step_host, step_hash,
-                                    form_layouts.build_form_recipe(descs, filled_items, submit, nav_kind="submit"),
-                                    status="applied",
-                                )
-                            res.update(status="applied", reason="new application confirmation shown", submission_confirmed=True,
-                                       evidence=evidence, confirmation_url=page.url)
-                            return res
+                        claim = evidence or claim  # a short message may be gone when the server answers
+                        if claim:
+                            doubt = press.contradicted() if press else ""
+                            if not doubt and not evidence and _FAILED_RX.search(_new_text(before, after)):
+                                doubt = "it then showed an error"
+                            if not doubt:
+                                return sent_with(claim)
+                    if claim and doubt == "wait":  # shown, and still no answer that speaks against it
+                        if pressed.form_gone():
+                            return sent_with(claim)
+                        doubt = "the form is still open and its server has not answered"
                     if round_ or not kind or (ROOT / "data" / "STOP").exists():
                         break
                     if not ats.after_submit(kind, page, scope, code_source, ask_code, submitted_at):
@@ -5449,6 +5495,7 @@ def apply_one(ctx, job: dict, F: dict, dry: bool, ask=None, shot_dir: Path = SHO
                     res["security_code"] = "entered"
                     press = None  # a first Submit was accepted
                 native.stop()
+                opened_pages.update(native.pages)
                 errs = _new_text(before, after)
                 # B45 review 3: an error text alone never proves "not sent". blanks.Submission wants the untouched form,
                 # the page's message on a named field and no request that can have carried the application.
@@ -5459,7 +5506,12 @@ def apply_one(ctx, job: dict, F: dict, dry: bool, ask=None, shot_dir: Path = SHO
                     res["after_submit_screenshot"] = str(after_shot)
                 except Exception:  # noqa: BLE001
                     pass
-                asks = native.question or _second_confirmation(page, before)
+                nothing_left = press is not None and not claim and traffic.nothing_sent() and not press.maybe_sent()
+                if nothing_left and _blockers(page)["challenge"]:
+                    res.update(status="captcha", reason_code="human_verification", submission_attempted=False,
+                               reason=f"The site asks for a human check after Submit. Nothing was sent: apply by hand ({page.url})")
+                    return res
+                asks = native.question or _second_confirmation(page, before, nothing_left)
                 if asks:
                     nothing = press is not None and traffic.nothing_sent()
                     res.update(status="unresolved" if nothing else "unconfirmed", reason_code="second_confirmation" if nothing else "",
@@ -5488,11 +5540,20 @@ def apply_one(ctx, job: dict, F: dict, dry: bool, ask=None, shot_dir: Path = SHO
                     for b in after_btns
                 )
                 reason = "no confirmation after Submit" + (f": {hint.group(0)[:100]}" if hint else "")
+                known = ALREADY_APPLIED_RX.search(errs)
+                if claim and doubt not in ("", "wait"):
+                    reason = f'the page says "{claim[:120]}", but {doubt}'
+                elif known:
+                    reason = f'no confirmation after Submit: the site says "{known.group(0)[:80]}"'
+                elif _blockers(page)["challenge"]:
+                    reason = "no confirmation after Submit: the site then showed a human check"
+                elif native.messages:
+                    reason = f'no confirmation after Submit: the site said "{" ".join(native.messages[-1].split())[:160]}"'
                 if submit_disabled_after:
                     reason += "; submit button appeared disabled"
                     res["submit_button_disabled_after"] = True
                 res.update(status="unconfirmed", reason=reason)
-                if press is None or press.maybe_sent() or _may_be_sent(before, after):
+                if press is None or claim or press.maybe_sent() or _may_be_sent(before, after):
                     res["maybe_sent"] = True  # selected_apply.likely_not_sent: the word "required" on this page means nothing
                 if (ROOT / "data" / "STOP").exists():
                     res["reason"] = "kill switch requested after Submit; no emailed code was entered"
@@ -5506,6 +5567,11 @@ def apply_one(ctx, job: dict, F: dict, dry: bool, ask=None, shot_dir: Path = SHO
                 res.update(status="stopped", reason="kill switch requested before advancing the form")
                 return res
             signature = _step_signature(scope, buttons=btns)
+            again_next = _find_again(scope, nxt, platform, kind, 1000) if platform == "career" else None
+            if platform == "career" and again_next is None:  # the button changed while the form was checked: it may be Submit now
+                if not plan_anew(_this_form(scope), "filling"):
+                    return res
+                continue
             if signature in advanced:
                 res.update(status="unresolved", reason="application returned to a previously visited step; stopped to avoid repeated clicks")
                 return res
@@ -5517,10 +5583,15 @@ def apply_one(ctx, job: dict, F: dict, dry: bool, ask=None, shot_dir: Path = SHO
                 wd_step = workday.pending_step(scope)
                 if wd_step:
                     before_wd_body = _body_text(page)
+            if sent_itself():
+                return res
             press, before = (blanks.Submission(page, scope, traffic), _body_text(page)) if platform == "career" and not dry else (None, "")
+            if _stop_requested():
+                res.update(status="stopped", reason="kill switch requested before advancing the form")
+                return res
             if not dry:
                 res["submission_attempted"] = True  # uncertain until a distinct next form is observed
-            _click_button(scope, (_find_again(scope, nxt, platform, kind) if platform == "career" else None) or nxt)
+            _click_button(scope, again_next or nxt)
             settle(page, 4000, 800)
             deadline = time.monotonic() + STEP_WAIT_MS / 1000
             rechecked, correct = False, False
@@ -5547,9 +5618,13 @@ def apply_one(ctx, job: dict, F: dict, dry: bool, ask=None, shot_dir: Path = SHO
                 sc2, desc2 = _find_form(page, in_progress=True)
                 if sc2 is None and platform == "career":
                     sc2, desc2, found = _next_step(page, scope, signature)
-                    receipt = press is not None and _may_be_sent(before, _body_text(page))
-                    if receipt and sc2 is None and press.form_gone() and traffic.accepted():
-                        evidence = submission_evidence(before, _body_text(page), form_gone=True, sent=True)
+                    shown = _body_text(page) if press is not None else ""
+                    receipt = press is not None and _may_be_sent(before, shown)
+                    # "Your application is complete. Review it and press Submit" is a step: its own Submit still waits.
+                    if receipt and sc2 is not None and _nav_controls(_buttons(sc2), platform, kind)[1] and not _finished(before, shown):
+                        receipt = False
+                    if receipt and press.form_gone() and traffic.accepted():
+                        evidence = _finished(before, shown) if sc2 is not None else submission_evidence(before, shown, form_gone=True, sent=True)
                         if evidence:  # this Next was the last step
                             res.update(status="applied", reason="new application confirmation shown", submission_confirmed=True,
                                        submission_attempted=True, evidence=evidence, confirmation_url=page.url)
@@ -5558,6 +5633,11 @@ def apply_one(ctx, job: dict, F: dict, dry: bool, ask=None, shot_dir: Path = SHO
                         sc2, desc2 = None, []  # a page that sounds like a receipt is never the next step
                     elif found == "agreement":
                         return needs_agreement(prior_attempt)
+                done = _finished(before, _body_text(page)) if sc2 is not None and press is not None and traffic.accepted() else ""
+                if done:  # the form that is shown now belongs to something else (another job, a survey)
+                    res.update(status="applied", reason="new application confirmation shown", submission_confirmed=True,
+                               submission_attempted=True, evidence=done, confirmation_url=page.url)
+                    return res
                 if sc2 is not None:
                     updated = _step_signature(sc2, descs=desc2)
                     if updated != signature:
@@ -5662,6 +5742,11 @@ def apply_one(ctx, job: dict, F: dict, dry: bool, ask=None, shot_dir: Path = SHO
         res["model_answered"] = getattr(ask, "answered", False) is True
         res["model_available"] = ask is not None
         res["model_attempted"] = getattr(ask, "attempted", False) is True or res["model_answered"]
+        if itself is not None and not res["submission_attempted"]:
+            try:
+                itself()
+            except Exception:  # noqa: BLE001 - the page is gone: the result stands
+                pass
         if res.get("refused_submits") and not res["submission_attempted"] and traffic.sent_later():
             res.update(submission_attempted=True, maybe_sent=True, reason="The site showed an error and then sent the application by itself; check with the employer.")
         if res["submission_attempted"] and not res["submission_confirmed"] and not dry:
@@ -5922,13 +6007,41 @@ _NOT_YET_RX = re.compile(r"\b(?:once|when|whenever|after|until|before|if|whether
                          r"zodra|wanneer|als|nadat|när|når|efter|etter|gdy|jeśli|po)\b", re.I)
 
 
+# Words around such a phrase that make it an instruction, a question, a count or a look back.
+_BEFORE_RX = re.compile(r"\b(?:make sure|ensure|check|so that|to be (?:considered|valid)|you(?:['\u2019]ll| will| can| should| must) (?:see|find|get|read))\b\W*(?:\w+\W+){0,4}$|"
+                        r"\b(?:last|previous|earlier|older|former|other|another) (?:job )?$", re.I)
+_BEFORE_COMPLETE_RX = re.compile(r"\b(?:please|confirm|verify|sure|need|must|only|percent)\b", re.I)
+_AFTER_RX = re.compile(r"^[^\w.!?]*(?:(?:no|none|0|false|pending|nein|non)\b|(?:only|as soon|once|when|if|after|until|unless|with errors?|by (?:post|mail|phone|e-?mail)|"
+                       r"in (?:19|20)\d\d)\b)|^[^.!?]{0,30}?\b\d+\s*(?:%|percent\b|(?:of|/|out of)\s*\d)|^[^.!?]*\?", re.I)
+# The page says that it did not work, whatever else it says.
+_FAILED_RX = re.compile(r"\b(?:error (?:has |have )?occurred|went wrong|with errors|(?:please )?try again|unfortunately,? (?:an?|we|your|the|something|there)\b[^.]{0,40}\b(?:error|problem|could|unable|fail\w*)|"
+                        r"(?:please )?(?:correct|fix|complete|fill in|check) (?:all |any |the )*(?:marked|highlighted|required|missing|red|errors?|fields?|following (?:errors?|fields?|required|problems?|issues?))\b)|"
+                        r"fehler (?:ist )?aufgetreten|erreur (?:est survenue|s['\u2019]est produite)|(?:se produjo|ha ocurrido) un error|ocorreu um erro|si è verificato un errore", re.I)
+
+
 def _states_a_fact(rx, line: str):
-    """The match that states a fact, not a condition ("Once your application is submitted ...") and not a negative."""
+    """The match that states a fact: no condition ("Once your application is submitted ..."), no negative, no instruction
+    ("Make sure your application is complete"), no question, no count ("complete at 60%") and no look back."""
     for m in rx.finditer(line):
         start = re.split(r"[.!?。！]", line[:m.start()])[-1]
-        if not _NOT_YET_RX.search(start) and not re.search(r"n['\u2019]t\b", start, re.I):
+        if (not _NOT_YET_RX.search(start) and not re.search(r"n['\u2019]t\b", start, re.I) and not _BEFORE_RX.search(start) and not _AFTER_RX.search(line[m.end():])
+                and not re.search(r"\bonly\b", start, re.I) and not (re.search(r"complete", m.group(0), re.I) and _BEFORE_COMPLETE_RX.search(start))):
             return m
     return None
+
+
+def _finished(before: str, after: str) -> str:
+    """The page says in a full sentence that the application has arrived, and nothing more is asked for it. Used where a form
+    is still on the page: "Thank you for applying" alone may head the next step."""
+    new = _new_text(before, after)
+    if _MORE_TO_DO_RX.search(new):
+        return ""
+    for line in new.splitlines():
+        if re.search(r"\b(?:application (?:has been|was|is)|received your|you(?:['\u2019]ve| have) (?:successfully )?(?:applied|submitted)|bewerbung|candidature|solicitud|candidatura|sollicitatie)\b", line, re.I):
+            found = submission_evidence(before, line)
+            if found and not re.search(r"\bcomplete", found, re.I):  # complete = filled in, on a page before the Submit
+                return found
+    return ""
 
 
 def _application_surface(scope) -> dict:
@@ -5946,6 +6059,8 @@ _NOT_DONE_RX = re.compile(r"\b(?:not|never|no(?!\.? ?\d)|cannot|failed|errors?|p
                           r"remaining|start(?:ed|ing)?|beg[iau]n(?:ning)?|please|percent|steps?|in progress|verif\w+|interest(?:ed)?|"
                           r"(?:can|could|may|might|should|must|will|would|shall|to|needs?) (?:\w+ )?(?:be |get )?(?:complet|submit|receiv|finish)\w*|"
                           r"(?:complete|submit|finish|continue) (?:your|the|this|an?|my))\b|n['\u2019]t\b|%|\?", re.I)
+_LOOK_BACK_RX = re.compile(r"\b(?:last|previous|earlier|older|former|another|other) (?:job )?application|\bbeing (?:received|submitted|completed)\b|\bcontinues?\b|"
+                           r"\b(?:make sure|ensure|check|so that)\b|[:=]\s*(?:0|no)\b|\b\d+\s*(?:of|/)\s*\d", re.I)
 _MORE_TO_DO_RX = re.compile(r"\b(?:verify|confirm|validate) (?:your|the|this) (?:e-?mail|address|account|identity|application|submission)|"
                             r"\b(?:to|and|then|must|please|before (?:we|you)) (?:complete|finish|finali[sz]e|submit|activate|sign) (?:it|this|your|the)\b|"
                             r"\b(?:one|a|the) (?:more|last|final|next) step\b|\bis not (?:yet )?(?:complete|submitted|finished)\b", re.I)
@@ -5956,7 +6071,11 @@ def submission_evidence(before: str, after: str, *, form_gone: bool = False, sen
     form_gone: nothing of the form is left. sent: the application's own site accepted a write (blanks.Traffic.accepted)."""
     previous = {norm(m.group(0)) for rx in (SUCCESS_RX, SITE_SUCCESS_RX) for m in rx.finditer(before)}
     new = _new_text(before, after)
-    for line in new.splitlines():
+    lines = new.splitlines()
+    failed = {i + near for i, line in enumerate(lines) if _FAILED_RX.search(line) for near in (-2, -1, 0, 1, 2)}
+    for i, line in enumerate(lines):
+        if i in failed:
+            continue
         if re.search(r"\b(?:not|never|hasn['\u2019]t|wasn['\u2019]t|isn['\u2019]t|unable|failed|could not|cannot|once|when|after|until|"
                      r"nicht|n['\u2019]a pas|échoué|non è|niet|inte|ikke)\b", line, re.I) and not SUCCESS_RX.search(line):
             continue
@@ -5970,7 +6089,7 @@ def submission_evidence(before: str, after: str, *, form_gone: bool = False, sen
 
 def _receipt(text: str) -> str:
     return next((sentence.strip()[:300] for sentence in re.split(r"(?<=[.!?])\s+|\n", text)
-                 if _RECEIPT_RX.search(sentence) and _RECEIPT_ABOUT_RX.search(sentence)
+                 if _RECEIPT_RX.search(sentence) and _RECEIPT_ABOUT_RX.search(sentence) and not _LOOK_BACK_RX.search(sentence)
                  and not _NOT_DONE_RX.search(sentence) and not _NOT_YET_RX.search(sentence)), "")
 
 
@@ -6057,6 +6176,9 @@ def _current_resume_in_slot(page, scope, F, dry, res, state, job, ask_user) -> s
     how = uploads.replace_old_resume(scope, slot, path, state, why)
     if not how:
         removed = bool(state.old_resume.get("removed"))
+        if why.get("stopped") and not removed:
+            res.update(status="stopped", reason="kill switch requested before submission")
+            return "stop"
         res.update(status="unresolved", reason_code="resume_upload_failed",
                    reason="Not sent: your current resume could not take the place of the older one on the site: " + str(why.get("reason") or "no reason shown")[:300]
                    + (". The older resume is no longer in this form" if removed else "") + ". The bot did not press Submit. Retry, or apply yourself.")
@@ -6300,13 +6422,15 @@ def _next_step(page, scope, signature) -> tuple:
 _SURE_RX = re.compile(r"\b(?:are you sure|do you (?:really |still )?(?:want|wish) to (?:submit|send|apply|continue|proceed)|(?:please )?confirm (?:your |the )?(?:submission|application)|"
                       r"(?:ready|about) to (?:submit|send)|(?:cannot|can't|won't be able to|not be able to) (?:be )?(?:edit|change)\w* (?:it |your application )?after|"
                       r"sind sie sicher|möchten sie .{0,40}(?:absenden|senden)|[êe]tes-vous s[ûu]r|est[áa]s? seguro|tem certeza|sei sicuro|weet (?:je|u) (?:het )?zeker)\b", re.I)
+_ERROR_WORDS_RX = re.compile(r"\b(?:required|invalid|error|missing|failed|incorrect|try again|cookies?|newsletter)\b", re.I)
 _OPEN_DIALOG_JS = r"""() => [...document.querySelectorAll('[role=dialog],[role=alertdialog],dialog[open],[aria-modal=true]')]
   .filter(e => e.getClientRects().length && getComputedStyle(e).visibility !== 'hidden' && e.querySelector('button,[role=button],input[type=submit],input[type=button],a'))
   .map(e => (e.innerText || '').replace(/\s+/g, ' ').trim()).filter(Boolean)"""
 
 
-def _second_confirmation(page, before: str) -> str:
-    """The question of a dialog that opened after Submit ("Are you sure?"). It is reported, never pressed."""
+def _second_confirmation(page, before: str, nothing_sent: bool = False) -> str:
+    """The question of a dialog that opened after Submit ("Are you sure?"). It is reported, never pressed. When surely
+    nothing was sent, a new dialog with a button that sends, continues or confirms counts whatever its words are."""
     known = " ".join(before.split())
     for sc in _scopes(page):
         try:
@@ -6316,31 +6440,46 @@ def _second_confirmation(page, before: str) -> str:
         for t in texts:
             if t not in known and _SURE_RX.search(t):
                 return next((x.strip() for x in re.split(r"(?<=[.?!])\s", t) if _SURE_RX.search(x)), t)[:160]
+            if nothing_sent and t not in known and re.search(r"\b(?:submit|send|confirm|continue|proceed|apply|yes|absenden|senden|envoyer|enviar|invia)\b", t, re.I) and not _ERROR_WORDS_RX.search(t):
+                return t[:160]
     return ""
 
 
+def _popup_texts(page, pages) -> list[str]:
+    """What the tabs opened by the press show, as far as they belong to the same site."""
+    return [_body_text(p) for p in pages if not p.is_closed() and _same_application_origin(page.url, p.url)]
+
+
 def _watch_native_dialogs(page):
-    """The browser's own confirm() box during Submit: it is answered No (as before) and its question is kept."""
+    """What the press opens outside the page: the browser's own confirm() box is answered No (as before) and its question
+    is kept, the text of an alert() is kept, and so are the tabs."""
     from types import SimpleNamespace
-    seen = SimpleNamespace(question="")
+    seen = SimpleNamespace(question="", messages=[], pages=[])
 
     def on_dialog(dialog):
         try:
             if dialog.type == "confirm":
                 seen.question = seen.question or dialog.message or "Are you sure?"
+            elif dialog.type == "alert" and dialog.message:
+                seen.messages.append(dialog.message)
             dialog.accept() if dialog.type in ("alert", "beforeunload") else dialog.dismiss()
         except Exception:  # noqa: BLE001 - the page is gone
             pass
 
     def stop():
+        for event, fn in (("dialog", on_dialog), ("popup", on_popup)):
+            try:
+                page.remove_listener(event, fn)
+            except Exception:  # noqa: BLE001
+                pass
+    def on_popup(tab):
+        seen.pages.append(tab)
+
+    for event, fn in (("dialog", on_dialog), ("popup", on_popup)):
         try:
-            page.remove_listener("dialog", on_dialog)
-        except Exception:  # noqa: BLE001
+            page.on(event, fn)
+        except Exception:  # noqa: BLE001 - a stand-in page in a test
             pass
-    try:
-        page.on("dialog", on_dialog)
-    except Exception:  # noqa: BLE001 - a stand-in page in a test
-        pass
     seen.stop = stop
     return seen
 

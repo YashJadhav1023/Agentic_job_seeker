@@ -5,7 +5,7 @@ Pure functions (unit tested). career_apply re-exports every name.
 from __future__ import annotations
 
 import re
-from master_profile_facts import apply_master_facts
+from master_profile_facts import answer_rules, apply_master_facts
 from screening_answers import BOOL_FIELDS, month_skill, skill_key, skill_question, skill_threshold, total_threshold, number
 
 
@@ -138,6 +138,17 @@ def best_overlap(options: list, value: str):
     return best
 
 
+def _wish(profile: dict, name: str):
+    """A yes/no preference of the owner from `answer_rules` or `screening`; None when he never said."""
+    for section in ("answer_rules", "screening"):
+        said = norm(_as_dict(profile.get(section)).get(name))
+        if said in ("true", "yes", "1", "on"):
+            return True
+        if said in ("false", "no", "0", "off"):
+            return False
+    return None
+
+
 def facts(profile: dict, resume_text: str = "") -> dict:
     """Everything a form may ask for, taken from profile.yaml. Missing facts are simply absent (-> field unresolved)."""
     a = _as_dict(profile.get("applicant"))
@@ -193,7 +204,13 @@ def facts(profile: dict, resume_text: str = "") -> dict:
     for k in (*BOOL_FIELDS, "earliest_start_date", "work_mode", "willing_to_travel_percent",
               "nationality", "how_did_you_hear", "languages", "reason_for_change"):
         f[k] = s.get(k)
+    f["driving_licence"] = s.get("driving_licence")
     apply_master_facts(f)
+    # How the owner decided cases a fact alone does not settle, and what he wants done on employer sites. Missing = he is asked.
+    f["answer_rules"] = answer_rules(profile)
+    for name in ("replace_old_resume", "follow_company"):
+        wish = f["answer_rules"].get(name)
+        f[name] = wish if wish is not None else _wish(profile, name)
     if not f["cover_note"] and name:
         bits = [f"Hello, I am {name}" + (f", a {f['headline']}" if f["headline"] else "") +
                 (f" with {f['years']} years of experience" if f["years"] else "") + "."]

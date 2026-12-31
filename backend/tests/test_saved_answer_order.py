@@ -91,3 +91,34 @@ def test_the_review_inbox_shows_an_unclear_question_with_its_own_posting_only():
 def test_a_near_miss_is_asked(saved, asked):
     form_qa.remember(saved, "Yes" if "Acme" in saved else "3", "Acme")
     assert form_qa.equivalent_answer(asked, "Acme") is None
+
+
+@pytest.mark.parametrize("question", [
+    "Are you AWS certified?", "What are your certifications?", "Have you ever worked remotely?", "Have you ever managed a budget?", "Have you earned a master's degree?",
+    "What is the largest team you have led?", "What was your role in your last project?", "Please rate your communication skills", "How do you stay up to date with new technology?",
+    "What is the start date of your current job?", "Tell us your long-term goals", "What is the size of your current team?"])
+def test_a_question_about_his_own_past_holds_for_every_employer(question):
+    assert form_qa.is_portable(question, "Acme", "an answer")
+
+
+@pytest.mark.parametrize("question", [
+    "Do you certify that this is true?", "I am certified that the above is correct", "Are you certified to work in Germany?", "Do you hold the certifications we require?", "Are you a certified veteran?",
+    "Have you ever worked for us?", "Have you ever worked here remotely?", "What is your daily rate?", "What is your budget for this move?", "What would you change about our team?", "What is the start date you prefer?",
+    "What do you earn?", "Which project would you like to join?", "Do you live near our office?", "Tell us why you want this job", "Rate your interest in this role", "Are you up to date with our privacy policy?",
+    "How much do you earn in your current team?", "Have you ever worked at Acme from home?"])
+def test_a_question_about_this_employer_pay_or_a_declaration_does_not(question):
+    assert not form_qa.is_portable(question, "Acme", "an answer")
+
+
+@pytest.mark.parametrize("question", [
+    "Father's name", "Reference 1 - Full name", "Manager's phone number", "Emergency contact number", "Name of your current project", "City of birth", "Previous company name",
+    "Company name (employment 2)", "What percentage hike do you expect?", "Please state your reason for leaving your current job", "How many years of experience do you have managing people?"])
+def test_a_word_of_the_profile_never_answers_another_question(monkeypatch, question):
+    monkeypatch.setattr(llm, "available", lambda *a: (False, "off"))
+    prof = {"applicant": {"name": "Asha Rao", "phone": "9000000001", "email": "asha@home.example", "experience_years": 3, "location": {"city": "Pune", "state": "Maharashtra", "country": "India"}},
+            "experience": {"current_company": "CloudCo", "current_title": "DevOps Engineer"}}
+    result, = mpq.answer_questions([{"question": question, "kind": "text"}], profile=prof, job=JOB)
+    assert not result["answer"], result
+    form_qa.remember(question, "Synthetic value 7", "Acme", location=JOB["location"])
+    result, = mpq.answer_questions([{"question": question, "kind": "text"}], profile=prof, job=JOB)
+    assert result["answer"] in ("Synthetic value 7", "", None)  # his own words, or nothing

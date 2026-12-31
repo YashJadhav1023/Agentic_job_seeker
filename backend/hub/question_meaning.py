@@ -193,6 +193,13 @@ def _r(wants, fact, *phrases, unit="", slots=()):
     return _Rule(wants, fact, tuple(phrases), unit, slots)
 
 
+# Numbers and cards of the state. They are recognised, so that no other fact and no model answers them; the owner types them.
+_DOCUMENTS = {"pan": r"pan(?: card)?|permanent account(?: number)?(?: pan)?", "aadhaar": r"a+dh?a+r|a+dh?a+r card|uidai?", "passport": r"passport", "ssn": r"ssn|social security(?: card)?", "driving licence": r"(?:driving|driver|driver 's|drivers) licen[cs]e",
+              "voter id": r"voter(?: 's|s)? (?:id|identity)(?: card)?|epic", "national id": r"(?:national|government|govt)(?: issued)? (?:id|identity|identification)(?: card)?", "uan": r"uan|universal account", "tax id": r"tax (?:id|identification)|tin|national insurance"}
+ALWAYS_ASKED = frozenset({"government_id", "has_government_id"})
+_DOCUMENT = "|".join(f"(?:{rx})" for rx in _DOCUMENTS.values())
+_OWN_CARD = "|".join(f"(?:{_DOCUMENTS[k]})" for k in ("pan", "aadhaar", "voter id", "national id", "ssn", "uan", "tax id"))
+_NAMES_A_DOCUMENT = re.compile(rf"^pan\b(?! india)|\b(?:pan(?: card| number| no)|permanent account|a+dh?a+r|ssn|social security|voter(?: 's|s)? id|(?:{_DOCUMENT}) (?:number|no))\b")
 _RULES: dict[str, _Rule] = {
     # ---- identity and contact
     "name": _r("name", "name", ("noun", rf"(?:(?:full|complete|legal|official|candidate|applicant) )*name(?: first (?:, )?(?:and )?(?:middle (?:, )?(?:and )?)?last)?{_ID_DOC}")),
@@ -225,11 +232,13 @@ _RULES: dict[str, _Rule] = {
     "work_mode": _r("choice", "work_mode", ("noun", r"(?:(?:preferred|desired) )?(?:work|working) (?:mode|arrangement|model|set ?up|location type)(?: preference)?|preferred mode of work(?:ing)?")),
     "work_mode_ok": _r("yesno", "work_mode",
                        ("willing", r"(?:(?:a|an) )?(?:work(?:ing)? )?(?:in |with |on )?(?:(?:a|an) )?(?P<limit>hybrid|remote|remotely|onsite|from home|from (?:the )?office)(?: work(?:ing)?)?(?: (?:position|role|job|set ?up|mode|model|environment|arrangement|schedule|basis))?"),
+                       ("willing", rf"(?:work(?:ing)? )?(?P<limit>onsite|(?:from|in|at) (?:the |our )?office) (?:for )?(?P<days>[1-5]) days (?:(?:in )?(?:1|a|per|every|each|/) )?week"),
                        ("willing", r"work(?:ing)? (?:from|at|in) (?:our|the) (?P<place>.+?) (?:office|location) (?:in|on) (?:a |an )?(?P<limit>hybrid|remote|onsite) (?:position|set ?up|mode|model|role|arrangement|basis)"),
                        slots=("place", "limit")),
     "shift_ok": _r("yesno", "shift_ok", ("willing", r"(?:work(?:ing)? )?(?:(?:in|on) )?(?:(?:a|any|the) )?(?:(?:rotational|rotating|flexible) shifts?(?: (?:timings?|schedules?|basis|work))?|shifts|shift (?:work|timings?|schedules?))")),
     "night_shift_ok": _r("yesno", "night_shift_ok", ("willing", r"(?:(?:work(?:ing)?|do|doing|undertake|cover) )?(?:(?:in|on|during) )?(?:(?:a|the) )?night shifts?")),
     "travel_percent": _r("number", "willing_to_travel_percent",
+                         ("sentence", r"(?:(?:are you |i am )?willing to|willingness to|(?:are you )?(?:able|open|ready) to) travel (?:(?:in|as) )?(?:a )?(?:%|percentage|percent)(?: of (?:the )?time)?"),
                          ("noun", r"(?:percentage|percent|%) of travel(?: you are (?:comfortable with|willing to do))?|willingness to travel(?: in)? (?:percentage|percent|%)"),
                          ("sentence", r"(?:what percentage|what percent|how much)(?: of)? travel(?:ing)? (?:are|would) you (?:be )?(?:comfortable with|willing to do|able to do|ok with)|how much (?:are|would) you (?:be )?(?:willing|able) to travel"), unit="%"),
     "travel_ok": _r("yesno", "willing_to_travel_percent", ("willing", rf"(?:undertake )?(?:(?:work|business) related )?travel(?:ing)?(?: (?:up to )?(?P<limit>\d+) ?(?:%|percent)(?: of the time)?)?(?: for (?:work|business))?{_IF_HIRED}"), slots=("limit",)),
@@ -239,6 +248,7 @@ _RULES: dict[str, _Rule] = {
                   ("sentence", rf"(?:which|what|who) (?:{_ORG} )?(?:do|are) you (?:(?:currently|presently|now) (?:work|working|employed)|(?:work|working|employed) (?:currently|presently|now))(?: (?:for|at|with|by|in)(?: (?:currently|now|at present))?)?")),
     "title": _r("name", "title", ("noun", rf"{_CURRENT} (?:job )?(?:title|designation|role|position)|(?:job )?designation|job title|(?:job title|designation|role) (?:current|present)")),
     "skills": _r("list", "skills", ("noun", r"(?:(?:technical|key|core|primary|main|it) )?(?:skills|skill ?sets?)|tech(?:nology)? stack")),
+    "certifications": _r("list", "certifications", ("noun", r"(?:(?:please |kindly )?list (?:of )?(?:(?:all|any) )?(?:your )?)?(?:(?:professional|technical|relevant|it) )*certifications(?: (?:held|obtained|earned|(?:that )?you (?:have|hold)))?")),
     "reason_for_change": _r("prose", "reason_for_change",
                             ("noun", rf"reason (?:for|of|behind) (?:(?:a|the|your) )?(?:(?:job|career) )?change|reason for (?:leaving|changing)(?: (?:(?:your|the) )?(?:current|present) (?:job|role|{_ORG}))?"),
                             ("sentence", rf"why (?:are you|do you want to) (?:looking for a|seeking a|looking to|leaving|changing|leave|change)(?: (?:job )?change)?(?: (?:(?:your|the) )?(?:current|present) (?:job|role|{_ORG})|(?: your)? jobs?)?")),
@@ -251,7 +261,7 @@ _RULES: dict[str, _Rule] = {
     # ---- notice and start
     "notice": _r("duration", "notice_days",
                  ("noun", rf"(?:(?:current|official|standard) )?notice period(?: (?:duration|length))?{_UNIT}(?: if (?:any|applicable))?|notice period (?:at|in|with|for) (?:your )?(?:current|present) (?:{_ORG}|job|role){_UNIT}|(?:length|duration) of (?:(?:the|your) )?(?:(?:current|official) )?notice period{_UNIT}|notice (?:in )?(?P<unit>days|weeks|months)|(?:number of )?(?P<unit>days|weeks|months) (?:of|in) (?:your )?notice(?: period)?"),
-                 ("sentence", rf"(?:what|which) notice period do you have|how long is your (?:(?:current|official) )?notice period|how (?:many (?P<unit>days|weeks|months)(?: 's)?(?: of)?|much|long a) notice(?: period)? (?:do|must|should) you (?:have|need|give|serve)(?: to (?:give|serve))?(?: (?:to )?(?:your )?(?:(?:current|present) )?{_ORG})?"), unit="days"),
+                 ("sentence", rf"(?:what|which) notice period do you have|how (?:long|many (?P<unit>days|weeks|months)) is your (?:(?:current|official) )?notice(?: period)?(?: if (?:any|applicable))?|how (?:many (?P<unit>days|weeks|months)(?: 's)?(?: of)?|much|long a) notice(?: period)? (?:do|must|should) you (?:have|need|give|serve)(?: to (?:give|serve))?(?: (?:to )?(?:your )?(?:(?:current|present) )?{_ORG})?"), unit="days"),
     "join_in": _r("duration", "notice_days",
                   ("sentence", rf"how (?:soon|quickly|fast|early) (?:(?:can|could|would|will) you (?:be (?:able|available|ready) to )?|are you (?:able|available|ready) to )(?:join|start)(?: us| our (?:team|company|organi[sz]ation)| work(?:ing)?)?{_IF_HIRED}|(?:in|within) how many (?P<unit>days|weeks|months) (?:can|could|will|would) you (?:join|start)(?: us)?{_IF_HIRED}|"
                                r"how many (?P<unit>days|weeks|months) (?:do|will|would) you (?:need|require|take) to (?:join|start)(?: us)?"),
@@ -288,7 +298,10 @@ _RULES: dict[str, _Rule] = {
     "prev_employee": _r("yesno", "past_employers", ("sentence", r"(?:(?:have you|i have)(?: (?:ever|previously|formerly))*(?: been)? (?:worked|employed|an employee)|did you (?:ever|previously) work)(?: (?:ever|previously))? (?P<how>for|at|by|with|in|of) (?P<employer>.+?)(?: (?:before|previously|in the past|earlier))?"),
                         ("be", r"(?:previously|ever|formerly) employed (?P<how>by|at|with) (?P<employer>.+?)(?: (?:before|previously|in the past))?|(?:an? )?(?:former|previous|ex) employee (?P<how>of|at) (?P<employer>.+)|(?:an? )?(?:former|previous|ex) (?P<employer>.+) employee"), slots=("employer",)),
     "current_employee": _r("yesno", "company", ("be", r"(?:a |an )?(?:current(?:ly)? )?(?:a |an )?(?:employee|employed|working) (?:of|at|by|for|with) (?P<employer>.+)"), slots=("employer",)),
+    "government_id": _r("prose", "", ("noun", rf"(?P<document>{_OWN_CARD})|(?P<document>{_DOCUMENT}) (?:numbers?|no|id)|number of (?:(?:your|the) )?(?P<document>{_DOCUMENT})"), slots=("limit",)),
+    "has_government_id": _r("yesno", "", ("have", rf"(?:valid )?(?P<document>{_OWN_CARD})"), slots=("limit",)),
     # ---- protected
+    "pronouns": _r("choice", "pronouns", ("noun", r"(?:(?:preferred|personal|gender) )*pronouns?")),
     "gender": _r("choice", "gender", ("noun", r"gender(?: identity)?|sex")),
     "disability": _r("choice", "disability", ("noun", r"disability(?: status)?"), ("have", r"disability|disabilities")),
     "veteran": _r("choice", "veteran", ("noun", r"(?:protected )?veteran(?: status)?"), ("be", r"(?:a )?(?:protected )?veteran")),
@@ -556,6 +569,10 @@ def _slots(topic: str, groups: dict, plain: str, english: str, job: dict) -> _Re
         limit = groups["limit"]
         limit = {"join_within": f"<={limit}", "travel_ok": f"<={limit} %", "gpa": limit}.get(topic) or (limit if topic == "has_degree" else _mode(limit))
         scope = replace(scope, limit=limit)
+    if days := groups.get("days"):  # five days a week are onsite; fewer are what the profile does not say
+        scope = replace(scope, limit="onsite", period=f"{days} days a week")
+    if topic == "government_id":
+        scope = replace(scope, limit=next(k for k, rx in _DOCUMENTS.items() if re.fullmatch(rx, groups["document"])))
     if place := groups.get("place"):
         if not _JOB_PLACE.fullmatch(place):
             place = re.sub(r"^(?:our|the) (.+?)(?: (?:office|location|branch))$", r"\1", place)
@@ -651,7 +668,9 @@ def _split(plain: str, job: dict) -> list[_Reading] | None:
             if not clear:
                 return None
             reading = reading._replace(unit=unit, scope=replace(reading.scope, currency=currency))
-        if reading.topic not in [r.topic for r in out]:
+        if any(r.topic == reading.topic and r.scope.limit != reading.scope.limit for r in out) and reading.topic not in ALWAYS_ASKED:
+            return None
+        if reading.topic not in [r.topic for r in out] or reading.topic in ALWAYS_ASKED and reading not in out:
             out.append(reading)
     topics = [r.topic for r in out]
     if any(t in _OF_ORG for i, t in enumerate(topics) if set(topics[:i]) & {"company", "university", "title", "degree"}):
@@ -735,9 +754,36 @@ _EMPLOYED = re.compile(r"are you (?:(?:currently|presently|now) )?(?:employed|wo
 _EXPERIENCE_WORDS = {"work", "professional", "employment", "experience", "career", "history", "total", "overall"}
 
 
+# Boxes that stand in the block of a patient, an animal, a product or an order, and those of a table about other people.
+_OF_A_THING = re.compile(r"\b(?:dos(?:age|e)|medicines?|medications?|drug|prescription|prescribed|diagnosis|symptoms?|patients?|pets?|breed|animal|vaccin\w+|serial (?:number|no)|product|sku|warranty|quantity|purchase|invoice|order (?:number|no|id)|"
+                         r"model (?:number|no)|asset|vehicle|registration plate|property|tenant|policy ?holder|booking|room type|ticket)\b")
+_OF_SOMEBODY = re.compile(rf"\b(?:{_PEOPLE}|referr\w+|relation\w*|family|household|member|occupation|age|guests?|students?|class|grade|principal|visitors?|passengers?|beneficiar\w+|heir|witness|employee|customer|vendor|supplier|owner|tools?|"
+                          r"skills?|technolog\w+|software|frameworks?|languages?|platform|proficiency|rating)\b")
+# A question to the reader about himself. Only an application asks it, so the boxes beside it are the applicant's.
+_ASKED_OF_HIM = re.compile(r"(?:why (?:do|did|are|would|should) (?:you|we)|(?:are|do|have|can|could|would|will) you|(?:please )?(?:tell us|describe|explain|share) .*\byou|what (?:interests|motivates|excites|attracts) you|(?:what|how) (?:are|do|would) you|(?:what (?:is|are) )?your)\b(?!.*\b(?:know|relat\w*|there|this person|him|her|them)\b)")
+_OF_A_PERSON = {"first", "last"}
+
+
+def _names_him(topic: str, plain: str) -> bool:
+    """The label itself says that it means the person who fills the form in: "Which city do you live in?", "Current company",
+    "First name". A bare "Name", "Email" or "City" does not."""
+    if topic in ("years", "relevant_years"):  # a row of a table asks "How many years do you have?" about its tool
+        return bool(re.search(r"\b(?:total|overall)\b", plain))
+    return topic in _OF_A_PERSON or bool(re.search(r"\b(?:you|your|my|i|current|present|candidate|applicant)\b", plain)) or topic == "name" and plain != "name"
+
+
+def _beside(label: str) -> str:
+    """A neighbouring label in the form the patterns read, also when it stands there in another language."""
+    plain = _plain(label)
+    if _readings(plain):
+        return plain
+    english, language, sure, _ = _english(clean(label), (), "")
+    return _plain(english) if sure and language != "en" else plain
+
+
 def _whose(topic: str, d: dict, section: str, entry: int, job: dict, plain: str = "") -> str:
     """Whose data a field is about, from the block around it: 'me' unless the block says otherwise."""
-    peers = [_plain(p) for p in d.get("peers") or () if clean(p)]
+    peers = [_beside(p) for p in d.get("peers") or () if clean(p)]
     named = {r[0][0] for p in peers if len(r := _readings(p)) == 1}
     applicant = bool(named & _APPLICANT_TOPICS) or any(_RESUME.search(p) for p in peers)  # what only an applicant is asked
     loose = topic in _LOOSE_TOPICS
@@ -768,7 +814,10 @@ def _whose(topic: str, d: dict, section: str, entry: int, job: dict, plain: str 
     if (parent := _plain(d.get("parent") or "")) and not _EMPLOYED.fullmatch(parent) and not _one(_clause(parent, clean(d.get("parent")), job)):
         return "unknown"  # nobody knows what this field belongs to
     short = [p for p in peers if len(p.split()) <= 3 and p != plain]
-    if short and not named and not applicant and not text and (loose or topic in ("years", "relevant_years")):
+    if not applicant and loose and any(_OF_A_THING.search(p) and not re.search(r"\byour?\b", p) for p in short):
+        return "unknown"  # a patient, a pet or a product has a name too
+    if short and not named and not applicant and not text and (loose or topic in ("years", "relevant_years")) and not (
+            _names_him(topic, plain) and (loose and re.search(r"\byour?\b", plain) or not any(_OF_SOMEBODY.search(p) for p in peers)) or any(_ASKED_OF_HIM.match(p) and not re.search(rf"\b(?:{_PEOPLE})\b", p) for p in peers)):
         return "unknown"  # "Name" beside "Dosage" and "Frequency", "Years of experience" beside "Tool"
     if topic in ("years", "relevant_years"):  # the heading "Docker" or "Leadership experience" narrows the total
         words = [w for w in words if w not in _EXPERIENCE_WORDS and not re.match(r"educat|academ", w)]
@@ -939,8 +988,14 @@ def understand(d: dict, job: dict | None = None) -> Asked:
     if len({r.topic for r in complete}) == 1:
         r = complete[0]
         topic, unit = r.topic, r.unit
-        if topic == "name" and plain == "name" and any(len(x := _readings(_plain(p))) == 1 and x[0][0] == "last" for p in d.get("peers") or ()):
-            topic = "first"  # "Name" beside a surname box
+        if topic == "name" and (plain == "name" or qc._label_key(question) in qc.data.BARE_NAMES):
+            halves = {x[0][0] for p in d.get("peers") or () if len(x := _readings(_beside(p))) == 1} & {"first", "last"}
+            if halves == {"last"}:
+                topic = "first"  # "Name" beside a surname box
+            elif halves == {"first"} and any(_english(clean(p), (), "")[1] in ("de", "fr", "nl", "es", "it", "pt") for p in d.get("peers") or ()):
+                topic = "last"  # "Name" beside "Vorname"
+            elif halves:
+                return result(topic=topic, wants="name", rest=("name",))  # beside "First name" it may be the family name or the whole one
         wants = r.wants or _topic_wants(topic)
         beside = _plain(f"{d.get('unit') or ''} {hint}") if not (r.scope.limit == "unit" or wants == "money" and re.search(r"(?:^|\s)(?:lpa|lakhs?|lacs?|month\w*|thousands?|ann\w+)(?=\s|$)", plain)) else ""
         scope = replace(r.scope, limit="" if r.scope.limit == "unit" else r.scope.limit)
@@ -997,6 +1052,15 @@ def _loud(english: str) -> str:
 
 def _topic_wants(topic: str) -> str:
     return TOPICS[topic].wants[0] if topic in TOPICS else "prose"
+
+
+def always_asked(a: Asked) -> bool:
+    """A number or card of the state (PAN, Aadhaar, passport number): only the owner answers it, every time. No stored fact, no
+    saved answer and no model may fill it, whatever stands around it."""
+    if a.topic in ALWAYS_ASKED or any(p.topic in ALWAYS_ASKED for p in a.parts):
+        return True
+    unread = bool(a.rest or not a.topic and not a.parts) and a.topic not in ("name", "first", "last", "phone")  # "Mobile number linked to Aadhaar"
+    return unread and bool(_NAMES_A_DOCUMENT.search(_plain(a.english)))
 
 
 def stands_alone(a: Asked) -> bool:
@@ -1635,9 +1699,27 @@ _LEVELS = (("doctorate", r"doctorate|doctor|doctoral|ph ?d"), ("master", r"maste
 _RANK = {"high school": 1, "associate": 2, "diploma": 2, "bachelor": 3, "master": 4, "doctorate": 5}
 
 
+_LEVEL_NAMES = {"high school": "High school", "associate": "Associate degree", "diploma": "Diploma", "bachelor": "Bachelor's degree", "master": "Master's degree", "doctorate": "Doctorate"}
+_LEVEL_OF_DEGREE = {**dict.fromkeys(("btech", "be", "bsc", "bca", "bcom", "ba"), "bachelor"), **dict.fromkeys(("mtech", "me", "msc", "mca", "mba"), "master"), "diploma": "diploma"}
+
+
 def _level(text) -> str:
     folded = re.sub(r" (?:or equivalent|completed)$", "", _fold(text))
-    return next((name for name, rx in _LEVELS if re.fullmatch(rf"(?:{rx})(?: (?:degree|level|diploma))?", folded)), "")
+    return next((name for name, rx in _LEVELS if re.fullmatch(rf"(?:{rx})(?: (?:degree|level{'|diploma' if name == 'high school' else ''}))?", folded)), "")
+
+
+def _level_of(text) -> str:
+    """The level a stored text stands for: "Bachelor's" and "B.Tech Computer Science" are both a bachelor. '' when nobody can tell."""
+    return _level(text) or _LEVEL_OF_DEGREE.get(_degree(text, whole=False), "")
+
+
+def _own_education(F: dict) -> tuple:
+    """His level and then his degree, each only as far as they agree: a B.Tech of a Master is not his highest level."""
+    level, degree = (str(F.get(k) or "").strip() for k in ("degree_level", "degree"))
+    named, own = _level_of(level), _level_of(degree)
+    if named and own and named != own:
+        return (level,)
+    return tuple(x for x in (level or _LEVEL_NAMES.get(own, ""), degree) if x)
 
 
 def _yes(value) -> bool | None:
@@ -1759,6 +1841,8 @@ def fact_for(a: Asked, F: dict, job: dict) -> Fact | None:
         if None in found or a.negated or all(p.wants == "yesno" for p in a.parts):
             return None  # two yes/no questions have no one answer
         return Fact("", "parts", found)
+    if a.topic in ALWAYS_ASKED:
+        return None
     if not a.topic or a.negated and a.wants != "yesno" and a.topic not in ("disability", "veteran"):
         return None
     F = {**F, "qa": None}  # saved answers have their own reader (form_qa.saved)
@@ -1858,6 +1942,8 @@ def fact_for(a: Asked, F: dict, job: dict) -> Fact | None:
         if s.place and _city(s.place) not in accepted:
             return None
         return fact("yesno", True) if mode in ("any", s.limit) else None  # preferring one mode is not refusing another
+    if a.topic == "travel_percent":
+        return fact("number", number(F.get(key), 100), "%")
     if a.topic == "travel_ok":
         share = number(F.get(key), 100)
         return None if share is None else fact("yesno", _meets(float(_limit(s.limit)[1]), f"<={share:g} %", "%") if s.limit else share > 0)
@@ -1871,13 +1957,19 @@ def fact_for(a: Asked, F: dict, job: dict) -> Fact | None:
         return fact("yesno", _yes(F.get(key)), limit=">=18 years")
     if a.topic in ("prev_employee", "current_employee"):
         return _employment(a, F, job, fact)
-    if a.topic in ("gender", "disability", "veteran", "protected"):
+    if a.topic == "certifications":
+        held = F.get(key) or []
+        return fact("list", tuple(clean(x) for x in held)) if isinstance(held, (list, tuple)) and all(isinstance(x, str) and clean(x) for x in held) else None
+    if a.topic in ("gender", "pronouns", "disability", "veteran", "protected"):
         stored = str(F.get(key) or "").strip() if key else ""
         if not stored or _DECLINE.search(_fold(stored)):
             return fact("decline", "Prefer not to say")
         return fact("yesno", _yes(stored)) if _yes(stored) is not None else fact("text", stored)
     if a.topic == "degree_level":
-        return fact("level", tuple(x for x in (str(F.get(key) or ""), str(F.get("degree") or "")) if x))
+        return fact("level", _own_education(F))
+    if a.topic == "degree":  # a list under "Degree" may hold names ("B.Tech") or levels ("Bachelors")
+        name, own = str(F.get(key) or "").strip(), _own_education(F)
+        return fact("level", (name, *(x for x in own if x != name)) if name in own else (name,) if name else own, limit="" if name else "level only")
     if a.topic == "has_degree":
         own, asked = _level(F.get(key)), _level(re.sub(r" 's", "s", re.sub(r" or (?:higher|above)$", "", s.limit)))
         if not own or not asked:
@@ -2066,7 +2158,8 @@ def _branch(text) -> str:
 
 
 def match(options: list[dict], value, a: Asked | None = None, F: dict | None = None) -> int | None:
-    """Index of the one option that says the same as the value (a raw value or a Fact); None when none or several do."""
+    """Index of the one option that says the same as the value (a raw value or a Fact); None when none or several do.
+    With a and F a raw number of days of notice (a saved answer) follows the owner's rule about the next longer option too."""
     fact = value if isinstance(value, Fact) else None
     value = fact.value if fact else value
     texts = {i: clean(o.get("text")) for i, o in enumerate(options) if not _is_placeholder(o)}
@@ -2090,7 +2183,8 @@ def match(options: list[dict], value, a: Asked | None = None, F: dict | None = N
         try:
             found = {i: r for i, t in texts.items() if (r := interval(t, want))}
             amount = _convert(float(value), have, want)
-            if fact and fact.scope.limit == "or longer" and not any(_holds(r, amount) for r in found.values()):
+            longer = fact.scope.limit == "or longer" if fact else bool(a and F) and a.topic in ("notice", "join_in") and _rule(F, RULE_LONGER_NOTICE)
+            if longer and not any(_holds(r, amount) for r in found.values()):
                 return _next_longer(texts, found, amount)
             return _pick_interval(found, amount)
         except ValueError:
@@ -2232,7 +2326,7 @@ def _text(d: dict, a: Asked, fact: Fact) -> str | None:
     if kind == "list":
         return {"any": "Remote, hybrid or onsite", "onsite": "On-site"}.get(value[0], value[0].capitalize()) if fact.topic == "work_mode" else value[0] if fact.topic == "hear" else ", ".join(value)
     if kind == "level":
-        return value[0]
+        return value[0] if fact.scope.limit != "level only" else None  # "Bachelor's" is no name of a degree
     if kind == "date":
         return _write_date(d, date.fromisoformat(value))
     if kind == "start":

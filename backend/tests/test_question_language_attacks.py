@@ -13,7 +13,8 @@ import form_qa
 import llm
 import master_profile_qa
 import question_canonical as qc
-from career_apply_decide import containing_range, decide
+import question_meaning as qm
+from career_apply_decide import decide
 from career_apply_fields import facts as profile_facts
 
 PROFILE = {"smart_answers": {"enabled": True}, "applicant": {"master_prompt": "I use Docker every day."},
@@ -249,8 +250,10 @@ def test_three_years_are_never_three_months(model, options, chosen):
 
 def test_months_and_percentages_are_compared_as_they_are():
     options = [{"text": t} for t in ("1-3 months", "4-8 months", "1-2 years")]
-    assert containing_range(options, 6, "month") == 1 and containing_range(options, 18, "month") == 2
-    assert containing_range([{"text": "50-60 %"}, {"text": "70-80 %"}], 75, "") == 1
+    # question_meaning.match replaced containing_range: one place compares numbers with ranges, by their units.
+    months = qm.Asked(unit="months")
+    assert qm.match(options, 6, months) == 1 and qm.match(options, 18, months) == 2
+    assert qm.match([{"text": "50-60 %"}, {"text": "70-80 %"}], 75, qm.Asked(unit="%")) == 1
 
 
 def test_a_notice_option_that_cannot_be_read_is_not_passed_over(model, monkeypatch):

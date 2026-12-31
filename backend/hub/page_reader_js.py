@@ -17,7 +17,12 @@ SEEN = r"""
   const clean = s => String(s ?? '').normalize('NFKC').replace(INVISIBLE, '').replace(/\s+/g, ' ').trim();
   const txt = n => ((n && (n.innerText || n.textContent)) || '').replace(INVISIBLE, '').replace(/\s+/g, ' ').trim();
   const up = e => e.assignedSlot || e.parentElement || (e.getRootNode && e.getRootNode().host) || null;
-  const drawn = e => !!e && !!e.getClientRects && e.getClientRects().length > 0 && getComputedStyle(e).visibility === 'visible';
+  // An element with display: contents has no box; its text and children stand in the box around it.
+  const drawn = e => {
+    if (!e || !e.getClientRects) return false;
+    const cs = getComputedStyle(e);
+    return cs.visibility === 'visible' && (e.getClientRects().length > 0 || cs.display === 'contents' && drawn(up(e)));
+  };
   // Drawn, of a real size and offered to every reader: the test for buttons, headings and lists.
   const vis = el => {
     if (!el || el.closest('[hidden],[aria-hidden=true],[inert]') || !drawn(el) || parseFloat(getComputedStyle(el).opacity) === 0) return false;
@@ -34,11 +39,12 @@ SEEN = r"""
   };
   const humanNow = el => {
     if (!drawn(el)) return false;
+    if (getComputedStyle(el).display === 'contents') return human(up(el));
     let r = el.getBoundingClientRect(), box = {left: r.left, top: r.top, right: r.right, bottom: r.bottom}, opacity = 1, out = '';
     if (r.width < 2 || r.height < 2) return false;
     for (let e = el; e && e.nodeType === 1; e = up(e)) {
       const cs = getComputedStyle(e), pos = cs.position, page = e === document.body || e === document.documentElement;
-      opacity *= parseFloat(cs.opacity);
+      opacity *= parseFloat(cs.opacity) * (/opacity\((?:0?\.0\d*|0|0%)\)/.test(cs.filter) ? 0 : 1);
       // Still fading in: it will be seen.
       if (opacity < 0.05 && e.getAnimations && e.getAnimations().some(a => a.playState === 'running')) opacity = 1;
       if (opacity < 0.05 || e.hasAttribute('inert')) return false;
@@ -59,8 +65,9 @@ SEEN = r"""
       else if (pos !== 'static' && out === 'absolute') out = '';
     }
     const d = document.documentElement, wide = Math.max(d.scrollWidth, document.body ? document.body.scrollWidth : 0, window.innerWidth);
-    const rtl = getComputedStyle(d).direction === 'rtl', from = rtl ? window.innerWidth - wide : 0;
-    return box.bottom + (out === 'fixed' ? 0 : scrollY) > 1 && box.right + (out === 'fixed' ? 0 : scrollX) > from + 1 && box.left + (out === 'fixed' ? 0 : scrollX) < from + wide;
+    // A wide table is scrolled to; a box thousands of pixels beside the page is only there for robots.
+    const far = Math.min(wide, Math.max(2 * window.innerWidth, 2000)), rtl = getComputedStyle(d).direction === 'rtl', from = rtl ? window.innerWidth - far : 0;
+    return box.bottom + (out === 'fixed' ? 0 : scrollY) > 1 && box.right + (out === 'fixed' ? 0 : scrollX) > from + 1 && box.left + (out === 'fixed' ? 0 : scrollX) < from + far;
   };
   // Tier 2: bounded, cycle-safe traversal into open Shadow DOM trees so custom web components
   // (Stencil, Lit, UKG, Salesforce LWC) expose their labels, inputs, and buttons transparently.
@@ -180,8 +187,13 @@ READER = r"""
 const RD = (() => {
 """ + SEEN + r"""
   const STAR = /[*\u2731\u2217\uff0a\u204e\u66b1]/, ONLY_STAR = /^[\s*\u2731\u2217\uff0a\u204e]+$/;
-  const REQ_WORD = /\(\s*(?:required|mandatory|pflichtfeld|erforderlich|obligatoire|requis|obligatorio|requerido|obrigat[o\u00f3]rio|obbligatorio|verplicht|\u5fc5\u9808|\u5fc5\u586b|\ud544\uc218)\s*\)|(?:^|[-\u2013\u2014|:]\s*)(?:required|mandatory|pflichtfeld|\u5fc5\u9808|\u5fc5\u586b|\ud544\uc218)$|^required\b(?! (?:skills?|experience|qualif))/i;
-  const OPTIONAL = /\boptional\b|\bfacultati[fv]|\bopcional\b|\bfreiwillig\b|\bfakultativ\b|\boptionnel|\bfacoltativ|\bniet verplicht\b|\bvalgfri|\u4efb\u610f|\u9078\u586b|\u9009\u586b|\uc120\ud0dd/i;
+  const REQ = 'required|mandatory|compulsory|pflichtfeld|pflichtangabe|erforderlich|obligatoire|requise?|obligatori[oa]|requerid[oa]|obrigat[o\u00f3]ri[oa]|obbligatori[oa]|richiest[oa]|verplicht|obligatorisk?t?|p\u00e5kr\u00e6vet|p\u00e5krevd|pakollinen|wymagan[eya]|povinn[\u00e9\u00fd\u00e1]|k\u00f6telez\u0151|obligatoriu|zorunlu|gerekli|wajib|b\u1eaft bu\u1ed9c|\u03c5\u03c0\u03bf\u03c7\u03c1\u03b5\u03c9\u03c4\u03b9\u03ba\u03cc|\u043e\u0431\u044f\u0437\u0430\u0442\u0435\u043b\u044c\u043d\u043e\u0435?(?: \u043f\u043e\u043b\u0435)?|\u043e\u0431\u043e\u0432.\u044f\u0437\u043a\u043e\u0432\u043e|\u0645\u0637\u0644\u0648\u0628|\u0625\u0644\u0632\u0627\u0645\u064a|\u0625\u062c\u0628\u0627\u0631\u064a|\u05d7\u05d5\u05d1\u05d4|\u05e0\u05d3\u05e8\u05e9|\u0905\u0928\u093f\u0935\u093e\u0930\u094d\u092f|\u0906\u0935\u0936\u094d\u092f\u0915|\u5fc5\u9808|\u5fc5\u987b|\u5fc5\u586b|\ud544\uc218';
+  const REQ_WORD = new RegExp(`\\(\\s*(?:${REQ})\\s*\\)|(?:^|[-\u2013\u2014|:]\\s*)(?:${REQ})$|^required\\b(?! (?:skills?|experience|qualif))`, 'i');
+  const OPT = '(?<![\\p{L}\\p{N}])(?:optional(?:e|es)?|facultati(?:f|v[eo]?)|opcional|opzionale|optionnel(?:le)?|freiwillig|fakultativ|facoltativ[oa]|niet verplicht|nicht erforderlich|kein pflichtfeld|valgfri[tt]?|frivillig[tt]?|vapaaehtoinen|opcjonaln[eya]|nieobowi\u0105zkow[eya]|nepovinn[\u00e9\u00fd\u00e1]|nem k\u00f6telez\u0151|op\u021bional|iste\u011fe ba\u011fl\u0131|opsiyonel|opsional|kh\u00f4ng b\u1eaft bu\u1ed9c|\u03c0\u03c1\u03bf\u03b1\u03b9\u03c1\u03b5\u03c4\u03b9\u03ba\u03cc|\u043d\u0435\u043e\u0431\u044f\u0437\u0430\u0442\u0435\u043b\u044c\u043d\u043e\u0435?|\u043f\u043e \u0436\u0435\u043b\u0430\u043d\u0438\u044e|\u043d\u0435\u043e\u0431\u043e\u0432.\u044f\u0437\u043a\u043e\u0432\u043e|\u0627\u062e\u062a\u064a\u0627\u0631\u064a|\u05d0\u05d5\u05e4\u05e6\u05d9\u05d5\u05e0\u05dc\u05d9|\u05e8\u05e9\u05d5\u05ea|\u0935\u0948\u0915\u0932\u094d\u092a\u093f\u0915|\u0910\u091a\u094d\u091b\u093f\u0915|\u4efb\u610f|\u9078\u586b|\u9009\u586b|\uc120\ud0dd)(?![\\p{L}\\p{N}])';
+  // The word marks a question at its edge ("Fax (optional)", "Optional: ..."). In the middle it is part of what is asked:
+  // "Would you attend optional weekend training? *".
+  const OPTIONAL = new RegExp(`[(\\[]\\s*(?:[^()\\[\\]]{0,20} )?${OPT}|(?:^|[-\u2013\u2014|:,.]\\s*)${OPT}(?=\\s*(?:$|[-\u2013\u2014|:,.)\\]*]))|${OPT}[\\s.:*)\\]]*$|\\b(?:is|are|ist|est|es|\u00e9) ${OPT}`, 'iu');
+  const ONLY_OPT = new RegExp(`^\\(?\\s*${OPT}\\s*\\)?[.:]?$`, 'iu');
   // "* = required" explains the star, it marks nothing. "* Country" is a mark.
   const SOFT = /\bif (?:any|applicable|available|none)\b/i;
   const FOOTNOTE = /^[("']?[*\u2731\u2217\uff0a][\s"')=:\u2013-]*(?:(?:[\p{L}]+ ){0,4}(?:indicates|denotes|marks|means|are|is|=)\b.{0,30})?(?:required|mandatory|compulsory|pflicht\w*|erforderlich|obligatoires?|requis|obligatorios?|requeridos?|obrigat[o\u00f3]rios?|obbligatori\w*|verplicht\w*)\b|\b(?:marked|markiert|marqu\w+|marcad\w+)\b.{0,40}[*\u2731\u2217\uff0a]|[*\u2731\u2217\uff0a].{0,12}\b(?:indicates|denotes|marks|means)\b/iu;
@@ -199,7 +211,7 @@ const RD = (() => {
   const HEAD = 'h1,h2,h3,h4,h5,h6,[role=heading]';
   const FIELD = 'input:not([type=hidden]):not([type=submit]):not([type=button]):not([type=image]):not([type=reset]),textarea,select';
   const NO_TEXT = 'select,textarea,button,input,option,datalist,script,style,noscript,template,svg,iframe,[role=button],[role=option],[role=listbox],[role=combobox],[role=menu],.select2-container,.select2-choice,.chosen-container,.selectize-control,[class*=select__placeholder i],[class*=singlevalue i],[class*=single-value i]';
-  const ONLY_REQ = /^\(?(?:required|mandatory|pflichtfeld|erforderlich|obligatoire|requis|obligatorio|requerido|obrigat\u00f3rio|obbligatorio|verplicht|\u5fc5\u9808|\u5fc5\u586b|\ud544\uc218)\)?$/i;
+  const ONLY_REQ = new RegExp(`^\\(?\\s*(?:${REQ})\\s*\\)?[.:]?$`, 'i');
   const attr = (e, a) => (e && e.getAttribute && e.getAttribute(a) || '').trim();
   const cls = e => typeof e.className === 'string' ? e.className : '';
   const norm = s => clean(s).toLowerCase().replace(/[\s*:\u2731\u2217.]+$/, '').replace(/^[\s*\u2731\u2217]+/, '').trim();
@@ -221,13 +233,41 @@ const RD = (() => {
     node.childNodes.forEach(walk);
     return parts.join('').replace(INVISIBLE, '').replace(/\s+/g, ' ').trim();
   };
-  // A star drawn by CSS or a "required" class on the label (Ashby, Workday, MUI and many others).
+  // A star (or the word) drawn by CSS, or a "required" class on the label (Ashby, Workday, MUI and many others).
+  // An empty box for the message "this is required" is no mark.
+  const MESSAGE = /err|invalid|msg|message|warn|alert|valid/i;
   const cssStar = l => {
-    if (!l) return false;
+    if (!l || MESSAGE.test(cls(l)) && !(l.textContent || '').trim()) return false;
     if (/(?:^|[\s_-])(?:is-)?(?:required|mandatory)(?:$|[\s_-])/i.test(cls(l)) && !/optional|not[-_\s]*required|unrequired/i.test(cls(l))) return true;
-    return ['::after', '::before'].some(p => { const v = getComputedStyle(l, p).content; return !!v && v !== 'none' && v !== 'normal' && STAR.test(v); });
+    return ['::after', '::before'].some(p => { const v = getComputedStyle(l, p).content; return !!v && v !== 'none' && v !== 'normal' && (STAR.test(v) || ONLY_REQ.test(clean(v.replace(/["']/g, '')))); });
   };
-  const starred = t => STAR.test(t) && !FOOTNOTE.test(t);
+  // The same as a small picture or an icon of a font, without any text of its own.
+  const PICTURE = 'img,svg,i,span,em,b,[role=img]';
+  const picture = n => {
+    if (n.childElementCount && n.tagName !== 'svg' || !n.matches(PICTURE) || n.tagName !== 'svg' && (n.textContent || '').trim() || !drawn(n) || n.getBoundingClientRect().width < 2 || MESSAGE.test(attr(n, 'class'))) return false;
+    const says = [attr(n, 'alt'), attr(n, 'aria-label'), attr(n, 'title'), n.tagName === 'svg' ? clean(n.querySelector('title')?.textContent) : ''];
+    return says.some(t => t && (ONLY_STAR.test(t) || ONLY_REQ.test(t))) || /(?:^|[\s_-])(?:asterisk|required|mandatory)(?:$|[\s_-])/i.test(attr(n, 'class')) && !/optional|not[-_\s]*required/i.test(attr(n, 'class'));
+  };
+  const pictured = l => !!l && !!l.querySelectorAll && [...l.querySelectorAll(PICTURE)].some(picture);
+  // "A* search", "5* hotels", "*.yaml" and "3 * 4" hold a star that marks nothing.
+  const NAME_STAR = /(?<![\p{L}\p{N}])[\p{L}\p{N}]\*(?=\s+\p{L})|\*\.\w+|\d\s*\*\s*(?=\d)/gu;
+  // "\u2020 required field": the page says itself which sign it uses.
+  const SIGN = /^([\u2020\u2021\u00a7\u00a4#^~!\u00b0])[\s=:\u2013-]*(?:(?:[\p{L}]+ ){0,3}(?:indicates|denotes|marks|means|are|is|=)\b.{0,20})?(?:required|mandatory|compulsory|pflicht\w*|erforderlich|obligatoires?|obligatorios?|obrigat[o\u00f3]rios?|obbligatori\w*|verplicht\w*)\b.{0,25}$/iu;
+  let sign = '';
+  const ownSign = root => { sign = ''; for (const e of root.querySelectorAll('p,small,span,div,li,em,i,legend,label')) { const t = e.childElementCount > 2 ? '' : clean(e.textContent || ''), hit = t && t.length < 70 && SIGN.exec(t); if (hit && vis(e)) { sign = hit[1]; return; } } };
+  const starred = t => STAR.test(t.replace(NAME_STAR, ' ')) && !FOOTNOTE.test(t) || !!sign && t.length > 1 && (t.endsWith(sign) || t.startsWith(sign)) && !SIGN.test(t);
+  // "*We never share your data." explains or adds something; nobody answers it.
+  const remark = t => /^\s*\*+\s*(?:\S+\s+){2,}\S+[.!]$/.test(t);
+
+  // "City [Required]": the word in a small box of its own marks the question. In "Is a visa <b>required</b>" it is part of it.
+  const pill = (n, run) => {
+    const t = clean(n.textContent || ''); if (t.length > 30 || !ONLY_REQ.test(t) && !ONLY_OPT.test(t)) return false;
+    return /\S$/.test(run.raw[run.raw.length - 1] || ' ') && !/^\s/.test(n.textContent) || boxed(n);
+  };
+  const boxed = n => {
+    const cs = getComputedStyle(n);
+    return parseFloat(cs.paddingLeft) > 0 || parseFloat(cs.borderLeftWidth) > 0 || !/^(?:transparent|rgba\(.*, 0\))$/.test(cs.backgroundColor);
+  };
 
   // ---------------------------------------------------------------- a small layout model: controls and texts in reading order
   // ctl: Map element -> control. A control is one question: a box, a list or a whole group of radio buttons.
@@ -259,6 +299,7 @@ const RD = (() => {
         if (n.nodeType !== 1 && n.nodeType !== 11) return;
         if (n.nodeType === 1) {
           const c = owner.get(n);
+          if (!c && picture(n)) { run = run || {raw: [], nodes: [], el: n, css: false}; run.css = true; run.cssEl = n; return; }
           if (c) { flush(); if (!out.some(x => x.c === c)) out.push({c}); if (n.matches(NO_TEXT) || n !== c.box || n === c.el) return; }
           else if (n.matches(NO_TEXT)) { flush(); return; }
           const cs = getComputedStyle(n);
@@ -266,10 +307,11 @@ const RD = (() => {
           // A star in a flex row is laid out as a box of its own and still belongs to the text before it.
           const star = ONLY_STAR.test(n.textContent || '');
           const block = !star && n.matches('br,label,legend,[class*=addon i],[class*=prefix i],[class*=suffix i],[class*=unit i]') || !star && !/^inline|^contents|^ruby/.test(cs.display) || SHOWS_NOTHING.test((n.textContent || '').slice(0, 40));
-          if (block) flush();
+          const badge = !block && !!run && pill(n, run);
+          if (block || badge) flush();
           if (cssStar(n) && (run || n.childNodes.length || !n.children.length)) { run = run || {raw: [], nodes: [], el: n, css: false}; run.css = true; run.cssEl = n; }
           if (n.shadowRoot) walk(n.shadowRoot); else if (n.tagName === 'SLOT' && n.assignedNodes().length) n.assignedNodes().forEach(walk); else n.childNodes.forEach(walk);
-          if (block) flush();
+          if (block || badge) flush();
         } else n.childNodes.forEach(walk);
       };
       if (w.shadowRoot) walk(w.shadowRoot);
@@ -282,33 +324,36 @@ const RD = (() => {
     const claimRun = (x, c) => x.nodes.forEach(t => claims.has(t) || claims.set(t, c));
     const free = (x, c) => x.nodes ? x.nodes.every(t => !claims.has(t) || claims.get(t) === c) : false;
     const rect = x => { if (!x.rect) { const r = document.createRange(); if (x.nodes.length) { r.setStartBefore(x.nodes[0]); r.setEndAfter(x.nodes[x.nodes.length - 1]); x.rect = r.getBoundingClientRect(); } else x.rect = x.el.getBoundingClientRect(); } return x.rect; };
-    return {within, alone, seq, claim, claimRun, free, rect, owner, claims};
+    return {within, alone, seq, claim, claimRun, free, rect, owner, claims, count: controls.length};
   };
   const SHOWS_NOTHING = /^\s*[-\u2013\u2014]+\s*(?:none|select\b.*|choose\b.*)[-\u2013\u2014\s]*$/i;   // the present choice of a drawn list, not text of the question
   const OPTION = {};
   const errorish = x => !!x.el.closest(ERROR_BOX);
   const aside = x => { const a = x.el.closest(ASIDE); return !!a && !starred(x.t) && !/\?\s*$/.test(x.t) && !a.matches('form,fieldset'); };
-  const markOnly = x => ONLY_STAR.test(x.t) || /^\(?(?:required|optional|mandatory)\)?$/i.test(x.t);
+  const markOnly = x => ONLY_STAR.test(x.t) || ONLY_REQ.test(x.t) || ONLY_OPT.test(x.t);
   const counter = x => /^\d+\s*(?:\/|of)\s*\d+\b|^\d+ (?:characters?|words?)\b/i.test(x.t);
   // How much a run of text looks like the question of the control beside it.
   const weight = x => (starred(x.t) || x.css ? 4 : 0) + (/\?\s*[*\u2731]?\s*$/.test(x.t) ? 3 : 0) + (/:\s*$/.test(x.t) ? 2 : 0)
     + (x.el.closest('label,legend,' + HEAD) || /label|question|title|prompt/i.test(cls(x.el)) ? 3 : 0);
   const usable = (x, c, m) => x.nodes && x.nodes.length && m.free(x, c) && !errorish(x) && !markOnly(x) && !counter(x) && !FOOTNOTE.test(x.t) && !ALL_NEEDED.test(x.t) && !UNIT.test(x.t)
-    && x.t.length <= 600 && /[\p{L}\p{N}]/u.test(x.t) && !(c.options && c.options.includes(norm(x.t)));
+    && x.t.length <= (starred(x.t) || /\?\s*$/.test(x.t) ? 4000 : 600) && /[\p{L}\p{N}]/u.test(x.t) && !(c.options && c.options.includes(norm(x.t)));
 
   // ---------------------------------------------------------------- where the question of a control stands when no label is tied to it
   const inTable = (c, m) => {
     const box = c.members ? c.el : c.box || c.el, cell = box.closest('td,th,[role=cell],[role=gridcell]');
     const row = cell && cell.closest('tr,[role=row]');
-    if (!row) return null;
+    if (!row || c.d && c.d.kind === 'checkbox' && m.within(cell).size > 1) return null;   // several boxes in one cell: each has its own text
     const cells = [...row.children], at = cells.indexOf(cell), empty = x => !m.within(x).size;
     let left = '', node = null;
     for (let i = at - 1; i >= 0; i--) { if (!empty(cells[i])) break; const t = say(cells[i]); if (t && !ONLY_STAR.test(t)) { left = t; node = cells[i]; break; } }
     const table = row.closest('table,[role=table],[role=grid]'), rows = table ? [...table.querySelectorAll('tr,[role=row]')].filter(r => r.closest('table,[role=table],[role=grid]') === table) : [];
     const first = rows[0];
     let head = '', headNode = null;
+    const number = /^\d+[.)]?$/;
     if (first && first !== row && [...first.children].every(empty) && first.children.length === cells.length && ![...first.children].some(x => x.colSpan > 1) && (first.closest('thead') || [...first.children].filter(x => x.matches('th,[role=columnheader]')).length > 1)) {
       headNode = first.children[at]; head = say(headNode);
+      if (head && !left && at && empty(cells[0])) { left = say(cells[0]); node = cells[0]; }   // the row is named once, in front
+      if (head && number.test(left)) { left = ''; node = null; }
     }
     const caption = table ? say(table.querySelector('caption')) : '';
     if (c.members && c.members.length > 1) {   // one row of a rating table: the row names the thing, the caption asks
@@ -372,6 +417,15 @@ const RD = (() => {
     }
     return null;
   };
+  // An answer that was folded under a bar: the bar asks.
+  const opener = (c, m) => {
+    for (let w = up(c.box || c.el), i = 0; w && i < 8 && m.alone(w, c) && w.tagName !== 'FORM'; w = up(w), i++) {
+      const b = w.id && w.getRootNode().querySelector('[aria-expanded=true][aria-controls~="' + CSS.escape(w.id) + '"]') || [w.previousElementSibling].find(x => x && x.matches('[aria-expanded=true]'));
+      const t = b && !m.within(b).size && drawn(b) ? txt(b) : '';
+      if (t && /[\p{L}]/u.test(t)) return {t, node: b, marks: []};
+    }
+    return null;
+  };
   const found = x => ({t: x.t, node: x.el, run: x, css: x.css, marks: []});
 
   // ---------------------------------------------------------------- the texts tied to a control
@@ -431,14 +485,21 @@ const RD = (() => {
   const level = h => +attr(h, 'aria-level') || (/^H[1-6]$/.test(h.tagName) ? +h.tagName[1] : 6);
   const sections = (c, m, root) => {
     const out = [], title = norm(document.title);
-    let child = c.box || c.el, w = up(child), lvl = 9;
+    let child = c.box || c.el, w = up(child), lvl = 9, whole = false, between = 0;
+    // Above the whole application a heading counts only when it leads straight into it. The text of the job, a side column
+    // and what the employer says about itself have headings too.
+    const leads = (h, s) => {
+      const a = h.node.getBoundingClientRect(), b = child.getBoundingClientRect(), all = txt(s), rest = all.length - Math.max(0, all.lastIndexOf(txt(h.node))) - txt(h.node).length;
+      return between + rest <= 200 && !s.closest('aside,[role=complementary]') && !h.node.closest('aside,[role=complementary]') && a.bottom <= b.top + 4 && Math.min(a.right, b.right) > Math.max(a.left, b.left);
+    };
     const take = (t, node, l) => {
       const n = norm(t);
       if (!n || n.length > 120 || !PLACE.test(t) && (TITLE_WORD.test(t) || title.includes(n) && l <= 2) || n === norm(c.question) || out.some(x => norm(x.t) === n)) return;
       out.push({t: clean(t), node, l});
     };
     const heading = s => {
-      if (s.nodeType !== 1 || m.within(s).size || !drawn(s) || s.matches('nav,header nav,footer,button,[role=button],script,style')) return null;
+      if (s.nodeType !== 1 || m.within(s).size || !drawn(s) || s.matches('nav,header nav,footer,button:not([aria-expanded=true]),[role=button]:not([aria-expanded=true]),script,style')) return null;
+      if (s.matches('[aria-expanded=true]')) return {t: txt(s), node: s, l: 7};
       const h = s.matches(HEAD) ? s : (x => x.length === 1 ? x[0] : x.length ? x[x.length - 1] : null)([...s.querySelectorAll(HEAD)].filter(drawn));
       if (h) return {t: txt(h), node: h, l: level(h)};
       const t = txt(s), cs = t && t.length <= 80 && getComputedStyle(s);   // a bold line of its own above several questions
@@ -448,9 +509,11 @@ const RD = (() => {
     };
     const claimedByOther = h => { const it = h.node && document.createTreeWalker(h.node, NodeFilter.SHOW_TEXT), t = it && it.nextNode(); return !!t && m.claims.has(t); };
     for (; w; child = w, w = up(w)) {
+      whole = whole || child.tagName === 'FORM' || m.within(child).size === m.count && m.count > 1;
       for (let s = child.previousElementSibling; s; s = s.previousElementSibling) {
         const h = heading(s);
-        if (h && h.l < lvl && !claimedByOther(h)) { take(h.t, h.node, h.l); lvl = h.l; }
+        if (h && h.l < lvl && !claimedByOther(h) && (!whole || leads(h, s))) { take(h.t, h.node, h.l); lvl = h.l; }
+        if (whole && drawn(s)) between += txt(s).length;
       }
       if (w.matches('fieldset,[role=group],[role=region],details,section[aria-label],section[aria-labelledby]') && m.within(w).size > 1) {
         const g = w.tagName === 'DETAILS' ? {t: txt(w.querySelector('summary')), node: w.querySelector('summary')} : groupName(w);
@@ -471,6 +534,8 @@ const RD = (() => {
     const os = c.el.tagName === 'SELECT' ? [...el.options].map(o => txt(o)).filter(t => t && !GENERIC.test(t) && !/^[-\u2013\u2014. ]*$/.test(t)) : [];
     const most = rx => os.length > 1 && os.filter(t => rx.test(t)).length >= os.length * 0.8;
     const is = rx => own.some(t => rx.test(t));
+    if (c.lead || DURATION.test(norm(c.question))) return '';   // an amount of time, not a date
+    if (is(/^ext(?:ension|n)?(?: (?:number|no))?$/)) return 'extension';
     if (os.length) {
       if (os.length >= 12 && most(MONTHS)) return 'month';
       if (most(/^(?:19|20)\d\d$/)) return 'year';
@@ -493,6 +558,7 @@ const RD = (() => {
   // ---------------------------------------------------------------- the reading of all controls
   // controls: [{el, box, members, options, d}] in the scanner's order; d is the half-filled descriptor.
   const describe = (controls, root) => {
+    ownSign(root);
     const m = model(root, controls);
     for (const c of controls) {
       c.tied = c.tied || (c.members ? [] : tied(c.el));
@@ -511,8 +577,10 @@ const RD = (() => {
     prompts(ticks, controls, m, root);
     near(controls, m, root);
     // Visible text and its copy for screen readers in one label: said once.
-    controls.forEach(c => { c.question = clean(c.question || '').replace(/^(.{3,}?)[\s*:\u2731]* \1(?=[\s*:\u2731]*$)/, '$1').slice(0, 1000); });
+    controls.forEach(c => { c.question = clean(c.question || '').replace(/^(.{3,}?)[\s*:\u2731]* \1(?=[\s*:\u2731]*$)/, '$1'); if (c.question.length > 1000) c.question = c.question.slice(0, 300).trim() + ' \u2026 ' + c.question.slice(-690).trim(); });
+    lonely(m, root);
     for (const c of controls) about(c, m, root);
+    durations(controls, m, root);
     const over = new Map(controls.map(c => [c, c.heads]));
     for (const c of controls) {
       // A heading over the whole form is its title, unless it says that the page is about somebody or something else.
@@ -524,6 +592,7 @@ const RD = (() => {
     compound(controls, m, root);
     const sorted = [...controls].sort((a, b) => a === b ? 0 : before(a.box || a.el, b.box || b.el));
     entries(sorted, m, root);
+    rounds(sorted);
     sorted.forEach((c, i) => {
       const d = c.d, q = norm(c.question);
       if (i && (LOOSE.test(q) || !q && sorted[i - 1].d.options?.some(o => /^other\b/i.test(o.text)))) {
@@ -534,7 +603,7 @@ const RD = (() => {
         .map(x => x.question.replace(/[\s*\u2731]+$/, '').slice(0, 80)))].slice(0, 20);
     });
     const best = chosenForm(controls, root);
-    for (const c of controls) { c.d.form_id = c.form; c.d.chosen = best.tie ? null : c.form === best.id; }
+    for (const c of controls) { c.d.form_id = c.form; c.d.chosen = best.tie ? null : best.ids.includes(c.form); }
     needs(controls);
     return m;
   };
@@ -545,11 +614,14 @@ const RD = (() => {
       const at = around(c, m, root), g = c.group && c.members ? groupName(c.group) : null;
       const from = at && !(at.node && at.node.closest('legend') && m.within(at.node.closest('fieldset') || root).size > 1) ? at : null;
       const ph = c.tied.find(x => x.from === 'placeholder' && !GENERIC.test(x.t) && !EXAMPLE.test(x.t) && /\p{L}/u.test(x.t)), ti = c.tied.find(x => x.from === 'title' && !GENERIC.test(x.t) && !EXAMPLE.test(x.t));
+      const first = c.el.tagName === 'SELECT' && c.el.options[0], named = first && (!first.value || first.disabled) ? clean(txt(first)).replace(/^[-\u2013\u2014<\[\s]+|[-\u2013\u2014>\]\s]+$/g, '') : '';
+      const own = /\p{L}{2}/u.test(named) && !GENERIC.test(named) && !EXAMPLE.test(named) ? {t: named, from: 'placeholder', node: null, marks: []} : null;
       const told = refs(c.el, 'aria-describedby').find(x => !x.closest(ERROR_BOX) && (starred(txt(x)) || /\?\s*[*\u2731]?$/.test(txt(x))));
-      c.src = (from && weight(from.run || {t: from.t, el: from.node || root}) >= 3 ? from : null) || (told ? {t: txt(told), node: told, from: 'described', marks: []} : null) || c.tied.find(x => x.from === 'upload') || from || g || ph || ti || null;
+      c.src = (from && weight(from.run || {t: from.t, el: from.node || root}) >= 3 ? from : null) || (told ? {t: txt(told), node: told, from: 'described', marks: []} : null) || c.tied.find(x => x.from === 'upload') || from || g || ph || own || ti || opener(c, m) || null;
       if (!c.src) continue;
       c.question = c.src.t;
       if (c.src.run) m.claimRun(c.src.run, c); else if (c.src.node) m.claim(c.src.node, c);
+      if (c.src.more) m.claim(c.src.more, c);
     }
   };
   // One question over several tick boxes: boxes of one name, of one fieldset, or alone together under a line that asks.
@@ -568,6 +640,17 @@ const RD = (() => {
           if (all.length > 1) { set = all; free = true; break; }
         }
       }
+      let above = null;
+      if (set.length < 2 && input) {   // side by side under a line that asks, without a box around them
+        let w = up(c.box || c.el);
+        while (w && w !== root && w !== document.body && m.within(w).size < 2) w = up(w);
+        const list = w ? m.seq(w).filter(x => x.c || !x.nodes.length || !x.nodes.every(t => ticks.includes(m.claims.get(t)) || m.claims.get(t) === OPTION)) : [], at = list.findIndex(x => x.c === c);
+        let a = at, b = at;
+        while (a > 0 && list[a - 1].c && ticks.includes(list[a - 1].c)) a--;
+        while (list[b + 1] && list[b + 1].c && ticks.includes(list[b + 1].c)) b++;
+        const line = list[a - 1];
+        if (b > a && line && !line.c && line.nodes.length && !errorish(line) && !m.claims.has(line.nodes[0])) { set = list.slice(a, b + 1).map(x => x.c); free = true; above = found(line); }
+      }
       if (set.length < 2) continue;
       let box = up(set[0].el);
       while (box && !set.every(x => holds(box, x.el))) box = up(box);
@@ -575,10 +658,62 @@ const RD = (() => {
       const m2 = model(root, controls.filter(x => !set.includes(x)).concat(one));
       m.claims.forEach((v, k) => m2.claims.set(k, v));
       let p = g && [...m.within(g)].every(x => set.includes(x)) ? groupName(g) : null;
-      p = p || around(one, m2, root) || (g ? groupName(g) : null);
+      p = p || above || around(one, m2, root) || (g ? groupName(g) : null);
       if (free && !(p && set.every(x => x.question && x.question.length <= 80) && (starred(p.t) || p.css || /[?:]\s*$|\b(?:which|what|select|choose|pick|all that apply)\b/i.test(p.t)))) continue;
       for (const x of set) { done.add(x); x.sameName = c.sameName; x.prompt = p; }
       if (p && p.run) m.claimRun(p.run, c); else if (p && p.node) m.claim(p.node, c);
+    }
+  };
+  // A star in a cell or box of its own, among several controls: it belongs to the control it stands beside on its line.
+  // Where both sides are possible the page decides: it puts its stars before or after, not both.
+  const lonely = (m, root) => {
+    const list = m.seq(root), open = [], votes = {p: 0, n: 0};
+    const boxOf = e => { for (let w = e; w && w !== root; w = up(w)) if (m.owner.has(w)) return m.owner.get(w); return null; };
+    const whose = x => x && (x.c || x.nodes.map(t => m.claims.get(t)).find(c => c && c.d) || boxOf(x.el)) || null, rect = x => x.c ? (x.c.box || x.c.el).getBoundingClientRect() : m.rect(x);
+    const level = (a, b) => Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top) > 0;
+    const mark = (x, c) => { c.star = true; m.claimRun(x, c); if (!x.nodes.length) x.taken = true; };
+    list.forEach((x, i) => {
+      if (x.c || x.nodes.some(t => m.claims.has(t))) return;
+      const p = list[i - 1], n = list[i + 1], P = whose(p), N = whose(n), r = m.rect(x);
+      if (!ONLY_STAR.test(x.t)) {   // the name is given to screen readers, the same text with its star to the eye
+        const c = [N, P].find(c => c && c.question && norm(c.question) === norm(x.t));
+        if (c) { if (starred(x.t) || x.css) c.star = true; m.claimRun(x, c); }
+        return;
+      }
+      if (P && P === N) return mark(x, P);
+      const byP = P && level(r, rect(p)), byN = N && level(r, rect(n));
+      if (byP && byN) open.push({x, P, N, d: gap(r, rect(p)) - gap(r, rect(n))});
+      else if (byP || byN) { votes[byP ? 'p' : 'n']++; mark(x, byP ? P : N); }
+      else if (!P !== !N && gap(r, rect(P ? p : n)) <= 40) mark(x, P || N);
+    });
+    for (const o of open) mark(o.x, (votes.p !== votes.n ? votes.p > votes.n : o.d <= 0) ? o.P : o.N);
+  };
+  // "Total experience *  [ ] Years  [ ] Months": the caption is a unit, the question stands above.
+  const DURATION = /^(?:in )?(?:years|yrs|months|mths|weeks|wks|days|hours|hrs|jahre|monate|ann\u00e9es|mois|a\u00f1os|meses|anni|mesi)$/i;
+  // Beside a box for years, the box for months asks for the months left over: 2 years are "2" and "0", never "2" and "24".
+  const LONGER = [/^(?:years|yrs|jahre|ann|a\u00f1os|anni)/, /^(?:mo|mths|mesi|meses)/, /^(?:weeks|wks)/, /^days/, /^(?:hours|hrs)/];
+  const durations = (controls, m, root) => {
+    for (const c of controls) {
+      if (c.lead || !['text', 'select'].includes(c.d.kind) || !DURATION.test(norm(c.question))) continue;
+      let in1 = c.box || c.el;
+      for (let w = up(c.box || c.el), i = 0; w && w !== document.body && i < 6; w = up(w), i++) {
+        const all = [...m.within(w)];
+        const only = all.every(x => x.lead || DURATION.test(norm(x.question)));
+        if (!only) all.splice(0, all.length, ...m.within(in1)); else in1 = w;
+        const list = m.seq(w), lead = !only ? lineAbove(m, in1, all[0], root) : list.slice(0, list.findIndex(x => x.c)).filter(x => x.nodes.length && !errorish(x) && !markOnly(x) && !aside(x) && !UNIT.test(x.t) && !DURATION.test(norm(x.t)) && x.nodes.every(t => !m.claims.has(t))).pop();
+        if (!lead) { if (!only || w === root || w.tagName === 'FORM') break; continue; }
+        const units = all.map(x => x.lead ? '' : clean(x.question).replace(/[\s*:]+$/, '').toLowerCase().replace(/^in /, '')), size = u => LONGER.findIndex(rx => rx.test(u));
+        for (const [at, x] of all.entries()) {
+          if (x.lead) continue;
+          const more = units.filter(u => size(u) >= 0 && size(u) < size(units[at])).pop();
+          x.lead = lead; x.d.unit = units[at];
+          x.mark = x.mark || starred(lead.t) || lead.css; if (OPTIONAL.test(lead.t) && !x.mark) x.optional = true;
+          x.question = x.d.question = `${clean(lead.t).replace(/[\s*:\u2731]+$/, '')} (${x.d.unit}${more ? ` beyond the full ${more}` : ''})`;
+          x.src = {t: x.question, from: 'compound', node: null, marks: []};
+        }
+        m.claimRun(lead, c);
+        break;
+      }
     }
   };
   const before = (a, b) => {
@@ -592,6 +727,12 @@ const RD = (() => {
     let f = c.el.form || null;
     for (let e = c.el; e && !f; e = up(e)) if (e.tagName === 'FORM') f = e;
     return f;
+  };
+  // <my-field required><#shadow-root><input>: the mark is on the component, not on the box in it.
+  const component = (el, c, m) => {
+    for (let w = up(c.box || el), i = 0; w && i < 6 && m.alone(w, c); w = up(w), i++)
+      if (w.tagName.includes('-') && (w.hasAttribute('required') && attr(w, 'required') !== 'false' || attr(w, 'aria-required') === 'true')) return true;
+    return false;
   };
   // Everything about one control that needs no other control.
   const about = (c, m, root) => {
@@ -610,7 +751,8 @@ const RD = (() => {
     const r = (c.box || el).getBoundingClientRect(), list = [];
     for (let w = up(c.box || el), i = 0; w && i < 4 && w !== document.body; w = up(w), i++) { list.push(...m.seq(w).filter(x => x.nodes && UNIT.test(x.t))); if (w.tagName === 'FORM' || w === root) break; }
     const beside = b => Math.min(b.bottom, r.bottom) - Math.max(b.top, r.top) > 0 && (Math.abs(b.left - r.right) <= 40 || Math.abs(r.left - b.right) <= 40 || b.left >= r.left - 2 && b.right <= r.right + 2);
-    const printed = ['text', 'textarea'].includes(d.kind) ? list.find(x => m.free(x, c) && beside(m.rect(x))) : null;
+    const digits = d.kind === 'select' && d.options.length > 1 && d.options.every(o => o.placeholder || /^\d+\+?$/.test(o.text));
+    const printed = ['text', 'textarea'].includes(d.kind) || digits ? list.find(x => m.free(x, c) && beside(m.rect(x))) : null;
     d.unit = printed ? clean(printed.t).replace(/^\((.*)\)$/, '$1') : '';
     if (!d.unit && d.kind === 'text') {
       const box = up(up(el) || el) && up(up(up(el) || el)) || up(el);
@@ -620,6 +762,7 @@ const RD = (() => {
     for (const x of refs(el, 'aria-describedby')) if (!x.closest(ERROR_BOX) && !/error/i.test(x.id) && !holds(x, el)) { if (!own.includes(x) && drawn(x)) tell(say(x)); }
     for (const x of rest) if (m.free(x, c) && !x.el.closest(HEAD + ',th,[role=columnheader]') && human(x.el) && !errorish(x) && !markOnly(x) && !(printed && x.t === printed.t) && !FOOTNOTE.test(x.t) && !(c.options && c.options.includes(norm(x.t))) && !['checkbox', 'file'].includes(d.kind)) tell(x.t);
     d.hint = said.join(' | ').slice(0, 400);
+    if (said.some(t => /\b(?:this|the) (?:field|question|answer|information) is (?:required|mandatory)\b|^(?:required|mandatory) (?:field|question)\b/i.test(t))) c.star = true;
     const written = [c.question, ...c.tied.map(x => x.t), d.hint].join(' ');
     const mask = MASK.exec(written);
     d.format = mask ? mask[0].replace(/\s+/g, '').toUpperCase() : /^\+\d{0,3}|\b(?:include|with|incl\w*) (?:the |your )?(?:country|dialling|dialing|area) code\b/i.test([attr(el, 'placeholder'), d.hint].join(' ').trim()) ? '+CC' : '';
@@ -629,13 +772,14 @@ const RD = (() => {
     if (c.prompt) { texts.push(c.prompt.t); if (c.prompt.node) labels.push(c.prompt.node); }
     const names = c.members ? c.members : [el], group = c.group || el.closest('fieldset,[role=radiogroup],[role=group]');
     const native = names.some(x => x.required || x.hasAttribute('data-ajs-required') || attr(x, 'aria-required') === 'true') || attr(group && m.within(group).size === 1 ? group : null, 'aria-required') === 'true'
-      || c.members && attr(group, 'aria-required') === 'true';
+      || c.members && attr(group, 'aria-required') === 'true' || component(el, c, m);
     const beforeIt = l => { const s = l && l.nextElementSibling, t = s && !m.within(s).size ? txt(s) : ''; return !!t && ONLY_STAR.test(t); };
-    const near = block ? m.seq(block).some(x => !x.c && (x.css && !m.within(x.cssEl).size || ONLY_STAR.test(x.t) || ONLY_REQ.test(x.t) && !errorish(x) || starred(x.t) && src.run && x.nodes.some(t => src.run.nodes.includes(t)))) : false;
+    const around1 = block ? m.seq(block) : [], me = around1.findIndex(x => x.c === c);
+    const near = around1.some((x, i) => !x.c && (x.css && !m.within(x.cssEl).size || ONLY_STAR.test(x.t) || ONLY_REQ.test(x.t) && !errorish(x) || starred(x.t) && x.nodes.length && !remark(x.t) && !errorish(x) && (x.t.length <= 60 || i < me) && (src.run ? x.nodes.some(t => src.run.nodes.includes(t)) : x.nodes.every(t => !m.claims.has(t))) && (m.claimRun(x, c), true)));
     const caption = src.run && src.run.css || c.prompt && c.prompt.css;
-    const badge = l => !!l && [l, ...l.querySelectorAll('*')].some(x => !x.children.length && ONLY_REQ.test(txt(x)) && !x.closest(ERROR_BOX));
-    c.optional = texts.some(t => OPTIONAL.test(t) || SOFT.test(t) && !starred(t)) || rest.some(x => m.free(x, c) && /^\(?\s*(?:optional|facultatif|opcional|freiwillig)\s*\)?$/i.test(x.t)) || !native && attr(el, 'aria-required') === 'false';
-    c.mark = native || !c.optional && (texts.some(t => starred(t) || REQ_WORD.test(t)) || labels.some(l => l && (cssStar(l) || badge(l) || beforeIt(l) || beforeIt(l.parentElement))) || near || !!caption);
+    const badge = l => !!l && [l, ...l.querySelectorAll('*')].some(x => !x.children.length && ONLY_REQ.test(txt(x)) && !x.closest(ERROR_BOX) && (boxed(x) || !/^(?:is|are|was|were|do|does|did|will|would|can|have|has)\b/i.test(txt(l))));
+    c.optional = texts.some(t => OPTIONAL.test(t) || SOFT.test(t) && !starred(t)) || [attr(el, 'placeholder'), ...rest.filter(x => m.free(x, c)).map(x => x.t)].some(t => ONLY_OPT.test(t)) || !native && attr(el, 'aria-required') === 'false';
+    c.mark = native || !c.optional && (texts.some(t => starred(t) || REQ_WORD.test(t)) || labels.some(l => l && (cssStar(l) || badge(l) || pictured(l) || beforeIt(l) || beforeIt(l.parentElement))) || near || !!caption || !!c.star || ONLY_REQ.test(attr(el, 'placeholder')));
     c.native = native;
     // Ashby and others put the mark on the title of the field entry, not on the label the control is tied to.
     const fe = el.closest('[class*=fieldEntry],[class*=field-entry]');
@@ -648,15 +792,25 @@ const RD = (() => {
     d.trap = false;
     d.origin = origin(c);
   };
+  // The line that stands right above a row of boxes, outside of their common box.
+  const lineAbove = (m, w, first, root) => {
+    for (let u = up(w), i = 0; u && i < 4; u = up(u), i++) {
+      const list = m.seq(u), x = list[list.findIndex(y => y.c === first) - 1];
+      if (x) return !x.c && x.nodes.length && !errorish(x) && !markOnly(x) && !UNIT.test(x.t) && x.nodes.every(t => !m.claims.has(t)) ? x : null;
+      if (u === root || u.tagName === 'FORM') return null;
+    }
+    return null;
+  };
   // Boxes that together hold one answer.
+  const BARE = document.createElement('i');   // read a caption alone, without the box it stands on
   const compound = (controls, m, root) => {
     const FAMILY = [['day', 'month', 'year'], ['amount', 'currency', 'period'], ['code', 'number']];
     for (const c of controls) if (['text', 'select'].includes(c.d.kind)) c.role = part(c);
     for (const c of controls) {
-      if (!c.role || c.d.parts.length) continue;
+      if (!c.role || c.role === 'extension' || c.d.parts.length) continue;
       const fam = FAMILY.find(f => f.includes(c.role));
       for (let w = up(c.box || c.el), i = 0; w && w !== document.body && i < 7; w = up(w), i++) {
-        const all = [...m.within(w)];
+        const all = [...m.within(w)].filter(x => x.role !== 'extension');
         if (all.length < 2) continue;
         if (all.length > 4) break;
         const open = all.filter(x => !x.role && x.d.kind === 'text');
@@ -668,14 +822,16 @@ const RD = (() => {
           // A box without a name of its own ("DD") is a piece of the question above all of them.
           const g = groupName(w.closest('fieldset,[role=group]')), named = all.find(x => x.question && !part({...x, question: ''}) || x.role === 'amount' || x.role === 'number');
           let lead = null;   // the text above all of them
-          for (let u = w; u && !lead && u !== document.body && u.tagName !== 'FORM' && m.within(u).size === all.length; u = up(u)) {
+          for (let u = w; u && !lead && u !== document.body && u.tagName !== 'FORM' && m.within(u).size === m.within(w).size; u = up(u)) {
             const list = m.seq(u), first = list.findIndex(x => x.c);
             lead = list.slice(0, Math.max(first, 0)).filter(x => x.nodes.length && !errorish(x) && !markOnly(x) && !aside(x)).pop() || null;
           }
+          lead = lead || lineAbove(m, w, all[0], root);
           const title = g ? g.t : lead && !UNIT.test(lead.t) ? lead.t : named ? named.question : '';
+          if (!g && lead && title === lead.t) m.claimRun(lead, all[0]);
           const CAPTION = {code: 'country code', currency: 'currency', period: 'period'};
           for (const x of all) {
-            const side = CAPTION[x.role], weak = !x.src || x.src.from === 'placeholder' || x.src.from === 'title' || side && norm(x.question) === norm(title);
+            const side = CAPTION[x.role], weak = !x.src || fam === FAMILY[0] && lead && part({...x, el: BARE}) !== '' || x.src.from === 'placeholder' || x.src.from === 'title' || side && norm(x.question) === norm(title);
             if (!weak || !title) continue;
             // The small list beside the number asks something else than the number: it says so.
             x.question = clean(side ? `${title.replace(/[\s*:\u2731]+$/, '')} (${side})` : title);
@@ -702,6 +858,18 @@ const RD = (() => {
         const row = [...(w.parentElement ? w.parentElement.children : [])].filter(x => x.tagName === w.tagName && m.within(x).size && sign(x) === mine);
         if (row.length > 1 && /\p{L}/u.test(mine)) { c.d.entry = row.indexOf(w) + 1; break; }
       }
+    }
+  };
+  // The same questions once more in the same section, without any box around each round: "Company, Title, Company, Title".
+  const rounds = sorted => {
+    const groups = new Map();
+    for (const c of sorted) if (!c.d.entry && c.d.seen !== false && c.question) { const k = c.form + '|' + c.d.section; groups.has(k) ? groups.get(k).push(c) : groups.set(k, [c]); }
+    for (const list of groups.values()) {
+      const at = new Map();
+      list.forEach((c, i) => { const q = norm(c.question); if (i && norm(list[i - 1].question) === q) return; at.has(q) ? at.get(q).push(i) : at.set(q, [i]); });
+      const again = [...at.values()].filter(x => x.length > 1), n = again.length ? again[0].length : 0;
+      if (again.length < 2 || !again.every(x => x.length === n) || again[1][0] > again[0][1]) continue;
+      list.forEach((c, i) => { if (i >= again[0][0]) c.d.entry = again[0].filter(k => k <= i).length; });
     }
   };
   // yes, no or unknown. A star on one question of the form makes the unmarked ones optional; a form that marks only the
@@ -741,7 +909,10 @@ const RD = (() => {
   const chosenForm = (controls, root) => {
     const groups = [...new Set(controls.map(c => c.form))].map(id => {
       const cs = controls.filter(c => c.form === id && c.d.seen !== false), f = cs[0] && cs[0].formEl, box = f || root;
-      const buttons = [...(box.querySelectorAll ? box.querySelectorAll('button,input[type=submit],input[type=button],input[type=image],[role=button]') : [])].filter(b => (f || !b.closest('form')) && !noSubmit(b));
+      const press = 'button,input[type=submit],input[type=button],input[type=image],[role=button]', far = f && f.id ? '[form="' + CSS.escape(f.id) + '"]' : '';
+      // A button outside of the form can name it: <button form=apply>.
+      const buttons = [...new Set([...(box.querySelectorAll ? box.querySelectorAll(press) : []), ...(far ? [...document.querySelectorAll(far)].filter(b => b.matches(press)) : [])])]
+        .filter(b => (f ? !b.form || b.form === f : !b.closest('form') && !b.form) && !noSubmit(b));
       const words = buttons.map(b => txt(b) || b.value || attr(b, 'aria-label') || attr(b, 'alt')).join(' | ');
       const has = rx => cs.some(c => rx.test([c.question, c.el.name, c.el.id, c.el.type, attr(c.el, 'autocomplete')].join(' ')));
       const about = [f && f.id, f && cls(f), f && attr(f, 'action'), f && attr(f, 'aria-label'), f && attr(f, 'role')].join(' ');
@@ -757,13 +928,17 @@ const RD = (() => {
       if (/\b(?:subscribe|sign in|log in|search|refer)\b|job alert/i.test(words)) s -= 2;
       return {id, score: s, buttons: buttons.length};
     });
-    // A form without a button of its own is a piece of the application, not a rival.
-    const rivals = groups.filter(g => g.buttons || groups.length === 1).sort((a, b) => b.score - a.score);
-    const top = rivals[0] || groups[0] || {id: '', score: 0};
-    return {id: top.id, tie: rivals.length > 1 && rivals[0].score - rivals[1].score < 1, scores: groups.map(g => ({id: g.id, score: g.score}))};
+    // Forms without a button of their own are pieces of one application (one form per question, an upload form). Together
+    // they are one rival of the forms that can be sent.
+    const loose = groups.filter(g => !g.buttons), whole = groups.filter(g => g.buttons).map(g => ({ids: [g.id], score: g.score}));
+    if (loose.length) whole.push({ids: loose.map(g => g.id), score: loose.reduce((n, g) => n + Math.max(g.score, 0), 0) || Math.max(...loose.map(g => g.score)), loose: true});
+    whole.sort((a, b) => b.score - a.score);
+    const top = whole[0] || {ids: [''], score: 0}, tie = whole.length > 1 && whole[0].score - whole[1].score < 1 && !whole[1].loose;
+    const more = top.loose ? [] : loose.filter(g => g.score >= 1).map(g => g.id);
+    return {id: top.ids[0], ids: top.ids.filter(id => !top.loose || top.ids.length === 1 || groups.find(g => g.id === id).score > 0).concat(more), tie, scores: groups.map(g => ({id: g.id, score: g.score}))};
   };
   const noSubmit = b => !!b.closest('nav,[role=search]') || /^(?:cancel|close|back|reset)$/i.test(txt(b));
-  return {INVISIBLE, clean, txt, up, drawn, vis, human, shown, queryDeep, norm, holds, tied, real, join, groupName, starred, cssStar, errorish, describe, sections, origin, wrote, chosenForm, LEAVE, ONLY_STAR, UNIT, HEAD, FIELD};
+  return {INVISIBLE, clean, txt, up, drawn, vis, human, shown, queryDeep, norm, holds, tied, real, join, groupName, APPLY, remark, starred, cssStar, errorish, describe, sections, origin, wrote, chosenForm, LEAVE, ONLY_STAR, UNIT, HEAD, FIELD};
 })();
 """
 
@@ -834,6 +1009,13 @@ _SCAN = r"""
   // Something opaque of the page lies over it for good (z-index below its surroundings). A sticky header, a cookie bar or
   // a dialog is not that: a person scrolls or closes it.
   const buried = el => {
+    const r0 = el.getBoundingClientRect();
+    for (let e = el, i = 0; e && i < 3 && e !== root && e !== document.body; e = up(e), i++)
+      for (let s = e.nextElementSibling; s; s = s.nextElementSibling) {
+        const cs = getComputedStyle(s), r = s.getBoundingClientRect();
+        if (cs.position === 'absolute' && r.left <= r0.left + 1 && r.top <= r0.top + 1 && r.right >= r0.right - 1 && r.bottom >= r0.bottom - 1 && drawn(s) && parseFloat(cs.opacity) > 0.95
+            && /^rgb\(|, 1\)$/.test(cs.backgroundColor) && cs.pointerEvents !== 'none' && !txt(s) && !s.querySelector('input,select,textarea,button,[tabindex],svg,img')) return true;
+      }
     let low = false;
     for (let e = el; e && e !== root && e !== document.body; e = up(e)) if (parseInt(getComputedStyle(e).zIndex, 10) < 0) low = true;
     if (!low) return false;
@@ -845,7 +1027,9 @@ _SCAN = r"""
     for (let e = top; e && e !== document.body; e = up(e)) if (/fixed|sticky/.test(getComputedStyle(e).position)) return false;
     return true;
   };
-  const outside = el => el.closest('nav,[role=search],[role=banner]') || root === document && el.closest('header,footer') || el.closest('[data-ajs-skip]') || unrelated(el);
+  // The head and foot of the page are no part of the form; the head of a section and the foot of the form itself are.
+  const chrome = el => { const h = root === document && el.closest('header,footer'); return !!h && !h.parentElement?.closest('form,fieldset,[role=dialog],dialog'); };
+  const outside = el => el.closest('nav,[role=search],[role=banner]') || chrome(el) || el.closest('[data-ajs-skip]') || unrelated(el);
   const tag = (el, k) => { const i = k + (++n); taken.add(el); return i; };
   const add = c => { c.tags = c.tags || [[c.el, c.d.i]]; c.d.seen = c.d.seen !== false; c.d.state = c.d.state || 'ok'; controls.push(c); return c; };
   // A list of suggestions that opens while typing makes the box a choice, whatever its role says.
@@ -861,7 +1045,7 @@ _SCAN = r"""
   };
   const inputs = queryDeep(root, 'input,textarea,select'), radioSeen = new Set();
   for (const el of inputs) {
-    if (el.closest('nav,[role=search],[role=banner]') || (root === document && el.closest('header,footer'))) continue;
+    if (el.closest('nav,[role=search],[role=banner]') || chrome(el)) continue;
     if (el.closest('[data-ajs-skip]') || unrelated(el)) continue;
     // Zoho exposes both a parser and the actual resume attachment. Only attach
     // to the latter so autofill cannot overwrite reviewed answers.
@@ -1045,7 +1229,7 @@ _SCAN = r"""
   }
   for (const el of queryDeep(root, '[contenteditable]:not([contenteditable=false]),[role="textbox"]')) {
     if (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' || el.closest('[data-ajs-skip]') || unrelated(el)) continue;
-    if (!vis(el) || el.closest('nav,[role=search],[role=banner]') || (root === document && el.closest('header,footer'))) continue;
+    if (!vis(el) || el.closest('nav,[role=search],[role=banner]') || chrome(el)) continue;
     if (el.getAttribute('aria-disabled') === 'true' || el.getAttribute('aria-readonly') === 'true' || !el.isContentEditable && el.getAttribute('contenteditable') === null && el.getAttribute('role') !== 'textbox') continue;
     if (el.parentElement?.closest('[contenteditable]:not([contenteditable=false])') || el.matches('body') && !el.isContentEditable) continue;
     add({el, box: el, d: {kind:'textarea', type:'textarea', widget:'contenteditable', tag:el.tagName.toLowerCase(),
@@ -1059,7 +1243,7 @@ _SCAN = r"""
     || !!root.querySelector('[data-automation-id],.crc-form-row,lyte-dropdown');
   const trigger = el => {
     if (taken.has(el) || el.disabled || el.getAttribute('aria-disabled') === 'true' || unrelated(el) || !vis(el)
-        || el.closest('[data-ajs-skip],.iti,nav,[role=navigation],[role=search],[role=toolbar],[role=banner],[role=listbox],[role=menu]') || root === document && (el.closest('header,footer') || !formLike(el) && document.querySelector('form'))
+        || el.closest('[data-ajs-skip],.iti,nav,[role=navigation],[role=search],[role=toolbar],[role=banner],[role=listbox],[role=menu]') || chrome(el) || root === document && (!formLike(el) && document.querySelector('form'))
         || [...el.querySelectorAll('input:not([type=hidden]),select,textarea,[role=combobox],[aria-haspopup]')].some(x => taken.has(x) || seen(x)) || [...taken].some(x => x !== el && (x.contains(el) || el.contains(x)))) return null;
     // The chevron beside a typed combobox belongs to that input.
     if ([...(el.parentElement?.querySelectorAll('input:not([type=hidden]),select') || [])].some(x => x !== el && vis(x))
@@ -1229,12 +1413,20 @@ _SCAN = r"""
   const inventory = {marks: 0, unmatched: []};
   if (FULL && m) {
     const PRESS = '[role=slider],[role=switch],[role=spinbutton],[role=radio],[role=option],[role=menuitem],[draggable=true],[tabindex]:not([tabindex="-1"]),[onclick],button,iframe,canvas,[contenteditable],[aria-haspopup],a[href^="#"],a[href^="javascript"],a:not([href])';
+    // The application: everything between its first control and the button that sends it, not the text of the job around it.
+    const best = RD.chosenForm(controls, top), mine = controls.filter(c => best.ids.includes(c.d.form_id));
+    let area = mine[0] ? up(mine[0].box || mine[0].el) : top;
+    const sends = e => [...e.querySelectorAll('button,input[type=submit],[role=button]')].some(b => RD.APPLY.test(txt(b) || b.value || ''));
+    while (area && area !== top && !(mine.every(c => RD.holds(area, c.el)) && (area.tagName === 'FORM' || sends(area)))) area = up(area);
+    area = area || top;
     const heads = new Set(list.flatMap(c => (c.heads || []).map(h => h.node)).filter(Boolean));
     for (const x of m.seq(top)) {
       if (x.c || !x.nodes || !(RD.starred(x.t) || x.css) || !x.el.isConnected || !seen(x.el) || outside(x.el) || RD.errorish(x) || x.el.closest('button,[role=button],a[href]:not([href^="#"]),[class*=rating i][aria-label],[role=img]')) continue;
-      if (!/[\p{L}\p{N}]/u.test(x.t) && !x.css && !RD.ONLY_STAR.test(x.t)) continue;
+      if (!/[\p{L}\p{N}]/u.test(x.t) && !x.css && !RD.ONLY_STAR.test(x.t) || !RD.holds(area, x.el)) continue;
+      const claimed = x.taken || x.nodes.some(t => m.claims.has(t)) || [...heads].some(h => h.contains(x.el)) || !!x.el.closest('caption,legend') && m.within(x.el.closest('table,fieldset') || top).size > 0;
+      if (!claimed && RD.remark(x.t)) continue;
       inventory.marks++;
-      if (x.nodes.some(t => m.claims.has(t)) || [...heads].some(h => h.contains(x.el))) continue;
+      if (claimed) continue;
       let hit = null, w = up(x.el);
       for (let i = 0; w && i < 5 && !hit; i++, w = up(w)) {
         const inside = [...m.within(w)].filter(c => !c.drop);
@@ -1243,7 +1435,7 @@ _SCAN = r"""
         const chooser = list.find(c => c.chooser && (c.chooser.contains(x.el) || w.contains(c.chooser)));
         if (chooser) { hit = chooser; break; }
         if (RD.ONLY_STAR.test(x.t)) continue;
-        const own = [...w.querySelectorAll(PRESS + ',div,span')].filter(e => !x.el.contains(e) && !e.contains(x.el) && seen(e) && (e.matches(PRESS) || getComputedStyle(e).cursor === 'pointer') && !taken.has(e));
+        const own = [...w.querySelectorAll(PRESS + ',div,span')].filter(e => !x.el.contains(e) && !e.contains(x.el) && seen(e) && (e.matches(PRESS) || getComputedStyle(e).cursor === 'pointer') && !taken.has(e) && !(e.matches('button,[role=button]') && (e.type === 'submit' && e.form || RD.APPLY.test(txt(e)))));
         if (own.length) {
           const first = own[0], btns = own.filter(e => e.matches('button,[role=radio],[role=option],[draggable=true]') || e.getAttribute('role') === 'button');
           const say = e => txt(e) && /[\p{L}\p{N}]/u.test(txt(e)) ? txt(e) : plain(e.getAttribute('aria-label') || e.getAttribute('title') || txt(e));
@@ -1274,7 +1466,7 @@ _SCAN = r"""
       list.push({el: b, d, tags: [[b, d.i]]});
     }
   }
-  if (m) { const best = RD.chosenForm(controls, top); for (const c of list) if (!controls.includes(c) && c.d.seen) c.d.chosen = best.tie ? null : c.d.form_id === best.id; }
+  if (m) { const best = RD.chosenForm(controls, top); for (const c of list) if (!controls.includes(c) && c.d.seen) c.d.chosen = best.tie ? null : best.ids.includes(c.d.form_id); }
   // A caller of the old scanner gets exactly the controls it can fill.
   const offered = FULL ? list : list.filter(c => c.d.kind !== 'unknown' && c.d.seen && !c.d.trap && c.d.state === 'ok' && !c.d.own);
   if (TAG) for (const c of offered) for (const [el, i] of c.tags) el.setAttribute('data-ajs', i);

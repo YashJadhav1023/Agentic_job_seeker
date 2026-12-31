@@ -917,6 +917,49 @@ nl: ik heb (het privacybeleid|de privacyverklaring) gelezen en ga [hiermee|ermee
 pl: (zapoznalem sie z|zapoznalam sie z|przeczytalem i akceptuje) (polityka prywatnosci|polityke prywatnosci) [i ja akceptuje]
 """
 
+# Complete labels of a person's own name, email and phone in scripts without phrase tables, plus spellings the Hindi tables lack.
+# Only the whole label counts, so a label that also names a father, a company or an emergency stays unread. Written as
+# question_canonical._label_key() leaves them: no spaces in Chinese, Japanese and Korean, one alef in Arabic.
+IDENTITY_LABELS = {
+    "Full name": {
+        "hi": "नाम|पूरा नाम|पूर्ण नाम",
+        "ko": "이름|성명|성함|전체이름|이름전체|성과이름|성및이름|본인성명|지원자성명|지원자이름",
+        "ar": "الاسم|الاسم الكامل|الاسم بالكامل|اسمك|اسمك الكامل|الاسم الاول واسم العايلة|الاسم الاول واسم العائلة",
+        "he": "שם|השם|שם מלא|השם המלא|שמך|שמך המלא|שם פרטי ושם משפחה|שם פרטי ומשפחה",
+        "en": "name|full name|your name|complete name"},
+    "First name": {
+        "hi": "पहला नाम|प्रथम नाम|फर्स्ट नेम", "ko": "이름만", "ar": "الاسم الاول|اسمك الاول", "he": "שם פרטי|השם הפרטי|שמך הפרטי", "en": "first name|given name"},
+    "Last name": {
+        "hi": "उपनाम|अंतिम नाम|कुलनाम|कुल नाम|सरनेम|लास्ट नेम", "ko": "성|성씨", "ar": "اسم العائلة|الاسم الاخير|اسم عائلتك", "he": "שם משפחה|שם המשפחה|שם משפחתך", "en": "last name|surname|family name"},
+    "Email address": {
+        "hi": "ईमेल|ईमेल पता|ई मेल|ई मेल पता|ईमेल आईडी|ई मेल आईडी|ईमेल आइडी|ईमेल एड्रेस|मेल आईडी",
+        "ko": "이메일|이메일주소|전자우편|전자우편주소|전자메일|전자메일주소|메일주소|email주소|이메일확인",
+        "ar": "البريد الالكتروني|عنوان البريد الالكتروني|بريد الكتروني|بريدك الالكتروني|عنوان بريدك الالكتروني|الايميل|ايميل|ايميلك",
+        "he": "אימייל|האימייל|דואל|דואר אלקטרוני|כתובת אימייל|כתובת האימייל|כתובת דואל|כתובת דואר אלקטרוני|מייל|כתובת מייל|אימייל שלך|כתובת האימייל שלך|כתובת המייל שלך",
+        "zh": "邮箱|邮箱地址|电子邮箱|电子邮箱地址|电子邮件|电子邮件地址|邮件地址|电邮|电邮地址|email地址|電子郵件|電子郵件地址|電子郵箱|電子信箱|電郵|電郵地址|郵箱|email信箱|个人邮箱|個人郵箱",
+        "ja": "メールアドレス|メール|eメール|eメールアドレス|emailアドレス|電子メール|電子メールアドレス|メルアド|メールアドレス確認用|メールアドレス確認",
+        "en": "email|e mail|email address|e mail address|email id"},
+    "Phone number": {
+        "hi": "फोन|फोन नंबर|मोबाइल|मोबाइल नंबर|दूरभाष|संपर्क नंबर|मोबाइल नं|फोन नं|मोबाइल संख्या|फोन संख्या|दूरभाष संख्या|दूरभाष नंबर|मोबाइल फोन नंबर|मोबाइल फोन|टेलीफोन नंबर",
+        "ko": "전화|전화번호|휴대폰|휴대폰번호|휴대전화|휴대전화번호|핸드폰|핸드폰번호|모바일번호|모바일|연락처|연락처번호|연락가능한전화번호",
+        "ar": "رقم الهاتف|الهاتف|رقم هاتفك|رقم الجوال|الجوال|رقم جوالك|رقم الموبايل|الموبايل|رقم المحمول|رقم الهاتف المحمول|الهاتف المحمول|رقم الهاتف الجوال|الهاتف الجوال|رقم الهاتف النقال",
+        "he": "טלפון|הטלפון|מספר טלפון|מספר הטלפון|טלפון נייד|מספר טלפון נייד|נייד|מספר נייד|מספר הנייד|פלאפון|מספר פלאפון|טלפון סלולרי|מספר הטלפון שלך|הטלפון שלך|מספר הטלפון הנייד שלך",
+        "zh": "电话|电话号码|手机|手机号|手机号码|联系电话|移动电话|移动电话号码|電話|電話號碼|手機|手機號|手機號碼|手機號碼|聯絡電話|聯絡電話號碼|行動電話|行動電話號碼|流動電話|個人電話|个人手机",
+        "ja": "電話番号|携帯電話|携帯電話番号|携帯番号|携帯|連絡先電話番号|日中連絡のつく電話番号|tel",
+        "en": "phone|phone number|mobile|mobile number|telephone|telephone number|cell phone|contact number"},
+}
+# How such a label is asked for politely: what stands before and after it, in the same writing.
+IDENTITY_AROUND = {
+    "hi": (r"कृपया (?:अपना |अपनी )?|अपना |अपनी |आपका |आपकी ", r" क्या है| दर्ज करें| लिखें| भरें| बताएं"),
+    "ko": (r"귀하의|본인의|지원자의|당신의", r"[을를]?(?:입력|기입|작성|기재)(?:하세요|하십시오|해주세요|해주십시오|바랍니다)|(?:하이픈)?(?:없이)?(?:숫자만)?입력"),
+    "ar": (r"(?:يرجى |الرجاء )?(?:ادخال |ادخل |كتابة |اكتب )|ما هو |ما ", r" الخاص بك| الخاصة بك"),
+    "he": (r"(?:נא |אנא )?(?:להזין |הזן |הזינו |הכנס |הכניסו |למלא |מלאו )(?:את )?|מה ה?", r""),
+    "zh": (r"(?:请|請)?(?:输入|輸入|填写|填寫|提供)?(?:您的|你的)?", r""),
+    "ja": (r"[ごお]", r"を?(?:ご?入力|ご?記入)(?:してください|ください|下さい)?"),
+}
+# "Name" and nothing more. Beside a box for the family name it is the first name.
+BARE_NAMES = frozenset("name|नाम|आपका नाम|이름|الاسم|اسمك|שם|השם|שמך".split("|"))
+
 OPTIONS = {
     "de": {"ja": "Yes", "nein": "No", "nie": "Never", "sofort": "Immediately", "ab sofort": "Immediately", "männlich": "Male", "weiblich": "Female",
            "mann": "Male", "frau": "Female|Ms", "herr": "Mr", "divers": "Non-binary", "keine angabe": "Prefer not to say", "keine angaben": "Prefer not to say",

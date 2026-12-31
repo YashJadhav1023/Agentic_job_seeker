@@ -406,7 +406,7 @@ def entry_buttons(kind, url, buttons, generic, allowed_publication: str | None =
     return choices
 
 
-def _pick(scope, control, label, required, facts, job, ask):
+def _pick(scope, control, label, required, facts, job, ask, **where):
     # Only inspect the list identified by this control. Other pickers can be open.
     list_id = control.get_attribute("aria-controls") or ""
     if not re.fullmatch(r"[\w:.-]{1,160}", list_id):
@@ -415,7 +415,7 @@ def _pick(scope, control, label, required, facts, job, ask):
     options = scope.locator(f'[id="{list_id}"][role=listbox]:visible [role=option]:visible')
     options.first.wait_for(timeout=1800)
     labels = [text.strip() for text in options.all_inner_texts()]
-    index = kit.answer(label, labels, required, facts, job, ask)
+    index = kit.answer(label, labels, required, facts, job, ask, **where)
     if index is None or labels.count(labels[index]) != 1:
         job.setdefault("_missing_options", {})[label] = labels[:50]
         return False
@@ -534,7 +534,9 @@ def _zoho_pickers(scope, facts, job):
               or "").strip(" *\n") for loc in controls]
     keys = [form_qa.answer_key(name) for name in names]
     for control, label, key in zip(controls, names, keys):
-        if control.inner_text().strip() not in ("", "-None-"):
+        shown = control.inner_text().strip()
+        if shown not in ("", "-None-") and (kit.confirmed(label, shown, True, facts, job)
+                                             or form_qa.saved(facts, f"Zoho job {job.get('id')}: {label}", job) == shown):
             continue
         if not key or keys.count(key) != 1:
             missing.append("Unidentified or repeated Zoho menu (review on company site)")
@@ -546,9 +548,10 @@ def _zoho_pickers(scope, facts, job):
             labels = [s.strip() for s in items.all_inner_texts()]
             choices = [s for s in labels if s and s != "-None-"]
             job.setdefault("_missing_options", {})[question] = choices[:50]
-            answer = (facts.get("qa") or {}).get(form_qa.answer_key(question)) if job.get("id") else None
-            if not answer and label.casefold() == "current job title":
-                answer = facts.get("title")
+            answer = form_qa.saved(facts, question, job) if job.get("id") else None
+            if not answer:
+                index = kit.answer(label, choices, True, facts, job)
+                answer = choices[index] if index is not None else None
             if answer in choices and choices.count(answer) == 1:
                 choice = items.nth(labels.index(answer))
                 if choice.inner_text().strip() == answer and choice.get_attribute("aria-disabled") != "true":
@@ -584,19 +587,19 @@ def prepare(kind, scope, F, job, ask=None):
         loc = kit.at(scope, w)
         label = w["label"].strip()
         val = w["value"].strip()
-        if not label or not (
-            re.fullmatch(r"(?:select|choose|please (?:select|choose))(?:[. …].*)?|", val, re.I)
-            or kit.PLACEHOLDER_RX.match(val)
-            or is_placeholder(val)
-        ):
+        if not label:
+            continue
+        shown = "" if (re.fullmatch(r"(?:select|choose|please (?:select|choose))(?:[. …].*)?|", val, re.I)
+                       or kit.PLACEHOLDER_RX.match(val) or is_placeholder(val)) else val
+        if shown and kit.confirmed(label, shown, w["required"], F, job, **w["where"]):
             continue
         try:
-            if _pick(scope, loc, label, w["required"], F, job, ask):
+            if _pick(scope, loc, label, w["required"], F, job, ask, **w["where"]):
                 kit.mark(loc)
                 continue
         except Exception:  # noqa: BLE001 - leave unresolved widgets for owner review
             pass
         kit.escape(scope)
-        if w["required"]:
+        if w["required"] or shown:
             missing.append(label)
     return missing

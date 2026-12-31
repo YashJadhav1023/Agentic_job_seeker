@@ -11,6 +11,7 @@ answers never reached the page, Submit was pressed, the page said "This field is
 """
 from __future__ import annotations
 
+import base64
 import re
 import time
 from urllib.parse import unquote_plus, urlsplit
@@ -201,12 +202,40 @@ def _site(host: str) -> str:
     return _registrable_domain(host) or host
 
 
+# A request that ends the application by its own words, not a draft that is saved while the form is filled.
+_ENDS_RX = re.compile(r"[/_-](?:submit|finali[sz]e)(?:application|form)?/?(?:[?\s]|$)|[\"']?\b(?:_?action|operation|event|command|intent|status|state)[\"']?\s*[=:]\s*[\"']?submit(?:ted)?\b|"
+                      r"[\"']?\b(?:is_?)?(?:final_?)?submit(?:ted)?[\"']?\s*[=:]\s*[\"']?(?:true|1)\b")
+_SAVES_RX = re.compile(r"draft|auto-?_?save|validat|preview|progress|parse|check")
+# A request without any answer of the form that still ends the application: ".../submit", ".../applications", {"action": "submit"}.
+_SUBMITS_RX = re.compile(r"\b(?:submit(?:ted)?|finali[sz]e|complete)\b|/(?:apply|applications?)/?(?:[?\s]|$)")
+
+
+def _decoded(body: str) -> str:
+    """The readable content of base64 parts: a form can travel as one coded word."""
+    out = []
+    for part in re.findall(r"[A-Za-z0-9+/_-]{24,}={0,2}", unquote_plus(body or "")[:200_000].replace(" ", "+"))[:20]:
+        try:
+            text = base64.b64decode(part.replace("-", "+").replace("_", "/").rstrip("=") + "=" * (-len(part.rstrip("=")) % 4)).decode("utf-8")
+        except (ValueError, UnicodeDecodeError):
+            continue
+        if text.isprintable() or "\n" in text:
+            out.append(unquote_plus(text))
+    return " " + " ".join(out) if out else ""
+
+
+def _opaque(body) -> bool:
+    """One long word that says nothing (encrypted): it can be anything."""
+    return bool(body and re.fullmatch(r"[\"\s]*[A-Za-z0-9+/=_.-]{200,}[\"\s]*", body) and not _decoded(body))
+
+
 class Traffic:
     """The requests of this browser context, from before the form is opened."""
 
     def __init__(self, ctx):
         self.ctx, self.seen, self.scripted, self.writes, self.pages = ctx, 0, False, None, 0
         self.sites, self.values, self.who, self.checks = set(), set(), set(), []
+        self.alone = []  # what the page sent while the form was being filled, before any press of this step
+        self.attaching, self.ours = False, set()  # requests of an upload this bot makes itself (career_apply_upload.attach)
         self.status, self.open = {}, {}   # request -> HTTP status (0 = failed); request -> when it began
         self.remote = getattr(getattr(ctx, "browser", None), "via_obscura", False) is True
         self._hooks = [("request", self._request), ("response", self._response), ("requestfailed", self._failed),
@@ -234,7 +263,7 @@ class Traffic:
             body = "" if r.method in ("GET", "HEAD", "OPTIONS") else r.post_data
         except Exception:  # noqa: BLE001 - binary
             return None
-        return None if body is None else unquote_plus(f"{r.url} {body}").casefold()
+        return None if body is None or _opaque(body) else (unquote_plus(f"{r.url} {body}") + _decoded(body)).casefold()
 
     def _names_applicant(self, text: str) -> bool:
         flat = re.sub(r"[\s().+-]", "", text)
@@ -253,11 +282,15 @@ class Traffic:
     def _request(self, r):
         try:
             self.seen += 1
+            if self.attaching:
+                self.ours.add(r)
             script = r.resource_type in ("xhr", "fetch")
             self.scripted = self.scripted or script
             reads = r.method in ("GET", "HEAD", "OPTIONS")
             if script and not self._noise(r):
                 self.open[r] = time.monotonic()
+            if not reads and not self._noise(r):
+                self.alone.append(r)
             if self.writes is None:
                 return
             if _CHECK_RX.search(r.url) and not reads:
@@ -301,19 +334,38 @@ class Traffic:
                 self.who.add(v if "@" in v else digits[-10:])
         self.writes, self.checks, self.pages = [], [], len(self.ctx.pages)
 
+    def _reply(self, r) -> int | None:
+        """The HTTP status at the end of this request's redirects; 0 = the line was cut, None = no answer so far."""
+        while 300 <= (self.status.get(r) or 0) < 400 and r.redirected_to is not None:
+            r = r.redirected_to
+        return self.status.get(r)
+
     def accepted(self) -> bool:
         """A write to the application's own site got a success reply."""
         for r in self.writes or []:
             try:
-                if r is None or isinstance(r, str) or not self._own(r.url):
-                    continue
-                while 300 <= self.status.get(r, 0) < 400 and r.redirected_to is not None:
-                    r = r.redirected_to
-                if 200 <= self.status.get(r, 0) < 300:
+                if r is not None and not isinstance(r, str) and self._own(r.url) and 200 <= (self._reply(r) or 0) < 300:
                     return True
             except Exception:  # noqa: BLE001
                 continue
         return False
+
+    def answer(self) -> int | None:
+        """What the servers said to the requests that carry the application (they name the applicant, or nobody can read
+        them): 0 = nothing speaks against it, None = still waiting, else the error status all of them got."""
+        replies = []
+        for r in self.writes or []:
+            try:
+                if r is None or isinstance(r, str):
+                    return 0
+                text = self._text(r)
+                if text is None or self._names_applicant(text):
+                    replies.append(self._reply(r))
+            except Exception:  # noqa: BLE001
+                return 0
+        if any(x is not None and x < 400 for x in replies):
+            return 0
+        return None if None in replies else max(replies, default=0)
 
     def nothing_sent(self) -> bool:
         """True only when every request of this browser was visible and none of them can have carried the application."""
@@ -329,14 +381,41 @@ class Traffic:
         except Exception:  # noqa: BLE001 - a frame nobody can ask
             return False
 
-    def sent_later(self) -> bool:
-        """After a proven refusal: did the site still send the application by itself? Saving one field while the form is
-        corrected is no application, so the request must name the applicant and hold one more value of the form."""
+    def sent_later(self, values=()) -> bool:
+        """After a proven refusal: may the site have sent the application by itself? A request nobody can read may be it, and
+        so may one that names the applicant with one more value of the form, or that says "submit" without any value (the
+        server then holds a draft). Saving one field while the form is corrected, or a sign of life, is no application.
+        values: what the form holds now."""
+        known = self.values | {v for v in (str(x).strip().casefold() for x in values) if v}
         for r in self.writes or []:
-            text = r.casefold() if isinstance(r, str) else None if r is None or self.status.get(r) in _REFUSED_STATUS else self._text(r)
-            if text and self._names_applicant(text) and sum(v in text for v in self.values) >= 2:
+            if r is not None and not isinstance(r, str) and (r in self.ours or self.status.get(r) in _REFUSED_STATUS):
+                continue
+            text = r.casefold() if isinstance(r, str) else None if r is None else self._text(r)
+            if (text is None or self._names_applicant(text) and sum(v in text for v in self.values) >= 2
+                    or _SUBMITS_RX.search(text) and not any(v in text for v in known)):
                 return True
         return False
+
+    def left_alone(self, url: str, who=()) -> str:
+        """Did the page send the application while it was being filled? "sent" = a request that names the applicant (who: the
+        email, then the first and last name) ends the application by its own words; "maybe" = the site took some other request."""
+        self.sites = self.sites or {_site(urlsplit(url or "").hostname or "")} - {""}
+        names = [w for w in (str(x or "").strip().casefold() for x in who) if w]
+        taken = ""
+        for r in self.alone:
+            try:
+                reply, text = self._reply(r), self._text(r)
+                if reply == 0 or (reply or 200) >= 400:
+                    continue
+                path = f"{urlsplit(r.url).path} ".casefold()
+                if not _SAVES_RX.search(path) and (
+                        text is None and r not in self.ours and _ENDS_RX.search(path)
+                        or text is not None and names and all(w in text for w in names) and _ENDS_RX.search(f"{path} {text}")):
+                    return "sent"
+                taken = "maybe" if reply is not None and reply < 300 and self._own(r.url) else taken
+            except Exception:  # noqa: BLE001 - a request nobody can read is judged by what the page says
+                taken = "maybe"
+        return taken
 
     def busy(self) -> bool:
         """The page still waits for an answer it asked for. A connection held open for long (chat, live updates) does not count."""
@@ -390,13 +469,14 @@ def wait_quiet(scope, most_ms: int = 3000) -> None:
 class Submission:
     """One press of Submit (or Next): the form as it was right before, compared with what the page shows afterwards."""
 
-    def __init__(self, page, scope, traffic: Traffic):
-        self.page, self.scope, self.traffic = page, scope, traffic
+    def __init__(self, page, scope, traffic: Traffic, button: dict | None = None):
+        self.page, self.scope, self.traffic, self.button = page, scope, traffic, button or {}
         self.before = {key(d): d for d in look(scope)}
         self.url = page.url.split("#", 1)[0]
         self.token = f"{id(self)}"
         try:
-            scope.evaluate("t => { window.__ajsPressed = t; }", self.token)
+            scope.evaluate("""([t, ids]) => { window.__ajsPressed = t;
+              window.__ajsPressedEls = ids.map(i => [i, document.querySelector('[data-ajs="' + i + '"]')]); }""", [self.token, [d["i"] for d in self.before.values() if d.get("i")]])
         except Exception:  # noqa: BLE001
             self.token = ""
         traffic.start(page.url, getattr(scope, "url", ""), values=[d.get("value") for d in self.before.values() if d.get("kind") in ("text", "textarea")])
@@ -414,6 +494,26 @@ class Submission:
         except Exception:  # noqa: BLE001 - an unreadable page proves nothing
             return False
 
+    def _button_gone(self) -> bool:
+        """For a page without fields (a review page): the pressed button is not there any more, nor another with its words."""
+        import career_apply_browser as cb
+        words = [cb._labels(self.button)] if self.button else []
+        return bool(words) and not any(cb._labels(b) in words for sc in cb._scopes(self.page) for b in cb._buttons(sc))
+
+    def contradicted(self) -> str:
+        """Why the page's own "application submitted" cannot be believed ("" = nothing speaks against it, "wait" = the
+        server has not answered yet)."""
+        if not self.traffic.on:
+            return ""
+        reply = self.traffic.answer()
+        if reply:
+            return f"its server refused the request with the application (HTTP {reply})"
+        if reply is None:
+            return "wait"
+        if self.traffic.nothing_sent() and not self.maybe_sent():
+            return "the form is still open and no request with the application left the browser"
+        return ""
+
     def maybe_sent(self) -> bool:
         """Something speaks for a sent application: a request the server did not refuse, a new tab, or the form is gone."""
         try:
@@ -421,7 +521,11 @@ class Submission:
                 return True
             if self.page.url.split("#", 1)[0] != self.url or self.token and self.scope.evaluate("() => window.__ajsPressed || ''") != self.token:
                 return True
-            now = {key(d) for d in look(self.scope)}
+            # A dialog that opened over the form hides it from every reader; the fields themselves are still there.
+            if not self.before and (self.form_gone() or self._button_gone()):
+                return True
+            there = set(self.scope.evaluate("() => (window.__ajsPressedEls || []).filter(x => x[1] && x[1].isConnected && x[1].getClientRects().length).map(x => x[0])"))
+            now = {key(d) for d in look(self.scope)} | {k for k, d in self.before.items() if d.get("i") in there}
             return any(old["held"] is True and k not in now for k, old in self.before.items())
         except Exception:  # noqa: BLE001 - an unreadable page proves nothing
             return True

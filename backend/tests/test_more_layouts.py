@@ -31,7 +31,7 @@ KNOWN_SERVER: dict[str, str] = {
     "helper_texts_below_known_boxes": "L5", "example_answer_beside_the_box": "L5", "steps_with_side_menu": "L5",
     "numbered_questions": "L6",
     "instruction_in_invisible_letters": "L7",
-    "required_error_only_at_the_top": "L8", "refusal_in_another_language": "L8", "site_says_already_applied": "L8", "site_says_job_is_closed": "L8",
+    "required_error_only_at_the_top": "L8", "refusal_in_another_language": "L8",
     "birth_date_day_month_name_year": "L9",
     "birth_date_month_first_lists": "L10", "phone_in_three_boxes": "L10",
     "salary_in_lakh_and_thousand_lists": "L11", "slider_with_two_handles": "L11",
@@ -44,7 +44,7 @@ KNOWN_SERVER: dict[str, str] = {
     "tabs_second_tab_has_required": "L18", "terms_must_be_scrolled_first": "L18", "one_question_in_its_own_frame": "L18",
     "picture_choices_alt_text": "L19",
     "chosen_js_over_hidden_select": "L20", "menu_opens_on_hover_only": "L20",
-    "label_with_tooltip_text_inside": "item 22", "required_word_glued_to_the_label": "item 22",
+    "label_with_tooltip_text_inside": "item 22",
 }
 KNOWN_PHONE: dict[str, str] = {
     "label_named_by_two_ids": "L2",

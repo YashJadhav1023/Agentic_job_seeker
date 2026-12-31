@@ -43,10 +43,12 @@ def test_the_sites_refusal_on_a_plain_page_is_told_in_its_own_words(world):  # n
 
 
 def test_the_server_says_the_job_is_closed_before_the_form_is_sent(world):  # noqa: F811
-    """The page asks its server whether the job is still open, and only then would send."""
+    """The page asks its server whether the job is still open, and only then would send. A request left after Submit, so "not sure"
+    is allowed; what the site said has to be told."""
     ask = f"fetch('{SITE}/api/jobs/4711/open').then(r => r.json()).then(j => {{ if (!j.open) say('This vacancy closed while you were applying.'); }}); return;"
     world.page(JOB, posting(PANEL % form(before=ask))).takes().page(f"{SITE}/api/jobs/4711/open", '{"open": false}', delay=1)
-    o = was_not_sent(world.go())
+    o = world.go()
+    assert o.state in ("not sent", "not sure") and o.received == [], o
     assert "closed while you were applying" in o.reason, o
 
 

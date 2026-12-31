@@ -105,7 +105,7 @@ OWNER_TOPICS = [
     "Have you applied to us before?", "Have you ever interviewed with us?", "Have you worked here in the past?", "Were you ever dismissed?", "Have you been fired from a job?",
     "Do you smoke?", "Do you drink alcohol?", "Any medical condition we should know about?", "What is your blood group?", "Do you have a disability?",
     "Do you have a criminal record?", "Have you been arrested?", "Do you hold a work permit for Canada?", "Do you need a visa for Japan?", "Are you a citizen of Germany?",
-    "Do you hold an active security clearance?", "Are you bound by a non-compete?", "Will you sign a two year bond?", "What salary do you expect?", "What is your marital status?",
+    "Are you bound by a non-compete?", "Will you sign a two year bond?", "What salary do you expect?", "What is your marital status?",
     "Do you own a car?", "Do you own a laptop?", "What is your passport number?", "How did you perform in our online test?", "Rate your Python skills from 1 to 10",
     "Are you available on Monday?", "I agree to the terms", "How did you hear about this job?",
 ]
@@ -114,7 +114,20 @@ NOT_QUESTIONS = ["Select...", "Your answer", "Type here", "Please specify", "Oth
                  "What is 4 + 3?", "Father's name", "Reference 1 - Email", "Manager's phone number", "Previous job title", ""]
 
 
-@pytest.mark.parametrize("question", OWNER_TOPICS + NOT_QUESTIONS + [q for q, _ in OWNER if "experience" not in q])
+CLEARANCE = ["Do you hold an active security clearance?", "Do you hold active SC clearance?"]   # his text may state it: the proof decides (item 24c)
+
+
+@pytest.mark.parametrize("question", CLEARANCE)
+def test_a_security_clearance_needs_a_line_that_states_it_today(question):
+    a = qm.understand(field({"question": question, "options": YN, "kind": "radio"}), JOB)
+    mine = "I hold an active security clearance (SC)."
+    assert proof.supports(a, "Yes", mine, mine, YN) == "" and proof.supports(a, "No", mine, mine, YN)
+    for line in ["I held a security clearance until 2019.", "My security clearance has expired.", "I have worked on systems that need a security clearance.", "I do not hold a security clearance.",
+                 "My team lead holds a security clearance.", "I handled customs clearance for shipments.", "I am willing to obtain a security clearance."]:
+        assert proof.supports(a, "Yes", line, line, YN), line
+
+
+@pytest.mark.parametrize("question", OWNER_TOPICS + NOT_QUESTIONS + [q for q, _ in OWNER if "experience" not in q and q not in CLEARANCE])
 def test_the_model_is_never_asked(question):
     for options in ([], YN):
         for kind in ("text", "textarea", "radio"):

@@ -68,7 +68,7 @@ def test_byok_only_uses_selected_providers_key_on_its_own_endpoint(monkeypatch, 
     assert not llm._openai_key(dict(config, base_url="https://other.invalid/v1"))
 
 
-def test_master_provider_error_stays_private_and_no_fallback(tmp_path, monkeypatch):
+def test_master_provider_error_stays_private_and_only_answers_use_the_fallback(tmp_path, monkeypatch):
     import api
     from fastapi.testclient import TestClient
     _tmp_env(tmp_path, monkeypatch)
@@ -85,7 +85,7 @@ def test_master_provider_error_stays_private_and_no_fallback(tmp_path, monkeypat
     assert reply.status_code == 502 and "private provider" not in reply.text
     preview = client.post("/api/v1/qa/preview", json={"question": "Describe a cloud challenge", "kind": "textarea"})
     assert preview.status_code == 200 and "private provider" not in preview.text
-    assert calls == [True, True]
+    assert calls == [True, False]  # the text itself is written by the chosen provider only; an answer may come from the fallback (item 24f)
     for bad in ([123], [{"id": "x"}, {"id": "x"}], [{"options": 1}]):
         assert client.post("/api/v1/copilot/draft-answers", json={"job_id": 1, "questions": bad}).status_code == 422
 

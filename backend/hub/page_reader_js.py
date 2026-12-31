@@ -182,8 +182,36 @@ SURFACE = r"""
       .some(x => !unrelated(x) && /\b(?:apply|next|continue|review|submit|finish|confirm|done)\b|^ok(?:ay)?$/i.test(txt(x) || x.value || x.getAttribute('aria-label') || ''));
   // Phenom's chat composer can ask for a name. Its Send button is not
   // an application submission. Keep a real form usable beside the chat.
-  const inChat = e => !!e.closest('#PhenomChatbotWidgetWindow,.chatbot-widget-window');
-  const unrelated = e => inCookie(e) || inChat(e);
+  // Any other floating chat is only set aside when a real application form stands beside it: an application can be a chat too.
+  const CHAT_BOX = /(?:^|[\s_-])(?:live|web)?chat(?:bot|box|widget|window|drawer)?(?=$|[\s_-]|[A-Z])/i;
+  const typedIn = 'input:not([type=hidden]):not([type=submit]):not([type=button]):not([type=image]):not([type=reset]),textarea,select';
+  const floats = e => { for (; e && e.nodeType === 1; e = up(e)) if (['fixed', 'sticky'].includes(getComputedStyle(e).position)) return true; return false; };
+  const chatAround = e => { for (; e && e.nodeType === 1 && e !== document.body && e !== document.documentElement; e = up(e))
+    if (CHAT_BOX.test([e.id, e.getAttribute('class'), e.getAttribute('aria-label')].join(' ')) && floats(e)) return e; return null; };
+  let formBeside = null;
+  const besideForm = () => formBeside ??= queryDeep(document, 'form').some(f => !chatAround(f) && f.querySelector('input[type=email],input[type=tel],input[type=file]')
+    && [...f.querySelectorAll(typedIn)].filter(x => x.type === 'file' || vis(x)).length > 2);
+  const inChat = e => !!e.closest('#PhenomChatbotWidgetWindow,.chatbot-widget-window') || !!chatAround(e) && besideForm();
+  // A window that only wants an address for a newsletter or job alerts lies over the page. It is no part of the application.
+  const NEWS = /newsletter|mailing list|job[ -]?alerts?|\bsubscri|abonn|suscr[i\u00ed]b|iscriviti|bolet[i\u00ed]n|infolettre/i;
+  const newsWindow = e => {
+    if (!(e.matches('[role=dialog],[role=alertdialog],dialog,[aria-modal=true]') || e.matches('[id*=newsletter i],[class*=newsletter i]') && floats(e))) return false;
+    const fields = [...e.querySelectorAll(typedIn)].filter(vis);
+    if (!fields.length || fields.length > 3 || !fields.some(x => x.type === 'email' || x.type === 'text')
+        || fields.some(x => !['email', 'text', 'checkbox'].includes(x.type)) || e.querySelector('input[type=file],input[type=password]') || application(e)) return false;
+    const says = [e.id, e.getAttribute('class'), e.getAttribute('aria-label'), ...[...e.querySelectorAll('h1,h2,h3,[role=heading],button,input[type=submit]')].map(x => txt(x) || x.value || ''),
+      ...[...e.querySelectorAll('form')].map(f => [f.id, f.getAttribute('class'), f.getAttribute('action')].join(' '))].join(' ');
+    return NEWS.test(says) && !/\bappl(?:y|ication)\b/i.test(says);
+  };
+  const newsCache = new WeakMap();
+  const inNews = el => {
+    for (let e = el; e && e.nodeType === 1 && e !== document.body; e = up(e)) {
+      if (!newsCache.has(e)) newsCache.set(e, newsWindow(e));
+      if (newsCache.get(e)) return true;
+    }
+    return false;
+  };
+  const unrelated = e => inCookie(e) || inChat(e) || inNews(e);
   const surfaces = [...document.querySelectorAll('[role=dialog],dialog,[aria-modal=true],' + known)]
       .filter(e => vis(e) && !unrelated(e) && usable(e));
   // Prefer a dialog to a full-page form behind it. Keep the outer wrapper so

@@ -203,12 +203,13 @@ def run_batch(profile: dict, jobs: list, dry: bool, emit=print, pause=(6, 14), l
     batch_id = uuid.uuid4().hex
     task_ids, began = {}, {}
 
+    import form_qa  # loaded here, so that the first job does not pay for it out of its own time limit
+
     def one(ctx, j, human):
         ctx.set_default_timeout(15000)
         ctx.set_default_navigation_timeout(45000)
         Fj = {**F, "cover_note": tailored_cover(F, j)}
         try:
-            import form_qa
             aliases = form_qa.greenhouse_company_aliases(j)
             Fj["qa"] = form_qa.answers(
                 company=j.get("company", ""), aliases=aliases,

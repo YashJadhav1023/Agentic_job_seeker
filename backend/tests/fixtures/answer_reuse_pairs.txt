@@ -166,12 +166,6 @@ wording | Are you employed at the moment? | Yes;No | Yes
 german | Sind Sie derzeit beschäftigt? | Ja;Nein | Ja | Are you currently employed?
 spanish | ¿Está empleado actualmente? | Sí;No | Sí | Are you currently employed?
 
-@ camille | Fumez-vous ? | Non | Do you smoke?
-french | Êtes-vous fumeuse ? | Oui;Non | Non | Are you a smoker?
-wording | Do you smoke? | Yes;No | No
-wording | Are you a smoker? | Yes;No | No
-german | Rauchen Sie? | Ja;Nein | Nein | Do you smoke?
-spanish | ¿Fuma usted? | Sí;No | No | Do you smoke?
 
 @ mateo | ¿Cuántos años de experiencia tiene con SAP? | 4 | How many years of experience do you have with SAP?
 spanish | Años de experiencia con SAP | - | 4 | Years of experience with SAP

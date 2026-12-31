@@ -1,1 +1,5 @@
+tests/test_accept_answer_reuse.py
+tests/test_accept_answer_traps.py
+tests/test_accept_standing_answers.py
+tests/test_accept_salary_currency.py tests/test_accept_required_labels.py
 tests/test_accept_same_question_twice.py

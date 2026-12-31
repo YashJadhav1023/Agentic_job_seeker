@@ -2,8 +2,8 @@
 memory and two stand-in models. Nothing here contacts a site, a mail box or a model.
 
 at() is what one employer's form receives for one question, on both ways a form is filled:
-  "form"  career_apply_decide.decide()             career forms, ATS adapters, bots
-  "app"   master_profile_qa.answer_questions()     the phone and the answers written in the app
+  "form"  the labels are read in English, then career_apply_decide.decide(), as in the page flow of the server
+  "app"   copilot.draft_answers(): decide() first, then master_profile_qa.answer_questions() for what is left, as on the phone
 The honest model translates and compares correctly, and quotes a saved answer only when the code shows it that answer. The
 careless one calls every pair the same and quotes whatever it is shown. If a prompt changes its reply shape, extend _Model."""
 from __future__ import annotations
@@ -12,17 +12,18 @@ import copy
 import json
 import re
 import sqlite3
+import uuid
 from pathlib import Path
 
 import pytest
 
 import career_apply_decide as cad
 import career_apply_fields as caf
+import copilot
 import core
 import form_qa
 import llm
 import master_profile_facts
-import master_profile_qa
 import profile_promote
 import smart_memory
 from test_same_question_corpus import FakeModel, _forget, _Memory
@@ -119,7 +120,7 @@ class _Model(FakeModel):
 
     def __init__(self):
         super().__init__()
-        self.words = {}
+        self.words, self.case = {}, {"id": "-", "incoming": "", "saved": "", "answer": ""}
 
     def chat_json(self, prompt, *args, **kwargs):
         if '"english"' in prompt and (known := [k for k in self.words if k.casefold() in prompt.casefold()]):
@@ -173,6 +174,8 @@ class World:
         return F
 
     def form(self, d: dict, job: dict):
+        """The form filler of the server: it reads the page in English first, then decides."""
+        form_qa.translate_saved_questions([(d["label"], job["company"])])
         F = self.facts(job)
         act, value, _ = cad.decide(d, F, job, cad.make_asker(F, job) if self.model.mode != "local" else None)
         if act in ("choose", "select"):
@@ -182,8 +185,14 @@ class World:
         return str(value) if act == "fill" and str(value or "").strip() else None
 
     def app(self, d: dict, job: dict):
-        found, = master_profile_qa.answer_questions([{"id": "q0", "question": d["label"], "kind": d["kind"], "options": [o["text"] for o in d["options"]]}],
-                                                    profile=core.load_profile(), job=job)
+        """The phone: copilot.draft_answers, so decide() first and the model with proof for the rest."""
+        with core.db() as c:
+            number = c.execute("INSERT INTO jobs(title,company,location,url,description) VALUES(?,?,?,?,'')",
+                               (job["title"], job["company"], job["location"], f"https://jobs.example.com/{uuid.uuid4().hex}")).lastrowid
+        beside = "".join(f" | {name}{d[key]}" for key, name in (("unit", "unit: "), ("hint", "")) if d.get(key))
+        item = {"id": "q0", "question": d["label"] + beside, "kind": d["type"] if d.get("type") in ("number", "email", "tel") else d["kind"],
+                "options": [o["text"] for o in d["options"]], "max_chars": d.get("maxlength") or None}
+        found, = copilot.draft_answers(number, [item], core.load_profile())["answers"]
         return str(found["answer"]) if found["status"] == "answered" and found["answer"] else None
 
     def at(self, label, options, job, way="form", **more):

@@ -30,6 +30,11 @@ RULE_UNPAID_MOVE = "relocate_when_costs_are_not_paid"           # the willingnes
 RULE_SPONSOR = "sponsorship_needed_outside_authorized_countries"
 RULE_LONGER_NOTICE = "notice_takes_next_longer_option"          # choices only; numbers and limits use the real notice
 ANSWER_RULES = (RULE_RELEVANT, RULE_UNPAID_MOVE, RULE_SPONSOR, RULE_LONGER_NOTICE)
+# What he answers at every employer (question_standing). Here False is an answer too: "No". The last one is about pay: True
+# writes his saved amount with its currency when a form outside India names none.
+RULE_SALARY = "salary_without_currency"
+STANDING_RULES = ("relatives_at_company", "worked_at_company_before", "office_days_in_my_cities", "interview_on_working_days", "other_paid_work",
+                  "fixed_term_contract", "night_or_overseas_shift", "other_job_offers", "restrictive_agreement", RULE_SALARY)
 
 
 @dataclass(frozen=True)
@@ -93,6 +98,40 @@ def _fold(text) -> str:
     """Letters and digits only, without case and accents: 'Bachelor\u2019s Degree' -> 'bachelor s degree'."""
     out = "".join(c for c in unicodedata.normalize("NFKD", clean(text)) if not unicodedata.category(c).startswith("M")).casefold()
     return re.sub(r"[\W_]+", " ", out).strip()
+
+
+# "EmailRequired", "Phone Required", "CityBegin typing to search": the mark and the help text of a box, read as part of its label.
+_MARK = r"(?:Required|REQUIRED|Mandatory|MANDATORY|Optional|OPTIONAL)"
+_TYPING = (r"(?:(?:Begin|Start) typing\b.{0,60}|Type to search\b.{0,40}|(?:Please )?[Ss]elect (?:an?|one|your) (?:option|answer|value|item)\b.{0,30}|(?:This (?:field|question) is|this (?:field|question) is) (?:required|mandatory)|"
+           r"Required (?:field|question))")
+_AFTER = re.compile(rf"(?:(?<=[a-z)\]?*:.!\u2731])|(?<=[A-Z][A-Z])|(?<=\s))\W*(?:{_MARK}|{_TYPING})[\s*.:\u2731]*$")
+_LOWER_AFTER = re.compile(r"(?:(?<=[?*:.)\]\u2731])|(?<=[?*:.)\]\u2731] )|\s)(?:required|mandatory|optional)[\s*.:\u2731]*$")
+# Beside these words "required" is what is asked: "Visa required", "Relocation Required", "Skills required".
+_NEEDED = frozenset("""sponsorship visa visas permit notice relocation accommodation accommodations adjustment adjustments assistance support travel training clearance license licence licenses licences certification certifications certificate experience
+    qualification qualifications degree skills skill pay time days weeks months hours years equipment documents document transport transportation parking insurance authorization authorisation passport money leave shift shifts overtime help approval
+    tools software laptop hardware is are be was not if when where as what which who how why languages language level education number of people team members size deposit investment vaccination test tests assessment""".split())
+
+
+_BOXES = frozenset("name first last email phone phone_code linkedin github portfolio city state country postal_code company title current_ctc expected_ctc notice start university grad_year gender nationality hear".split())
+
+
+def bare_label(label) -> str:
+    """A label without the word "Required" and the help text that a page glues to its end. Nothing is taken away where the word
+    has a meaning: "Is sponsorship required?", "Visa required"."""
+    text = clean(label)
+    for _ in range(3):
+        m = _AFTER.search(text) or _LOWER_AFTER.search(text)
+        signs = re.match(r"\W*", text[m.start():])[0] if m else ""
+        rest = (text[:m.start()] + signs).rstrip(" -\u2013*:\u2731([") if m else ""
+        words = _fold(rest).split()
+        if not m or not words:
+            break
+        sentence = rest.endswith(("?", ".", ")", "]")) or re.search(r"[:*\u2731]", signs) or re.search(r"yping|elect|earch|field|question", m[0])
+        known = {t for t, _ in _readings(_plain(rest))} & _BOXES
+        if not sentence and not known and (words[-1] in _NEEDED or re.match(rf"(?:{_AUX}|will|what|which|how|why)\b", words[0]) or m.re is _LOWER_AFTER):
+            break
+        text = rest
+    return text
 
 
 _NUMBER_WORDS = {w: str(i) for i, w in enumerate("one two three four five six seven eight nine ten eleven twelve".split(), 1)}
@@ -172,7 +211,7 @@ _MONEY_WORD = (rf"(?:(?:per|a|/) (?:annum|year|month)|annually|annual|yearly|mon
 _PAY = rf"(?:(?:annual|yearly|monthly|total|inr|{_FOREIGN_MONEY}) )*(?:ctc|salary|compensation|pay|package|remuneration|salary package)"
 _MONEY_TAIL = rf"(?: (?:(?:and|,|/) )?(?:in )?{_MONEY_WORD})*(?: only)?(?: for {_THIS_JOB})?"
 _AUTH = r"(?:(?:legally|currently|fully) )*(?:authori[sz]ed|eligible|permitted|allowed|entitled)"
-_FUTURE = r"(?:(?: ,)? (?:now|currently|at present|either now))?(?:(?: ,)? (?:or|and|/|and / or))?(?: at any time)?(?: in the future)?(?: ,)?"
+_FUTURE = r"(?:(?: ,)? (?:now|currently|at present|either now))?(?:(?: ,)? (?:or|and|/|and / or))?(?: at any time)?(?: in (?:the )?future)?(?: ,)?"
 _AFTER_OFFER = r"(?: (?:of|from|after) (?:(?:receiving|getting|accepting) )?(?:(?:the|an|our|your|a) )?(?:job )?(?:offer|selection)(?: letter| date)?)?"
 _SIGNATURE = r"(?:(?:electronic|digital|e) )?signature"
 _VISA_NAME = r"(?:(?:work|employment|h 1b) )*visa"
@@ -409,8 +448,10 @@ def _alternatives(phrase: str) -> list[str]:
 
 # ------------------------------------------------------------------------------------------------ places
 CITY_COUNTRY, _CITY_ALIAS, _HOME_STATES = locale_options.CITY_COUNTRY, locale_options.CITY_ALIAS, locale_options.HOME_STATES
+_THE_JOB = r"(?:this|the|our) (?:job|role|position|office|vacancy|opening|opportunity|posting|advert(?:isement)?)"
+_PLACED = r"(?:located|based|posted|advertised|listed|published|offered)"
 _JOB_PLACE = re.compile(r"(?:this|the|that) (?:location|city|job location|job 's location|office|office location|place of work|role|position|job|country)|your office|your location|our office|our location|"
-                        r"(?:the )?(?:country|location|city) (?:where|in which) (?:this|the) (?:job|role|position|office) is (?:located|based)")
+                        rf"(?:the )?(?:country|location|city) (?:(?:where|in which|that) )?{_THE_JOB} (?:is|was|will be)(?: being)? {_PLACED}(?: (?:in|for))?|(?:the )?(?:country|location|city) of {_THE_JOB}")
 
 
 def _city(text) -> str:
@@ -859,6 +900,10 @@ _PLACEHOLDER = re.compile(r"(?:please )?(?:select|choose|pick)(?: (?:an?|one|the
                           r"(?:your )?(?:answer|response)|no selection|search|n / a|none selected|start typing")
 _CONSENT = re.compile(r"\b(?:i|we|you|and|hereby) (?:(?:hereby|also) )?(?:agree|consent|acknowledge|accept|authori[sz]e|certify|declare|undertake)\b|\b(?:consent|gdpr)\b|\bprivacy\b|\bterms (?:and|of)\b|\bdata protection\b|^(?:may|can) we (?:keep|store|contact|share|use)\b|\bprocess(?:ing)? (?:of )?my\b")
 _DEPENDENT = re.compile(r"^(?:if|in case) |\bif (?:yes|no|so|not|other|applicable|any)\b|^(?:please )?(?:specify|explain|elaborate|describe|(?:provide|give|add|enter) (?:(?:more|further|the|any) )*(?:details?|reasons?|information))$|^(?:other|others)(?: please)?(?: specify)?$|^details?$")
+# "If you have worked abroad, please mention the countries" names its own condition and hangs on no other field.
+_OWN_CONDITION = re.compile(r"^if (?:you (?:have |had )?)?(?:ever )?(?:worked|lived|studied|travelled|traveled|been) (?:on|in|to|at|with|for|abroad|outside)\b(?: \S+)* , (?:please |kindly )?(?:mention|list|state|specify|name|describe|give|share|provide) \S+ \S+")
+# "Have you written code in any language? If yes, which one?" is complete before the "if".
+_WITH_FOLLOW_UP = re.compile(rf"^((?:{_AUX}) you(?: \S+){{4,}}?) \. if (?:yes|so)\b.*$")
 _EMPTY_WORDS = _SMALL | set("other others comments comment details detail specify explain provide give describe elaborate if yes no above below reason more further any additional information notes note remarks so not".split())
 _PEOPLE = (r"references?|referees?|referrers?|referral|emergency|father|mother|parents?|guardian|spouse|partner|wife|husband|brother|sister|sibling|child|children|dependents?|dependants?|relatives?|"
            r"nominee|next of kin|friend|colleague|managers?|supervisor|boss|recruiter|client|interviewer|employee 's|teammate")
@@ -1114,7 +1159,7 @@ def understand(d: dict, job: dict | None = None) -> Asked:
     if not entry and (m := re.search(r"(?:^|\D)([1-9]|1\d)$", clean(section))) and not _COUNTERS.search(clean(section)[:m.start(1)].strip(" .:#").casefold()):
         entry = int(m[1])  # "Employer 2"
     question, _, extra = at["question"].partition("|")
-    question, hint = clean(question), " ".join(x for x in (extra.strip(), at["hint"], str(d.get("hint") or "")) if x)
+    question, hint = bare_label(question), " ".join(x for x in (extra.strip(), at["hint"], str(d.get("hint") or "")) if x)
     hint = " | ".join(x for x in (*re.findall(r"\(\s*((?:e\.? ?g|i\.? ?e|for example|such as|example)\b[^()]*)\)", question, re.I), hint) if x)
     tokens = str(d.get("autocomplete") or "").lower().split()
     if not question and tokens:
@@ -1216,7 +1261,7 @@ def understand(d: dict, job: dict | None = None) -> Asked:
     topic, rest = (readings[0].topic, readings[0].rest) if readings and readings[0].rest else _leftover(plain)
     if len({r.topic for r in complete}) > 1:
         topic, rest = "", tuple(plain.split())
-    shape = "consent" if _CONSENT.search(plain) or category == "consent" else "dependent" if parent or _DEPENDENT.search(plain) else "question"
+    shape = "consent" if _CONSENT.search(plain) or category == "consent" else "dependent" if parent or _DEPENDENT.search(_WITH_FOLLOW_UP.sub(r"\1", plain)) and not _OWN_CONDITION.match(plain) else "question"
     subject = "other" if _PERSON_IN_LABEL.search(plain) else "me_past" if _PAST_IN_LABEL.search(plain) else "company" if re.match(
         rf"(?:what|how|why|where) (?:does|do|did|is|are) (?:your|our|the) (?:current )?(?:{_ORG}|team|product)\b", plain) and topic else _whose("name", d, section, entry, job)
     return result(topic=topic, rest=rest, shape=shape, subject=subject, negated=negated(english), wants=_wants(plain, options))
@@ -2561,6 +2606,11 @@ def _form(d: dict) -> str:
     return m[0] if m else ""
 
 
+def _two_decimals(n: float) -> bool:
+    """Is it a number with at most two decimals? 4.4 * 100 is 440.00000000000006 in a computer."""
+    return abs(n * 100 - round(n * 100)) < 1e-6
+
+
 def _amount(n: float) -> str:
     return format(Decimal(str(round(n, 6))).normalize(), "f")
 
@@ -2598,10 +2648,14 @@ def _text(d: dict, a: Asked, fact: Fact) -> str | None:
         return _amount(round(amount) if a.unit == "INR/month" else amount)  # a month of a yearly amount: whole rupees
     if kind in ("number", "duration"):
         if a.unit == "years+months":
-            months = value * 12
-            return f"{int(months // 12)} years {int(months % 12)} months" if months == int(months) and not numeric else None
+            months = round(value * 12)
+            return f"{months // 12} years {months % 12} months" if abs(value * 12 - months) < .06 and not numeric else None
         converted = _convert(float(value), fact.unit, a.unit)
-        if converted * 100 != round(converted * 100):
+        if a.unit == "months" and fact.unit == "years" and abs(converted - round(converted)) < .06:
+            converted = round(converted)  # 4.42 years were 53 months
+        if a.unit == fact.unit == "years" and abs(converted * 12 - round(converted * 12)) < 1e-3:
+            converted = round(converted, 2)  # 8 months are 0.67 years
+        if not _two_decimals(converted):
             return None  # 30 days are not a number of weeks
         amount = _amount(converted)
         return f"{amount} {a.unit}" if kind == "duration" and not numeric and a.scope.period != "unit" else amount
@@ -2658,8 +2712,8 @@ def _in_parts(roles: list, a: Asked, fact: Fact) -> dict | None:
         out = {"code": f"+{code}", "number": _national(str(fact.value))} if code and str(fact.value).strip().startswith("+") else {}
     elif fact.type == "money":
         out = {"amount": _amount(fact.value), "currency": "INR", "period": "year"}
-    elif fact.type == "number" and fact.unit == "years" and set(roles) == {"year", "month"} and (months := fact.value * 12) == int(months):
-        out = {"year": str(int(months // 12)), "month": str(int(months % 12))}
+    elif fact.type == "number" and fact.unit == "years" and set(roles) == {"year", "month"} and abs(fact.value * 12 - (months := round(fact.value * 12))) < .06:
+        out = {"year": str(months // 12), "month": str(months % 12)}
     return {r: out[r] for r in roles} if roles and all(out.get(r) for r in roles) else None
 
 

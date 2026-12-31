@@ -66,6 +66,17 @@ answer_rules:
   notice_takes_next_longer_option: null                 # 45 days with the choices 30 / 60 days: take 60
   replace_old_resume: null                              # replace an older resume that an employer's site still holds
   follow_company: null                                  # tick "Follow this company"; null and false leave it off
+  # What you answer at every employer: true = Yes, false = No, null = ask me. An answer you saved for one employer beats it there.
+  relatives_at_company: null                            # a relative of yours works there
+  worked_at_company_before: null                        # false: No, unless your work history names the employer
+  office_days_in_my_cities: null                        # office or hybrid days in your own or a preferred city
+  interview_on_working_days: null                       # free for an interview on working days; a named date or time is always asked
+  other_paid_work: null                                 # another job, paid work or a directorship beside your main job
+  fixed_term_contract: null                             # accept a fixed-term contract
+  night_or_overseas_shift: null                         # accept night shifts or the working hours of another country
+  other_job_offers: null                                # you hold other job offers
+  restrictive_agreement: null                           # bound by a non-compete or a similar agreement
+  salary_without_currency: null                         # true: a form outside India that names no currency gets "<expected amount> INR per year"
 
 search:
   auto_from_resume: true          # on resume upload, also replace keywords/title rules (needs an LLM, see llm:)

@@ -321,7 +321,7 @@ def test_the_example_profile_offers_every_decision_and_decides_none():
     import core
     import yaml
     example = yaml.safe_load(core.ROOT.joinpath("profile.example.yaml").read_text(encoding="utf-8"))
-    names = {*qm.ANSWER_RULES, "replace_old_resume", "follow_company"}
+    names = {*qm.ANSWER_RULES, "replace_old_resume", "follow_company", *qm.STANDING_RULES}
     assert example["answer_rules"] == dict.fromkeys(names)
     F = caf.facts(example)
     assert not F["answer_rules"] and F["replace_old_resume"] is None and F["follow_company"] is None and screening_answers.validate(example) is None

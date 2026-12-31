@@ -72,10 +72,10 @@ def test_the_profile_api_reads_and_changes_them(profile, monkeypatch):
 def test_the_owner_decisions_are_written_once_and_never_over_a_later_change(profile):
     before = copy.deepcopy(profile())
     profile_promote.save_answer_rules({RULES[1]: False})
-    assert profile_promote.save_owner_decisions() == {**dict.fromkeys(RULES, True), RULES[1]: False}
+    assert profile_promote.save_owner_decisions() == {**dict.fromkeys(RULES[:5], True), RULES[1]: False}
     after = profile()
     assert after.pop("answer_rules") and after == before  # nothing else in the profile changed
-    assert profile_promote.save_answer_rules({RULES[0]: None}) == {**dict.fromkeys(RULES[2:], True), RULES[1]: False}
+    assert profile_promote.save_answer_rules({RULES[0]: None}) == {**dict.fromkeys(RULES[2:5], True), RULES[1]: False}
 
 
 def test_only_known_rules_with_a_clear_value_are_stored(profile):

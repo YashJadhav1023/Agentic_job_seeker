@@ -136,8 +136,8 @@ def answer_rules(profile: dict) -> dict[str, bool]:
 
 
 def answer_rule_names() -> tuple[str, ...]:
-    from question_meaning import ANSWER_RULES
-    return *ANSWER_RULES, "replace_old_resume"
+    from question_meaning import ANSWER_RULES, STANDING_RULES
+    return *ANSWER_RULES, "replace_old_resume", *STANDING_RULES
 
 
 def parse_work_authorization(prompt: str) -> dict:

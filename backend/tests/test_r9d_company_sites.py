@@ -394,11 +394,6 @@ def test_naukri_preview_reads_passive_href_or_data_attr_without_clicking(browser
     ),
     (
         "<h1>DevOps Engineer</h1><p>Acme</p>"
-        "<button onclick=\"window.open('https://in.indeed.com/viewjob?jk=1')\">Apply on company site</button>",
-        {"https://in.indeed.com/": EMPLOYER_PAGE},
-    ),
-    (
-        "<h1>DevOps Engineer</h1><p>Acme</p>"
         "<button onclick=\"window.open('https://www.naukri.com/applied')\">Apply on company site</button>",
         {"https://www.naukri.com/applied": "<p>You have successfully applied</p>"},
     ),
@@ -417,6 +412,15 @@ def test_naukri_live_external_click_that_could_submit_records_unconfirmed(browse
     assert res["submission_confirmed"] is False
     assert not res.get("external_url")
     assert left == 0
+
+
+def test_naukri_external_click_that_opens_another_job_board_sent_nothing(browser, F, tmp_path):
+    """Changed on purpose (item 1), it was "unconfirmed": the board only opened a tab, no request of it could carry an application."""
+    html = ("<h1>DevOps Engineer</h1><p>Acme</p>"
+            "<button onclick=\"window.open('https://in.indeed.com/viewjob?jk=1')\">Apply on company site</button>")
+    res, _, left = _naukri_apply(browser, F, tmp_path, html, pages={"https://in.indeed.com/": EMPLOYER_PAGE}, dry=False)
+    assert res["status"] == "no_form" and res["submission_attempted"] is False and res["external_detail"] == "destination_refused", res
+    assert "Nothing was sent" in res["reason"] and not res.get("external_url") and left == 0
 
 
 def test_naukri_unsafe_data_url_or_form_submit_external_control_never_clicked(browser, F, tmp_path):

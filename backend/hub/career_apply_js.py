@@ -128,7 +128,7 @@ BUTTONS_JS = r"""() => {
   }
   // Tier 2b: clickable div/span/anchor controls without button semantics. Only short action wording counts, and
   // never a wrapper around a real control.
-  const action = /\b(?:apply|submit|send|next|continue|proceed|finish|complete)\b|bewerb|absenden|einreichen|weiter|postul|envoyer|soumettre|suivant|enviar|solicit|candidat|aplic|siguiente|seguinte|próximo|invia|avanti|sollicit|verstu|verzend|volgende|ansök|skicka|ansøg|søk|aplikuj|wyślij|応募|送信|次へ|申请|提交|지원|제출/i;
+  const action = /\b(?:apply|submit|send|next|continue|proceed|finish|complete)\b|bewerb|bewirb|absenden|einreichen|weiter|postul|postúl|inscr[ií]b|inscreva|envoyer|soumettre|suivant|enviar|solicit|candidat|aplic|siguiente|seguinte|próximo|invia|avanti|sollicit|verstu|verzend|volgende|ansök|skicka|ansøg|søk|søg|\bhae\b|aplikuj|wyślij|başvur|jelentkez|přihlásit|odpovědět|आवेदन|応募|送信|次へ|申请|提交|지원|제출/i;
   const softEls = new Set();
   for (const el of queryDeep(root, '[onclick],[tabindex],[class*=btn i],[class*=button i],a:not([href])')) {
     if (seenEls.has(el) || !/^(?:DIV|SPAN|A|LI)$/.test(el.tagName) || el.closest(btnSel) || el.querySelector(btnSel + ',input,select,textarea')) continue;
@@ -243,6 +243,10 @@ BUTTONS_JS = r"""() => {
         : el.matches('[data-easy-apply-review-button],[data-live-test-easy-apply-review-button]') ? 'review'
         : el.matches('[data-easy-apply-submit-button],[data-live-test-easy-apply-submit-button]') ? 'submit' : '',
       cookie,
+      // A control that opens a menu (its real entries are inside), and an entry of the menu that was just opened.
+      menu: /^(?:true|menu)$/i.test(el.getAttribute('aria-haspopup') || '') || /^dropdown$/i.test(el.getAttribute('data-toggle') || el.getAttribute('data-bs-toggle') || '')
+        || el.hasAttribute('aria-expanded') && el.hasAttribute('aria-controls') && !el.getAttribute('href'),
+      in_menu: !!el.closest('[data-ajs-menu=open]'),
       disabled: !!el.disabled || el.hasAttribute('disabled') || el.getAttribute('aria-disabled') === 'true' || !!(shadowCtrl && shadowCtrl.disabled)});
   }
   return out;

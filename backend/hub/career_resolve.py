@@ -146,8 +146,15 @@ def _company_words(company: str) -> set:
     return {w for w in re.findall(r"[a-z0-9]+", SUFFIX_RX.sub(" ", (company or "").lower())) if len(w) >= 3}
 
 
+def _without_country(name: str) -> str:
+    """'Acme in India' -> 'Acme': a branch written as a sentence. Only a real country counts, so 'Made in Pune' stays."""
+    from locale_options import _country
+    m = re.search(r"^(.*\S)\s+in\s+([\w .'-]+?)\s*$", str(name or ""), re.I)
+    return m[1] if m and _country(m[2]) else str(name or "")
+
+
 def _normalize_company_name(name: str) -> str:
-    stripped = _ENTITY_SUFFIX_RX.sub(" ", SUFFIX_RX.sub(" ", (name or "").lower()))
+    stripped = _ENTITY_SUFFIX_RX.sub(" ", SUFFIX_RX.sub(" ", _without_country(name).lower()))
     return re.sub(r"[^a-z0-9]", "", stripped)
 
 
@@ -176,7 +183,7 @@ def _india_city_states() -> dict:
 
 def _india_city(part: str, cities: dict, site_codes: bool) -> str:
     """The city a part names: 'pune city' -> 'pune', 'bangalore urban' -> 'bengaluru', 'blr' (with India) -> 'bengaluru'."""
-    base = re.sub(r"\s+(?:city|district|urban|rural)$", "", part)
+    base = re.sub(r"\s+(?:city|district|urban|rural|east|west|north|south)$", "", part)
     base = _INDIA_CITY_ALIASES.get(base, base)
     if site_codes:
         base = _INDIA_SITE_CODES.get(base, base)
@@ -393,7 +400,7 @@ def owned_registrable_domain(url: str, company: str) -> bool:
     if len(reg_alnum) < 3:
         return False
     reg_core = _DOMAIN_SUFFIX_RX.sub("", reg_alnum)
-    raw_lower = str(company).lower()
+    raw_lower = _without_country(company).lower()
     base = re.sub(r"[^a-z0-9]", "", SUFFIX_RX.sub(" ", raw_lower))
     if len(base) < 3:
         return False
@@ -407,6 +414,9 @@ def owned_registrable_domain(url: str, company: str) -> bool:
     if norm_name not in WORKDAY_GENERIC_COMPANY_WORDS:
         candidates.add(norm_name)
     candidates = {c for c in candidates if len(c) >= 3 and c not in WORKDAY_GENERIC_COMPANY_WORDS}
+    # acme.ai of "Acme AI": the ending is the last word of the name.
+    if re.sub(r"[^a-z0-9]", "", raw_lower) == reg_alnum + host.rsplit(".", 1)[-1] and reg_alnum not in WORKDAY_GENERIC_COMPANY_WORDS:
+        return True
     return reg_alnum in candidates or (len(reg_core) >= 3 and reg_core in candidates)
 
 
@@ -422,6 +432,164 @@ def names_one_posting(url: str) -> bool:
     u = urlsplit(url or "")
     segs = [s for s in u.path.split("/") if s and not _LOCALE_RX.fullmatch(s) and s.lower() not in _GENERIC_PATH_WORDS]
     return bool(segs) or any(re.search(r"\d", v) for _, v in parse_qsl(u.query))
+
+
+def is_job_site(url: str, company: str = "") -> bool:
+    """A site that shows other companies' jobs, from every list of job sites this project keeps. Its page is no proof of the
+    employer and its Apply button is no application to him. A site's own job on its own site is none."""
+    from urllib.parse import urlsplit
+    try:
+        host = (urlsplit(str(url or "")).hostname or "").lower().rstrip(".")
+    except ValueError:
+        return False
+    if not host or ATS_HOST_RX.search(host) or company and owned_registrable_domain(url, company):
+        return False
+    import career_discovery
+    import contacts
+    import post_scanner
+    if career_discovery.is_aggregator_url(url) or post_scanner._is_aggregator(url):
+        return True
+    return any(host == d or host.endswith("." + d) for d in contacts.AGGREGATOR_DOMAINS - {"google.com"})
+
+
+def workday_posting(url: str, body) -> dict:
+    """The exact Workday posting of this address, or {}. Workday's own answer proves the number: the address ends in its
+    jobReqId (which may hold an underscore, 'JR_15321'), a repost only adds '-1', and the address it publishes ends alike."""
+    import ats_preflight
+    from urllib.parse import unquote, urlsplit
+    info = body.get("jobPostingInfo") if isinstance(body, dict) else None
+    if not isinstance(info, dict) or not isinstance(info.get("title"), str) or not info["title"].strip():
+        return {}
+
+    def last(value):
+        path = re.sub(r"/apply(?:/[^/]*)?/?$", "", unquote(urlsplit(str(value or "")).path).rstrip("/"), flags=re.I)
+        return path.rsplit("/", 1)[-1].casefold()
+
+    mine, req = last(url), str(info.get("jobReqId") or "").strip().casefold()
+    published, path = last(info.get("externalUrl")), info.get("externalPath")
+    number = ats_preflight.WORKDAY_REQ_RX.search(mine)
+    if not number or req and not re.search(rf"_{re.escape(req)}(?:-\d{{1,2}})?$", mine) or published and published != mine:
+        return {}
+    listed = ats_preflight.WORKDAY_REQ_RX.search(last(path)) if isinstance(path, str) else None
+    if listed and listed[1] != number[1] or not (req or listed or published):
+        return {}
+    return info
+
+
+def workday_open(url: str, title: str = "", http=None) -> bool | None:
+    """Workday's public answer for this address: True = this exact job is open, False = it takes no application any more,
+    None = not proven."""
+    import ats_preflight
+    endpoint = ats_preflight.endpoint(url)
+    if not endpoint:
+        return None
+    try:
+        reply = (http or requests.get)(endpoint, timeout=(2, 5), allow_redirects=False, headers={"Accept": "application/json"})
+        info = workday_posting(url, reply.json()) if reply.status_code == 200 else {}
+    except (requests.RequestException, ValueError):
+        return None
+    if not info or title and not _same_title(title, info["title"]):
+        return None
+    return {True: True, False: False}.get(info.get("canApply"))
+
+
+def _same_title(a, b) -> bool:
+    return bool(a and b) and " ".join(str(a).casefold().split()) == " ".join(str(b).casefold().split())
+
+
+def job_data(html: str) -> list[dict]:
+    """The JobPosting blocks a page publishes about itself (schema.org), as the page wrote them."""
+    import html as entities
+    import json
+
+    out = []
+
+    def walk(node):
+        for item in node if isinstance(node, list) else [node]:
+            if isinstance(item, dict):
+                kinds = item.get("@type")
+                if "JobPosting" in (kinds if isinstance(kinds, list) else [kinds]):
+                    out.append(item)
+                walk(item.get("@graph") or [])
+    for block in re.findall(r"<script[^>]*application/ld\+json[^>]*>(.*?)</script>", str(html or ""), re.I | re.S)[:20]:
+        for text in (block, entities.unescape(block)):
+            try:
+                walk(json.loads(text, strict=False))
+                break
+            except ValueError:
+                continue
+    return out
+
+
+def names_company(posting: dict, company: str) -> bool:
+    """The posting's hiring organisation is this company by its whole name (legal endings aside)."""
+    org = posting.get("hiringOrganization")
+    name = org.get("name") if isinstance(org, dict) else org
+
+    def key(value):
+        return re.sub(r"[^a-z0-9]", "", _LEGAL_WORD_RX.sub(" ", _without_country(value).lower()))
+    return isinstance(name, str) and len(key(name)) >= 2 and key(name) == key(company)
+
+
+def _posting_places(posting: dict) -> str:
+    """'Pune, Maharashtra, IN; Delhi, IN' of a JobPosting."""
+    out = []
+    places = posting.get("jobLocation")
+    for place in places if isinstance(places, list) else [places]:
+        address = place.get("address") if isinstance(place, dict) else None
+        if isinstance(address, dict):
+            values = [address.get(k) for k in ("addressLocality", "addressRegion", "addressCountry")]
+            values = [v.get("name") if isinstance(v, dict) else v for v in values]
+            out.append(", ".join(str(v).strip() for v in values if v and str(v).strip()))
+        elif isinstance(address, str):
+            out.append(address)
+    return "; ".join(p for p in out if p)
+
+
+def _page_proves(job: dict, url: str, http=None) -> str:
+    """'' when the public page itself proves this job of this company, else why not. All must hold: the exact title, the
+    company by its whole name as hiring organisation, no other place, and whose page it is: the organisation's website is
+    this very domain, or the page is one numbered job of a known applicant system. A job site that copies a posting names
+    the employer's website, never its own."""
+    from urllib.parse import urlsplit
+    from ats import detect, portals
+    if http:
+        reply = http(url, headers=UA, timeout=(2, 8), allow_redirects=False)
+        text = str(getattr(reply, "text", "") or "") if reply.status_code == 200 else ""
+    else:
+        import career_page_finder
+        ok, final, text, _, _, _ = career_page_finder.safe_fetch_page(url, timeout=8, max_redirects=0)
+        text = text if ok and final == url else ""
+    host = (urlsplit(url).hostname or "").lower()
+    kind = detect(url)
+    numbered = bool(kind and ATS_HOST_RX.search(host) and all(portals.identity(kind, url) or ("",)))
+
+    def site(value):
+        h = (urlsplit(str(value or "")).hostname or "").lower().rstrip(".")
+        label = _registrable_label(h)
+        return h[h.rindex(label + "."):] if label else ""
+    postings = [p for p in job_data(text) if _same_title(p.get("title"), job["title"])]
+    if len(postings) != 1 or len(job_data(text)) != 1:
+        return "not_public_ats"
+    p = postings[0]
+    org = p.get("hiringOrganization")
+    links = [org.get("sameAs"), org.get("url")] if isinstance(org, dict) else []
+    links = [x for v in links for x in (v if isinstance(v, list) else [v]) if x]
+    if not names_company(p, job["company"]) or not (numbered or links and all(site(x) == site(url) for x in links)):
+        return "not_public_ats"
+    return "" if _locations_match(str(job.get("location") or ""), _posting_places(p)) else "location_mismatch"
+
+
+def _greenhouse_of_company_page(job: dict, url: str) -> str:
+    """A link to the company's own https page that carries exactly one Greenhouse job number -> that posting's own address."""
+    from urllib.parse import parse_qs, urlsplit
+    u = urlsplit(url)
+    numbers = parse_qs(u.query, keep_blank_values=True).get("gh_jid") or []
+    if (u.scheme != "https" or u.username or u.password or u.port not in (None, 443) or len(numbers) != 1
+            or not re.fullmatch(r"\d{4,}", numbers[0]) or not owned_registrable_domain(url, job["company"])):
+        return ""
+    import career_apply_browser
+    return career_apply_browser._fallback_greenhouse_from_403(url, job)
 
 
 _TEMPORARY_HTTP = {429, 500, 502, 503, 504}
@@ -470,7 +638,7 @@ def verify_explicit_route(job: dict, value: str, http=None, detail: dict | None 
         return ""
 
     target = _web_url(value)
-    if not target or not career_apply.is_company_page(target):
+    if not target or not career_apply.is_company_page(target) or is_job_site(target, job.get("company") or ""):
         return fail("not_company_page")
     if detail is not None:
         detail["target"] = target
@@ -490,18 +658,23 @@ def verify_explicit_route(job: dict, value: str, http=None, detail: dict | None 
         next_host = (urlsplit(location).hostname or "").lower().rstrip(".")
         if (hop.status_code not in (301, 302, 303, 307, 308) or urlsplit(location).scheme != "https"
                 or not (next_host == "greenhouse.io" or next_host.endswith(".greenhouse.io"))):
-            return fail("short_link_unverified")
+            # Or the employer's own page with Greenhouse's job number: the board itself then proves number, title, company.
+            location = _greenhouse_of_company_page(job, location) if hop.status_code in (301, 302, 303, 307, 308) else ""
+            if not location:
+                return fail("short_link_unverified")
         return verify_explicit_route(job, location, http=http, detail=detail)
     parts = [unquote(s).lower() for s in parsed.path.split("/") if s]
     legal_suffix = re.compile(r"\b(private|pvt|limited|ltd|llp|llc|inc|corp|corporation)\b\.?", re.I)
     if ATS_HOST_RX.search(host):
         import ats_preflight
         workday = ats_preflight.is_workday_host(host)
-        if not workday and (not owned_by(target, job["company"]) or not parts):
-            return fail("ats_not_owned")
         # Only documented public endpoints whose exact result can be verified
         # without opening the application form.
         endpoint = ats_preflight.endpoint(target)
+        # A Greenhouse board is asked for the company it belongs to (below): its address may be a short form of the name.
+        asked = "greenhouse.io" in (urlsplit(endpoint or "").hostname or "")
+        if not workday and (not parts or not asked and not owned_by(target, job["company"])):
+            return target if parts and _proven_page(job, target, http, detail) else fail("ats_not_owned")
         if not endpoint:
             return fail("no_endpoint")
         endpoint_parts = urlsplit(endpoint).path.split("/")
@@ -535,7 +708,7 @@ def verify_explicit_route(job: dict, value: str, http=None, detail: dict | None 
             return fail("request_error", temporary=True)
         expected = endpoint.split("?")[0].rsplit("/", 1)[-1]
         if workday:
-            body = ats_preflight.workday_posting(target, raw_body)
+            body = workday_posting(target, raw_body)
             if not body:
                 return fail("posting_not_found")
             if body.get("canApply") is False:
@@ -556,7 +729,7 @@ def verify_explicit_route(job: dict, value: str, http=None, detail: dict | None 
                 if not ats_name or not owned_by(ats_name, job["company"]):
                     return fail("board_name_mismatch", job["company"], ats_name or parts[0])
         title = body.get("title") or body.get("text") or ""
-        if not title or " ".join(str(title).casefold().split()) != " ".join(str(job["title"]).casefold().split()):
+        if not _same_title(title, job["title"]):
             return fail("title_mismatch", job["title"], title)
         # If both locations are known, a conflicting named city is not safe.
         published_location = _published_locations(body)
@@ -565,7 +738,19 @@ def verify_explicit_route(job: dict, value: str, http=None, detail: dict | None 
         if detail is not None:
             detail["why"] = "ok"
         return target
+    if not owned_registrable_domain(target, job["company"]) and _proven_page(job, target, http, detail):
+        return target
     return fail("not_public_ats")
+
+
+def _proven_page(job: dict, target: str, http, detail: dict | None) -> bool:
+    try:
+        why = _page_proves(job, target, http)
+    except requests.RequestException:
+        why = "request_error"
+    if not why and detail is not None:
+        detail["why"] = "ok"
+    return not why
 
 
 def search_role(company: str, title: str, location: str = "", search=None) -> dict:
@@ -595,14 +780,32 @@ def search_role(company: str, title: str, location: str = "", search=None) -> di
 
 
 # ---------------------------------------------------------------- resolve one job
+def _employer_link(job: dict, key: str) -> bool:
+    import career_apply
+    link = job.get(key) or ""
+    return career_apply.is_company_page(link) and not is_job_site(link, job.get("company") or "")
+
+
+def _one_proven(job: dict, listed: list, http=None) -> str:
+    """The one posting on a guessed board that is this job: same title, a place both sides name and agree on, no second one
+    like it, and confirmed by the board itself (company, number, title). '' otherwise: then it stays a suggestion."""
+    place = str(job.get("location") or "")
+    same = [j for j in listed if _same_title(j.get("title"), job.get("title"))]
+    here = [j for j in same if _places(place) and _places(str(j.get("location") or "")) and _locations_match(place, str(j["location"]))]
+    try:
+        return verify_explicit_route(job, here[0]["url"], http=http) if len(same) == 1 == len(here) else ""
+    except Exception:  # noqa: BLE001 - a lookup that broke proves nothing; the posting stays a suggestion
+        return ""
+
+
 def resolve(job: dict, use_firecrawl: bool = True, http=None, domain_of=None, firecrawl=None, search=None) -> dict:
     """-> {"apply_url", "how", "domain"} or {"why": "..."} when the role cannot be found on the company site."""
     import career_apply
-    if job.get("apply_url") and career_apply.is_company_page(job["apply_url"]):
-        return {"apply_url": job["apply_url"], "how": "direct apply link from the job board"}
-    if career_apply.is_company_page(job.get("url", "")):
-        return {"apply_url": job["url"], "how": "already on the company site"}
     company, title = (job.get("company") or "").strip(), job.get("title") or ""
+    if _employer_link(job, "apply_url"):
+        return {"apply_url": job["apply_url"], "how": "direct apply link from the job board"}
+    if _employer_link(job, "url"):
+        return {"apply_url": job["url"], "how": "already on the company site"}
     if not company:
         return {"why": "no company name"}
     domain = job.get("company_site") or ""
@@ -613,6 +816,8 @@ def resolve(job: dict, use_firecrawl: bool = True, http=None, domain_of=None, fi
     for s in slugs(company, domain):
         provider, jobs = ats_jobs(s, http)
         if jobs:
+            if proven := _one_proven(job, jobs, http):
+                return {"apply_url": proven, "how": f"{provider} board '{s}' lists exactly this job", "domain": domain, "proven": True}
             hit = best_match(title, jobs, job.get("location", ""))
             if hit:
                 return {"apply_url": hit["url"], "how": f"{provider} board '{s}': {hit['title']}", "domain": domain}
@@ -655,7 +860,6 @@ def resolve(job: dict, use_firecrawl: bool = True, http=None, domain_of=None, fi
 def resolve_phase(job_ids: list | None = None, limit: int = 15, use_firecrawl: bool = True, log=print) -> dict:
     """Resolve missing or board-only apply links for eligible jobs, including explicit retries."""
     import autopilot
-    import career_apply
     with core.db() as db:
         if job_ids:
             q = ",".join("?" * len(job_ids))
@@ -672,8 +876,7 @@ def resolve_phase(job_ids: list | None = None, limit: int = 15, use_firecrawl: b
             and not any((urlsplit(j.get("url") or "").hostname or "").lower().endswith("." + board)
                         or (urlsplit(j.get("url") or "").hostname or "").lower() == board
                         for board in ("linkedin.com", "naukri.com"))
-            and not career_apply.is_company_page(j.get("apply_url") or "")
-            and not career_apply.is_company_page(j.get("url") or "")]
+            and not _employer_link(j, "apply_url") and not _employer_link(j, "url")]
     out = {"checked": 0, "found": 0, "not_found": 0}
     for j in rows[:max(limit, len(job_ids or []))]:
         if autopilot.stopped():
@@ -692,8 +895,8 @@ def resolve_phase(job_ids: list | None = None, limit: int = 15, use_firecrawl: b
             # Lookup results are suggestions, not permission to submit a
             # different posting. Only a direct, already advertised link is
             # an automatic route; exact platform fallbacks are verified by
-            # the selected runner.
-            if r.get("how") in ("direct apply link from the job board", "already on the company site"):
+            # the selected runner. A job the employer's own board proves is one too.
+            if r.get("proven") or r.get("how") in ("direct apply link from the job board", "already on the company site"):
                 upd["apply_url"] = r["apply_url"]
             else:
                 upd["resolve_note"] = ("Review suggested employer URL: " + str(r["apply_url"]))[:200]

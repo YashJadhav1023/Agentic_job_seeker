@@ -64,7 +64,10 @@ def requisition(url: str) -> tuple | None:
         endpoint = ats_preflight.endpoint(f"https://{host}{path}")
         found = ats_preflight.WORKDAY_REQ_RX.search(path)
         if endpoint and found:
-            employer, number = urlsplit(endpoint).path.split("/")[3], found[1]
+            # "R-24022-1" is Workday's repost of R-24022: one vacancy, at most one application. "2026-15" is a year.
+            repost = re.fullmatch(r"(.*?(\d+))-\d{1,2}", found[1])
+            whole = repost and (len(repost[2]) > 4 or len(repost[2]) == 4 and not repost[2].startswith(("19", "20")))
+            employer, number = urlsplit(endpoint).path.split("/")[3], repost[1] if whole else found[1]
     elif kind in SHARED_ATS:
         where = u.path + (f"?{u.query}" if u.query else "")
         found = next((m for rx in SHARED_ATS[kind] if (m := re.search(rx, where, re.I))), None)

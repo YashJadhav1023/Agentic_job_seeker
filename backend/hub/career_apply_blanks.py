@@ -12,6 +12,7 @@ answers never reached the page, Submit was pressed, the page said "This field is
 from __future__ import annotations
 
 import base64
+import json
 import re
 import time
 from urllib.parse import unquote_plus, urlsplit
@@ -248,6 +249,19 @@ _SAVES_RX = re.compile(r"draft|auto-?_?save|validat|preview|progress|parse|check
 _SUBMITS_RX = re.compile(r"\b(?:submit(?:ted)?|finali[sz]e|complete)\b|/(?:apply|applications?)/?(?:[?\s]|$)")
 
 
+# A request a script sends by GET that asks for the application by its own words. Only for a visitor the site knows: an
+# unknown one cannot have applied.
+_SAYS_APPLY_RX = re.compile(r"(?<![a-z])(?:apply|applied|submit(?:ted|ting)?|finali[sz]e|application/?(?:$|[?&=]))(?![a-z])")
+_FILE_RX = re.compile(r"\.(?:js|mjs|css|png|jpe?g|gif|svg|webp|ico|woff2?|ttf|map)$")
+# Who can still send something after the page is left alone.
+_WORKER_JS = "() => window.__ajsShared === true || !!navigator.serviceWorker?.controller"
+
+
+def says_apply(url: str) -> bool:
+    u = urlsplit(url or "")
+    return bool(_SAYS_APPLY_RX.search(unquote_plus(f"{u.path}?{u.query}" if u.query else u.path).casefold()))
+
+
 def _decoded(body: str) -> str:
     """The readable content of base64 parts: a form can travel as one coded word."""
     out = []
@@ -272,6 +286,8 @@ class Traffic:
     def __init__(self, ctx):
         self.ctx, self.seen, self.scripted, self.writes, self.pages = ctx, 0, False, None, 0
         self.sites, self.values, self.who, self.checks = set(), set(), set(), []
+        self.log = []    # every request since the last press, whatever it is: the evidence of what that press did
+        self.sockets, self.before = 0, set()
         self.alone = []  # what the page sent while the form was being filled, before any press of this step
         self.attaching, self.ours = False, set()  # requests of an upload this bot makes itself (career_apply_upload.attach)
         self.status, self.open = {}, {}   # request -> HTTP status (0 = failed); request -> when it began
@@ -331,6 +347,8 @@ class Traffic:
                 self.alone.append(r)
             if self.writes is None:
                 return
+            if len(self.log) < 2000:
+                self.log.append(r)
             if _CHECK_RX.search(r.url) and not reads:
                 self.checks.append(r)  # the form often leaves only after this answer
             if not self._noise(r) and (not reads or self._names_applicant(self._text(r) or "")):  # a form can also travel in an address (method=get)
@@ -356,6 +374,7 @@ class Traffic:
         """A form can also be sent over an open socket (Blazor, LiveView): no request shows it, so a sent frame is no proof."""
         def frame(data):
             if self.writes is not None:
+                self.sockets += 1
                 self.writes.append(data if isinstance(data, str) else None)
         try:
             page.on("websocket", lambda ws: ws.on("framesent", frame))
@@ -370,7 +389,8 @@ class Traffic:
             digits = re.sub(r"\D", "", v)
             if "@" in v or len(digits) >= 8 and not re.search(r"[a-z]", v):
                 self.who.add(v if "@" in v else digits[-10:])
-        self.writes, self.checks, self.pages = [], [], len(self.ctx.pages)
+        self.writes, self.checks, self.pages, self.log, self.sockets = [], [], len(self.ctx.pages), [], 0
+        self.before = set(self.ctx.pages)
 
     def _reply(self, r) -> int | None:
         """The HTTP status at the end of this request's redirects; 0 = the line was cut, None = no answer so far."""
@@ -418,6 +438,108 @@ class Traffic:
             return not any(f.evaluate("() => window.__ajsShared === true") for p in self.ctx.pages for f in p.frames)
         except Exception:  # noqa: BLE001 - a frame nobody can ask
             return False
+
+    def silent(self, reads: bool = False, own: bool = False) -> bool:
+        """Stricter than nothing_sent(), for a press before which no form was filled: no write except statistics and human
+        checks (or the site refused it with 400/422), no request that asks for the application by its own words, nobody
+        left who can send later, and every tab the press opened was seen from its first request on.
+        reads: opening a page whose address says "apply" is reading it (nobody the site knows did it).
+        own: only what went to the site of the press itself counts; another site that it opened has requests of its own."""
+        if not self.on or not self.seen or self.writes is None or self.sockets or (self.remote and not self.scripted):
+            return False
+        try:
+            if any(r is None or isinstance(r, str) or self.status.get(r) not in _REFUSED_STATUS and not (own and not self._own(r.url)) for r in self.writes):
+                return False
+            for r in self.log:
+                url = urlsplit(r.url)
+                if own and not self._own(r.url):
+                    continue
+                if (r.method in ("GET", "HEAD") and not _FILE_RX.search(url.path.casefold()) and not self._noise(r)
+                        and self.status.get(r) not in _REFUSED_STATUS and not (reads and r.is_navigation_request())
+                        and says_apply(r.url)):
+                    return False
+            seen = {r.url.split("#", 1)[0] for r in self.log}
+            for page in self.ctx.pages:
+                if page not in self.before and page.url.split("#", 1)[0] not in seen | {"", "about:blank"}:
+                    return False
+            return not any(f.evaluate(_WORKER_JS) for page in self.ctx.pages for f in page.frames if f.url not in ("", "about:blank"))
+        except Exception:  # noqa: BLE001 - what nobody can read proves nothing
+            return False
+
+    def asks_to_apply(self, sockets: bool = True) -> bool:
+        """Any request since the press, page or script, whose address or content asks for an application or its Submit.
+        `sockets`: a socket frame, which nobody can read, counts as one too."""
+        if not self.on or self.writes is None or sockets and self.sockets:
+            return True
+        for r in self.log:
+            try:
+                url = urlsplit(r.url)
+                if _FILE_RX.search(url.path.casefold()) or r.is_navigation_request() and r.method == "GET" or self._noise(r) and not self._own(r.url):
+                    continue
+                text = self._text(r)
+                if says_apply(r.url) or r.method not in ("GET", "HEAD", "OPTIONS") and (text is None or re.search(r"submit(?:job)?application|\b(?:apply|submit)\b(?!-)", text)):
+                    return True
+            except Exception:  # noqa: BLE001
+                return True
+        return False
+
+    def only_saved(self) -> bool:
+        """Every write since the press was answered and only saved the open form: its own path says so (draft, autosave,
+        validate) and nothing in it says "submit"; or the site refused it."""
+        if not self.on or self.writes is None or self.sockets or len(self.ctx.pages) > self.pages:
+            return False
+        for r in self.writes:
+            try:
+                reply = self._reply(r)
+                if reply in _REFUSED_STATUS:
+                    continue
+                path, text = urlsplit(r.url).path.casefold(), self._text(r)
+                if (text is None or not reply or not 200 <= reply < 300 or not self._own(r.url) or not _SAVES_RX.search(path)
+                        or _ENDS_RX.search(f"{path} ") or _ENDS_RX.search(text) or re.search(r"\b(?:submit|finali[sz]e)", path)):
+                    return False
+            except Exception:  # noqa: BLE001
+                return False
+        return bool(self.writes) and all(r in self.status for r in self.checks) and not self._later()
+
+    def _later(self) -> bool:
+        try:
+            return any(f.evaluate(_WORKER_JS) for page in self.ctx.pages for f in page.frames if f.url not in ("", "about:blank"))
+        except Exception:  # noqa: BLE001
+            return True
+
+    def refusal(self) -> str:
+        """An accepted reply (200) whose own JSON says that it did not work. It takes back a success, it never proves "not
+        sent". The reply is read here and kept nowhere."""
+        for r in self.writes or []:
+            try:
+                if r is None or isinstance(r, str) or r in self.open or not self._own(r.url) or not 200 <= (self._reply(r) or 0) < 300:
+                    continue
+                text = self._text(r)
+                answer = r.response() if text is None or self._names_applicant(text) else None
+                if answer is None or "json" not in str(answer.headers.get("content-type") or "") or int(answer.headers.get("content-length") or 0) > 65536:
+                    continue
+                body = answer.body()
+                data = json.loads(body) if len(body) <= 65536 else None
+            except Exception:  # noqa: BLE001 - the page moved on, or this is no JSON
+                continue
+            if isinstance(data, dict) and (data.get("success") is False or data.get("ok") is False or data.get("errors") and data.get("success") is not True):
+                return "its server answered that it did not work"
+        return ""
+
+    def evidence(self) -> list[dict]:
+        """What left the browser since the press, without anything private: method, host, path with numbers and long words
+        masked, status."""
+        out = []
+        for r in self.log:
+            try:
+                url = urlsplit(r.url)
+                if r.method in ("GET", "HEAD") and (_FILE_RX.search(url.path.casefold()) or r.resource_type in ("image", "font", "stylesheet", "script", "media")):
+                    continue
+                path = "/".join("*" if "@" in part or "%" in part or len(part) > 40 else re.sub(r"\d+", "#", part) for part in url.path.split("/"))
+                out.append({"method": r.method, "host": url.hostname or "", "path": path[:120], "status": self.status.get(r)})
+            except Exception:  # noqa: BLE001
+                continue
+        return out[:20]
 
     def sent_later(self, values=()) -> bool:
         """After a proven refusal: may the site have sent the application by itself? A request nobody can read may be it, and
@@ -514,6 +636,8 @@ class Submission:
         self.token = f"{id(self)}"
         try:
             scope.evaluate("""([t, ids]) => { window.__ajsPressed = t;
+              window.__ajsDialogs = [...document.querySelectorAll('[role=dialog],[role=alertdialog],dialog[open],[aria-modal=true]')]
+                .filter(e => e.getClientRects().length && getComputedStyle(e).visibility !== 'hidden');
               window.__ajsPressedEls = ids.map(i => [i, document.querySelector('[data-ajs="' + i + '"]')]); }""", [self.token, [d["i"] for d in self.before.values() if d.get("i")]])
         except Exception:  # noqa: BLE001
             self.token = ""
@@ -546,6 +670,8 @@ class Submission:
         reply = self.traffic.answer()
         if reply:
             return f"its server refused the request with the application (HTTP {reply})"
+        if reply == 0 and (no := self.traffic.refusal()):
+            return no
         if reply is None:
             return "wait"
         if self.traffic.nothing_sent() and not self.maybe_sent():
@@ -605,13 +731,45 @@ class Submission:
                 if d["held"] is False and name(d) and (d.get("required") or d["invalid"] or d["said"]):
                     out.append(d)
                 continue
-            told = [s for s in d["said"] if s not in old["said"]]
+            # "We could not submit your application" beside a filled box is the site's word about the form, not about the box.
+            told = [s for s in d["said"] if s not in old["said"] and (site_refusal([s])[0] in ("", "file") or MISSING_RX.search(s))]
             label = re.sub(r"[\s*:\u2731]+$", "", name(d).split(" | ")[0]).casefold()
             empty = d["held"] is False
             listed = empty and len(label) >= 4 and any(label in ln and len(ln) <= len(label) + 80 for ln in lines) and _ERROR_RX.search(new_text)
             if told or (d["invalid"] and (empty or not old["invalid"])) or (d["native"] and empty) or listed:
                 out.append(d)
         return out
+
+
+# What a site says when it did not take an application. By meaning: the application (or sending it) together with a no, or a
+# reason of the site's own. A condition, a question or a piece of advice is none.
+_APPLYING = r"(?:application|submission|resume|cv|apply|applying|submit|submitting|request|bewerbung|candidature|solicitud|candidatura|sollicitatie)"
+_CANNOT = r"(?:could ?n[o'\u2019]?t|cannot|can ?n[o'\u2019]t|unable to|not able to|failed to|failure to|did ?n[o'\u2019]t|was ?n[o'\u2019]t|were ?n[o'\u2019]t|has ?n[o'\u2019]t been|has not been|konnte(?:n)? (?:leider )?nicht|n['\u2019]a pas pu|no se pudo|no pudimos|n[\u00e3a]o foi poss[i\u00ed]vel|non [\u00e8e] stato possibile|kon(?:den)? niet)"
+_REFUSALS = [(kind, re.compile(rx, re.I)) for kind, rx in (
+    ("closed", r"\b(?:job|position|role|vacancy|posting|opening|requisition)s?\b[^.\n]{0,40}\b(?:(?:has|have|was|is|may have|might have)(?: just| now| already| been)*) (?:closed|expired|filled|removed|withdrawn)\b|\bno longer (?:accepting|available|open|active)\b|\bnot (?:currently )?accepting applications\b"),
+    ("already_applied", r"\b(?:you(?:['\u2019]ve| have)? already (?:applied|submitted)|already applied (?:to|for))\b"),
+    ("limit", r"\b(?:reached|exceeded)\b[^.\n]{0,40}\b(?:maximum|limit|number)\b|\b(?:maximum|limit) (?:number )?of applications\b[^.\n]{0,30}\b(?:reached|exceeded)\b|\btoo many (?:requests|applications|attempts)\b"),
+    ("not_eligible", r"\b(?:you(?:['\u2019]re| are)?|your profile is) (?:not eligible|ineligible|not (?:allowed|permitted|able)) (?:to|for)\b"),
+    ("session_ended", r"\b(?:your |the )?(?:session|log-?in) (?:has |is |was )?(?:expired|timed out|ended)\b"),
+    ("file", r"\b(?:file|attachment|document|resume|cv)\b[^.\n]{0,30}\b(?:(?:is|was) (?:too (?:large|big)|not supported|corrupt\w*|invalid)|exceeds|could not be (?:read|uploaded|processed))\b"),
+    ("human_check", r"\b(?:flagged|detected|identified|blocked|looks?|marked)\b[^.\n]{0,30}\b(?:spam|bot|robot|automated|suspicious)\b|\b(?:captcha|human) (?:verification |check )?(?:failed|was not (?:solved|passed))\b"),
+    ("not_accepted", rf"\b{_CANNOT}\b[^.\n]{{0,40}}\b(?:{_APPLYING}|process(?:ed|ing)?|complete your)\b|\b{_APPLYING}\b[^.\n]{{0,50}}\b{_CANNOT}\b(?:[^.\n]{{0,30}}\b(?:be |been )?(?:submit\w*|sent|process\w*|accept\w*|complet\w*|receiv\w*|sav\w*|verschickt|gesendet|\u00fcbermittelt|envoy\w+|enviad\w+|enviar|inviat\w+|verzonden))\b"
+                     rf"|\b{_APPLYING}\b (?:was |has been |is )?(?:not (?:submitted|sent|accepted|received|processed)|failed|unsuccessful|rejected|declined)\b"))]
+_NO_STATEMENT_RX = re.compile(r"\?|\b(?:if|when|once|unless|until|before|in case|whether|make sure|ensure|should|wenn|falls|si|cuando|quando|se|als)\b[^.!]*$|^\W*(?:please )?(?:make sure|ensure|note)\b", re.I)
+
+
+def site_refusal(lines) -> tuple[str, str]:
+    """(kind, sentence): what the site itself says about an application it did not take, in its own words. ("", "") = none."""
+    for line in lines:
+        for sentence in re.split(r"(?<=[.!?])\s+|\n", " ".join(str(line).split())):
+            if not 6 <= len(sentence) <= 300:
+                continue
+            for kind, rx in _REFUSALS:
+                m = rx.search(sentence)
+                if m and not _NO_STATEMENT_RX.search(sentence[:m.start()] + (" ?" if "?" in sentence else "")):
+                    whole = " ".join(str(line).split())
+                    return kind, whole if len(whole) <= 200 else sentence
+    return "", ""
 
 
 # The page says that an answer is missing. "Required" alone also stands in ordinary text, so it needs a field or a question.

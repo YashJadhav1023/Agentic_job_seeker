@@ -60,8 +60,9 @@ def test_form_gone_with_error_stays_unconfirmed(browser, site, F, tmp_path):
     _unconfirmed(_run(browser, F, tmp_path, site, "gone.html", gone))
 
 
-def test_silent_submit_stays_unconfirmed_and_keeps_an_after_submit_screenshot(browser, site, F, tmp_path):
+def test_silent_submit_sent_nothing_and_keeps_an_after_submit_screenshot(browser, site, F, tmp_path):
+    """Changed on purpose (item 1): no request, no message, every answer still there and Submit still on: that press sent nothing."""
     r = platform_run(browser, F, tmp_path, site + "/silent.html", "career")
-    assert r["status"] == "unconfirmed" and r["submission_attempted"] is True, r
+    assert r["status"] == "unresolved" and r["submission_attempted"] is False and "Nothing was sent" in r["reason"], r
     assert r.get("after_submit_screenshot") and Path(r["after_submit_screenshot"]).exists(), r
     assert r["after_submit_screenshot"] != r["screenshot"], r

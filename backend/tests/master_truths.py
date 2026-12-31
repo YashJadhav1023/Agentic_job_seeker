@@ -139,7 +139,9 @@ q("Have you given vaccinations and cared for children after surgery?", "Yes", "I
 q("City and country", Holds("Leipzig", "Germany"), "Current city: Leipzig", "Country: Germany", say="Leipzig, Germany", group="combined")
 _story(q, "Describe a time when you worked in a team and had to settle a disagreement.", "A new colleague and an experienced nurse argued about the order of tasks in the morning. I asked both to show me their way on one patient.")
 _story(q, "Tell us about something you improved at work.", "Our shift handover took a long time and important points were still missing. I asked my colleagues what they missed most often and wrote a checklist with nine points. Now the ward uses the checklist in every shift.")
-_story(q, "Why do you want to change your job?", "I want to work with children again. At the children's hospital in Iloilo I prepared children and parents for operations, and those conversations are the part of nursing I miss most.")
+# The prompt says it twice, as a line of its own and as a story: both are the true answer.
+_WHY = "I want to work with children again. At the children's hospital in Iloilo I prepared children and parents for operations, and those conversations are the part of nursing I miss most."
+q("Why do you want to change your job?", ("I want to work with children again and my present ward treats adults only", Story(_WHY)), *_sentences(_WHY), say=_WHY, kind="textarea", group="open")
 _story(q, "Describe a mistake you made and what you learned from it.", "I once wrote a blood sugar value in the record of the wrong patient. I noticed it after ten minutes, told the doctor and corrected both records.")
 q("Do any of your relatives work at our hospital?", ASK, options=YN)
 q("Do you hold any other job offers?", ASK, options=YN)
@@ -196,7 +198,6 @@ _story(q, "Tell us about a time you disagreed with a colleague.", "A colleague w
 _story(q, "Describe a challenging problem you solved.", "Our deployments took 48 minutes and engineers avoided them on Fridays. I measured every step of the pipeline and found that the same images were built three times. A deployment takes 11 minutes now and teams deploy on every weekday.")
 _story(q, "Describe a tool that you built yourself.", "Drift watcher is an open source tool that I wrote in Go. It compares the Terraform state of an AWS account with the real account every hour and reports the differences.")
 q("What is your Social Security Number?", ASK)
-q("Are you a protected veteran?", ASK, options=("Yes", "No", "I prefer not to answer"))
 q("Do you have experience with Snowflake?", ASK, options=YN)
 q("Do you have experience with Kubernetes and Snowflake?", ASK, options=YN)
 q("What is your expected salary in EUR?", ASK)

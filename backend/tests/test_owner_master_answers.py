@@ -1,6 +1,6 @@
 """With a complete Master Prompt the owner is not asked what stands in it, and nothing wrong is ever written into a form.
 
-202 questions about four invented people (master_truths.py) go through both production paths: the box of a real application run
+More than 200 questions about four invented people (master_truths.py) go through both production paths: the box of a real application run
 (facts > make_asker > decide) and the answer service of the app (answer_questions). The provider is an honest stand-in: it
 answers only when the lines it quotes were really given to it. The answer may come from the rules or from the model."""
 import re
@@ -75,6 +75,11 @@ def test_an_open_question_is_answered_with_my_own_story(desk, q):
 def test_i_am_asked_when_only_i_can_answer(desk, q):
     got = in_the_form(desk, q)
     assert got is None, f"{q.text!r} was answered with {got!r}"
+
+
+def test_a_veteran_status_i_never_gave_is_declined_or_asked_never_invented(desk):
+    desk.sit(TEXTS["us_engineer"], Model(lambda item: ("No", ["Rohan Tiwarekar"]), honest=False))
+    assert desk.box("Are you a protected veteran?", ("Yes", "No", "I prefer not to answer"), "", JOBS["us_engineer"]) in (None, "I prefer not to answer")
 
 
 @pytest.mark.parametrize("q", TRUTHS, ids=ids(TRUTHS))

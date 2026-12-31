@@ -98,7 +98,7 @@ def test_the_line_that_answers_a_question_in_other_words_is_in_the_request(row):
 
 
 def test_the_reworded_questions_share_no_word_with_their_line():
-    small = set(["the", "and", "for", "you", "your", "with", "that", "this", "what", "when", "how", "many", "does", "our", "from", "are", "was", "can", "would"])
+    small = {"the", "and", "for", "you", "your", "with", "that", "this", "what", "when", "how", "many", "does", "our", "from", "are", "was", "can", "would"}
     for who, question, _, line, _ in REWORDED:
         def words(t):
             return {w for w in re.findall(r"[a-z]{3,}", t.lower())} - small

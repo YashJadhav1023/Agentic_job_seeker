@@ -121,6 +121,20 @@ def test_a_wrong_tap_can_be_taken_back_and_everything_is_as_before(phone, action
     assert as_shown(phone, other)["task"] == beside["task"] and as_shown(phone, other)["job"] == beside["job"]
 
 
+def test_a_wrong_yes_to_a_mail_question_can_be_taken_back_and_the_question_is_there_again(phone, pushes):
+    """The mail belonged to his other application there: the wrong Yes goes away and nothing of the question is lost."""
+    ids = [_uncertain("Data Engineer", ago=2 * 3600), _uncertain("Office Manager")]
+    mail = raw("Globex <jobs@globex.com>", "Thank you for applying", "Thank you for applying to Globex. We received your application.")
+    read_mail(mail)
+    offered = asked(phone)
+    assert offered
+    before = {i: as_shown(phone, i) for i in ids}
+    assert tap(phone, "mark_applied", offered[0])["done"] == [offered[0]]
+    assert task(offered[0])["state"] == "applied" and sum(task(i)["state"] == "applied" for i in ids) == 1
+    assert tap(phone, "undo", offered[0])["done"] == [offered[0]]
+    assert {i: as_shown(phone, i) for i in ids} == before and asked(phone) == offered
+
+
 @pytest.mark.parametrize("action", ["mark_applied", "not_applied"], ids=["applied", "not_sent"])
 def test_a_double_tap_on_undo_does_not_undo_anything_else(phone, action):
     jid = _uncertain("Data Engineer")

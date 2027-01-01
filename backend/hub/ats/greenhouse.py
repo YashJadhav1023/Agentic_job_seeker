@@ -101,7 +101,7 @@ CODE_INPUTS_JS = r"""() => {
   // Only Greenhouse's own "Security code" step: the page says so, and zip / postal / promo style fields never count.
   const asks = /security code|verification code|code de (?:sécurité|vérification)|código de (?:seguridad|segurança|verificación|verificação)|sicherheitscode|bestätigungscode|codice di (?:sicurezza|verifica)|(?:beveiligings|verificatie)code|セキュリティコード|認証コード|验证码|安全码|보안 코드|인증 코드/i;
   if (!asks.test(document.body ? document.body.innerText : '')) return [];
-  const other = /zip|postal|post code|promo|coupon|referr|invite|country|area|phone/i;
+  const other = /zip|postal|post code|postale|fiscale|plz|postleitzahl|codice[\s_-]*postale|code[\s_-]*postal|c[oó]digo[\s_-]*postal|(?<![a-z])cap(?![a-z])|promo|coupon|referr|invite|country|area|phone/i;
   const attrs = e => e.id + ' ' + (e.name || '') + ' ' + (e.getAttribute('aria-label') || '');
   const ins = [...document.querySelectorAll('input')].filter(e => vis(e) && !['hidden', 'checkbox', 'radio', 'file', 'submit'].includes(e.type)
     && !other.test(attrs(e)) && (/security|code|código|codice/i.test(attrs(e)) || asks.test(attrs(e)) || e.maxLength === 1));
@@ -531,16 +531,19 @@ def _press_combo_enter(scope, loc) -> None:
       window.addEventListener('submit', onSubmit, true);
       const send = HTMLFormElement.prototype.submit;
       HTMLFormElement.prototype.submit = function () {};
+      let expiry = 0;
       window.__ajsEnterGuard = () => {
+        clearTimeout(expiry);
         HTMLFormElement.prototype.submit = send;
         window.removeEventListener('keydown', onKey, false);
         window.removeEventListener('submit', onSubmit, true);
         delete window.__ajsEnterGuard;
       };
+      expiry = setTimeout(window.__ajsEnterGuard, 1500);  // if the cleanup below never arrives
     }"""
     scope.evaluate(guard)
     try:
-        loc.press("Enter", timeout=3000)
+        loc.press("Enter", timeout=1000)  # shorter than the guard lives
     finally:
         try:
             scope.evaluate("() => { if (window.__ajsEnterGuard) window.__ajsEnterGuard(); }")

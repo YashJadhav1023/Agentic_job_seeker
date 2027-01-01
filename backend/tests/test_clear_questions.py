@@ -402,7 +402,7 @@ def test_a_high_school_is_no_university():
         assert at_school(pupil, label) is ASK, label
     assert at_school(_scholar("High school", "", "Sample Junior College"), "Education: Last University Attended") is ASK
     assert at_school(pupil, "Last school attended") == "Kanagawa Example High School"
-    assert at_school(_scholar("High school", "", "Keihin Example University"), "Education: Last University Attended") == "Keihin Example University"
+    assert at_school(_scholar("High school", "", "Keihin Example University"), "Education: Last University Attended") is ASK
 
 
 def test_the_school_keeps_its_town_name():

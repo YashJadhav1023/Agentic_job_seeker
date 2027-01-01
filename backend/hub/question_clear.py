@@ -344,7 +344,7 @@ def _currently_employed(m, d, a, F, job):
 
 
 def _last_school(m, d, a, F, job):
-    return _text(d, qm.clean(F.get("university"))) if qm.school_fits(F, a.english) else None
+    return _text(d, qm.clean(F.get("university"))) if qm.school_fits(F, a.english, a.scope.limit) else None
 
 
 def _preferred_cities(m, d, a, F, job):

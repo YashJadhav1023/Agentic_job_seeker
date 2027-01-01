@@ -2663,8 +2663,11 @@ class BrowserExecutor:
     def _context_alive(self) -> bool:
         if self.context is None:
             return False
+        new_page = getattr(self.context, "new_page", None)
+        if not callable(new_page):
+            return True
         try:
-            probe = self.context.new_page()
+            probe = new_page()
         except Exception:  # noqa: BLE001 - dead browser context must be replaced
             return False
         if hasattr(probe, "close"):

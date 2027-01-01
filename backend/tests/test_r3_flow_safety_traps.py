@@ -37,6 +37,7 @@ def _traffic(req: _FakeReq, status: int) -> blanks.Traffic:
     ("https://careers.quillmoor.com/api/save_submit_v2", '{"final":true}', 500),
     ("https://careers.quillmoor.com/api/save-draft", None, 500),
     ("https://careers.quillmoor.com/api/save-application", '{"complete":true}', 200),
+    ("https://careers.quillmoor.com/api/draft/save-final", '{"draft":true}', 500),
     ("https://careers.quillmoor.com/api/draft/save", '{"action":"submit"}', 500),
 ])
 def test_only_saved_rejects_unsafe_or_unreadable_writes(url, body, status):

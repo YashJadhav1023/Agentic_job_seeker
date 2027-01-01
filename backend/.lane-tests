@@ -1,6 +1,5 @@
+tests/test_flow_attacks.py
+tests/test_accept_forms_after_submit.py tests/test_b45_upload.py
 tests/test_r3_flow_steps.py
 tests/test_r3_flow_breaks.py
-tests/test_r3_flow_safety_traps.py tests/test_r3_flow_words.py tests/test_r3_flow_queue.py tests/test_readonly_radios_and_presubmit.py tests/test_b83_copilot_record.py tests/test_b81_funnel_copilot.py
-tests/test_flow_attacks.py
-tests/test_accept_forms_after_submit.py
-tests/test_selected_apply.py tests/test_b45_upload.py
+tests/test_r3_flow_safety_traps.py tests/test_r3_flow_words.py tests/test_r3_flow_queue.py tests/test_selected_apply.py tests/test_readonly_radios_and_presubmit.py tests/test_b83_copilot_record.py tests/test_b81_funnel_copilot.py

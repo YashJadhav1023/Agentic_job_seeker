@@ -6730,29 +6730,6 @@ def apply_one(ctx, job: dict, F: dict, dry: bool, ask=None, shot_dir: Path = SHO
                     press = None  # a first Submit was accepted
                 native.stop()
                 opened_pages.update(native.pages)
-                if (platform == "career" and not claim and press is not None
-                        and not _may_be_sent(before, after)
-                        and (traffic.nothing_sent() or traffic.only_saved())
-                        and pressed.form_gone()):
-                    # E.g. "Review and submit" that only opens a review page whose real Submit still waits.
-                    sc2, desc2 = _find_form(page, in_progress=True)
-                    if sc2 is None:
-                        sc2, desc2, _ = _next_step(page, scope, submit_sig)
-                    if sc2 is not None:
-                        updated = _step_signature(sc2, descs=desc2)
-                        if (updated != submit_sig and updated not in advanced
-                                and any(not b["disabled"] for b in _nav_controls(_buttons(sc2), platform, kind)[1])):
-                            advanced.add(submit_sig)
-                            scope = sc2
-                            res["submission_attempted"] = prior_attempt
-                            form_account.accepted(page)
-                            if not dry and not prior_attempt:
-                                mark("filling")
-                            step += 1
-                            replans, plans = 0, 0
-                            seen_questions.clear()
-                            F.pop("_uploaded_doc", None)
-                            continue
                 errs = _new_text(before, after)
                 # B45 review 3: an error text alone never proves "not sent". blanks.Submission wants the untouched form,
                 # the page's message on a named field and no request that can have carried the application.
@@ -6779,6 +6756,30 @@ def apply_one(ctx, job: dict, F: dict, dry: bool, ask=None, shot_dir: Path = SHO
                     if not nothing:
                         res["maybe_sent"] = True
                     return res
+                if (platform == "career" and not claim and press is not None
+                        and re.search(r"\b(?:review|preview)\b", " ".join(_labels(submit)), re.I)
+                        and not _may_be_sent(before, after)
+                        and (traffic.nothing_sent() or traffic.only_saved())
+                        and pressed.form_gone()):
+                    # E.g. "Review and submit" that only opens a review page whose real Submit still waits.
+                    sc2, desc2 = _find_form(page, in_progress=True)
+                    if sc2 is None:
+                        sc2, desc2, _ = _next_step(page, scope, submit_sig)
+                    if sc2 is not None:
+                        updated = _step_signature(sc2, descs=desc2)
+                        if (updated != submit_sig and updated not in advanced
+                                and any(not b["disabled"] for b in _nav_controls(_buttons(sc2), platform, kind)[1])):
+                            advanced.add(submit_sig)
+                            scope = sc2
+                            res["submission_attempted"] = prior_attempt
+                            form_account.accepted(page)
+                            if not dry and not prior_attempt:
+                                mark("filling")
+                            step += 1
+                            replans, plans = 0, 0
+                            seen_questions.clear()
+                            F.pop("_uploaded_doc", None)
+                            continue
                 if form_account.password and not claim and not _may_be_sent(before, after) and account_refused(before):
                     res["submission_attempted"] = False  # the site refused the account and still shows the form
                     continue

@@ -335,3 +335,13 @@ def test_answering_the_company_does_not_revive_the_sample_title():
 def test_a_forwarded_bounce_names_the_address_we_wrote_to():
     body = "Your message to hr@acme.example couldn't be delivered.\nFinal-Recipient: rfc822; box@other.example"
     assert es.extract_bounced_address(body, {"hr@acme.example"}) == "hr@acme.example"
+
+
+def test_nu8_the_seeded_pay_block_is_not_quoted_but_a_confirmed_zero_is():
+    p = legacy_sample()
+    p["compensation"].update(expected_ctc_inr=600000, min_ctc_inr=450000, current_ctc_inr=0, notice_period_days=30)
+    draft = es.build_ai_reply_draft(p, "Priya Example", "Details", "Please share", "ctc_inquiry")
+    assert all(f"{x}: To be confirmed" in draft for x in ("Current CTC", "Expected CTC", "Notice Period"))
+    p["compensation"]["expected_ctc_inr"] = 700000  # he has set his pay: the numbers are his
+    draft = es.build_ai_reply_draft(p, "Priya Example", "Details", "Please share", "ctc_inquiry")
+    assert "Current CTC: INR 0" in draft and "7.0 LPA" in draft and "30 days" in draft

@@ -213,7 +213,7 @@ def build_ai_reply_draft(profile: dict, from_name: str, subject: str, body: str,
         if found := (known.get("pay") or {}).get(kind):
             return found["text"]
         value = known.get(f"{kind}_ctc")
-        if not isinstance(value, (int, float)) or isinstance(value, bool) or value <= 0:
+        if not isinstance(value, (int, float)) or isinstance(value, bool) or value < 0 or value == 0 and kind != "current":
             return "To be confirmed"
         return f"{value/100000:.1f} LPA" if value >= 100000 else f"INR {value}"
     cur_ctc_str = ctc("current")

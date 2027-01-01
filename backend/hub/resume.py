@@ -35,6 +35,8 @@ _SAMPLE_BESIDE = {
         ("degree", "b.tech computer science"), ("branch", "computer science"), ("highest_level", "bachelor's"),
         ("graduation_year", "2025"), ("gpa", "8.0"))},
 }
+# Numbers he may well have meant: the sample only as the whole seeded block beside the seeded employer.
+_SAMPLE_PAY = {"expected_ctc_inr": 600000, "min_ctc_inr": 450000, "current_ctc_inr": 0, "notice_period_days": 30}
 PLACEHOLDERS = {*SAMPLE_VALUES.values(), ""}
 
 
@@ -63,6 +65,9 @@ def without_placeholders(profile: dict) -> dict:
             for step in way:
                 at = at[step]
             at[last] = ""
+    pay = profile.get("compensation")
+    if is_placeholder(profile, "experience.current_company") and isinstance(pay, dict) and all(pay.get(k) == v for k, v in _SAMPLE_PAY.items()):
+        out["compensation"].update(dict.fromkeys(_SAMPLE_PAY))
     return out
 
 

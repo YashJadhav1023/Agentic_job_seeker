@@ -605,7 +605,7 @@ _RULES = tuple((re.compile(form), rule) for form, rule in (
     (r"when are you available to start with .+", _start_with_company),
 ))
 # A number of employers is about his past; the year in an education entry is read by the name of its section alone. Every other rule needs a question about him.
-_ALSO = {_employers: "me_past", _prev_employer: "me_past", _end_year: "unknown"}
+_ALSO = {_employers: "me_past", _prev_employer: "me_past", _end_year: "unknown", _last_school: "unknown"}
 
 
 # ------------------------------------------------------------------------------------------------ topic guess

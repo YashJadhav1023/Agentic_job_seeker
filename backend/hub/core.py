@@ -112,9 +112,17 @@ def profile_lock(path: Path | str | None = None, timeout: float = 10.0):
         tlock.release()
 
 
-def load_profile() -> dict:
+def stored_profile() -> dict:
+    """The profile exactly as saved: for showing and changing it."""
     import yaml
     return yaml.safe_load(PROFILE_PATH.read_text(encoding="utf-8"))
+
+
+def load_profile() -> dict:
+    """The profile as the program uses it: an empty or wrong setting counts as its safe default, and the filter on job
+    titles follows the chosen titles (profile_settings). Never write this one back; stored_profile is for that."""
+    import profile_settings
+    return profile_settings.effective(stored_profile())
 
 
 def missing_profile_fields(p: dict) -> list:
@@ -127,6 +135,10 @@ def missing_profile_fields(p: dict) -> list:
         out.append("compensation.notice_period_days")
     if not Path(applicant.get("resume_path") or "__missing_resume__").is_file():
         out.append("applicant.resume_path (file not found)")
+    else:
+        import resume  # lazy: resume imports core
+        if why := resume.problem(applicant["resume_path"]):
+            out.append(f"applicant.resume_path (the saved resume {why}: upload it again)")
     return out
 
 
@@ -583,7 +595,8 @@ def _profile_group(kind: str, args=None) -> str:  # kept for callers/tests that 
 def email_run_timeout(profile: dict, n: int) -> str:
     """JOBHUB_RUN_TIMEOUT for a background run that sends n emails: launcher.py kills runs after 2700 s by default, and
     each mail can wait up to send_delay_sec[1] seconds."""
-    return str(max(2700, int(n) * int(profile["hr_outreach"]["send_delay_sec"][1]) + 900))
+    import profile_settings
+    return str(max(2700, int(n) * int(profile_settings.section(profile, "hr_outreach")["send_delay_sec"][1]) + 900))
 
 
 def _has_exit_file(log_path) -> bool:
@@ -1744,7 +1757,12 @@ def cancel_run(rid: str) -> dict:
         with _dispatcher_guard():
             with db() as c:
                 r = c.execute("SELECT * FROM runs WHERE id=?", (rid,)).fetchone()
-                removed = not r and c.execute("DELETE FROM run_queue WHERE id=?", (rid,)).rowcount
+                removed = None if r else c.execute("SELECT * FROM run_queue WHERE id=?", (rid,)).fetchone()
+            if removed and removed["kind"] == "applications-selected":  # its jobs need a record: an unknown run looks like a crash, and they would start again
+                _record_unstarted(dict(removed), "Stopped by you before it started.", cancelled=True)
+            elif removed:
+                with db() as c:
+                    c.execute("DELETE FROM run_queue WHERE id=?", (rid,))
     except TimeoutError as exc:
         return {"error": str(exc)}
     if removed:
@@ -1831,6 +1849,7 @@ def eligible_contacts(p: dict, limit: int, diagnostics: dict | None = None, *, o
     import autopilot
     import contacts
     import durable
+    import profile_settings
     if diagnostics is not None:
         diagnostics.update(examined=0, eligible=0, excluded={})
 
@@ -1841,7 +1860,7 @@ def eligible_contacts(p: dict, limit: int, diagnostics: dict | None = None, *, o
 
     if limit <= 0:
         return []
-    hr = p["hr_outreach"]
+    hr = profile_settings.section(p, "hr_outreach")
     minrank = CONF_RANK[hr["min_confidence"]]
     cutoff = (datetime.now() - timedelta(days=hr["one_email_per_company_days"])).isoformat()
     out = []
@@ -1921,13 +1940,14 @@ def dispatch_outreach(p: dict, to: str, subject: str, body: str, attach_resume: 
     import autopilot
     import contacts
     import durable
+    import profile_settings
     if not isinstance(to, str) or not contacts.EMAIL_RE.fullmatch(to):
         raise EmailRejected("Exactly one valid recipient email address is required.")
     to = to.lower()
     if contacts.is_junk_email(to):
         raise EmailRejected("recipient is not a recruiting contact (opt-out / privacy / automated inbox)")
     domain = contacts.domain_of(to)
-    h = p["hr_outreach"]
+    h = profile_settings.section(p, "hr_outreach")
     with email_dispatch_guard():
         check_email_not_paused()
         allowed, why = real_actions_allowed(p)
@@ -1979,6 +1999,10 @@ def send_via_gmail(p: dict, to: str, subject: str, body: str, attach_resume: boo
         except OSError as exc:  # nothing was sent, and no other mail can go out either
             exc.delivery = "service"
             raise
+        if why := resume.pdf_problem(pdf):
+            damaged = RuntimeError(f"The saved resume {why}. Upload it again.")
+            damaged.delivery = "service"
+            raise damaged
         msg.add_attachment(pdf, maintype="application", subtype="pdf", filename=resume.attachment_name(p))
     ctx = ssl.create_default_context()
     step = "service"  # what an error means: Gmail not reachable or no login; then "unknown"; then accepted

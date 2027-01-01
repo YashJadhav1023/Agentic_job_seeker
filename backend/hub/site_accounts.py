@@ -110,11 +110,38 @@ def _read_private(f: Path) -> dict:
         return {}
     if sys.platform != "win32" and f.stat().st_mode & 0o077:
         raise PermissionError(f"{f} must be private (chmod 600)")
+    text = f.read_text(errors="replace")
     try:
-        data = json.loads(f.read_text() or "{}")
+        data = json.loads(text)
+        if isinstance(data, dict):
+            return data
     except ValueError:
-        return {}
-    return data if isinstance(data, dict) else {}
+        pass
+    return _rescued(f, text)
+
+
+def _rescued(f: Path, text: str) -> dict:
+    """A damaged file holds the only copy of passwords: it is kept beside the store, and every complete entry of it is used on
+    top of the last whole version."""
+    kept = f.with_name(f.name + ".damaged")
+    if text.strip() and (not kept.exists() or kept.read_text(errors="replace") != text):
+        _write_text(kept, text)
+        logging.getLogger(__name__).error("%s was damaged; it is kept as %s", f.name, kept.name)
+    found: dict = {}
+    try:
+        whole = json.loads(f.with_name(f.name + ".bak").read_text())
+        found.update(whole if isinstance(whole, dict) else {})
+    except (OSError, ValueError):
+        pass
+    at, decoder = text.find("{") + 1, json.JSONDecoder()
+    while at and (m := re.compile(r'\s*,?\s*("(?:[^"\\]|\\.)*")\s*:\s*').match(text, at)):
+        try:
+            value, at = decoder.raw_decode(text, m.end())
+        except ValueError:
+            break
+        if isinstance(value, dict):
+            found[json.loads(m[1])] = value
+    return found
 
 
 def _save(data: dict) -> None:
@@ -122,12 +149,24 @@ def _save(data: dict) -> None:
 
 
 def _write_private(f: Path, data: dict) -> None:
+    try:
+        before = f.read_text() if f.exists() else ""
+        if before and isinstance(json.loads(before), dict):
+            _write_text(f.with_name(f.name + ".bak"), before)  # the last whole version
+    except (OSError, ValueError):
+        pass
+    _write_text(f, json.dumps(data))
+
+
+def _write_text(f: Path, text: str) -> None:
     f.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
     fd, tmp = tempfile.mkstemp(dir=f.parent, prefix=".acct-")
     try:
         os.chmod(tmp, 0o600)
         with os.fdopen(fd, "w") as fh:
-            json.dump(data, fh)
+            fh.write(text)
+            fh.flush()
+            os.fsync(fh.fileno())  # a sign-up is sent right after this: a power cut must not leave an empty file
         os.replace(tmp, f)
     except BaseException:
         Path(tmp).unlink(missing_ok=True)
@@ -137,6 +176,8 @@ def _write_private(f: Path, data: dict) -> None:
 _NO_SYMBOLS_RX = re.compile(
     r"(?:\b(?:no|not|without|cannot|can['’]t|never|avoid)\b[^.\n]{0,40}\b(?:special|symbols?|punctuation)|"
     r"\b(?:only|just)\b[^.\n]{0,20}\bletters\b[^.\n]{0,20}\b(?:numbers|digits)|\balphanumeric\b[^.\n]{0,20}\bonly\b|\bonly alphanumeric)", re.I)
+_SYMBOL_WANTED_RX = re.compile(r"\b(?:at least|one|two|a|an|needs?|requires?|includ(?:e|es|ing)|contains?|must have|minimum|with)\b[^.,;\n]{0,40}\b(?:special|symbols?|punctuation)", re.I)
+_REFUSED_RX = re.compile(r"\b(?:not|no|never|without|cannot|can['\u2019]t|except|avoid|forbidden|prohibited|invalid|disallowed|excluded?|unsupported)\b", re.I)
 _SYMBOL_LIST_RX = re.compile(r"(?:special|symbols?|characters?)[^\n:(]{0,40}[:(]\s*((?:[^\w\s]\s*,?\s*){2,})", re.I)
 _SIZE_RANGE_RX = re.compile(r"\b(\d{1,3})\s*(?:-|–|to|and)\s*(\d{1,3})\s*(?:characters|chars|zeichen|caract|symbols|letters)", re.I)
 _SIZE_MIN_RX = re.compile(r"(?:at least|minimum(?: length)?(?: of| is)?:?|min\.?|mindestens|au moins|al menos)\s*(\d{1,3})\s*(?:or more )?(?:characters|chars|zeichen|caract)", re.I)
@@ -162,10 +203,15 @@ def password_rules(text: str, maxlength: int = 0) -> dict:
     if maxlength > 0:
         rules["max"] = min(maxlength, rules.get("max") or maxlength)
     listed = _SYMBOL_LIST_RX.search(text)
-    if _NO_SYMBOLS_RX.search(text):
+    # "no spaces, with at least one special character": what is refused and what is wanted stand in two parts of the sentence.
+    clauses = [c for c in re.split(r"[.,;\n]|\b(?:and|but)\b", text) if c.strip()]
+    refused = [c for c in clauses if _NO_SYMBOLS_RX.search(c)]
+    if (refused or _NO_SYMBOLS_RX.search(text) and re.search(r"\b(?:only|just|alphanumeric)\b", _NO_SYMBOLS_RX.search(text)[0], re.I)) and not any(_SYMBOL_WANTED_RX.search(c) for c in clauses if c not in refused):
         rules["symbols"] = ""
     elif listed:
-        rules["symbols"] = "".join(dict.fromkeys(c for c in listed[1] if not c.isspace() and c not in ",()\"'<>\\")) or SYMBOLS
+        named = "".join(dict.fromkeys(c for c in listed[1] if not c.isspace() and c not in ",()\"'<>\\"))
+        said = re.split(r"[.\n]", text[:listed.start()])[-1] + text[listed.start():listed.start(1)] + re.split(r"[.\n]", text[listed.end(1):])[0]
+        rules["symbols"] = "".join(c for c in SYMBOLS if c not in listed[1]) if _REFUSED_RX.search(said) else named or SYMBOLS
     return rules
 
 
@@ -187,16 +233,34 @@ def _password(simple: bool, rules: dict | None = None) -> str:
 def get(host: str) -> dict | None:
     """-> {"email", "password", "created"} or None. A pending password (sign-up not confirmed) and a password the site
     refused are not returned."""
-    acct = _load().get(_key(host))
+    acct = _load().get(_key(host)) if host else None  # no name of an employer: nobody's password
     return None if not acct or acct.get("pending") or acct.get("password_rejected") else acct
 
 
 def _other_lane_signing_up(acct: dict) -> bool:
     """A pending claim made by another lane less than PENDING_MINUTES ago."""
-    if not acct.get("pending") or acct.get("owner", _owner()) == _owner():
-        return False
+    if not acct.get("pending") or acct.get("owner", _owner()) == _owner() or not _lives(str(acct.get("owner") or "")):
+        return False  # its own, or of a run that ended (a crash): nobody is busy with it
     created = _when(acct.get("claimed") or acct.get("created"))
     return bool(created) and datetime.now(timezone.utc) - created < timedelta(minutes=PENDING_MINUTES)
+
+
+def _lives(owner: str) -> bool:
+    """Does the lane "process:thread" that made a claim still run? One that cannot be read counts as running."""
+    pid, _, thread = owner.partition(":")
+    if not pid.isdigit():
+        return True
+    if int(pid) == os.getpid():
+        return not thread.isdigit() or int(thread) in {t.ident for t in threading.enumerate()}
+    if os.name == "nt":
+        return bool(core._windows_process(int(pid))[0])
+    try:
+        os.kill(int(pid), 0)
+        return Path(f"/proc/{pid}/stat").read_text().split(")")[-1].split()[0] != "Z"
+    except ProcessLookupError:
+        return False
+    except (OSError, IndexError):  # of another user, or a system without /proc
+        return True
 
 
 def other_lane_signing_up(host: str) -> bool:
@@ -233,7 +297,7 @@ def open_claim(host: str) -> dict | None:
     """A sign-up of this app that was never confirmed and that no other lane is busy with: {"email", "password",
     "created", "sent", "tested", "mine"}. Nobody knows yet whether the site made the account, so its password is tested
     once before anything else. None after the site said that the email already has an account."""
-    acct = _load().get(_key(host)) or {}
+    acct = (_load().get(_key(host)) or {}) if host else {}
     if not acct.get("pending") or acct.get("password_rejected") or _other_lane_signing_up(acct):
         return None
     return {"email": acct.get("email") or "", "password": acct.get("password") or "", "created": acct.get("created") or "",
@@ -360,8 +424,17 @@ def no_account_here(url: str) -> bool:
 
 
 def known_key(key: str) -> str:
-    """`key`, or the one other sign-in host of the same employer that already has a saved account."""
-    return _known(key, _load())
+    """`key`, or the one other sign-in host of the same employer that already has a saved account and did not refuse it here."""
+    return key if key in (_load_sessions().get("separate") or []) else _known(key, _load())
+
+
+def keep_apart(host: str) -> None:
+    """The login of the employer's other host is not accepted on this one: it has accounts of its own."""
+    with _store_lock():
+        data = _load_sessions()
+        if host and _key(host) not in (data.get("separate") or []):
+            data["separate"] = [*(data.get("separate") or []), _key(host)][-200:]
+            _write_private(_sessions_path(), data)
 
 
 def pending(host: str) -> bool:
@@ -491,7 +564,21 @@ def account_key(url: str, host: str) -> str:
     """Where the account for this page is stored: per employer on a shared portal host. With the host alone, one
     employer's password was typed at another, and only the first employer on such a portal could ever get an account."""
     key = site_key(url)
-    return key if key.partition("/")[0] == _key(host) else _key(host)
+    if key.partition("/")[0] == _key(host):
+        return known_key(key)
+    if not shared_portal(host):
+        return known_key(_key(host))
+    # The page does not say whose it is: the company of the chosen job does. Without one, nobody's password fits here.
+    import posting_page
+    from posting_identity import _company_slug
+    company = _company_slug(str((posting_page.job_of_run.get() or {}).get("company") or ""))
+    return f"{_key(host)}/~{company}" if company else ""
+
+
+def shared_portal(host: str) -> bool:
+    """Do several employers share this host, each with accounts of its own?"""
+    h = _key(host)
+    return bool(any(rx.search(h) for rx, _ in _SHARED_QUERY) or _SHARED_WORKDAY_RX.search(h) or _SHARED_PATH_RX.match(h))
 
 
 def _same_employer(a: str, b: str, both: bool) -> bool:

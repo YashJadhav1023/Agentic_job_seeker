@@ -169,7 +169,9 @@ def _with_line(prompt: str, heading: str, label: str, text: str) -> str:
     """The Master Prompt with this line: in the place of an older one with the same label, else at the end of its section."""
     line, lines = f"{label}: {text}", prompt.splitlines()
     plain = re.sub(r"[-\s]+", " ", label.casefold())
-    same = [i for i, x in enumerate(lines) if ":" in x and re.sub(r"[-\s]+", " ", re.sub(r"^\s*[-*\u2022]?\s*", "", x.split(":")[0]).replace("*", "").casefold()).strip() == plain]
+    from master_profile_facts import whose_lines
+    others = {i for i, (other, _) in enumerate(whose_lines(prompt)) if other}  # the email of a reference stays the reference's
+    same = [i for i, x in enumerate(lines) if ":" in x and i not in others and re.sub(r"[-\s]+", " ", re.sub(r"^\s*[-*\u2022]?\s*", "", x.split(":")[0]).replace("*", "").casefold()).strip() == plain]
     if same:
         lines[same[0]] = re.match(r"\s*(?:[-*\u2022]\s+)?", lines[same[0]])[0] + line
         return "\n".join(x for i, x in enumerate(lines) if i not in same[1:])
@@ -217,6 +219,8 @@ def _changed(profile: dict, answers: dict) -> tuple[dict, list[dict]]:
 
 
 def _code(profile: dict, answers: dict) -> str:
+    import profile_settings
+    profile = profile_settings.effective(profile)  # the same for the file and for the profile that core.load_profile() made of it
     return hashlib.sha256(json.dumps([profile, answers], sort_keys=True, default=str).encode()).hexdigest()[:32]
 
 

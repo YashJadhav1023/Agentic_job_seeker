@@ -397,7 +397,7 @@ def answer_drawer(page, F: dict, job: dict | None = None, ask=None, ask_user=Non
         end = min(end, deadline)
     before = _body(page) if before is None else before
     out = {"status": "absent", "reason": "", "answered": 0, "questions": [], "planned": [], "answer_notes": [], "evidence": ""}
-    asked_user, last, by_owner = 0, None, False
+    asked_user, last, by_owner, rereads = 0, None, False, 0
     import answer_sources
 
     def done(status, reason=""):
@@ -454,6 +454,10 @@ def answer_drawer(page, F: dict, job: dict | None = None, ask=None, ask_user=Non
         if fresh.get("password") or fresh.get("captcha"):
             return done("blocked", "Question needs human verification")
         if _signature(fresh) != _signature(st):
+            if rereads < 3 and fresh.get("open") and fresh.get("users") == st.get("users"):
+                rereads += 1  # a further bubble came, often a note under the question: nothing is typed yet, so it is read again
+                st = fresh
+                continue
             return done("stalled", "The question changed while an answer was pending")
         if decision and decision[0] == "choose":
             idx = decision[1]
@@ -502,7 +506,8 @@ def answer_drawer(page, F: dict, job: dict | None = None, ask=None, ask_user=Non
                 while not _finished(page, before, out["answered"]) and time.monotonic() < close_end:
                     page.wait_for_timeout(250)
                 break
-            if st["bots"] > sig[1] or st["question"] != d["label"] or _evidence(before, _body(page)):
+            nothing_new = st["bots"] == sig[1] and st.get("users") and not st.get("bubbles")  # its last bubble is the note above his own reply
+            if st["bots"] > sig[1] or st["question"] != d["label"] and not nothing_new or _evidence(before, _body(page)):
                 break
             if time.monotonic() >= wait_end:
                 return done("stalled", "no next Naukri question after answering: " + d["label"][:120])

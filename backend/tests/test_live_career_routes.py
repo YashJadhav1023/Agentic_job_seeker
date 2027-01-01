@@ -9,7 +9,7 @@ from test_ats_fillers import F, WD_JOB, browser, isolated, run  # noqa: F401
 
 
 FORM = """
-<form onsubmit="event.preventDefault();fetch('/__event/submitted');document.body.innerHTML='Your application has been received.'">
+<form onsubmit="event.preventDefault();fetch('/__event/submitted', {method:'POST'});document.body.innerHTML='Your application has been received.'">
   <label>First Name<input required name=first></label>
   <label>Last Name<input required name=last></label>
   <label>Email<input required type=email name=email></label>

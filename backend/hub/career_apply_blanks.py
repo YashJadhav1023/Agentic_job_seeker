@@ -187,6 +187,7 @@ def standing(scope, strict: bool = False) -> list[dict]:
         scope.evaluate(_SHOW_JS, [SKIP_ATTR, False])
         try:
             found = scope.evaluate(STANDING_JS)
+            found += [d for d in scope.evaluate(_UNLISTED_JS) if name(d) not in {name(x) for x in found}]
         finally:
             scope.evaluate(_SHOW_JS, [SKIP_ATTR, True])
     except Exception as e:  # noqa: BLE001 - the page moved on; the next look decides
@@ -209,6 +210,60 @@ def open_section(scope, opened: list) -> bool:
         return False
     if found:
         opened.append(found)
+    return bool(found)
+
+
+# Shared by the two scripts below: the form that holds the fields of the last look, and its required, unanswered controls
+# inside one box, by name. A control counts as required by its own attribute or by the star at its label.
+_LEFT_JS = r"""
+  const seen = e => !!e && e.getClientRects().length > 0 && getComputedStyle(e).visibility !== 'hidden';
+  const say = e => ((e && (e.innerText || e.textContent)) || '').replace(/\s+/g, ' ').trim();
+  const forms = [...document.querySelectorAll('[data-ajs]')].map(e => e.form || e.closest('form')).filter(Boolean);
+  const form = forms.sort((a, b) => forms.filter(f => f === b).length - forms.filter(f => f === a).length)[0] || null;
+  const nameOf = e => say(e.labels && e.labels[0]) || (e.getAttribute('aria-labelledby') || '').split(/\s+/).map(i => say(document.getElementById(i))).join(' ').trim()
+    || e.getAttribute('aria-label') || e.getAttribute('placeholder') || e.name || '';
+  const starred = e => e.required || e.getAttribute('aria-required') === 'true' || /[*\u2731]\s*$/.test(nameOf(e));
+  const empty = e => /^(?:radio|checkbox)$/.test(e.type) ? !(e.checked || e.name && [...(e.form || document).querySelectorAll('input')].some(x => x.checked && x.name === e.name)) : !(e.value || '').trim();
+  const left = box => [...box.querySelectorAll('input:not([type=hidden]):not([type=submit]):not([type=button]):not([type=password]),select,textarea')]
+    .filter(e => !/captcha/i.test(e.name + ' ' + e.id) && starred(e) && empty(e));"""
+# A tab whose panel is folded away and holds required, unanswered questions of this same form: its own button opens it. Tabs
+# that are two ways to give one thing (upload or paste a resume) are no such steps.
+_OPEN_TAB_JS = "(done) => {" + _LEFT_JS + r"""
+  for (const t of document.querySelectorAll('[role=tab]')) {
+    const id = t.getAttribute('aria-controls') || (t.getAttribute('data-bs-target') || t.getAttribute('data-target') || t.getAttribute('href') || '').replace(/^#/, '');
+    const box = id && document.getElementById(id), name = say(t) || id;
+    if (!box || seen(box) || !seen(t) || t.disabled || t.getAttribute('aria-disabled') === 'true' || done.includes(name) || (box.closest('form') || box.querySelector('form')) !== form) continue;
+    const list = t.closest('[role=tablist]') || t.parentElement;
+    if ([...list.querySelectorAll('[role=tab]')].some(x => document.getElementById(x.getAttribute('aria-controls') || '')?.querySelector('input[type=file],input[type=password]'))) continue;
+    const open = left(box).filter(e => !e.disabled);
+    if (!open.length) continue;
+    t.click(); return name;
+  }
+  return ''; }"""
+# Required questions no reader lists: a tab that does not open, a tick box the page keeps locked, a frame inside the form.
+_UNLISTED_JS = "() => {" + _LEFT_JS + r"""
+  const out = [], add = (e, widget) => nameOf(e) && out.push({kind: 'unknown', widget, label: nameOf(e).slice(0, 300), name: e.name || '', id: e.id || '', required: true});
+  for (const t of document.querySelectorAll('[role=tab][aria-controls]')) {
+    const box = document.getElementById(t.getAttribute('aria-controls'));
+    if (box && !seen(box) && form && box.closest('form') === form) left(box).filter(e => e.willValidate && e.required && !form.noValidate).forEach(e => add(e, 'hidden_tab'));
+  }
+  for (const e of (form || document).querySelectorAll('input[type=checkbox]:disabled')) if (!e.checked && starred(e) && (seen(e) || seen(e.labels && e.labels[0]))) add(e, 'locked');
+  for (const f of form ? form.querySelectorAll('iframe') : []) {
+    let inner = null; try { inner = f.contentDocument; } catch (_) {}
+    if (inner && inner.body && seen(f)) left(inner).filter(seen).forEach(e => add(e, 'in_frame'));
+  }
+  return out; }"""
+
+
+def open_tab(scope, opened: list) -> bool:
+    """Open one tab that hides required, unanswered questions of this form; each one at most twice."""
+    try:
+        found = scope.evaluate(_OPEN_TAB_JS, [x[4:] for x in opened if x.startswith("tab:") and opened.count(x) >= 2])
+    except Exception as e:  # noqa: BLE001
+        _skip(e)
+        return False
+    if found:
+        opened.append(f"tab:{found}")
     return bool(found)
 
 
@@ -257,6 +312,34 @@ _FILE_RX = re.compile(r"\.(?:js|mjs|css|png|jpe?g|gif|svg|webp|ico|woff2?|ttf|ma
 _WORKER_JS = "() => window.__ajsShared === true || !!navigator.serviceWorker?.controller"
 
 
+# On the employer's own site an address like "/collect" alone makes no statistics: the content must be one, and not about a candidate.
+_EVENT_RX = re.compile(r"\bevents?\b|page_?view|time_?stamp|metric|vital|session_?id|\b(?:page|url|href|referrer|ts|lcp|fid|cls|ttfb|ua)\b|click|impression|beacon|trace|duration|(?:anonymous|client|device)_?id|user_?agent", re.I)
+_CANDIDATE_RX = re.compile(r"candidate|applicant|bewerber|candidat|resume", re.I)
+# A write that by its own address only opens, looks up, saves or signs in.
+_OPENS_RX = re.compile(r"(?<![a-z])(?:search|list|query|lookup|start|begin|init(?:iate)?|create|open|new|session|auth|login|signin|sign-in|token|csrf|consent|cookie|track|view|visit|log|config|settings|suggest|autofill|check|exists|status|"
+                       r"draft|auto-?save|save|validate|preview|progress|parse|upload|locale|translate|captcha)s?(?![a-z])")
+# The last word of an address that takes an application.
+_SENDS_RX = re.compile(r"/(?:send|submit|finali[sz]e|complete)(?:[-_]?(?:application|form))?/?\s*$")
+_TAKES_RX = re.compile(r"/(?:send|submit|finali[sz]e|complete|apply|applications?)(?:[-_]?(?:application|form))?/?\s*$")
+_NO_WORDS = {"error", "fail", "failed", "failure", "rejected", "refused", "denied", "invalid", "closed", "expired", "ko", "nok", "not_accepted", "unsuccessful"}
+
+
+def says_no(data, deep: int = 0) -> bool:
+    """The server's own answer (JSON) says that it did not work."""
+    if not isinstance(data, dict):
+        return False
+    low = {re.sub(r"[_-]", "", str(k).lower()): v for k, v in data.items()}
+    if any(low.get(k) is False or str(low.get(k)).lower() == "false" for k in ("success", "ok", "accepted", "succeeded", "successful", "issuccess", "submitted", "result", "valid", "isvalid")):
+        return True
+    for k in ("status", "result", "state", "outcome", "code", "statuscode"):
+        v = low.get(k)
+        if isinstance(v, str) and v.strip().lower() in _NO_WORDS or isinstance(v, (int, str)) and not isinstance(v, bool) and re.fullmatch(r"[45]\d\d", str(v)):
+            return True
+    if low.get("success") is not True and any(v and str(v).strip().lower() not in ("none", "no", "null", "0", "false") for k in ("error", "errors", "errormessage", "exception") for v in [low.get(k)]):
+        return True
+    return deep < 1 and any(says_no(low.get(k), deep + 1) for k in ("data", "result", "response"))
+
+
 def says_apply(url: str) -> bool:
     u = urlsplit(url or "")
     return bool(_SAYS_APPLY_RX.search(unquote_plus(f"{u.path}?{u.query}" if u.query else u.path).casefold()))
@@ -291,6 +374,7 @@ class Traffic:
         self.alone = []  # what the page sent while the form was being filled, before any press of this step
         self.attaching, self.ours = False, set()  # requests of an upload this bot makes itself (career_apply_upload.attach)
         self.status, self.open = {}, {}   # request -> HTTP status (0 = failed); request -> when it began
+        self._heard, self._answers, self._read = set(), {}, {}  # pages listened to; address -> (session, id of the answer); request -> its JSON
         self.remote = getattr(getattr(ctx, "browser", None), "via_obscura", False) is True
         self._hooks = [("request", self._request), ("response", self._response), ("requestfailed", self._failed),
                        ("requestfinished", self._done), ("page", self._page)]
@@ -331,6 +415,10 @@ class Traffic:
             return True
         if not _TELEMETRY_RX.search(r.url) or text is None and own:
             return False
+        if own and r.method not in ("GET", "HEAD", "OPTIONS"):
+            body = unquote_plus(r.post_data or "")
+            if not _EVENT_RX.search(body) or _CANDIDATE_RX.search(body):
+                return False
         return text is None or not self._names_applicant(text)
 
     def _request(self, r):
@@ -364,7 +452,8 @@ class Traffic:
             pass
 
     def _failed(self, r):
-        self.status[r] = 0
+        if not 200 <= (self.status.get(r) or 0) < 300:  # else the server did say yes, and only the rest of its words was cut off
+            self.status[r] = 0
         self.open.pop(r, None)
 
     def _done(self, r):
@@ -405,6 +494,91 @@ class Traffic:
                 if r is not None and not isinstance(r, str) and self._own(r.url) and 200 <= (self._reply(r) or 0) < 300:
                     return True
             except Exception:  # noqa: BLE001
+                continue
+        return False
+
+    def _blind(self) -> bool:
+        """Something can have left this browser unseen: no events, a worker, an engine that reports no requests."""
+        return not self.on or not self.seen or self.writes is None or (self.remote and not self.scripted) or self._later()
+
+    def carried(self) -> bool:
+        """Did any request since the press leave that can have carried the application, or can one have left unseen?"""
+        if self._blind():
+            return True
+        return any(r is None or isinstance(r, str) or self._reply(r) is None or 200 <= (self._reply(r) or 0) < 400 for r in self.writes)
+
+    def overhear(self, page) -> None:
+        """A page that never reads its server's answer leaves it unread in the browser, and for Playwright that request never
+        ends. The browser itself can show the part that arrived (_unread)."""
+        if self.remote or page in self._heard:
+            return
+        try:
+            cdp = self.ctx.new_cdp_session(page)
+            cdp.on("Network.responseReceived", lambda e: self._answers.__setitem__(e["response"]["url"].split("#", 1)[0], (cdp, e["requestId"])))
+            cdp.send("Network.enable")
+            self._heard.add(page)
+        except Exception:  # noqa: BLE001 - another engine, or a stand-in in a test: judged by the events alone
+            pass
+
+    def _unread(self) -> None:
+        """Take the answers that are complete JSON although their request never ended."""
+        for r in [r for r in self.open if 200 <= (self.status.get(r) or 0) < 300 and self._own(r.url)]:
+            at = self._answers.get(r.url.split("#", 1)[0])
+            try:
+                if at and (data := at[0].send("Network.streamResourceContent", {"requestId": at[1]}).get("bufferedData")):
+                    self._read[r] = json.loads(base64.b64decode(data))
+                    self.open.pop(r, None)
+            except Exception:  # noqa: BLE001 - not complete yet, no JSON, or the request has ended meanwhile
+                continue
+
+    def reading(self) -> bool:
+        """The server said "200" to the application, and the text of its answer is still on the way."""
+        self._unread()
+        now = time.monotonic()
+        return any(r in self.open and now - self.open[r] < 4 * OPEN_REQUEST_S and 200 <= (self.status.get(r) or 0) < 300 and self._own(r.url)
+                   for r in self.writes or [] if r is not None and not isinstance(r, str))
+
+    def took_something(self, opens: bool = True) -> bool:
+        """The site of the press accepted a write (or has not answered it yet). opens: one whose own address says that it only
+        opens, searches, saves or signs in is left out."""
+        for r in self.writes or []:
+            try:
+                if r is None or isinstance(r, str):
+                    return True
+                if r.method in ("GET", "HEAD", "OPTIONS") or not self._own(r.url):
+                    continue
+                reply = self._reply(r)
+                if (reply is None or 200 <= reply < 300) and not (opens and (_OPENS_RX.search(urlsplit(r.url).path.casefold()) or self._half(r))):
+                    return True
+            except Exception:  # noqa: BLE001 - what nobody can read may be the application
+                return True
+        return False
+
+    def _half(self, r) -> bool:
+        """The server's own answer calls what it took a draft or one step of several."""
+        if r in self.open or r not in self.status:
+            return False
+        try:
+            answer = r.response()
+            if answer is None or "json" not in str(answer.headers.get("content-type") or "") or int(answer.headers.get("content-length") or 0) > 65536:
+                return False
+            return bool(re.search(r"(?<![a-z])(?:draft|(?:next|current)?_?step|incomplete|unfinished|in_?progress|remaining)(?![a-z])", answer.text()[:20000], re.I))
+        except Exception:  # noqa: BLE001 - the page moved on
+            return False
+
+    def sent_whole(self) -> bool:
+        """A write since the press went to an address that sends (its last word says so), names the applicant or holds a file
+        nobody can read, and the server took it without calling it a draft or a step."""
+        for r in self.writes or []:
+            try:
+                if r is None or isinstance(r, str) or r in self.ours or not self._own(r.url) or not 200 <= (self._reply(r) or 0) < 300:
+                    continue
+                path, text = urlsplit(r.url).path.casefold(), self._text(r)
+                if not _SENDS_RX.search(path) or _OPENS_RX.search(path) or text is not None and not self._names_applicant(text):
+                    continue
+                if not self._half(r):
+                    return True
+            except Exception:  # noqa: BLE001 - the page moved on
                 continue
         return False
 
@@ -466,15 +640,15 @@ class Traffic:
         except Exception:  # noqa: BLE001 - what nobody can read proves nothing
             return False
 
-    def asks_to_apply(self, sockets: bool = True) -> bool:
+    def asks_to_apply(self, sockets: bool = True, refused: bool = True) -> bool:
         """Any request since the press, page or script, whose address or content asks for an application or its Submit.
-        `sockets`: a socket frame, which nobody can read, counts as one too."""
+        `sockets`: a socket frame, which nobody can read, counts as one too. `refused`: so does one the site answered with 400 or 422."""
         if not self.on or self.writes is None or sockets and self.sockets:
             return True
         for r in self.log:
             try:
                 url = urlsplit(r.url)
-                if _FILE_RX.search(url.path.casefold()) or r.is_navigation_request() and r.method == "GET" or self._noise(r) and not self._own(r.url):
+                if not refused and self.status.get(r) in _REFUSED_STATUS or _FILE_RX.search(url.path.casefold()) or r.is_navigation_request() and r.method == "GET" or self._noise(r) and not self._own(r.url):
                     continue
                 text = self._text(r)
                 if says_apply(r.url) or r.method not in ("GET", "HEAD", "OPTIONS") and (text is None or re.search(r"submit(?:job)?application|\b(?:apply|submit)\b(?!-)", text)):
@@ -515,6 +689,10 @@ class Traffic:
                 if r is None or isinstance(r, str) or r in self.open or not self._own(r.url) or not 200 <= (self._reply(r) or 0) < 300:
                     continue
                 text = self._text(r)
+                if r in self._read and (text is None or self._names_applicant(text)):
+                    if says_no(self._read[r]):
+                        return "its server answered that it did not work"
+                    continue
                 answer = r.response() if text is None or self._names_applicant(text) else None
                 if answer is None or "json" not in str(answer.headers.get("content-type") or "") or int(answer.headers.get("content-length") or 0) > 65536:
                     continue
@@ -522,7 +700,7 @@ class Traffic:
                 data = json.loads(body) if len(body) <= 65536 else None
             except Exception:  # noqa: BLE001 - the page moved on, or this is no JSON
                 continue
-            if isinstance(data, dict) and (data.get("success") is False or data.get("ok") is False or data.get("errors") and data.get("success") is not True):
+            if says_no(data):
                 return "its server answered that it did not work"
         return ""
 
@@ -569,7 +747,7 @@ class Traffic:
                     continue
                 path = f"{urlsplit(r.url).path} ".casefold()
                 if not _SAVES_RX.search(path) and (
-                        text is None and r not in self.ours and _ENDS_RX.search(path)
+                        text is None and r not in self.ours and (_ENDS_RX.search(path) or _TAKES_RX.search(path) and self._own(r.url))
                         or text is not None and names and all(w in text for w in names) and _ENDS_RX.search(f"{path} {text}")):
                     return "sent"
                 taken = "maybe" if reply is not None and reply < 300 and self._own(r.url) else taken
@@ -626,6 +804,9 @@ def wait_quiet(scope, most_ms: int = 3000) -> None:
         page.wait_for_timeout(100)
 
 
+NONE_LEFT = "no request with the application was seen leaving the browser"  # it may still come: watched until the wait is over
+
+
 class Submission:
     """One press of Submit (or Next): the form as it was right before, compared with what the page shows afterwards."""
 
@@ -634,6 +815,8 @@ class Submission:
         self.before = {key(d): d for d in look(scope)}
         self.url = page.url.split("#", 1)[0]
         self.token = f"{id(self)}"
+        if traffic.on:
+            traffic.overhear(page)
         try:
             scope.evaluate("""([t, ids]) => { window.__ajsPressed = t;
               window.__ajsDialogs = [...document.querySelectorAll('[role=dialog],[role=alertdialog],dialog[open],[aria-modal=true]')]
@@ -670,13 +853,13 @@ class Submission:
         reply = self.traffic.answer()
         if reply:
             return f"its server refused the request with the application (HTTP {reply})"
+        if reply is None or self.traffic.reading():  # first: an answer that is still being read says nothing yet
+            return "wait"
         if reply == 0 and (no := self.traffic.refusal()):
             return no
-        if reply is None:
-            return "wait"
         if self.traffic.nothing_sent() and not self.maybe_sent():
             return "the form is still open and no request with the application left the browser"
-        return ""
+        return "" if self.traffic.carried() else NONE_LEFT
 
     def maybe_sent(self) -> bool:
         """Something speaks for a sent application: a request the server did not refuse, a new tab, or the form is gone."""
@@ -708,6 +891,20 @@ class Submission:
         except Exception:  # noqa: BLE001
             return ""
         return line if line and same and self.traffic.nothing_sent() and not self.maybe_sent() and self.untouched() else ""
+
+    def new_message(self, lines) -> str:
+        """What the page shows since the press, whatever its language or wording, "" unless it is certain that nothing was
+        sent: the same document, every filled answer still in the form and no request that can have carried it or that speaks
+        of a submit itself (an address like "/collect" alone does not make it statistics).
+        A page that is still at work, or that says its own sending broke, proves nothing."""
+        lines = [t for t in (" ".join(str(x).split()) for x in lines) if re.search(r"[^\W\d_]{2}", t)]
+        try:
+            same = (self.token and self.page.url.split("#", 1)[0] == self.url and self.scope.evaluate("() => window.__ajsPressed || ''") == self.token)
+        except Exception:  # noqa: BLE001
+            return ""
+        if not lines or not same or not self.traffic.silent() or self.traffic.asks_to_apply(refused=False) or self.maybe_sent() or not self.untouched() or any(_WAIT_RX.search(x) or _BROKE_RX.search(x) for x in lines):
+            return ""
+        return " ".join(dict.fromkeys(lines))[:240].strip()
 
     def refused(self, new_text: str = "") -> list[dict]:
         """The fields the page rejected, or [] unless it is certain that nothing was sent: the same document, everything
@@ -746,7 +943,7 @@ class Submission:
 _APPLYING = r"(?:application|submission|resume|cv|apply|applying|submit|submitting|request|bewerbung|candidature|solicitud|candidatura|sollicitatie)"
 _CANNOT = r"(?:could ?n[o'\u2019]?t|cannot|can ?n[o'\u2019]t|unable to|not able to|failed to|failure to|did ?n[o'\u2019]t|was ?n[o'\u2019]t|were ?n[o'\u2019]t|has ?n[o'\u2019]t been|has not been|konnte(?:n)? (?:leider )?nicht|n['\u2019]a pas pu|no se pudo|no pudimos|n[\u00e3a]o foi poss[i\u00ed]vel|non [\u00e8e] stato possibile|kon(?:den)? niet)"
 _REFUSALS = [(kind, re.compile(rx, re.I)) for kind, rx in (
-    ("closed", r"\b(?:job|position|role|vacancy|posting|opening|requisition)s?\b[^.\n]{0,40}\b(?:(?:has|have|was|is|may have|might have)(?: just| now| already| been)*) (?:closed|expired|filled|removed|withdrawn)\b|\b(?:this|the) (?:job|position|role|vacancy|posting|opening|requisition) (?:just |already |now )?(?:closed|expired)\b|\bapplications (?:are|have)(?: now| already)? (?:been )?closed\b|\bno longer (?:accepting|available|open|active)\b|\bnot (?:currently )?accepting applications\b"),
+    ("closed", r"\b(?:job|position|role|vacancy|posting|opening|requisition)s?\b[^.\n]{0,40}\b(?:(?:has|have|was|is|may have|might have)(?: just| now| already| been)*) (?:closed|expired|filled|removed|withdrawn)\b|\b(?:this|the) (?:job|position|role|vacancy|posting|opening|requisition) (?:just |already |now )?(?:closed|expired)\b|\bapplications (?:are|have)(?: now| already)? (?:been )?closed\b|\b(?:job|position|role|vacancy|posting|opening|requisition|opportunity|offer)s?\b[^.\n]{0,60}\bno longer (?:available|open|active)\b|\bno longer (?:accepting|taking)\b|\bnot (?:currently )?accepting applications\b"),
     ("already_applied", r"\b(?:you(?:['\u2019]ve| have)? already (?:applied|submitted)|already applied (?:to|for))\b"),
     ("limit", r"\b(?:reached|exceeded)\b[^.\n]{0,40}\b(?:maximum|limit|number)\b|\b(?:maximum|limit) (?:number )?of applications\b[^.\n]{0,30}\b(?:reached|exceeded)\b|\btoo many (?:requests|applications|attempts)\b"),
     ("not_eligible", r"\b(?:you(?:['\u2019]re| are)?|your profile is) (?:not eligible|ineligible|not (?:allowed|permitted|able)) (?:to|for)\b"),
@@ -777,6 +974,11 @@ MISSING_RX = re.compile(r"\b(?:required|mandatory|missing)\b[^.\n]{0,40}\b(?:fie
                         r"\S.{0,120}\b(?:is|are) (?:required|mandatory|missing)\b|\b(?:required|mandatory|missing) *: *\S|\b(?:can(?:not|'t|\u2019t)|must not) be (?:blank|empty|left blank)\b|"
                         r"\bplease (?:enter|select|choose|provide|answer|fill|complete|check|correct|pick|specify)\b|"
                         r"\b(?:pflichtfeld|bitte (?:ausf\u00fcllen|w\u00e4hlen|angeben)|champs? obligatoires?|(?:campos?|campo) (?:obligatorios?|obrigat[o\u00f3]rios?|obbligatori?o?)|verplichte? veld)", re.I)
+# The page is still at work, so it may send later: no word about a refusal.
+_WAIT_RX = re.compile(r"\b(?:submitting|sending|processing|uploading|loading|saving|please wait|one moment|in progress|working on|bitte warten|wird (?:gesendet|\u00fcbermittelt|verarbeitet)|veuillez patienter|"
+                      r"envoi en cours|un momento|espere|aguarde|enviando|attendere|invio in corso|een ogenblik|even geduld)\b|(?:\.\.\.|\u2026)\s*$", re.I)
+_BROKE_RX = re.compile(r"\b(?:try again|went wrong|errors? (?:has |have )?occurred|failed|timed? ?out|erneut versuchen|fehlgeschlagen|schiefgegangen|fehler (?:ist )?aufgetreten|r[e\u00e9]essayer|"
+                       r"erreur (?:est survenue|s['\u2019]est produite)|(?:se produjo|ha ocurrido) un error|ocorreu um erro|si \u00e8 verificato un errore|opnieuw proberen|er ging iets mis)\b", re.I)
 _ERROR_RX = re.compile(r"\b(?:required|invalid|missing|correct|error|must|please)\b", re.I)
 
 

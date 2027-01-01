@@ -109,8 +109,15 @@ def serve(tmp_path, monkeypatch):
     monkeypatch.setattr(cb, "_navigation_url_refusal", lambda u: "" if str(u).startswith("http://127.0.0.1:") else refuse(u))
     www = tmp_path / "www"
     www.mkdir()
-    handler = functools.partial(http.server.SimpleHTTPRequestHandler, directory=str(www))
-    http.server.SimpleHTTPRequestHandler.log_message = lambda *a, **k: None
+
+    class Handler(http.server.SimpleHTTPRequestHandler):
+        log_message = lambda *a, **k: None  # noqa: E731
+
+        def do_POST(self):
+            self.rfile.read(int(self.headers.get("Content-Length") or 0))
+            self.send_response(200)
+            self.end_headers()
+    handler = functools.partial(Handler, directory=str(www))
     srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), handler)
     threading.Thread(target=srv.serve_forever, daemon=True).start()
 

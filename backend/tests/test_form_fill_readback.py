@@ -69,7 +69,7 @@ def form(upload, script="", extra="", req="required"):
  window.sent = '';
  const $ = id => document.getElementById(id);
  f.onsubmit = e => {{ e.preventDefault(); const held = $('nm').value + '/' + $('em').value + '/' + $('cc').value + '/file=' + (window.sent || $('rs')?.files?.[0]?.name || '');
-   document.body.innerHTML = '<h2>Thank you! Your application has been submitted. ' + held + '</h2>'; }};
+   fetch('/upload/200/0', {{method: 'POST', body: held}}); document.body.innerHTML = '<h2>Thank you! Your application has been submitted. ' + held + '</h2>'; }};
  {script}
 </script></body>"""
 

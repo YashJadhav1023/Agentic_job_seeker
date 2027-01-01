@@ -412,7 +412,7 @@ def search_jobs(a):
     out["jobs"] = rows
     if a.get("auto_apply"):
         good = [r["id"] for r in rows if r["status"] in ("scored", "queued")][: int(a.get("apply_limit", 10))]
-        out["auto_apply"] = apply_to_jobs({"job_ids": good, "dry_run": a.get("dry_run")}) if good else {"note": "no job passed the score threshold"}
+        out["auto_apply"] = apply_to_jobs({"job_ids": good, "dry_run": a.get("dry_run")}, by_owner=False) if good else {"note": "no job passed the score threshold"}
     return out
 
 

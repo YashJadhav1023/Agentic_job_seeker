@@ -9,6 +9,7 @@
 from __future__ import annotations
 
 import hashlib
+import os
 import re
 from datetime import datetime
 from pathlib import Path
@@ -49,12 +50,64 @@ def safe_resume_path(raw: str | Path | None, *, allow_empty: bool = False) -> Pa
     return resolved
 
 
+def pdf_problem(data: bytes) -> str:
+    """Why these bytes can not be sent as a PDF, in words; "" when they can."""
+    if not data:
+        return "is empty"
+    if b"%PDF-" not in data[:1024]:
+        return "is not a PDF"
+    if b" obj" in data:  # a file with content: it must open, and an end that is cut off is not repaired in silence
+        import pymupdf
+        try:
+            with pymupdf.open(stream=data, filetype="pdf") as doc:
+                broken = not doc.needs_pass and (not len(doc) or doc.is_repaired and b"%%EOF" not in data[-2048:])
+        except Exception:  # noqa: BLE001 - whatever the reader says: nobody else could open it either
+            broken = True
+        if broken:
+            return "is damaged"
+    return ""
+
+
+_checked: dict = {}  # path -> (time and size of the file, answer)
+
+
+def problem(path) -> str:
+    """One check before a run, a form and a mail: "" when this saved file can be sent, else why not, in words. A resume that is
+    byte for byte the uploaded one was checked at the upload."""
+    try:
+        p = Path(path)
+        stat = p.stat()
+        mark = (stat.st_mtime_ns, stat.st_size)
+        if (known := _checked.get(str(p))) and known[0] == mark:
+            return known[1]
+        data = p.read_bytes()
+    except (OSError, TypeError, ValueError):
+        return "is missing on the server"
+    meta = core.kv_get("resume:meta") or {}
+    why = "" if data and hashlib.sha256(data).hexdigest() == meta.get("sha256") else pdf_problem(data)
+    _checked[str(p)] = (mark, why)
+    return why
+
+
+def tell_damage(profile: dict) -> None:
+    """The owner is told once about a saved resume that can not be sent any more."""
+    path = (profile.get("applicant") or {}).get("resume_path")
+    if not path or not Path(path).is_file() or not (why := problem(path)):
+        return
+    import alerts
+    alerts.queue(f"resume_damaged:{Path(path).stat().st_mtime_ns}", "Your resume must be uploaded again",
+                 f"The saved resume {why}. Nothing is sent with it: applications and emails wait until you upload it again.")
+
+
 def save_upload(profile: dict, data: bytes, filename: str) -> dict:
     import composer
     dest = safe_resume_path((profile.get("applicant") or {}).get("resume_path"))
     dest.parent.mkdir(parents=True, exist_ok=True)
     tmp = dest.with_suffix(".upload")
-    tmp.write_bytes(data)
+    with tmp.open("wb") as out:
+        out.write(data)
+        out.flush()
+        os.fsync(out.fileno())  # a power cut right after the upload must not leave an empty file
     tmp.replace(dest)
     ts = datetime.now().strftime("%Y%m%d-%H%M%S")
     (history_dir() / f"{ts}_{_safe_name(filename)}").write_bytes(data)
@@ -164,20 +217,24 @@ def suggest_profile(profile: dict, use_llm: bool = True) -> dict:
                 titles = [str(t)[:60] for t in out.get("job_titles") or [] if t][:10]
                 if titles:
                     sugg["search"]["keywords"] = titles
-                words = [re.escape(str(w).lower())[:40] for w in out.get("title_keywords") or [] if w][:15]
+                words = [re.escape(str(w).lower()[:40].strip()) for w in out.get("title_keywords") or [] if str(w or "").strip()][:15]
                 if words:
                     sugg["search"]["title_include"] = "|".join(words)
-                excl = [str(w).lower() for w in out.get("exclude_title_words") or [] if w][:15]
-                if excl:
+                excl = [str(w).strip().lower() for w in out.get("exclude_title_words") or [] if str(w or "").strip()][:15]
+                if excl or out.get("exclude_title_words") == []:  # it says: nothing to exclude
                     sugg["search"]["title_exclude"] = "|".join(r"\b" + re.escape(w) + r"\b" for w in excl)
         except llm.LLMError as e:
             sugg["llm_error"] = str(e)[:200]
+    if use_llm and not sugg["search"].get("keywords"):
+        sugg.setdefault("llm_error", "No job titles could be read from the resume, because the AI is not available or named none. "
+                                     "Choose your target job titles in the profile.")
     return sugg
 
 
 def apply_suggestion(profile: dict, sugg: dict, replace_search: bool) -> dict:
     """Merge a suggestion into the profile dict (returns what changed). Contact fields are only filled when they still
     hold the example placeholders; search.skills is always refreshed; keywords / title rules only with replace_search."""
+    import profile_settings
     changed = {}
     a = profile.setdefault("applicant", {})
     for k, v in (sugg.get("applicant") or {}).items():
@@ -191,9 +248,13 @@ def apply_suggestion(profile: dict, sugg: dict, replace_search: bool) -> dict:
         changed["search.skills"] = len(ss["skills"])
     if replace_search:
         for k in ("keywords", "title_include", "title_exclude"):
-            if ss.get(k) and ss[k] != s.get(k):
+            if k in ss and not ss[k] and s.get(k) not in (profile_settings.SAMPLE_EXCLUDE, s.get(f"{k}_from_resume")):
+                continue  # nothing to exclude, says the AI; his own words stay
+            if k in ss and ss[k] != s.get(k):
                 s[k] = ss[k]
                 changed[f"search.{k}"] = ss[k]
+            if k != "keywords" and k in ss:
+                s[f"{k}_from_resume"] = ss[k]  # read from the resume, not set by him: it follows when he chooses other titles
     return changed
 
 
@@ -204,7 +265,7 @@ def update_profile(sugg: dict, replace_search: bool) -> dict:
     if target.name == "profile.example.yaml":
         target = target.with_name("profile.yaml")
     with core.profile_lock(target):
-        profile = core.load_profile()
+        profile = core.stored_profile()
         changed = apply_suggestion(profile, sugg, replace_search)
         if changed:
             write_profile(profile)

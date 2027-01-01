@@ -242,7 +242,7 @@ def run(opts: dict, search=None, log=print) -> dict:
             if eligible_good:
                 import server  # lazy: server imports this package's siblings at import time
                 ids = [j["id"] for j in eligible_good[: int(opts.get("apply_limit", 10))]]
-                res = server.apply_to_jobs({"job_ids": ids, "dry_run": opts.get("dry_run")})
+                res = server.apply_to_jobs({"job_ids": ids, "dry_run": opts.get("dry_run")}, by_owner=False)
             else:
                 res = {"reason_code": "unverified_career_links",
                        "note": "Auto-apply started no applications. The employer links could not be verified."}

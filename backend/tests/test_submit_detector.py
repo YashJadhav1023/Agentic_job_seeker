@@ -7,7 +7,7 @@ from conftest import launch_chromium
 from test_r9_redirect import F, _run, isolated  # noqa: F401 - shared synthetic profile, runner and isolation
 
 URL = "https://careers.acme.example/jobs/devops-engineer-123"
-SENT = ("fetch('/__event/sent');document.body.innerHTML="
+SENT = ("fetch('/__event/sent',{method:'POST'});document.body.innerHTML="
         "'<h2>Thank you! Your application has been submitted.</h2>'")
 FIELDS = """<label for="fn">First name *</label><input id="fn" name="first_name" required>
 <label for="ln">Last name *</label><input id="ln" name="last_name" required>
@@ -102,7 +102,7 @@ def test_covered_submit_is_reported_as_not_sent(browser, F, tmp_path):  # noqa: 
 
 
 def test_slow_confirmation_is_awaited_without_second_click(browser, F, tmp_path):  # noqa: F811
-    slow = ("<h1>DevOps Engineer</h1><form onsubmit=\"event.preventDefault();fetch('/__event/click');go.disabled=true;"
+    slow = ("<h1>DevOps Engineer</h1><form onsubmit=\"event.preventDefault();fetch('/__event/click',{method:'POST'});go.disabled=true;"
             "setTimeout(()=>{document.body.innerHTML='<p>Vielen Dank für Ihre Bewerbung!</p>'},2300)\">"
             f"{FIELDS}<button id=go type=submit>Bewerbung absenden</button></form>")
     res, events = _run(browser, F, tmp_path, URL, {URL: page_html(slow)}, dry=False)

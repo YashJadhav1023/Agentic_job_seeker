@@ -17,7 +17,7 @@ import selected_apply
 @pytest.fixture
 def candidate(tmp_path, monkeypatch):
     resume = tmp_path / "resume.pdf"
-    resume.write_bytes(b"fixture document")
+    resume.write_bytes(b"%PDF-1.4 fixture document")
     profile = {
         "applicant": {"name": "Example Applicant", "email": "candidate@example.test", "resume_path": str(resume)},
         "compensation": {"current_ctc_inr": 0, "notice_period_days": 0},
@@ -37,8 +37,8 @@ def candidate(tmp_path, monkeypatch):
 
 def add_job(url):
     with core.db() as db:
-        return db.execute("INSERT INTO jobs(source,url,title,company,status,score,matched) VALUES('naukri',?,'Engineer','Example','scored',80,'[]')",
-                          (url,)).lastrowid
+        return db.execute("INSERT INTO jobs(source,url,title,company,location,status,score,matched) VALUES('naukri',?,'Engineer','Example',?,'scored',80,'[]')",
+                          (url, 'Pune' if url.endswith('0') else 'Mumbai')).lastrowid
 
 
 def states():

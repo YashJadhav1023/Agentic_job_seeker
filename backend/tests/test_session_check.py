@@ -137,7 +137,7 @@ def test_autopilot_skips_expired_platform(root, monkeypatch):
 def test_selected_apply_marks_login_required_without_attempt(root, monkeypatch, pushes):
     signed_in(root)
     resume = root / "resume.pdf"
-    resume.write_bytes(b"fixture document")
+    resume.write_bytes(b"%PDF-1.4 fixture document")
     profile = {"applicant": {"name": "Example Applicant", "resume_path": str(resume)},
                "safety": {"dry_run_default": True, "confirmed_by_user": True},
                "limits": {"max_applies_per_day_total": 20}, "autopilot": {}}

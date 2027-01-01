@@ -150,7 +150,8 @@ def _without_country(name: str) -> str:
     """'Acme in India' -> 'Acme': a branch written as a sentence. Only a real country counts, so 'Made in Pune' stays."""
     from locale_options import _country
     m = re.search(r"^(.*\S)\s+in\s+([\w .'-]+?)\s*$", str(name or ""), re.I)
-    return m[1] if m and _country(m[2]) else str(name or "")
+    # Two letters are a code only when they are the usual short name: "Leaders in AI" and "Partners in HR" name a trade.
+    return m[1] if m and (len(m[2].strip(". ")) > 2 or m[2].replace(".", "").upper() in ("UK", "US")) and _country(m[2]) else str(name or "")
 
 
 def _normalize_company_name(name: str) -> str:
@@ -379,6 +380,22 @@ def _registrable_label(host: str) -> str:
     return parts[-2]
 
 
+def hyphens_fit(label: str, company: str) -> bool:
+    """A hyphen in a domain or tenant name stands where the company's own name has a space or a sign: quill-moor is
+    "Quill Moor", never "Quillmoor"."""
+    parts = [re.sub(r"[^a-z0-9]", "", p) for p in str(label or "").lower().split("-")]
+    ends, at = {0}, 0
+    for word in re.findall(r"[a-z0-9]+", _without_country(company).lower()):
+        at += len(word)
+        ends.add(at)
+    seen = 0
+    for part in parts[:-1]:
+        seen += len(part)
+        if seen < at and seen not in ends:
+            return False
+    return True
+
+
 def owned_registrable_domain(url: str, company: str) -> bool:
     """True only when `url`'s registrable domain name is built from `company`'s name.
 
@@ -394,7 +411,7 @@ def owned_registrable_domain(url: str, company: str) -> bool:
     if not host or ATS_HOST_RX.search(host):
         return False
     reg_label = _registrable_label(host)
-    if not reg_label or not _company_words(company):
+    if not reg_label or not _company_words(company) or not hyphens_fit(reg_label, company):
         return False
     reg_alnum = re.sub(r"[^a-z0-9]", "", reg_label)
     if len(reg_alnum) < 3:
@@ -415,7 +432,9 @@ def owned_registrable_domain(url: str, company: str) -> bool:
         candidates.add(norm_name)
     candidates = {c for c in candidates if len(c) >= 3 and c not in WORKDAY_GENERIC_COMPANY_WORDS}
     # acme.ai of "Acme AI": the ending is the last word of the name.
-    if re.sub(r"[^a-z0-9]", "", raw_lower) == reg_alnum + host.rsplit(".", 1)[-1] and reg_alnum not in WORKDAY_GENERIC_COMPANY_WORDS:
+    ending = host.rsplit(reg_label + ".", 1)[-1].split(".")
+    if (re.sub(r"[^a-z0-9]", "", raw_lower) == reg_alnum + ending[-1] and (len(ending) == 1 or ending[0] in ("co", "com"))  # acme.ac.uk is a university
+            and reg_alnum not in WORKDAY_GENERIC_COMPANY_WORDS):
         return True
     return reg_alnum in candidates or (len(reg_core) >= 3 and reg_core in candidates)
 
@@ -557,7 +576,9 @@ def _page_proves(job: dict, url: str, http=None) -> str:
     org = p.get("hiringOrganization")
     links = [org.get("sameAs"), org.get("url")] if isinstance(org, dict) else []
     links = [x for v in links for x in (v if isinstance(v, list) else [v]) if x]
-    if not names_company(p, job["company"]) or not (numbered or links and all(site(x) == site(url) for x in links)):
+    # A job site's own page about the company ("jobsite.com/company/acme") is no website of the company.
+    front = all(re.fullmatch(r"/?(?:[a-z]{2}(?:[-_][a-z]{2})?/?)?(?:(?:index|home)(?:\.\w+)?/?|careers?/?|jobs?/?)?", urlsplit(str(x)).path, re.I) for x in links)
+    if not names_company(p, job["company"]) or not (numbered or links and front and all(site(x) == site(url) for x in links)):
         return "not_public_ats"
     return "" if _locations_match(str(job.get("location") or ""), _posting_places(p)) else "location_mismatch"
 
@@ -706,7 +727,7 @@ def verify_explicit_route(job: dict, value: str, http=None, detail: dict | None 
         if not workday:
             company_slug = re.sub(r"[^a-z0-9]", "", legal_suffix.sub(" ", job["company"].lower()))
             board_slug = re.sub(r"[^a-z0-9]", "", parts[0])
-            if board_slug != company_slug:
+            if board_slug != company_slug or not hyphens_fit(parts[0], job["company"]):
                 ats_name = _ats_company_name(body, raw_body if isinstance(raw_body, dict) else None)
                 if not ats_name or not owned_by(ats_name, job["company"]):
                     return fail("board_name_mismatch", job["company"], ats_name or parts[0])
@@ -880,6 +901,8 @@ def resolve_phase(job_ids: list | None = None, limit: int = 15, use_firecrawl: b
             # the selected runner. A job the employer's own board proves is one too.
             if r.get("proven") or r.get("how") in ("direct apply link from the job board", "already on the company site"):
                 upd["apply_url"] = r["apply_url"]
+                if r.get("proven"):
+                    upd["resolve_note"] = ("proven: " + str(r.get("how") or ""))[:200]  # selected_apply.route() goes there only with this word
             else:
                 upd["resolve_note"] = ("Review suggested employer URL: " + str(r["apply_url"]))[:200]
             out["found"] += 1

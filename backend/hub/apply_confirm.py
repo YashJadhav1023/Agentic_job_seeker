@@ -252,9 +252,11 @@ def _mail_key(mail: dict) -> str:
 
 
 def _offered(db, key: str) -> bool:
-    """This mail was put to the owner before, for whatever job."""
+    """This mail was put to the owner before, for whatever job. A question the app itself took back counts as never asked."""
     import alerts
     db.execute(alerts._SCHEMA)
+    if db.execute("SELECT 1 FROM kv WHERE key=?", (f"receipt_moved:{key}",)).fetchone():
+        return bool(db.execute("SELECT 1 FROM application_tasks WHERE instr(result,?) AND instr(result,'\"maybe_receipt\"')", (f'"{key}"',)).fetchone())
     return bool(db.execute("SELECT 1 FROM alerts WHERE key=? OR key LIKE ?", (f"maybe_receipt:{key}", f"maybe_receipt:%:{key}")).fetchone()
                 or db.execute("SELECT 1 FROM application_tasks WHERE instr(result,?) AND (instr(result,'\"maybe_receipt\"') "
                               "OR instr(result,'\"not_receipts\"'))", (f'"{key}"',)).fetchone())
@@ -273,9 +275,16 @@ def _ask(c: dict, mail: dict, others: list) -> None:
         db.execute("BEGIN IMMEDIATE")
         if _offered(db, key):
             return
-        changed = db.execute("UPDATE application_tasks SET result=? WHERE id=? AND state=?",
-                             (json.dumps({**c["result"], "maybe_receipt": receipt}), c["task_id"], c["state"])).rowcount
+        state, kept = c["state"], c["result"]
+        if state == "reviewed_not_submitted":  # he said "not sent" and the employer writes: it is open again, so nothing goes out twice
+            if db.execute("UPDATE jobs SET status='form_unconfirmed',updated_at=? WHERE id=? AND status NOT IN ('applied','emailed','queued')",
+                          (core.now_iso(), c["job_id"])).rowcount != 1:
+                return
+            state, kept = "form_unconfirmed", {**kept["previous_outcome"], "submission_attempted": True}
+        changed = db.execute("UPDATE application_tasks SET state=?,result=? WHERE id=? AND state=?",
+                             (state, json.dumps({**kept, "maybe_receipt": receipt}), c["task_id"], c["state"])).rowcount
         if changed:
+            db.execute("DELETE FROM kv WHERE key=?", (f"receipt_moved:{key}",))
             also = f" You also have an open application there for {others[0]['title']}." if others else ""
             alerts.queue(f"maybe_receipt:{key}", "Is this for this job?",
                          f"{c['company']}: \"{subject}\" may confirm your application for {c['title']}.{also} Open the job and tap Yes or No.",
@@ -290,6 +299,7 @@ def _withdraw(c: dict, key: str) -> None:
         if ((c["result"].get("maybe_receipt") or {}).get("key") == key and refuse_receipt(db, c["job_id"], key)):
             c["result"].pop("maybe_receipt", None)
             c["result"]["not_receipts"] = [*c["result"].get("not_receipts", []), key][-50:]
+            db.execute("INSERT OR REPLACE INTO kv(key,value) VALUES(?,?)", (f"receipt_moved:{key}", core.now_iso()))
 
 
 def refuse_receipt(db, job_id: int, key: str = "") -> bool:
@@ -307,7 +317,8 @@ def refuse_receipt(db, job_id: int, key: str = "") -> bool:
     return True
 
 
-OPEN_STATES = ("form_unconfirmed", "needs_review")
+# "Not sent" of the owner is his word, not a proof: the employer's own receipt still counts, or a second application follows.
+OPEN_STATES = ("form_unconfirmed", "needs_review", "reviewed_not_submitted")
 
 
 def candidates(days: int, now=time.time) -> list:
@@ -318,7 +329,8 @@ def candidates(days: int, now=time.time) -> list:
     with core.db() as db:
         rows = db.execute("SELECT t.*,j.title,j.company,j.url AS job_url,j.apply_url FROM application_tasks t "
                           "JOIN jobs j ON j.id=t.job_id WHERE t.dry_run=0 "
-                          "AND t.state IN ('form_unconfirmed','needs_review','applied','already_applied') "
+                          "AND (t.state IN ('form_unconfirmed','needs_review','applied','already_applied') OR t.state='reviewed_not_submitted' "
+                          "AND t.id=(SELECT MAX(id) FROM application_tasks WHERE job_id=t.job_id)) "
                           "ORDER BY t.id").fetchall()
         for r in rows:
             try:
@@ -328,6 +340,10 @@ def candidates(days: int, now=time.time) -> list:
             if _ts(r["updated_at"]) < cutoff:
                 continue
             is_open = r["state"] in OPEN_STATES
+            earlier = result.get("previous_outcome") if r["state"] == "reviewed_not_submitted" else None
+            if isinstance(earlier, dict):
+                result = {**result, "submission_attempted": earlier.get("submission_attempted"), "copilot": earlier.get("copilot"),
+                          "owner_submitted_at": earlier.get("owner_submitted_at") or r["created_at"], "owner_help": earlier.get("owner_help")}
             if is_open and result.get("submission_attempted") is not True:
                 continue
             job = {"url": r["job_url"], "apply_url": r["apply_url"], "company": r["company"]}
@@ -349,7 +365,8 @@ def _confirm(c: dict, mail: dict) -> bool:
               "confirmation_at": datetime.fromtimestamp(mail["sent_at"], timezone.utc).isoformat(timespec="seconds"),
               "confirmation_ref": hashlib.sha256(mail["message_id"].encode()).hexdigest()[:12] if mail["message_id"] else "",
               "reason": "Confirmed by the employer's application email."}
-    result.pop("reason_code", None)  # a pre-confirmation stop is no longer the current outcome
+    for old in ("reason_code", "reviewed_by", "reviewed_at", "review_note", "previous_outcome"):  # no longer the current outcome
+        result.pop(old, None)
     # A mail confirmation never makes an assisted attempt hands-free. Rows written before the owner_help fix in
     # career_apply.run_batch still say owner_help False after an interrupted assisted retry; its reason marks them.
     # shortcut: the reason text is the only marker on those old rows; drop this once they are past the report window.

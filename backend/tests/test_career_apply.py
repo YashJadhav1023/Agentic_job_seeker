@@ -181,7 +181,7 @@ APPLY_FORM = """<!doctype html><title>Apply - DevOps Engineer</title><body><h1>D
  {extra}
  <button type=submit>Submit application</button>
 </form><div id=out></div></body>"""
-THANKS = "document.body.innerHTML='<h2>Thank you! Your application has been submitted.</h2>'"
+THANKS = "fetch('/applications',{method:'POST'});document.body.innerHTML='<h2>Thank you! Your application has been submitted.</h2>'"
 
 
 def pages(**over):
@@ -199,10 +199,20 @@ def pages(**over):
 <div id=s1><input name=first_name placeholder="First name" required><input name=last_name placeholder="Last name" required>
 <input type=email name=email placeholder="Email" required><button type=button onclick="s1.hidden=true;s2.hidden=false">Next</button></div>
 <div id=s2 hidden><input type=tel name=phone placeholder="Phone" required><input type=file name=cv aria-label="Resume">
-<button type=button onclick="document.body.innerHTML='<p>Thanks for applying!</p>'">Submit</button></div>""",
+<button type=button onclick="fetch('/applications',{method:'POST'});document.body.innerHTML='<p>Thanks for applying!</p>'">Submit</button></div>""",
     }
     p.update(over)
     return p
+
+
+class Employer(http.server.SimpleHTTPRequestHandler):
+    """Serves the pages and takes what a form sends. A page that thanks him while nothing left it is no proof of an application."""
+    log_message = lambda *a, **k: None  # noqa: E731
+
+    def do_POST(self):
+        self.rfile.read(int(self.headers.get("content-length") or 0))
+        self.send_response(200)
+        self.end_headers()
 
 
 @pytest.fixture
@@ -214,7 +224,7 @@ def site(tmp_path, monkeypatch):
     served.mkdir()
     for path, html in pages().items():
         (served / path.lstrip("/")).write_text(html)
-    handler = functools.partial(http.server.SimpleHTTPRequestHandler, directory=str(served))
+    handler = functools.partial(Employer, directory=str(served))
     handler.log_message = lambda *a, **k: None
     srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), handler)
     threading.Thread(target=srv.serve_forever, daemon=True).start()
@@ -407,7 +417,7 @@ def site2(tmp_path, monkeypatch):
     served.mkdir()
     for path, html in {**pages(), "/spa.html": SPA, "/login2.html": LOGIN_THEN_FORM}.items():
         (served / path.lstrip("/")).write_text(html)
-    handler = functools.partial(http.server.SimpleHTTPRequestHandler, directory=str(served))
+    handler = functools.partial(Employer, directory=str(served))
     handler.log_message = lambda *a, **k: None
     srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), handler)
     threading.Thread(target=srv.serve_forever, daemon=True).start()
@@ -727,7 +737,7 @@ EASY_APPLY = """<h1>DevOps Engineer</h1>
 <div id=questions><label for=notice>Notice period (days) *</label><input id=notice required>
 <button type=button onclick="questions.remove();review.hidden=false">Review</button></div>
 <div id=review hidden><h3>Review your application</h3><p>Confirm your information.</p>
-<button type=button onclick="localStorage.submitted='yes';wizard.innerHTML='<p>Your application has been submitted.</p>'">Submit application</button>
+<button type=button onclick="localStorage.submitted='yes';fetch('/applications',{method:'POST'});wizard.innerHTML='<p>Your application has been submitted.</p>'">Submit application</button>
 </div></div>"""
 
 
@@ -752,7 +762,7 @@ def test_linkedin_easy_apply_scopes_dialog_and_reaches_review(browser, site, F, 
 
 @pytest.mark.parametrize("dry,expected", [(True, "preview_ready"), (False, "applied")])
 def test_one_click_naukri_does_not_submit_in_preview(browser, site, F, tmp_path, dry, expected):
-    html = """<h1>DevOps Engineer</h1><button onclick="localStorage.submitted='yes';document.body.innerHTML='<p>You have successfully applied.</p>'">Apply</button>"""
+    html = """<h1>DevOps Engineer</h1><button onclick="localStorage.submitted='yes';fetch('/applications',{method:'POST'});document.body.innerHTML='<p>You have successfully applied.</p>'">Apply</button>"""
     url = fixture_url(tmp_path, site, "oneclick.html", html)
     ctx = browser.new_context()
     try:
@@ -774,7 +784,7 @@ def test_naukri_custom_radio_question_then_review(browser, site, F, tmp_path):
     <button type=button role=radio aria-checked=false onclick="this.setAttribute('aria-checked','true')">Yes</button>
     <button type=button role=radio aria-checked=false onclick="this.setAttribute('aria-checked','true')">No</button></div>
     <button type=button onclick="q.remove();review.hidden=false">Continue</button></div>
-    <div id=review hidden><h3>Review application</h3><button onclick="wizard.innerHTML='<p>Application submitted successfully.</p>'">Submit</button></div></div>"""
+    <div id=review hidden><h3>Review application</h3><button onclick="fetch('/applications',{method:'POST'});wizard.innerHTML='<p>Application submitted successfully.</p>'">Submit</button></div></div>"""
     # changed on purpose (contract 10.3): sponsorship is answered only for a job whose country is known
     r = platform_run(browser, F, tmp_path, fixture_url(tmp_path, site, "naukri.html", html), "naukri", location="Pune, India")
     assert r["status"] == "applied" and r["steps"] == 2, r
@@ -1142,7 +1152,7 @@ def test_unfillable_required_field_reports_control_and_error_but_not_the_answer(
 def test_linkedin_hidden_radio_question_end_to_end_is_submitted(browser, F, tmp_path, site):
     html = ('<h1>DevOps Engineer</h1><div role=dialog aria-label="Job application">'
             + _li_radio_html(LI_HIDDEN["clip"])
-            + '<button type=button onclick="if(document.querySelector(\'input[name=q]:checked\'))'
+            + '<button type=button onclick="if(document.querySelector(\'input[name=q]:checked\'))fetch(\'/applications\',{method:\'POST\'}),'
               'document.body.innerHTML=\'<h2>Your application was sent</h2>\'">Submit application</button></div>')
     url = fixture_url(tmp_path, site, "li-hidden-radio.html", html)
     r = platform_run(browser, F, tmp_path, url, "linkedin")

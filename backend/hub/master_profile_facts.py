@@ -233,10 +233,41 @@ def _field(key: str, value: str):
     return "", None
 
 
+_SOMEBODY = (r"(?:(?:my|the|an?|current|former|previous|direct|line|hiring|professional|personal|first|second|third|1st|2nd|3rd) )*(?:references?|referees?|emergency(?: contacts?)?|next of kin|spouse|wife|husband|(?:life )?partner|father|mother|parents?|guardians?|"
+             r"family(?: members?)?|child(?:ren)?|sons?|daughters?|brothers?|sisters?|siblings?|nominees?|managers?|supervisors?|boss|recruiters?|colleagues?|friends?|relatives?|landlord|dependents?)")
+_SOMEBODY_HEADING = re.compile(rf"\W*{_SOMEBODY}(?: ?(?:#|no\.?|number)? ?\d{{1,2}})?(?: (?:details?|contacts?|information|info|person|person's details|s details))*\s*(?:[:(\u2013\u2014-].*)?", re.I)
+
+
+def about_somebody_else(heading: str) -> bool:
+    """"Reference 1", "Emergency contact", "Spouse": the lines under such a heading are the data of that person, not his."""
+    return bool(heading) and _SOMEBODY_HEADING.fullmatch(re.sub(r"[*_]+|['\u2019]", "", heading.strip().lstrip("#")).strip()) is not None
+
+
+def whose_lines(prompt: str):
+    """(is it the data of another person, raw line) of a Master Prompt. A deeper heading belongs to the one above it, and a bare
+    "Emergency contact:" opens a block that ends with an empty line."""
+    level, other, block = 0, False, False
+    for raw in prompt.splitlines():
+        text = raw.strip()
+        if text.startswith("#"):
+            depth = len(text) - len(text.lstrip("#"))
+            if not (other and depth > level):
+                level, other = depth, about_somebody_else(text)
+            block = False
+        elif not text:
+            block = False
+        elif re.fullmatch(r"[*_]*[^:|]{3,60}:?[*_]*:?", text) and about_somebody_else(text.rstrip("*_ :")) and (text.rstrip("*_ ").endswith(":") or text.startswith("**")):
+            block = True
+        yield other or block, raw
+
+
 def _headed_lines(prompt: str):
-    """(heading it stands under, line) with a list of complete durations taken apart."""
+    """(heading it stands under, line) with a list of complete durations taken apart. The lines about another person are left out,
+    but for his standing answers ("Relatives at the employer: No"), which are about himself wherever they stand."""
     heading = ""
-    for raw in prompt[:24000].splitlines():
+    for other, raw in whose_lines(prompt[:24000]):
+        if other and re.sub(r"[-\s]+", " ", re.sub(r"^(?:[-•*] )", "", raw.strip()).replace("**", "").partition(":")[0].strip().lower()) not in STANDING:
+            continue
         if raw.lstrip().startswith("#"):
             heading = raw.strip()
         line = re.sub(r"^(?:[-•*] |#{1,6} )", "", raw.strip()).replace("**", "").strip().rstrip(".")
@@ -372,13 +403,16 @@ def parse_master_facts(prompt: str) -> tuple[dict, dict]:
             years[skill] = n if years.get(skill, n) == n else None
 
     for (name, *path), value in nested.items():
-        if value is None:
-            continue
-        at = fields.setdefault(name, {})
+        at = fields.setdefault(name, {})  # None: two of his lines disagree, and that stays known
         for step in path[:-1]:
             at = at.setdefault(step, {})
         at[path[-1]] = value
     return fields, years
+
+
+def _beside(old: dict, new: dict) -> dict:
+    """Both, and `new` where they speak of the same thing: "Expected salary in Germany" does not erase the current one."""
+    return {k: _beside(old[k], new[k]) if isinstance(old.get(k), dict) and isinstance(new.get(k), dict) and "amount" not in new[k] else new[k] if k in new else old[k] for k in {**old, **new}}
 
 
 def _empty(value) -> bool:
@@ -405,7 +439,7 @@ def apply_master_facts(facts: dict) -> None:
         extra, durations = parse_master_facts("\n".join(generated))
         for key, value in extra.items():
             if isinstance(value, dict):
-                fields[key] = {**value, **(fields.get(key) or {})}
+                fields[key] = _beside(value, fields.get(key) or {})
             else:
                 fields.setdefault(key, value)
         for key, value in durations.items():
@@ -467,27 +501,46 @@ def _name_parts(facts: dict, new: bool) -> None:
 _PAY_TOPICS = {"current_ctc": "current", "expected_ctc": "expected", "min_ctc": "min"}
 
 
-def pay_answer(question: str, facts: dict, job: dict | None, *, kind: str = "text") -> str | None:
+# "in thousands", "in k EUR", "('000)", "TEUR": the box counts in another size than the amount he wrote.
+_THOUSANDS = re.compile(r"\bin (?:the )?(?:thousands?|tausend|milliers?|miles|k)\b|\bthousands? of\b|\b(?:k|t) ?(?:eur|usd|gbp|inr|chf|jpy|cad|aud)\b|\b(?:eur|usd|gbp|inr|chf|cad|aud) ?k\b|(?<![\d,.])['\u2019`]?000['\u2019]?s?\b|\((?:in )?k\)", re.I)
+_OTHER_SIZE = re.compile(r"\b(?:lakhs?|lacs?|lpa|crores?|millions?|mio|mn)\b", re.I)
+
+
+def _written(amount) -> str:
+    """Every digit of an amount: 8512345 is no "8.51234e+06"."""
+    return str(int(amount)) if float(amount).is_integer() else f"{amount:.2f}"
+
+
+def pay_answer(question: str, facts: dict, job: dict | None, *, kind: str = "text", hint: str = "") -> str | None:
     """His pay in the currency he gave it, written with currency and period, or None: he is asked. Nothing is converted.
-    An amount in rupees a year stands in the profile and is answered by question_meaning.fact_for."""
+    An amount in rupees a year stands in the profile and is answered by question_meaning.fact_for. hint: what stands below the box."""
     import question_meaning as qm
     job = job or {}
     asked = qm.understand({"label": question, "kind": "text"}, job)
+    # "pro Monat" and "par an" count like "per month": the English reading is read together with the wording of the form.
+    english = asked.english if asked.english and qm._fold(asked.english) != qm._fold(question) else ""
+    thousands = bool(_THOUSANDS.search(f"{question} {hint}"))
+    if thousands:
+        question = re.sub(r"\(\s*\)", " ", _THOUSANDS.sub(lambda m: " ".join(w for w in re.findall(r"[a-z]{3}", m[0].lower()) if w in _CURRENCIES), question))
+    said, question = " ".join((question, english, hint)).lower(), english or question
     if asked.topic not in _PAY_TOPICS or asked.rest:  # "Expected gross monthly salary (NGN)": currency and basis are read below, word by word
         aside = "|".join(sorted((re.escape(w) for w in (*_CURRENCIES, *_BASIS) if w.isalpha()), key=len, reverse=True))
         plain = re.sub(rf"\(\s*(?:(?:in|as)\s*)?\)|\bin(?=\s*(?:[?.*)]|$))", " ", re.sub(rf"\b(?:{aside})\b", " ", question, flags=re.I))
+        plain = re.sub(r"\((?:[\s,;/]*)([^(),;/]*?)[\s,;/]*\)", r" \1 ", plain)  # "(gross, EUR, per year)" is left as "( , , per year)"
         asked = qm.understand({"label": " ".join(plain.split()), "kind": "text"}, job)
     which = _PAY_TOPICS.get(asked.topic)
     if not which or asked.shape != "question" or asked.subject != "me" or asked.negated is not False or asked.parts or set(asked.rest) - {*_BASIS, "part", "time"} or asked.wants != "money":
         return None
-    words = re.findall(r"[^\W\d_]+|[\u20ac\u00a3\u20b9$]", question.lower())
+    words = re.findall(r"[^\W\d_]+|[\u20ac\u00a3\u20b9$]", said)
     money = {_CURRENCIES[w] for w in words if w in _CURRENCIES}
     period = {_PERIODS[w] for w in words if w in _PERIODS}
-    basis = [b for b in _BASIS if re.search(rf"\b{b}\b", question.lower())]
+    basis = [b for b in _BASIS if re.search(rf"\b{b}\b", said.replace("part-time", "part time"))]
     if len(money) > 1 or len(period) > 1 or not money and asked.scope.currency in ("INR", "foreign", "ctc") or "$" in words:
         return None
     place = qm._job_country(job)
     by_country, general, rule = (facts.get("pay_in") or {}).get(place, {}).get(which), (facts.get("pay") or {}).get(which), facts.get("pay_without_currency") if which == "expected" else None
+    if which in (facts.get("pay_in") or {}).get(place, {}) and by_country is None or which in (facts.get("pay") or {}) and general is None and not by_country:
+        return None  # two of his lines give different amounts
     if money:
         found = next((x for x in (by_country, general, rule) if x and x["currency"] in money), None)
     else:
@@ -496,5 +549,7 @@ def pay_answer(question: str, facts: dict, job: dict | None, *, kind: str = "tex
     if not found or period and found["period"] not in period or any(b not in found["basis"] for b in basis):
         return None
     if kind == "number":  # the box itself has to say currency and period
-        return f"{found['amount']:g}" if money and period and (basis or not found["basis"] or "net" not in found["basis"]) else None
+        if not money or not period or _OTHER_SIZE.search(said) or any(b in found["basis"] and b not in basis for b in ("net", "part time")):
+            return None
+        return _written(found["amount"]) if not thousands else _written(found["amount"] // 1000) if found["amount"] % 1000 == 0 else None
     return found["text"] if kind in ("text", "textarea") else None

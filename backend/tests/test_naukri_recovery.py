@@ -23,7 +23,7 @@ DESC = f"Join our team.\nApply here: {ATS}?utm_source=naukri"
 @pytest.fixture
 def candidate(tmp_path, monkeypatch):
     cv = tmp_path / "fixture.pdf"
-    cv.write_bytes(b"local fixture")
+    cv.write_bytes(b"%PDF-1.4 local fixture")
     profile = {
         "applicant": {"name": "Test Applicant", "email": "user@example.test", "resume_path": str(cv)},
         "compensation": {"current_ctc_inr": 0, "notice_period_days": 0},
@@ -186,7 +186,7 @@ def test_denial_after_click_stays_uncertain_instead_of_offering_another_applicat
 
 @pytest.mark.parametrize("dry", [True, False])
 def test_hard_403_stops_board_for_batch_but_saves_every_selected_posting(candidate, monkeypatch, dry):
-    ids = [posting(), posting(url=POST + "2", location="Mumbai"), posting(DESC, url=POST+"3", company="Acme Ltd")]
+    ids = [posting(location="Chennai"), posting(url=POST + "2", location="Mumbai"), posting(DESC, url=POST + "3", company="Acme Ltd")]
     intercept_ats(monkeypatch)
     calls = []
 
@@ -225,7 +225,7 @@ def test_hard_403_stops_board_for_batch_but_saves_every_selected_posting(candida
 ])
 @pytest.mark.parametrize("dry", [True, False])
 def test_naukri_transport_failure_stops_batch_and_preserves_phone_handoffs(candidate, monkeypatch, dry, failure):
-    ids = [posting(), posting(url=POST + "2", location="Mumbai"), posting(DESC, url=POST + "3", company="Acme Ltd")]
+    ids = [posting(location="Chennai"), posting(url=POST + "2", location="Mumbai"), posting(DESC, url=POST + "3", company="Acme Ltd")]
     intercept_ats(monkeypatch)
     calls = []
 

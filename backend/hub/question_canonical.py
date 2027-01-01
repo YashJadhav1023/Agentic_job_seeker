@@ -623,11 +623,13 @@ def conflicts(source: str, english: str, language: str, company: str = "") -> li
         out.append("currency differs")
     folded, low = _fold(source), english.casefold()
     if language in data.UNITS:
-        units = {data.UNITS[language][w] for w in _words(folded) if w in data.UNITS[language]}
-        if units != {m[1].lower() for m in _EN_UNIT_RX.finditer(english)}:
-            out.append("time units differ")
         def without(table, said):  # a hyphen joins the words of one expression too: "accepteriez-vous"
             return _marker(table[language].replace(" ", "[ -]")).sub(" ", said) if language in table else said
+        weekday = r"\b(?:week|working|business) ?days?\b"
+        timed, english_timed = (without(data.WEEKDAY, folded), re.sub(weekday, " ", low)) if re.search(weekday, low) else (folded, low)
+        units = {data.UNITS[language][w] for w in _words(timed) if w in data.UNITS[language]}
+        if units != {m[1].lower() for m in _EN_UNIT_RX.finditer(english_timed)}:
+            out.append("time units differ")
         plain = without(data.FIXED, folded)
         for name, (en, foreign) in data.FACTS.items():
             said = folded if name == "notice" else plain  # FIXED holds "aviso previo"
@@ -635,7 +637,12 @@ def conflicts(source: str, english: str, language: str, company: str = "") -> li
                 said = without(data.ALREADY, said)
             if name == "at most" and re.search(r"\bhighest\b", low):  # "hochster Abschluss" is a degree and no limit
                 said = re.sub(r"\b(?:hochst|maxim|massim|najwyz)\w*", " ", said)
+            if name == "expected" and re.search(r"\bwant to\b", low):
+                said = without(data.WANTING, said)
             if name == "consent":
+                low = re.sub(r"\bnon-?compete (?:agreement|clause)\b", "non-compete", low)
+                if re.search(taking := r"\b((?:would|could|do|will) you) accept (?=an? (?:[\w-]+ ){0,3}(?:contract|position|job|role|shift|salary)\b)", low):
+                    low, said = re.sub(taking, r"\1 take ", low), without(data.ACCEPTING, without(data.WILLING, said))
                 if re.search(willing := r"\b((?:willing|open|ready|prepared|able) to) accept\b", low):
                     low, said = re.sub(willing, r"\1", low), without(data.ACCEPTING, said)
                 if re.search(r"\bauthori[sz](?:ed|ation)\b", low):
@@ -654,7 +661,12 @@ def conflicts(source: str, english: str, language: str, company: str = "") -> li
             if re.search(rf"(?:{wrong})\b" if wrong[0] == "^" else rf"\b(?:{wrong})\b", low) and _marker(foreign_word).search(folded):
                 out.append(f"false friend: {foreign_word}")
     party = {w for w in _words(_fold(company)) if len(w) > 2}
-    if party & set(_words(folded)) != party & set(_words(_fold(english))):
+    apart = (party & set(_words(folded))) ^ (party & set(_words(_fold(english))))
+    # "en paie" asked by "Chartreuse Paie": an ordinary word written small, whose meaning the translation shows.
+    there = {_root(w) for w in re.findall(r"[a-z]+", low)}
+    small = {_fold(t) for t in re.findall(r"[^\W\d_]+", source) if t[:1].islower()}
+    apart -= {w for w in apart & small if language in data.LANGUAGES and (_glosses(language).get(w) or set()) & there}
+    if apart:
         out.append("company differs")
     known = _vocabulary().known
     for w in re.findall(r"(?<=[a-z,] )[A-Z][\w-]+", english):  # a name that is not in the source was invented
@@ -664,7 +676,7 @@ def conflicts(source: str, english: str, language: str, company: str = "") -> li
 
 
 _CATEGORIES = (
-    ("consent", re.compile(r"\b(?:agree\w*|consent\w*|acknowledg\w*|privacy|gdpr|data protection|terms (?:and conditions|of (?:use|service))|newsletter|talent (?:pool|community)|"
+    ("consent", re.compile(r"\b(?:(?<!compete )(?<!solicitation )(?<!disclosure )(?<!confidentiality )(?<!employment )agree\w*|consent\w*|acknowledg\w*|privacy|gdpr|data protection|terms (?:and conditions|of (?:use|service))|newsletter|talent (?:pool|community)|"
                            r"marketing (?:e-?mails?|communications?|messages?|purposes?)|(?:i|we) (?:hereby )?(?:accept|confirm|declare|certify|authori[sz]e|understand)|"
                            r"do you (?:accept|authori[sz]e)|process(?:ing)? (?:of )?my (?:personal )?data)\b", re.I)),
     ("legal", re.compile(r"\b(?:authori[sz]ed to work|(?:right|eligible|permitted|allowed) to work|work(?:ing)? (?:permit|visa|authori[sz]ation)|visas?|sponsor\w*|citizen\w*|"
@@ -1113,6 +1125,8 @@ def detect_language(text: str) -> str:
     folded = [_fold(w) for w in _words(text) if not w.isdigit()]
     if not folded:
         return "und"
+    if re.search(r"\w-(?:vous|tu|t-(?:il|elle|on))\b", text, re.I):  # "Maîtrisez-vous Excel ?": only French turns verb and person around so
+        return "fr"
     share = _english_share(text, vocabulary)
     scores = {}
     for language, words in data.FUNCTION_WORDS.items():

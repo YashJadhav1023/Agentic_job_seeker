@@ -95,9 +95,9 @@ def test_p1_selected_apply_records_redirect_destination_and_blocks_second_job(br
     start1 = "https://careers.acme.example/jobs/devops-1"
     start2 = "https://careers.acme.example/jobs/devops-2"
     target = "https://job-boards.greenhouse.io/acme/jobs/123"
-    # Intentionally omit location and description so same_vacancy() alone cannot match.
-    j1 = _add_job(start1, location="", description="")
-    j2 = _add_job(start2, location="", description="")
+    # Two places and no description, so only the address that both links reach tells that they are one posting.
+    j1 = _add_job(start1, location="Pune", description="")
+    j2 = _add_job(start2, location="Mumbai", description="")
 
     routes = {
         start1: _redirect_html(target),

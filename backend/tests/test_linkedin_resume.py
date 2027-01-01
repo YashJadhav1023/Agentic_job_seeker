@@ -234,7 +234,7 @@ def test_apply_one_resume_step(browser, site, tmp_path, resume, monkeypatch, dry
             '<div role="dialog" id="wizard" hidden><h2>Apply to Acme</h2><section id="resumeStep">' +
             PAGE2_MARKUP +
             '<button type="button" onclick="localStorage.setItem(\'advanced\',cards.querySelector(\':checked\').getAttribute(\'aria-label\'));resumeStep.remove();review.hidden=false">Next</button></section>'
-            '<section id="review" hidden><h3>Review your application</h3><button onclick="wizard.innerHTML=\'Your application has been submitted.\'">Submit application</button></section></div>' +
+            '<section id="review" hidden><h3>Review your application</h3><button onclick="fetch(\'/applications\',{method:\'POST\'});wizard.innerHTML=\'Your application has been submitted.\'">Submit application</button></section></div>' +
             UPLOAD_SCRIPT)
     url = fixture_url(tmp_path, site, "resume.html", html)
     ctx = browser.new_context()

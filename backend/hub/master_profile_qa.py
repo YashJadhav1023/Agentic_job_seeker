@@ -896,7 +896,7 @@ def _plain_question(question: str) -> str:
     q = re.sub(r"^willing(?:ness)? to travel\s*(?:\((?:in )?(?:%|percent(?:age)?)\)|,?\s*in (?:%|percent(?:age)?))[?*: ]*$", "Percentage of travel", q, flags=re.I)
     # How many days of the week are on site does not change whether he works on site at all.
     q = re.sub(r"\b(on.?site|hybrid|(?:from|in) (?:the|our) office)(?: for)? (?:\d|one|two|three|four|five)(?: (?:to|-) \d)? days? (?:a|per|each|every) week\b", r"\1", q, flags=re.I)
-    q = re.sub(r"\s*\([^()]*\b\d days?[^()]*\b(?:office|home|wfh|remote|on.?site)\b[^()]*\)(?=[?* ]*$)", "", q, flags=re.I)
+    q = re.sub(r"\s*\((?:(?:\d|one|two|three|four|five|days?|a|per|each|every|week|weekly|in|from|at|the|our|office|home|wfh|remote|on.?site|and|or|rest|remaining|minimum|at least|least|to)\b[\s,;/&+.-]*)+\)(?=[?* ]*$)", "", q, flags=re.I)
     q = re.sub(r"\bmode of work(?:ing)?\b", "work mode", re.sub(r"^(?=(?:open|willing|comfortable|able) (?:to|with)\b)", "Are you ", q, flags=re.I), flags=re.I)
     last = re.split(r"(?<=[.!])\s+(?=[A-Z])", q.strip())[-1]  # "English is essential here. Please rate your level of English:"
     language = re.fullmatch(r"(?:(?:please )?rate |what is )?(?:your )?(?:level of )?([a-z]+) (?:language )?(?:proficiency|fluency)(?: level)?[ ?:*]*", last, re.I)
@@ -1173,6 +1173,7 @@ def _answer_english(
     eligible: list[dict[str, Any]] = []
     candidate = facts({**prof, "applicant": {**(prof.get("applicant") or {}), "master_prompt": mp}})
     import master_profile_facts
+    import question_standing
     candidate["answer_rules"] = master_profile_facts.answer_rules({**prof, "applicant": {**(prof.get("applicant") or {}), "master_prompt": mp}})
     if candidate.get("driving_licence") is None:
         candidate["driving_licence"] = master_profile_facts.parse_master_facts(mp)[0].get("driving_licence")
@@ -1199,7 +1200,7 @@ def _answer_english(
             results[q["id"]] = _abstain(q["id"], "Your saved answer does not fit this field.")  # nothing else is written instead
         elif not mp:
             results[q["id"]] = _abstain(q["id"], "Add your Master Profile Prompt first.")
-        elif not answer_proof.may_ask_model(_asked(q, job_info), q["kind"]):
+        elif not answer_proof.may_ask_model(_asked(q, job_info), q["kind"]) or question_standing.left_open({"label": q["question"], "kind": q["kind"]}, candidate, job_info):
             results[q["id"]] = _abstain(q["id"], "Only you can answer this question.")
         else:
             eligible.append(q)
@@ -1222,7 +1223,8 @@ def _answer_english(
                 eligible.remove(q)
             batches = [eligible[i:i + MAX_BATCH_QUESTIONS] for i in range(0, len(eligible), MAX_BATCH_QUESTIONS)]
             # A provider on his own computer: his text goes to another one only when he chose that himself.
-            primary_only = primary_only or c.get("provider") == "ollama" and not c.get("fallback_provider")
+            chosen = (prof.get("llm") or {}).get("fallback_provider") or c.get("fallback_provider") not in (None, "", llm.DEFAULTS.get("fallback_provider"))
+            primary_only = primary_only or c.get("provider") == "ollama" and not chosen
             room, again = QA_CONTEXT_CHARS, []
             while batches or again:
                 if not batches:

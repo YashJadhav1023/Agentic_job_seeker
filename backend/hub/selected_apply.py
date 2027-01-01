@@ -16,6 +16,7 @@ import os
 from pathlib import Path
 import re
 import signal
+import sqlite3
 import sys
 import threading
 import time
@@ -27,7 +28,7 @@ import core
 import durable
 import naukri_routes
 import services
-from posting_identity import canonical_posting_url, requisition, same_vacancy, vacancy_parts
+from posting_identity import canonical_posting_url, maybe_same_vacancy, requisition, same_vacancy, site_job, vacancy_parts
 
 ACTIVE = ("queued", "running")
 REVIEW_STATES = ("requires_input", "human_check", "login_required", "needs_review", "form_unconfirmed", "failed")
@@ -1218,13 +1219,19 @@ def retry_outlook(db, job: dict, *, task_id: int = 0, profile: dict | None = Non
     reason, extra = job_ineligible_reason(db, job, chosen, config, False, profile=profile, near=near, task_id=task_id)
     pause = extra.get("reason_code") == "platform_pause" or bool(
         reason and active_retry_cooldown(db, method, chosen["target_url"], job=job))
-    if reason and not pause:
-        possible = extra.get("reason_code") == "owner_hold" or not job_ineligible_reason(
-            db, job, chosen, config, False, profile=profile, allow_phone=True, owner_retry=True, near=near, task_id=task_id)[0]
-        return never(reason, possible)
+    if reason and extra.get("reason_code") != "platform_pause":  # what stays when the pause is over
+        beyond, more = job_ineligible_reason(db, job, chosen, config, False, profile=profile, allow_phone=True, owner_retry=True, near=near,
+                                             task_id=task_id)
+        if beyond or not pause:
+            return never(beyond or reason, extra.get("reason_code") == "owner_hold" or not beyond or more.get("reason_code") == "owner_hold")
+    due = ""
     if method == "career":  # what career_apply.eligible() asks of a job nobody selected
-        attempts = db.execute("SELECT COUNT(*) FROM form_attempts WHERE dry=0 AND job_id=?", (job.get("id"),)).fetchone()[0]
-        attempts -= answers_reopened(db, job.get("id")).get(job.get("id"), 0)
+        attempts, last = db.execute("SELECT COUNT(*),MAX(at) FROM form_attempts WHERE dry=0 AND job_id=?", (job.get("id"),)).fetchone()
+        reopened = answers_reopened(db, job.get("id")).get(job.get("id"), 0)
+        attempts -= reopened
+        if attempts > 0 and last:
+            again = datetime.fromisoformat(last) + timedelta(days=int(config.get("career_apply_retry_days", 3)))
+            due = again.strftime("%d %B %Y").lstrip("0") if again > datetime.now(again.tzinfo) else ""
         if not config.get("career_apply", True):
             return never("applying on company sites is switched off.")
         if json.loads(job.get("jd_emails") or "[]"):
@@ -1235,6 +1242,8 @@ def retry_outlook(db, job: dict, *, task_id: int = 0, profile: dict | None = Non
             return never("this link is not a page of the employer.")
     if pause:
         return {"automatic": True, "possible": True, "waiting": True, "text": f"It is tried again later. {reason}"}
+    if due:
+        return {"automatic": True, "possible": True, "waiting": True, "text": f"It is tried again from {due}. Retry starts it now."}
     return {"automatic": True, "possible": True, "text": "It is tried again in the next run."}
 
 
@@ -1306,7 +1315,7 @@ def review_reason(result, method, url):
         site_label = f"this {portals.DISPLAY_NAMES.get(raw_ats.lower(), raw_ats.title())} site" if raw_ats else "this company site"
         elsewhere = result.get("sign_in_site") or "its page"
         if result.get("account_issue") == "signup_in_progress":  # nothing for the owner to do
-            return {**result, "status": "error", "submission_attempted": False, "reason_code": "signup_in_progress",
+            return {**result, "status": "error", "submission_attempted": False, "not_attempted": True, "reason_code": "signup_in_progress",
                     "reason": f"Another application is creating the account on {site_label} right now. This job can be tried again. "
                               f"Nothing was sent. {url}"}
         detail = {
@@ -1325,6 +1334,9 @@ def review_reason(result, method, url):
             "still_signup_form": "The site showed the sign-up form again." + (f' It said: "{result["site_message"]}".' if result.get("site_message") else ""),
             "mail_timeout": "The confirmation mail did not arrive in time. Confirm it, then retry.",
             "sign_in_unavailable": "The site could not sign in at this moment. Try again later.",
+            "wrong_code": "The site did not accept the code that was entered. Retry, and enter the newest code it sends you.",
+            "employer_unknown": "This sign-in page serves several employers and does not say which one it is for, so no saved password was used there. "
+                                "Sign in on the site yourself.",
             "no_password_field": "The sign-in form was not found on this page.",
             "no_signin_link": "The sign-in form was not found on this page.",
         }.get(result.get("account_issue"), "Open the site on your phone to finish signing in.")
@@ -1395,8 +1407,8 @@ def route(job: dict) -> dict:
     external = _web_url(job.get("apply_url"))
     # Old resolver suggestions inferred from a company name or fuzzy title
     # are not evidence of an employer's exact advertised application URL.
-    note = str(job.get("resolve_note") or "")
-    if note and note not in ("verified explicit employer application link", "company careers page advertised by the posting",
+    note = str(job.get("resolve_note") or "").removeprefix("proven: ")
+    if note == str(job.get("resolve_note") or "") and note and note not in ("verified explicit employer application link", "company careers page advertised by the posting",
                              "hosted ATS posting advertised by the board (no preflight API)",
                              "direct apply link from the job board", "already on the company site"):
         external = ""
@@ -1427,6 +1439,7 @@ def _posting_urls(job: dict, target: str) -> set:
             continue
         urls.add(canonical_posting_url(url))
         urls.add(requisition(url))
+        urls.add(site_job(url))
     urls -= {"", None}
     return urls
 
@@ -1553,8 +1566,6 @@ def _same_vacancy_guard(db, job: dict, *, task_id: int = 0, near: _Near | None =
     """Refuse when another copy of the same vacancy already has an application or uncertain attempt."""
     if not job.get("company") or not job.get("title"):
         return None
-    if not (job.get("location") or "").strip() and not (job.get("description") or "").strip():
-        return None
     job_id = job.get("id") or 0
     only, values = _within_rows("j.id", near and near.jobs(job))
     rows = db.execute(
@@ -1574,7 +1585,8 @@ def _same_vacancy_guard(db, job: dict, *, task_id: int = 0, near: _Near | None =
     base = {"submission_attempted": False, "submission_confirmed": False, "filled": 0}
     for row in rows:
         copy = dict(row)
-        if not same_vacancy(job, copy):
+        surely = same_vacancy(job, copy)
+        if not surely and not maybe_same_vacancy(job, copy):
             continue
         result = _parse_task_result(copy.get("task_result"))
         confirmed = copy["status"] == "applied" or copy["task_state"] in ("applied", "already_applied")
@@ -1591,10 +1603,24 @@ def _same_vacancy_guard(db, job: dict, *, task_id: int = 0, near: _Near | None =
             return {
                 **base,
                 **extra,
-                "status": "unresolved" if uncertain and not confirmed else "already_applied",
-                "reason": f"Another copy of this posting (job {copy['id']}) already has an application or an uncertain attempt.",
+                "status": "already_applied" if confirmed and surely else "unresolved",
+                "reason": f"Another copy of this posting (job {copy['id']}) already has an application or an uncertain attempt." if surely
+                else NO_PLACE.format(id=copy["id"]),
             }
     return None
+
+
+NO_PLACE = ("Job {id} has the same company and title and already has an application or an uncertain attempt. One of the two names no "
+            "place, so this may be the same job. Nothing was sent. If it is another job, apply on the site yourself.")
+
+
+def _held(db, job: dict) -> list[int]:
+    """The jobs whose answer he took back and that are this very vacancy, on whatever board: none of them starts by itself."""
+    ids = [int(r[0].rsplit(":", 1)[-1]) for r in db.execute("SELECT key FROM kv WHERE key LIKE 'owner_hold:%'")]
+    if not ids or job.get("id") in ids and len(ids) == 1:
+        return ids
+    rows = db.execute("SELECT id,company,title,location,description FROM jobs WHERE id IN (SELECT value FROM json_each(?))", (json.dumps(ids),))
+    return [r["id"] for r in rows if r["id"] == job.get("id") or same_vacancy(job, dict(r)) or maybe_same_vacancy(job, dict(r))]
 
 
 def _active_vacancy_copy(db, job: dict, *, task_id: int = 0, earlier_than: int = 0, near: _Near | None = None) -> dict | None:
@@ -1639,7 +1665,7 @@ def _submission_guard(db, job: dict, target: str, *, task_id: int = 0, near: _Ne
                     "reason": f"An earlier attempt for this employer posting has an uncertain outcome. Review job #{row['job_id']} before starting another application."}
     if job.get("status") in ("form_unconfirmed", "form_submitted") or any(row["status"] == "unconfirmed" for row in history):
         return {**base, "status": "unresolved", "reason": "An earlier submission is unconfirmed. Check its outcome before starting another application."}
-    if durable.held_for_owner(db, job.get("id")):  # he took an answer back: only his own Apply or Retry starts this job
+    if _held(db, job):  # he took an answer back: only his own Apply or Retry starts this job
         return {**base, "status": "cancelled", "reason_code": "owner_hold", "reason": durable.HOLD_REASON}
     return _same_vacancy_guard(db, job, task_id=task_id, near=near)
 
@@ -2017,6 +2043,11 @@ CONTINUE_LIMIT = 3  # runs that may die on one selected job in a day before it w
 CONTINUE_PAUSE_SEC = 1800
 
 
+def limited_jobs(started: dict) -> list[int]:
+    """The jobs enqueue() refused only because a limit is used up: later they may start."""
+    return [s["job_id"] for s in started.get("skipped") or [] if "limit" in str(s.get("reason")) or "daily cap" in str(s.get("reason"))]
+
+
 def continue_selected(profile: dict, now=time.time) -> dict:
     """Go on with the jobs the owner selected whose run died before they were opened, in his order. STOP, Skip, every limit
     and every duplicate check apply as for a new selection; an attempt that may have been sent is never in this list."""
@@ -2043,7 +2074,7 @@ def continue_selected(profile: dict, now=time.time) -> dict:
         return {}
     out = enqueue(profile, ids, False)
     accepted = {r["job_id"] for r in out.get("routes") or []}
-    waits = {s["job_id"] for s in out.get("skipped") or [] if "limit" in str(s.get("reason")) or "daily cap" in str(s.get("reason"))}
+    waits = set(limited_jobs(out))
     refused = {s["job_id"] for s in out.get("skipped") or []} - waits
     if waits or not accepted and not refused:  # a limit or a pause: later, not every minute
         core.kv_set("continue_selected:after", now() + CONTINUE_PAUSE_SEC)
@@ -2082,6 +2113,9 @@ def enqueue(profile: dict, ids: list[int], dry: bool, fresh_preview: bool = Fals
         return {"error": "Applications are paused. Resume them before starting another run."}
     if not Path((profile.get("applicant") or {}).get("resume_path") or "__missing_resume__").is_file():
         return {"error": "Upload your resume before preparing applications."}
+    import resume
+    if why := resume.problem(profile["applicant"]["resume_path"]):
+        return {"error": f"Your saved resume {why}. Upload it again before applying."}
     if not dry:
         allowed, reason = core.live_apply_allowed(profile)
         if not allowed:
@@ -2116,11 +2150,14 @@ def enqueue(profile: dict, ids: list[int], dry: bool, fresh_preview: bool = Fals
         unknown = [i for i in ids if i not in records]
         if unknown:
             return {"error": "Some selected jobs no longer exist.", "unknown_job_ids": unknown}
-        if (by_owner or owner_retry) and not dry:
-            durable.release_hold(db, ids)
+        waiting: dict[int, list] = {}  # what he took back and starts again now; it goes on waiting when the job is not started
         for jid in ids:
             job = records[jid]
             reason = ""
+            if (by_owner or owner_retry) and not dry and (held := _held(db, job)):
+                waiting[jid] = [tuple(r) for r in db.execute("SELECT key,value FROM kv WHERE key IN (SELECT value FROM json_each(?))",
+                                                             (json.dumps([f"owner_hold:{h}" for h in held]),))]
+                durable.release_hold(db, held)
             if job.get("status") == "skip" and status_before.get(jid) != "skip":
                 skipped.append({"job_id": jid, "reason": "This job was skipped while the run was being prepared."})
                 continue
@@ -2167,6 +2204,9 @@ def enqueue(profile: dict, ids: list[int], dry: bool, fresh_preview: bool = Fals
             routes.append(chosen)
             lane_routes.setdefault(lane, []).append(chosen)
             counts[chosen["application_method"]] += 1
+            waiting.pop(jid, None)
+        for rows in waiting.values():
+            db.executemany("INSERT OR REPLACE INTO kv(key,value) VALUES(?,?)", rows)
     if not routes:
         out = {"error": "None of the selected jobs is ready for a new application run.", "jobs": 0, "skipped": skipped}
         if not dry and remaining == 0 and hit_daily_cap:
@@ -2382,8 +2422,14 @@ def old_tap(db, job_id: int) -> dict | None:
         task["previous_status"] if task["previous_status"] not in ("queued", "running", "form_unconfirmed") else "scored")
     row = db.execute("SELECT platform,title,company,location,status,at FROM applications WHERE url=?", (url,)).fetchone()
     shown = dict(row) if row else None
+    # A practice run may be the last attempt while an older real one is still open: the record belongs to that one.
+    older = [r for r in db.execute("SELECT state,result FROM application_tasks WHERE job_id=? AND dry_run=0 AND id<>?", (job_id, task["id"]))
+             if r["state"] in ("form_unconfirmed", "applied", "already_applied") or _parse_task_result(r["result"]).get("submission_attempted") is True
+             or isinstance(_parse_task_result(r["result"]).get("previous_outcome"), dict)]
     open_row = {"platform": task["method"], "title": job["title"], "company": job["company"], "location": job["location"],
-                "at": task["created_at"], **(shown or {}), "status": "unconfirmed"} if maybe and not task["dry_run"] else None
+                "at": task["created_at"], **(shown or {}), "status": "unconfirmed"} if maybe and not task["dry_run"] or shown and older else None
+    if shown and shown["status"] == "applied" and (result.get("reviewed_by") == "user" or str(shown["at"] or "") < str(at or "")):
+        open_row = shown  # it was recorded as applied before his answer, which changed nothing about it
     changed["jobs"] = {str(job_id): [{"status": status, "reason": str(before.get("reason") or "")[:300]},
                                      {"status": job_after, "reason": job["reason"]}]}
     changed["application_tasks"] = {str(task["id"]): [
@@ -2482,7 +2528,7 @@ def _say_what_waits(jobs: list[dict], latest: dict) -> None:
             if job.get("status") == "applied" or task and task["state"] in ("applied", "already_applied", "reviewed_not_submitted"):
                 if offer := _undo_offer(db, job["id"]):
                     job["undo"] = offer
-            elif job.get("status") in STILL_WANTED and durable.held_for_owner(db, job["id"]):
+            elif job.get("status") in STILL_WANTED and _held(db, job):
                 job["waiting_for"] = {"kind": "your_choice", "text": durable.HOLD_REASON}
             if task and '"stopped"' in (task["result"] or "") and (note := _parse_task_result(task["result"]).get("stopped")):
                 job["stopped"] = note
@@ -2837,7 +2883,8 @@ def answers_given(run_id: str, since: float, job: dict) -> dict:
     with attention._db() as c:
         rows = [dict(r) for r in c.execute("SELECT * FROM attention WHERE run_id=? AND created>=? AND (status='done' OR late_answered=1)",
                                            (str(run_id), since - 1))]
-    rows = [r for r in rows if str(r["job"] or "").strip() in ("", label, str(job.get("title") or "").strip())]
+    rows = [r for r in rows if r["kind"] in attention.VALUE_KINDS and (r["qtype"] or "") != "captcha"  # a sign-in or a human check is no answer
+            and str(r["job"] or "").strip() in ("", label, str(job.get("title") or "").strip())]
     return {"answered": len(rows), "kept": not any(attention._owner_only(r) for r in rows)}
 
 
@@ -3060,16 +3107,21 @@ def run(task_id: str, *, profile: dict | None = None, execute=None, emit=print, 
                     result = {"status": "unresolved", "reason": reason}
                 else:
                     max_total = core.apply_limits(profile)[0]
-                    with _cap_guard():
-                        core.sync_applications()
-                        with core.db() as db:
-                            used, _ = _cap_usage(db, exclude_run_id=this_run_id, exclude_batch_id=task_id)
-                            if used >= max_total:
-                                db.execute(
-                                    "UPDATE application_tasks SET state='cancelled',updated_at=? WHERE id=? AND state='running'",
-                                    (core.now_iso(), task["id"]),
-                                )
-                                result = {"status": "cancelled", "reason": "The daily application cap has been reached."}
+                    try:
+                        with _cap_guard():
+                            core.sync_applications()
+                            with core.db() as db:
+                                used, _ = _cap_usage(db, exclude_run_id=this_run_id, exclude_batch_id=task_id)
+                                if used >= max_total:
+                                    db.execute(
+                                        "UPDATE application_tasks SET state='cancelled',updated_at=? WHERE id=? AND state='running'",
+                                        (core.now_iso(), task["id"]),
+                                    )
+                                    result = {"status": "cancelled", "reason": "The daily application cap has been reached."}
+                    except (TimeoutError, sqlite3.OperationalError):  # another process holds it: this job waits, the others go on
+                        result = {"status": "cancelled", "reason_code": "limit_check_busy", "submission_attempted": False,
+                                  "submission_confirmed": False, "continue": bool(task.get("by_owner")),
+                                  "reason": "The daily limit could not be checked just now, so this job was not opened. Nothing was sent."}
             if result is None:
                 # Another serialized worker may have recorded an outcome while
                 # this batch was waiting, or while pacing between selected jobs.

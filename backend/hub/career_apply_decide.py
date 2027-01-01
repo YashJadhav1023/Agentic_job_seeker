@@ -119,10 +119,41 @@ def fold(s) -> str:
     """Accent-, case- and punctuation-insensitive form of an option or answer: 'États-Unis d’Amérique' -> 'etats unis d amerique'."""
     s = unicodedata.normalize("NFKD", _unmojibake(str(s or "")))
     s = "".join(c for c in s if not unicodedata.combining(c)).casefold()
-    return re.sub(r"[^a-z0-9+]+", " ", s).strip()
+    return re.sub(r"[^a-z0-9+#]+", " ", re.sub(r"(?<![a-z])#", " ", s)).strip()  # "C#" is not "C"; the sign of "#4711" says nothing
+
+
+_LETTER_SIGNS = re.compile(r"(?<![^\W_])([a-z]{1,3})([+#]{1,2}|-)(?![^\W_])", re.I)
+_COMPARED = re.compile(r"([<>\u2264\u2265])\s*=?\s*(?=\d)")
+
+
+def _signs_differ(answer: str, option: str) -> bool:
+    """"C#" is not "C", "A-" is not "A" and "< 5 years" is not "> 5 years"."""
+    def signs(text):
+        return {(m[1].lower(), m[2]) for m in _LETTER_SIGNS.finditer(text)}
+    his, theirs = signs(answer), signs(option)
+    if his - theirs or any(re.search(rf"(?<![^\W_]){re.escape(word)}(?![^\W_+#-])", answer, re.I) is not None for word, _ in theirs - his):
+        return True
+    way = [{"<" if m[1] in "<\u2264" else ">" for m in _COMPARED.finditer(text)} for text in (answer, option)]
+    return bool(way[0]) and bool(way[1]) and way[0] != way[1]
+
+
+_PLAIN_TAIL = re.compile(r"(?:i|we)? ?(?:am|do|have|can|could|will|would|did|was|need|want|agree|accept|consent|confirm|understand|require|don ?t|haven ?t|can ?t|won ?t)\b", re.I)
+_CONDITION_RX = re.compile(r"\b(?:but|only|if|unless|except|until|when|after|before|because|since|though|however|sometimes|occasionally|partly|partially|provided|depend\w*|with|for|from|within|in|as)\b", re.I)
+
+
+def _adds_nothing(tail: str) -> bool:
+    """What stands behind the Yes or No of an option: "I can attend" repeats it, "but only online" and "I failed the exam" say more."""
+    tail = tail.strip(" ,.;:!()-\u2013\u2014")
+    return not tail or bool(_PLAIN_TAIL.match(tail)) and not _CONDITION_RX.search(tail)
 
 
 def match_option(options: list, answer: str):
+    """The option of _match_option, unless a sign that carries meaning differs."""
+    i = _match_option(options, answer)
+    return None if i is None or _signs_differ(str(answer or ""), str(options[i].get("text") or "")) else i
+
+
+def _match_option(options: list, answer: str):
     """The one option that says the same as a saved or typed answer, or None (never a guess, never the first of several):
     '+91'/'91' -> 'Inde (+91)', 'India' -> 'Inde', "Bachelor's degree" -> 'Bachelor'; accents and mojibake are ignored."""
     answer = str(answer or "").strip()
@@ -160,7 +191,9 @@ def match_option(options: list, answer: str):
     if not re.search(r"[^\W\d_]", word):
         return None  # "5" is not "1-5": a number belongs to a range only by its unit
     i = one(lambda t: re.match(re.escape(word) + r"(?: |,|-)", t) is not None)  # two that start alike do not say which
-    if i is not None or word in ("yes", "no"):
+    if word in ("yes", "no"):
+        return i if i is not None and _adds_nothing(texts[i][len(word):]) else None
+    if i is not None:
         return i
     if any(re.match(re.escape(word) + r"(?: |,|-)", t) for t in texts.values()):
         return None
@@ -366,11 +399,48 @@ def decide(d: dict, F: dict, job: dict, ask=None) -> tuple:
             return ("skip", None, "captcha answered by owner")
         return ("unresolved", None, "captcha requires owner input")
     F = _with_saved_skills(F)
+    d = _country_of_the_phone(d, F)
     if (pair := _years_and_months(d)) is not None:
         return reconcile(d, _one_of_two_boxes(d, *pair, F, job), F, job)
+    if (piece := _piece_of_the_pay(d, F, job)) is not None:
+        return reconcile(d, piece, F, job)
+    if (entry := _this_posting(d, job)) is not None:
+        return entry
     empty = _emptied(d)
     if d.get("kind") not in ("text", "textarea", "radio", "select", "tel"):
         return reconcile(d, _decide(empty, F, job, ask), F, job)
+    out = _behind_the_printed_start(d, _decide_text(d, empty, F, job, ask))
+    return reconcile(d, (out[0], _dated(d.get("label", ""), out[1]), out[2]) if out[0] == "fill" else out, F, job)
+
+
+_WHICH_JOB_RX = re.compile(r"^(?:job |position )?(?:position|role|job|vacancy|opening)(?: title)?$|\b(?:position|role|job|vacancy|opening)\b.{0,30}\b(?:apply|applying|applied|application)\b|\b(?:apply|applying) (?:for|as)\b(?!.*\b(?:office|location|city|visa)\b)", re.I)
+_WHICH_OFFICE_RX = re.compile(r"\b(?:office|location|site|city|branch)\b.{0,30}\b(?:apply|applying|applied|application)\b|\b(?:apply|applying) (?:for|to|at|in)\b.{0,20}\b(?:office|location|site|city|branch)\b", re.I)
+
+
+def _this_posting(d: dict, job: dict) -> tuple | None:
+    """A list that asks which job, or which office, he applies for: the chosen job answers it when exactly one entry is it."""
+    options = d.get("options") or []
+    label = str(d.get("label") or "").split("|")[0].strip(" *:")
+    if d.get("kind") not in ("select", "radio") or d.get("multi") or len(options) < 2 or re.search(r"\b(?:current|previous|last|past|desired|other|also|already|before)\b", label, re.I):
+        return None
+    texts = [str(o.get("text") or "") for o in options]
+    if _WHICH_OFFICE_RX.search(label):
+        import career_resolve
+        here = [p for p in career_resolve._places(str(job.get("location") or "")) if p[-1].isupper()]
+        hits = [i for i, t in enumerate(texts) if here and len(here) == 1 and not options[i].get("placeholder") and re.match(rf"\W*{re.escape(here[0][0])}\b", " ".join(career_resolve._places(t)[:1] and career_resolve._places(t)[0]), re.I)
+                and career_resolve._locations_match(str(job.get("location")), t)]
+    elif _WHICH_JOB_RX.search(label):
+        import career_apply_browser as cb
+        import posting_page
+        hits = [i for i, t in enumerate(texts) if posting_page.names_title(t, job) and cb._title_key(t) in cb._title_keys(job)]
+    else:
+        return None
+    if len(hits) != 1:
+        return None
+    return ("select" if d["kind"] == "select" else "choose", hits[0], "the chosen job")
+
+
+def _decide_text(d: dict, empty: dict, F: dict, job: dict, ask) -> tuple:
     # The rules that keep consent, authorization and similar questions away from a model know English words only.
     foreign = _foreign(d, job)
     out = _decide(empty, F, job, None if foreign else ask)
@@ -383,7 +453,76 @@ def decide(d: dict, F: dict, job: dict, ask=None) -> tuple:
         out = again if again[0] != "unresolved" else out
     if out[0] == "fill" and foreign and out[1] in ("Yes", "No") and out[2] != "saved answer":
         out = _in_form_language(d, out, job)
-    return reconcile(d, (out[0], _dated(d.get("label", ""), out[1]), out[2]) if out[0] == "fill" else out, F, job)
+    return out
+
+
+def _behind_the_printed_start(d: dict, out: tuple) -> tuple:
+    """"linkedin.com/in/" stands before the box: only the rest of his address goes in, never the whole address behind it."""
+    if out[0] != "fill" or not qm.ADDRESS_START.fullmatch(start := qm.clean(d.get("unit"))):
+        return out
+    rest = qm.after_printed_start(start, out[1])
+    return (out[0], rest, out[2]) if rest else _open(d, f"your address does not begin with {start}")
+
+
+_PHONE_COUNTRY_RX = re.compile(r"(?:phone |mobile )?(?:country|country ?/ ?region|region)(?: ?/ ?territory)?")
+
+
+def _country_of_the_phone(d: dict, F: dict) -> dict:
+    """"Country" on the list beside a phone number asks for the code of the number. A list without codes takes the country by
+    its name, when the number is one of his own country."""
+    if _role_of(d) != "code" or not d.get("options") or not _PHONE_COUNTRY_RX.fullmatch(norm(qm.without_counter(d.get("label"))).split("|")[0].strip(" *:")):
+        return d
+    if any(re.search(r"\+\s*\d", str(o.get("text") or "")) for o in d["options"]):
+        return dict(d, label="Phone country code", question="Phone country code")
+    from locale_options import calling_code
+    home = calling_code("", F.get("country"))
+    return dict(d, parts=[]) if home and calling_code(F.get("phone"), F.get("country")) == home else d
+
+
+_PAY_PIECE_RX = re.compile(r"\s*\((?:in )?(crores?|lakhs?|lacs?|thousands?)(?: beyond the full (crores?|lakhs?|lacs?))?\)\s*$", re.I)
+_PAY_SIZE = {"crore": 10**7, "lakh": 10**5, "lac": 10**5, "thousand": 10**3}
+
+
+def _piece_of_the_pay(d: dict, F: dict, job: dict) -> tuple | None:
+    """One of two boxes that take one amount together: 6,50,000 is "6" under Lakhs and "50" under Thousands. None for any other box."""
+    label = str(d.get("label") or "").split("|")[0].strip()
+    m = _PAY_PIECE_RX.search(label)
+    base = label[:m.start()] if m else ""
+    if not base or not m[2] and not any((p := _PAY_PIECE_RX.search(str(x))) and p[2] and fold(str(x)[:p.start()]) == fold(base) for x in d.get("peers") or []):
+        return None
+    if qm._job_country(job) in ("PK", "BD", "NP", "LK"):  # lakhs of another money
+        return _open(d, "the currency of this amount is not named")
+    a = qm.understand({"label": base, "kind": "text", "unit": "INR"}, job)
+    own = _typed_here(d, F) or form_qa_saved(F, d, job)
+    if own:
+        return _said(dict(d, unit=""), replace(a, wants="number", unit=""), own, "saved answer", F) or _open(d, "your saved answer does not fit this field", a)
+    whole = {**{k: d.get(k) for k in ("section", "entry", "parent") if d.get(k)}, "label": base, "kind": "text", "unit": "INR", "required": True}
+    if fold(str(whole.get("section") or "")) == fold(base):
+        whole.pop("section")
+    said = _decide(_tidy(whole), F, job) if a.wants == "money" else ("unresolved", None, "")
+    size, above = (_PAY_SIZE[x.lower().rstrip("s")] if x else None for x in m.groups())
+    amount = number(said[1], 10**10) if said[0] == "fill" else None
+    left = None if amount is None else amount % above if above else amount
+    if left is None or above and left % size:
+        return _open(d, "this part of the amount is not in the profile", a)
+    value = str(int(left // size))
+    if not d.get("options"):
+        return ("fill", value, said[2])
+    hits = [i for i, o in enumerate(d["options"]) if not o.get("placeholder") and re.fullmatch(rf"0*{value}(?: (?:crores?|lakhs?|lacs?|thousands?))?", fold(o.get("text")))]
+    return _put(d, hits[0], said[2]) if len(hits) == 1 else _open(d, "no choice is exactly this number", a)
+
+
+_DIGITS_RX = re.compile(r"digits (\d+)-(\d+) of (\d+)")
+
+
+def _digits(role: str, text) -> str | None:
+    """The signs of an answer that one of several short boxes takes ("digits 4-6 of 10"). None when the answer has another length,
+    and for a date: nobody said which box is the day."""
+    if qm._date(text) or re.search(r"\d[-./ ]\d{1,2}[-./ ]\d{4}\b|\b\d{4}[-./ ]\d{1,2}[-./ ]\d{1,2}\b", str(text or "")):
+        return None
+    first, last, length = (int(x) for x in _DIGITS_RX.fullmatch(role).groups())
+    whole = [re.sub(r"[\s().\-/]", "", x or "") for x in (str(text or ""), qm._national(str(text or "")))]
+    return next((x[first - 1:last] for x in whole if len(x) == length and x.isalnum()), None)
 
 
 _LEFT_OVER_RX = re.compile(r"\s*\(months beyond the full years\).*", re.I | re.S)  # how the page reader names the second box
@@ -441,7 +580,9 @@ def _tidy(d: dict) -> dict:
         if len(near) == 1:
             whole, d = near[0], dict(d, section=" / ".join(str(d.get("section") or "").split(" / ")[:-1]) if role in ("code", "number") else d.get("section") or "", hint="", unit="", format="",
                                      label=str(d.get("label") or "").split("|")[0], peers=[p for p in d.get("peers") or [] if not _PART_LABEL_RX.fullmatch(norm(str(p)).strip(" *:"))])
-    if role and whole and norm(whole).strip(" *:") != norm(str(d.get("label") or "")).strip(" *:") and _PART_LABEL_RX.fullmatch(norm(str(d.get("label") or "")).strip(" *:")):
+    if _DIGITS_RX.fullmatch(role) and whole:  # three short boxes under "Mobile number": one question
+        d = dict(d, label=whole, whole=True, section="" if norm(str(d.get("section") or "")).strip(" *:") == norm(whole).strip(" *:") else d.get("section") or "")
+    elif role and whole and norm(whole).strip(" *:") != (piece := norm(str(d.get("label") or "").split("|")[0]).strip(" *:")) and _PART_LABEL_RX.fullmatch(piece):
         same = norm(whole).strip(" *:")  # "DD", "MM" and "YYYY" under "Earliest start date": one question in several boxes
         d = dict(d, label=whole, whole=True, peers=[p for p in d.get("peers") or [] if norm(str(p)).strip(" *:") != same],
                  section="" if norm(str(d.get("section") or "")).strip(" *:") == same else d.get("section") or "")
@@ -454,11 +595,11 @@ def _tidy(d: dict) -> dict:
                            else "Preferred work location" if not others and _WORK_WISH_RX.fullmatch(norm(str(p)).strip(" *:?\u2731")) else p
                            for p in d["peers"] if not _OF_THE_PHONE_RX.search(norm(str(p)).strip(" *:?\u2731"))])
     shown, sign, note = str(d.get("label") or "").partition("|")
-    if (bare := qm.bare_label(shown)) != qm.clean(shown):  # "EmailRequired", "Phone Required"
+    if (bare := qm.bare_label(shown)) != qm.clean(shown):  # "EmailRequired", "Phone Required", "Q3. Phone"
         d = dict(d, label=f"{bare} {sign}{note}".strip(), twice=d["label"])
     twice = re.fullmatch(r"(.{3,}?)[\s*:]*\1[\s*:]*", str(d.get("label") or "").strip())
     if twice:  # the visible label and its copy for screen readers: "Email address Email address"
-        d = dict(d, label=twice[1], twice=d["label"])
+        d = dict(d, label=twice[1], twice=d.get("twice") or d["label"])
     if d.get("section"):
         parts = [p for p in str(d["section"]).split(" / ") if not _OWN_PAGE_RX.fullmatch(qm.clean(p).casefold())]
         d = dict(d, section=" / ".join(parts))
@@ -599,8 +740,8 @@ def _typed_here(d: dict, F: dict) -> str:
     again under another heading: a question that means the same under every heading keeps its reply."""
     group = d.get("kind") == "checkbox" and (d.get("group") or "").strip()
     chosen = (F.get("_group_answers") or {}).get((group, _checkbox_option_text(d))) if group else None
-    here = F.get("_only_here") or {}
-    return str(chosen or here.get(_once_key(d)) or here.get(_anywhere_key(d)) or "")
+    here, box = F.get("_only_here") or {}, _once_key(d)
+    return str(chosen or box[-1] and here.get(box) or (anywhere := _anywhere_key(d)) and here.get(anywhere) or "")
 
 
 def _for_this_form_only(d: dict, job: dict) -> bool:
@@ -656,6 +797,7 @@ def _answered(d: dict, F: dict, job: dict, ask=None) -> tuple:
     if ruled and ruled.rule in F.get("asked_each_time", ()):  # "ask me" in his profile: a reply to another employer decides nothing here
         return _standing(d, ruled, F, job) or _open(d, "you want to be asked about this every time", a)
     ruled = ruled if own is None else None
+    undecided = own is None and question_standing.left_open(d, F, job)  # in known words or not: no reply to another employer, no model
     if ruled and (settled := _standing(d, ruled, F, job)) is not None:
         return settled
     ask = None if ruled else ask  # what he has not decided is asked; a model may not decide it for him
@@ -666,13 +808,15 @@ def _answered(d: dict, F: dict, job: dict, ask=None) -> tuple:
         return _open(d, "saved answer declined this required consent" if consent else "your saved answer does not fit this field", a)
     if consent:
         # "Are you subject to a non-compete agreement?" is a question all the same: his answer to it in other words counts.
-        if kind != "checkbox" and (same := _from_other_words(d, a, it, F, job)) is not None:
+        if kind != "checkbox" and (same := _from_other_words(d, a, it, F, job, here=undecided)) is not None:
             return same
         return _consent(d, it, F, job, a)
     if kind == "unknown" or a.shape in ("placeholder", "ai_instruction", "instruction"):
         return _open(d, "this field can not be read safely", a)
     if (known := _from_profile(d, a, F, job)) is not None:
         return known
+    if undecided:
+        return _from_other_words(d, a, it, F, job, here=True) or _open(d, "you want to be asked about this every time", a)
     if (same := _from_other_words(d, a, it, F, job, ask)) is not None:
         return same
     if (role := _from_role(d, a, F)) is not None:
@@ -716,6 +860,8 @@ def _told_this_employer(ruled, job: dict) -> tuple[tuple[str, str] | None, set]:
         there = str(row["scope"] or "")
         if "@" in there and there != form_qa.scope_for(row["question"], company, place):
             continue  # office days in another country
+        if form_qa._other_office(row, place) or ruled.rule == "office_days_in_my_cities" and question_standing._places({"location": row["location"]}) != question_standing._places(job):
+            continue  # ... or in another city
         same = question_standing.read({"label": row["question"], "kind": "radio", "options": [{"text": "Yes"}, {"text": "No"}]}, job)
         if same and question_standing.alike(same, ruled, job):
             return (str(row["answer"]), row["question"]), near
@@ -764,9 +910,16 @@ def _in_asked_unit(answer: str, asked: str, a, job: dict) -> str | None:
     return qm._amount(converted) if qm._two_decimals(converted) else None
 
 
+def _letters(text) -> str:
+    """Every letter and digit of every alphabet, without case and punctuation. fold() keeps a-z only: all Japanese or Arabic labels
+    would be one and the same."""
+    return " ".join("".join(c if c in "+#" or unicodedata.category(c)[0] in "LMN" else " " for c in qm.clean(text).casefold()).split())
+
+
 def _once_key(d: dict) -> tuple:
-    """This box among the boxes of the form, for an answer that is not kept after it."""
-    return tuple(fold(str(d.get(k) or "")) for k in ("section", "entry", "parent", "label"))
+    """This box among the boxes of the form, for an answer that is not kept after it. The last part is what the box is called on
+    the page, with its number in the list; "" when nothing names it: such a box shares its answer with no other."""
+    return (*(_letters(d.get(k)) for k in ("section", "entry", "parent")), next((k for x in (d.get("twice"), d.get("label"), d.get("name")) if (k := _letters(x) or qm.clean(x))), ""))
 
 
 def _anywhere_key(d: dict) -> tuple | None:
@@ -774,7 +927,9 @@ def _anywhere_key(d: dict) -> tuple | None:
     import form_qa
     if d.get("kind") == "checkbox" or qm.always_asked(qm.understand({"label": d.get("label") or "", "kind": "text"})) or form_qa.place(d, {})[1]:
         return None
-    return "anywhere", fold(str(d.get("label") or "")), fold(str(d.get("unit") or "")), tuple(norm(o.get("text")) for o in d.get("options") or [])
+    if not (label := _letters(d.get("twice") or d.get("label"))):
+        return None
+    return "anywhere", label, *(_letters(d.get(k)) for k in ("unit", "hint", "placeholder", "type", "pattern")), tuple(norm(o.get("text")) for o in d.get("options") or [])
 
 
 def _said(d: dict, a, answer, note: str, F: dict | None = None) -> tuple | None:
@@ -783,8 +938,13 @@ def _said(d: dict, a, answer, note: str, F: dict | None = None) -> tuple | None:
     opts, kind = d.get("options") or [], d.get("kind")
     if not answer:
         return None
-    if d.get("whole"):  # his answer to the whole question, in the box for one part of it
-        day, role = qm._date(answer), _role_of(d)
+    # His answer to the whole question, in the box for one part of it. A whole date never goes into the box for the day.
+    if d.get("whole") or _role_of(d) in ("day", "month", "year") and qm._date(answer):
+        day, role = qm._date(answer) or qm._date(f"{answer}-01"), _role_of(d)  # "2024-05" for a month and a year
+        if _DIGITS_RX.fullmatch(role):
+            return ("fill", part, note) if (part := _digits(role, answer)) else None
+        if len(answer) < 8 and any(p.get("role") == "day" for p in d.get("parts") or []):
+            return None
         if day is None or role not in ("day", "month", "year"):
             return None
         part = str(day.year) if role == "year" else f"{getattr(day, role):02d}"
@@ -880,8 +1040,9 @@ def _pay_he_wrote(d: dict, F: dict, job: dict) -> tuple | None:
     import master_profile_facts
     if d.get("options") or d.get("kind") not in ("text", "textarea") or d.get("type") not in (None, "", "text", "textarea", "number") or _role_of(d):
         return None
-    label = str(d.get("label") or "").split("|")[0]
-    text = master_profile_facts.pay_answer(f"{label} ({d['unit']})" if d.get("unit") else label, F, job, kind="number" if _digits_only(d) else "text")
+    label, _, beside = str(d.get("label") or "").partition("|")
+    text = master_profile_facts.pay_answer(f"{label.strip()} ({d['unit']})" if d.get("unit") else label.strip(), F, job, kind="number" if _digits_only(d) else "text",
+                                           hint=" ".join(str(x) for x in (beside, d.get("hint"), d.get("placeholder"), d.get("description")) if x))
     return ("fill", text, "expected pay with its currency") if text and (not _maxlength(d) or len(text) <= _maxlength(d)) else None
 
 
@@ -1080,6 +1241,9 @@ def _phone_wording(d: dict, label: str) -> str:
 
 def _shown_as(d: dict, a, fact, note: str) -> tuple | None:
     role = _role_of(d)
+    if _DIGITS_RX.fullmatch(role):
+        part = _digits(role, qm.render(dict(d, parts=[], maxlength=0), a, fact)) if a.wants != "date" and fact.type != "date" else None
+        return ("fill", part, note) if part else None
     if role and a.topic != "phone_code":  # (a box called "Country code" says itself which part it is) one question with several controls: each gets its own part, and only when every part is known
         whole = qm.render(dict(d, options=[]), a, fact)
         part = whole.get(role) if isinstance(whole, dict) else None
@@ -1207,8 +1371,8 @@ def _other_relation(one: str, other: str) -> bool:
     return bool(a and b) and a[2] == b[2] and a[1] != b[1]
 
 
-def _from_other_words(d: dict, a, it, F: dict, job: dict, ask=None) -> tuple | None:
-    """His saved answer to the same question in other words, also from another form."""
+def _from_other_words(d: dict, a, it, F: dict, job: dict, ask=None, here: bool = False) -> tuple | None:
+    """His saved answer to the same question in other words, also from another form. here: only what he told this employer."""
     import form_qa
     label, opts = str(d.get("label") or ""), d.get("options") or []
     question, context = form_qa.place(d, job)
@@ -1221,7 +1385,10 @@ def _from_other_words(d: dict, a, it, F: dict, job: dict, ask=None) -> tuple | N
                                        location=job.get("location", ""), context=context, **({"allow_model": True} if ask is not None else {}))
     if found and _other_relation(label, found[1]) and qm.same_question(dict(d, value=""), found[1], job) != "same":
         found = None
-    found = found or _from_his_life(d, a, job)
+    if found and here and (form_qa._hidden_employer(str(job.get("company") or "")) or not any(
+            r["question"] == found[1] and form_qa.key(r["company"]) == form_qa.key(job.get("company") or "") and str(r["answer"]) == str(found[0]) for r in form_qa._saved_rows())):
+        found = None
+    found = found or None if here else found or _from_his_life(d, a, job)
     if not found or a.wants == "money" and opts:
         return None
     if _outdated(found[0], a, d):
@@ -1719,7 +1886,8 @@ def _ask_missing(descs: list, F: dict, job: dict, ask_user, budget: dict, ask=No
             continue  # an unreadable form key (e.g. Lever cards[<uuid>][field0]) is never asked: manual review instead
         if group and form_qa.key(group) == form_qa.key(label):
             group = ""
-        opts = (["Yes", "No"] if d["kind"] == "checkbox" else
+        whole = bool(d.get("whole")) and {p.get("role") for p in d.get("parts") or []} <= {"day", "month", "year"}  # three lists for one date: asked once, for the whole date
+        opts = [] if whole else (["Yes", "No"] if d["kind"] == "checkbox" else
                 [o.get("text", "") for o in d.get("options") or [] if not o.get("placeholder")])
         context = form_qa.place(d, job)[1]
         twin = (F_plan.get("_twin_boxes") or {}).get(d.get("i"))
@@ -1740,6 +1908,8 @@ def _ask_missing(descs: list, F: dict, job: dict, ask_user, budget: dict, ask=No
             shown = f"{group} — {label}" if group and asked == label else asked
             if twin:
                 shown += f" (box {twin[1]} with this label)"
+        if whole:
+            shown += " (YYYY-MM-DD)" if any(p.get("role") == "day" for p in d["parts"]) else " (YYYY-MM)"
         unit = qm.clean(d.get("unit"))
         if unit and not skill and fold(unit) not in fold(shown).split() and qm.understand(d, job).wants in ("money", "duration"):
             shown += f" (in {unit})"  # a bare number is only right for the unit printed beside the box
@@ -1758,11 +1928,11 @@ def _ask_missing(descs: list, F: dict, job: dict, ask_user, budget: dict, ask=No
         # saved against them, not against the display prompt.
         is_chip_list = d.get("widget") == "chip_list"
         meta = ({"key": f"Skill experience years: {skill}", "max_value": 50} if skill else
-                {"key": asked, "choices": opts if (d["kind"] == "checkbox" or d.get("options")) else [],
+                {"key": asked, "choices": opts,
                  "multi": is_chip_list,
                  "qtype": "chip_list" if is_chip_list else ("radio" if d["kind"] == "radio" else "")})
 
-        def keep(raw_reply, d=d, label=label, group=group, opts=opts, skill=skill, is_chip_list=is_chip_list, context=context, twin=twin, box=box) -> int:
+        def keep(raw_reply, d=d, label=label, group=group, opts=opts, skill=skill, is_chip_list=is_chip_list, context=context, twin=twin, box=box, whole=whole) -> int:
             def settled() -> int:
                 if decide(dict(d, value="", checked=False), F, job)[0] == "unresolved":
                     misfits[box] = misfits.get(box, 0) + 1
@@ -1770,7 +1940,7 @@ def _ask_missing(descs: list, F: dict, job: dict, ask_user, budget: dict, ask=No
                 return 1
             reply = str(raw_reply if raw_reply is not None else "").strip()
             option_match = _device_option if _device_type_choice(d) else match_option
-            if not reply or (skill and number(reply, 50) is None) or (not skill and d.get("options") and option_match(d["options"], reply) is None):
+            if not reply or (skill and number(reply, 50) is None) or (not skill and not whole and d.get("options") and option_match(d["options"], reply) is None):
                 return 0
             if d["kind"] == "checkbox" and explicit_bool(reply) is None:
                 return 0
@@ -1784,7 +1954,7 @@ def _ask_missing(descs: list, F: dict, job: dict, ask_user, budget: dict, ask=No
                 return 1
             form_qa.remember(label, reply, job.get("company", ""), location=job.get("location", ""), group=group, context=context,
                              job_url=job.get("url", ""), job_id=job.get("id"), job_title=job.get("title", ""),
-                             multi=is_chip_list, options=opts if d.get("options") else None)
+                             multi=is_chip_list, options=opts if d.get("options") and not whole else None)
             form_qa.keep(F, dict(d, label=label), reply, job)
             return settled()
         asks.append(({"shown": shown, "options": opts, "meta": meta, "label": asked, "kind": d["kind"], "group": group,

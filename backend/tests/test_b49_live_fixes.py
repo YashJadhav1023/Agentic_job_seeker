@@ -49,7 +49,7 @@ def _stub_public_dns(monkeypatch):
 
 def _profile(tmp_path):
     resume = tmp_path / "resume.pdf"
-    resume.write_bytes(b"fixture")
+    resume.write_bytes(b"%PDF-1.4 fixture")
     return {
         "applicant": {"name": "Candidate", "resume_path": str(resume)},
         "compensation": {"current_ctc_inr": 0, "expected_ctc_inr": None, "notice_period_days": 0},

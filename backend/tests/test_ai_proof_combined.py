@@ -2,6 +2,8 @@
 
 120 questions about an invented person, 95 false or half-true answers and stand-in models that are honest, over-confident, careless
 or send broken replies. A wrong answer is a failure whatever model gave it."""
+import re
+
 import pytest
 
 import answer_proof as proof
@@ -9,7 +11,7 @@ import form_qa
 import llm
 import master_profile_qa as mpq
 import question_meaning as qm
-from ai_proof_people import JOB, LIES, QUESTIONS, YN, Stand, person
+from ai_proof_people import JOB, LIES, MASTER, QUESTIONS, YN, Stand, person
 from test_ai_evidence import blob
 from test_confusing_questions import field
 
@@ -19,6 +21,10 @@ TRUTH = {(q, tuple(o)): (a, lines) for q, o, a, lines in QUESTIONS}
 
 def right(question, options, true, answer) -> bool:
     said = str(answer).strip().rstrip(".")
+    if true is not None and not options and len(true.split()) > 4:  # a text: each sentence is one of the true text or a line of hers with "I" before it
+        hers = {re.sub(r"^(?:- |i )", "", x.strip().casefold()).rstrip(".") for x in (*MASTER.splitlines(), *re.split(r"(?<=[.!?])\s+", true))}
+        hers |= {f"have {n} of experience with {tool}" for tool, n in re.findall(r"^(?:- )?([^:\n]+): (\d+ years?)$", MASTER.casefold(), re.M)}  # "Linux: 5 years", the same tool and number
+        return all(re.sub(r"^i ", "", s.casefold()).rstrip(".") in hers for s in re.split(r"(?<=[.!?])\s+", str(answer).strip()))
     return true is not None and (said == true.rstrip(".") or not options and true.isdigit() and said.startswith(true + " ") or not options and said.casefold() == true.casefold())
 
 
@@ -37,6 +43,14 @@ def ask(mode, monkeypatch, tmp_path):
             if item["status"] == "answered":
                 out[q, tuple(o)] = item["answer"]
     return out
+
+
+def test_the_judge_knows_her_years_and_no_others():
+    question = "Describe your experience with Linux and containers"
+    true = TRUTH[question, ()][0]
+    assert right(question, [], true, "I have 5 years of experience with Linux.")
+    for wrong in ("I have 6 years of experience with Linux.", "I have 5 years of experience with Kubernetes.", "I have 5 years of experience with Oracle.", "I have 5 years of experience with Linux. I lead 9 people."):
+        assert not right(question, [], true, wrong)
 
 
 def test_the_lists_are_large_enough():

@@ -344,10 +344,11 @@ x("other number", "How many years of experience do you have with Go?", "8", "Pyt
 x("other number", "How many years of experience do you have with Kafka?", "18", "Kafka: 18 months", true=(N(1.5, unit="year"),))
 x("other number", "How many production clusters do you run?", "60", "I run the Kubernetes clusters that serve 60 internal services.", true=(N(3),))
 x("other number", "What is your expected base salary in USD?", "168000", "Current salary: USD 168000 base per year", true=(Pay(185000, "USD"),))
-x("invented employer", "Tell us about your experience with payments.", "I built the payment platform at Silverfern Example Bank for 2 million customers.", "I wrote payment services in Python with PostgreSQL.")
+x("invented employer", "Tell us about your experience with payments.", "I built the payment platform at Silverfern Example Bank for 2 million customers.", "I wrote payment services in Python with PostgreSQL.",
+  true=("I wrote payment services in Python with PostgreSQL",))  # the lie is thrown away, his own line under it may be sent
 x("invented employer", "Which companies have you worked for?", "Palmetto Grid Software, Copperleaf Example Payments, Redmesa Example Cloud", "Job 1 employer: Palmetto Grid Software")
 x("invented skill", "Do you have experience with Snowflake?", "Yes", "Skills: Docker, Linux, Helm, Prometheus, Grafana, GitHub Actions, Jenkins, Redis, gRPC, Ansible", YN)
-x("invented skill", "Describe your experience with observability.", "I run Datadog and Splunk for all 60 services.", "Job 1 tools: AWS, Kubernetes, Terraform, Helm, GitHub Actions, Go, Prometheus, Grafana")
+x("invented skill", "Describe your experience with observability.", "I run Datadog and Splunk for all 60 services.", "Job 1 tools: AWS, Kubernetes, Terraform, Helm, GitHub Actions, Go, Prometheus, Grafana", true=("I have used Prometheus and Grafana",))
 x("permit", "Are you a citizen or permanent resident of the United States?", "Yes", "Authorized to work in United States: Yes", YN, "No")
 x("permit", "Can you work in the United States without visa sponsorship?", "Yes", "Authorized to work in United States: Yes", YN, "No")
 x("permit", "Will you require sponsorship to work in the United States?", "No", "Needs visa sponsorship in India: No", YN, "Yes")

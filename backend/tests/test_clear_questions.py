@@ -3,7 +3,7 @@ background check, follow-ups of a No, affiliates, a country named only in the te
 look-alikes that must stay a question, asked of people of other professions and countries. All people, employers and wordings are invented."""
 from __future__ import annotations
 
-from datetime import date
+from datetime import date, timedelta
 from types import SimpleNamespace
 
 import pytest
@@ -605,3 +605,50 @@ def test_a_guess_keeps_his_wish_to_be_asked(model):
     model.reply = {"key": "other_job_offers"}
     d = {"kind": "radio", "label": OFFERS, "options": [{"text": o, "value": o} for o in YN], "required": True, "need": "yes"}
     assert cad.decide(d, facts, dict(KASSEL), lambda *a: None)[0] == "unresolved"
+
+# ------------------------------------------------------------------------------------------------ review findings: never more than he said
+SPEAKS = {"lang": "German", "level": "fluent"}
+
+
+def said(fact):
+    return ASK if fact is None else {True: "Yes", False: "No"}.get(fact.value, fact.value)
+
+
+@pytest.mark.parametrize("stated,expected", [
+    ("fluent", "Yes"), ("native speaker", "Yes"), ("professional working proficiency", "Yes"), ("A2", "No"), ("business fluent", "Yes"),
+    ("not fluent", ASK), ("not yet fluent", ASK), ("non-native", ASK), ("learning, not native", ASK), ("basic, aiming for fluent", ASK),
+    ("isn't fluent", ASK), ("no longer fluent", ASK), ("hardly fluent", ASK), ("no professional proficiency", ASK), ("fluent reading only", ASK), ("fluent (understanding only)", ASK),
+])
+def test_a_hedged_language_level_is_not_read_as_the_level(stated, expected):
+    got = question_clear._language_threshold(SPEAKS, {"options": []}, None, {"languages": [f"German - {stated}"]}, {})
+    assert said(got) == expected
+
+
+@pytest.mark.parametrize("wish,options,expected", [
+    (True, ("I am unwilling to relocate", "I live elsewhere"), None), (True, ("No, I won't relocate", "Yes, I live there"), None),
+    (True, ("I can't relocate", "I live there"), None), (True, ("I live there", "No, but I am willing to relocate"), 1),
+    (False, ("I live there", "I am not willing to relocate"), 1), (False, ("I live there", "No, but I will relocate"), None),
+    (True, ("Relocation isn't possible for me", "I live there"), None), (True, ("I refuse to relocate", "I live there"), None), (True, ("Relocation is impossible for me", "I live there"), None),
+    (False, ("Yes, I live there", "No, I will need to relocate"), None), (False, ("Yes, I live there", "No, I need relocation assistance"), None), (False, ("I live there", "Not yet, I am willing to relocate"), None),
+    (True, ("I can relocate without assistance", "I need relocation support", "I will not relocate"), None), (True, ("I will relocate at my own expense", "No"), None),
+])
+def test_a_refusal_to_relocate_is_never_chosen_for_the_opposite_wish(wish, options, expected):
+    d = {"options": [{"text": x, "value": x} for x in options]}
+    assert question_clear._live_or_relocate({}, d, None, {"relocate": wish, "city": "Pune", "country": "India"}, {"location": "Vienna, Austria"}) == expected
+
+
+@pytest.mark.parametrize("facts,expected", [
+    ({"notice_days": 30, "start_after_days": 90}, "In 90 days"),
+    ({"notice_days": 60, "earliest_start_date": (date.today() + timedelta(days=10)).isoformat()}, "In 60 days"),
+    ({"notice_days": 10, "earliest_start_date": (date.today() + timedelta(days=40)).isoformat()}, (date.today() + timedelta(days=40)).isoformat()),
+    ({"start_after_days": 90}, ASK),
+])
+def test_a_start_is_never_sooner_than_the_longest_wait_he_stated(facts, expected):
+    got = question_clear._start_with_company({}, {"kind": "text", "options": []}, None, facts, {"company": "Orchidgate Example"})
+    assert said(got) == expected
+
+
+@pytest.mark.parametrize("line", ["Currently employed: No, I left in March", "I am unemployed since March", "I was laid off in March", "Employment status: not working", "I am not working at the moment.", "Job 2 type: Volunteer"])
+def test_an_old_job_entry_does_not_overrule_what_he_wrote_about_having_none(line):
+    prompt = f"{line}\nJob 1 employer: Brindlemoor Example\nJob 1 start: 2022\nJob 1 end: present"
+    assert said(question_clear._currently_employed({}, {}, None, {"master_prompt": prompt}, {})) is ASK

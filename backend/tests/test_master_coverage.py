@@ -7,6 +7,7 @@ or submission. Questions that must stay with the owner are counted separately an
 """
 from __future__ import annotations
 
+from datetime import date, timedelta
 import json
 from pathlib import Path
 import re
@@ -22,6 +23,8 @@ import master_profile_qa as mpq
 from master_profile_draft import _STOP, _words
 
 YN = ["Yes", "No"]
+# As far away as the notice period: a later date would rightly be the answer to "how soon can you join?".
+START = (date.today() + timedelta(days=30)).isoformat()
 RESUME = """Mira Sen
 mira.sen@example.com | +91 98765 43210
 Summary
@@ -67,7 +70,7 @@ def _profile():
                          "notice_period_days": 30, "serving_notice": "No"},
         "screening": {
             "skill_years": {"AWS": 3, "Terraform": 3, "Docker": 3, "Kubernetes": 3, "Linux": 4, "Python": 2, "Java": 0},
-            "can_join_immediately": False, "notice_negotiable": True, "earliest_start_date": "2027-02-01",
+            "can_join_immediately": False, "notice_negotiable": True, "earliest_start_date": START,
             "work_mode": "any", "willing_to_travel_percent": 20, "shift_ok": True, "night_shift_ok": False,
             "is_18_or_older": True, "languages": ["English - Fluent", "Hindi - Native"],
             "reason_for_change": "I want to own larger production systems.", "has_valid_passport": True,
@@ -94,7 +97,7 @@ FACTS = [
     ("Available To Join (in days)", [], "30"), ("Is your notice period negotiable?", YN, "Yes"),
     ("When are you available to start working on a full-time basis?", ["Immediately", "Within 2 weeks", "Within 1 month", "Within 2 months"], "Within 1 month"),
     ("Can you join immediately?", YN, "No"), ("Are you currently serving notice?", YN, "No"),
-    ("What is your desired start date?", [], "2027-02-01"), ("Earliest possible joining date", [], "2027-02-01"),
+    ("What is your desired start date?", [], START), ("Earliest possible joining date", [], START),
     ("Are you willing to relocate?", YN, "Yes"), ("Would you relocate for this role?", YN, "Yes"),
     ("Preferred work mode", ["Remote", "Hybrid", "Onsite"], "Remote"),
     ("Are you comfortable with rotational shifts?", YN, "Yes"), ("Are you willing to work night shifts?", YN, "No"),

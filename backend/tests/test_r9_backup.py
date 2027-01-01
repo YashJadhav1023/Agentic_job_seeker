@@ -25,6 +25,10 @@ import smart_memory  # noqa: E402
 def env_setup(tmp_path, monkeypatch):
     src = (Path(__file__).resolve().parent.parent / "profile.example.yaml").read_text(encoding="utf-8")
     src = src.replace("/app/data/resume.pdf", str(tmp_path / "resume.pdf"))
+    # The example profile is blank; the leak check needs values it could find.
+    for blank, value in (('name: ""', 'name: "Rovena Quillstone"'), ('email: ""', 'email: "rovena.quillstone@example.com"')):
+        assert blank in src
+        src = src.replace(blank, value, 1)
     prof = tmp_path / "profile.yaml"
     prof.write_text(src, encoding="utf-8")
     (tmp_path / "resume.pdf").write_bytes(b"%PDF-1.4 test")

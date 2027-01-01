@@ -1519,6 +1519,8 @@ def _from_topic_guess(d: dict, a, F: dict, job: dict, ask) -> tuple | None:
         return None
     if _from_other_words(d, a, it, F, job) is not None:
         return None  # he has said it himself
+    if not any(question_clear.topic_question(k, english, {"n": n}, job) for k in question_clear.TEMPLATES for n in ("", *qm.qc._numbers(english))):
+        return None  # the words fit no topic, so no reply could be used
     mark = qc.source_hash(english)
     if (guess := _TOPIC_GUESSES.get(mark)) is None:
         c = llm.cfg()

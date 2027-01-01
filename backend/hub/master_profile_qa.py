@@ -916,12 +916,15 @@ def validate_qa_reply(
 
 
 _STRICT_LINE_NUM = re.compile(r"^\s*\[?#?([1-9]\d*)\]?\s*$")
+_MARKERS_ONLY = re.compile(r"\s*\[#\d+\](?:[\s,]*\[#\d+\])*\s*")  # "lines": "[#4], [#7]" as a text instead of a list
 
 
 def _evidence(item: dict, data: str, lines: dict[int, str]) -> str:
     """The lines the model named by number, else the words it copied: one line of text for each."""
     named = item.get("lines")
     numbers = []
+    if isinstance(named, str) and _MARKERS_ONLY.fullmatch(named):
+        named = re.findall(r"\[#\d+\]", named)
     if isinstance(named, list):
         for entry in named:
             if type(entry) is int and entry > 0:

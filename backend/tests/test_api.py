@@ -150,8 +150,8 @@ def test_runs_listing_and_status(client):
 
 def test_profile_roundtrip_and_validation(client, tmp_profile):
     got = client.get("/api/v1/profile", headers=H).json()
-    assert got["profile"]["applicant"]["name"] == "Your Name"
-    new = got["yaml"].replace("Your Name", "Test User")
+    assert got["profile"]["applicant"]["name"] == ""  # the example profile states no fact about anybody
+    new = got["yaml"].replace('name: ""', 'name: "Test User"', 1)
     r = client.put("/api/v1/profile", headers={**H, "content-type": "application/x-yaml"}, content=new)
     assert r.status_code == 200 and core.load_profile()["applicant"]["name"] == "Test User"
     assert client.put("/api/v1/profile", headers=H, content="a: [").status_code == 422

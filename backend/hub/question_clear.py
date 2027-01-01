@@ -335,9 +335,12 @@ def _eu_citizen(m, d, a, F, job):
 def _currently_employed(m, d, a, F, job):
     if isinstance(F.get("currently_employed"), bool):
         return _yes_no(F["currently_employed"])
-    if qm._fold(F.get("company")) and F.get("currently_employed") is not False:
-        return _yes_no(True)
-    return None
+    # A company name alone may be left over from an old resume. A dated job that runs to the present says he works.
+    prompt = str(F.get("master_prompt") or "")
+    if re.search(r"(?i)\b(?:unemployed|not (?:currently )?employed|employed(?: now)?\s*:|current (?:job|employment)\s*:|no (?:current )?job|between jobs|laid off|not (?:currently )?working|employment status|volunteer\w*|unpaid)", prompt):
+        return None  # he wrote about it in words that set no clear yes or no, and an old job entry must not overrule them
+    jobs = master_profile_facts.work_history(prompt)
+    return _yes_no(True) if any(qm._fold(j.get("end")) in ("present", "now", "today") for j in jobs) else None
 
 
 def _last_school(m, d, a, F, job):
@@ -363,10 +366,11 @@ def _language_threshold(m, d, a, F, job):
         parts = re.split(r"\s*(?:[-:\u2013]|\()\s*", str(raw), maxsplit=1)
         if qm._fold(parts[0]) == lang and len(parts) > 1:
             lvl = qm._fold(parts[1].rstrip(") "))
-            # Extract CEFR or rank word
-            have = next((_LANG_RANKS[tok] for tok in re.findall(r"\b(?:a1|a2|b1|b2|c1|c2|native|bilingual|fluent|advanced|proficient|professional|intermediate|conversational|basic|elementary|beginner|novice|none)\b", lvl) if tok in _LANG_RANKS), None)
-            if have is None:
+            # Exactly one rank, and only words that leave it as it is: "not fluent", "fluent reading only" are his to answer
+            ranks = {_LANG_RANKS[tok] for tok in re.findall(r"\b(?:a1|a2|b1|b2|c1|c2|native|bilingual|fluent|advanced|proficient|professional|intermediate|conversational|basic|elementary|beginner|novice|none)\b", lvl) if tok in _LANG_RANKS}
+            if len(ranks) != 1 or any(w not in _LANG_RANKS and w not in ("speaker", "level", "proficiency", "working", "full", "business", "cefr", "or") or w == "no" for w in lvl.split()):
                 return None
+            have = ranks.pop()
             if have >= need:
                 return _yes_no(True)
             if need == 4 and have == 3:  # B2 vs professional/fluent sits on the borderline: ask
@@ -384,14 +388,18 @@ def _live_or_relocate(m, d, a, F, job):
     here = bool(his_city and job_places and {his_city} <= job_places and qm._job_countries(job) <= qm._countries_in(F.get("country")))
     reloc = qm._yes(F.get("relocate"))
     texts = {i: qm._fold(o.get("text")) for i, o in enumerate(opts) if not qm._is_placeholder(o)}
+    # "No, but I am willing to relocate" says where he is not; every other "no" takes the move back
+    refused = {i for i, t in texts.items() if re.search(r"\b(?:no|not|never|unwilling|unable|cannot|(?:won|can|don|wouldn) t)\b", re.sub(r"^no (?=but\b)", "", t))}
     if here:
         hits = [i for i, t in texts.items() if re.search(r"\b(?:currently live|live in|reside in|located in)\b", t) and "relocat" not in t and "not" not in t]
         return hits[0] if len(hits) == 1 else None
     if reloc is True:
-        hits = [i for i, t in texts.items() if "relocat" in t and "not" not in t]
-        return hits[0] if len(hits) == 1 else None
+        hits = [i for i, t in texts.items() if re.search(r"\b(?:willing|open|ready|happy|able|prepared|planning|plan|intend|will|would|can|need)(?: to)? relocat(?:e|ing)\b", t) and i not in refused]
+        movers = [i for i, t in texts.items() if "relocat" in t and i not in refused]
+        # one way to move, and no terms (help, cost, a condition) that his Yes never covered
+        return hits[0] if len(hits) == 1 and movers == hits and not re.search(r"\b(?:assistance|support|expense|cost|package|paid|without|only|if)\b", texts[hits[0]]) else None
     if reloc is False:
-        hits = [i for i, t in texts.items() if "not willing to relocate" in t or ("relocat" in t and "not" in t)]
+        hits = [i for i, t in texts.items() if re.search(r"\b(?:(?:not (?:willing|able|open|ready|prepared|planning)|unwilling|unable)(?: to)?|(?:will not|cannot|can not|won t|can t|don t want to|do not want to)) relocat(?:e|ing)\b", t) and "but" not in t.split()]
         return hits[0] if len(hits) == 1 else None
     return None
 
@@ -470,12 +478,15 @@ def _start_with_company(m, d, a, F, job):
     if not question_standing.names(job):
         return None
     day, days = qm._date(F.get("earliest_start_date")), qm._notice(F)
-    if F.get("start_unclear") and not day:
+    later = qm.number(F.get("start_after_days"), 730)
+    ahead = (day - date.today()).days if day and day > date.today() else None
+    if F.get("start_unclear") and not day or days is None and later is not None and ahead is None:
         return None
-    if day and day > date.today():
+    waits = [x for x in (days, later) if x is not None]
+    if ahead is not None and ahead >= max(waits, default=0):  # never sooner than the longest wait he stated
         return _text(d, day.isoformat())
-    if days is not None:
-        return _text(d, "Immediately" if days == 0 else f"In {int(days)} days")
+    if waits:
+        return _text(d, "Immediately" if max(waits) == 0 else f"In {int(max(waits))} days")
     return None
 
 

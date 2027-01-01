@@ -344,7 +344,9 @@ def _currently_employed(m, d, a, F, job):
 
 
 def _last_school(m, d, a, F, job):
-    return _text(d, qm.clean(F.get("university"))) if qm.school_fits(F, a.english) else None
+    at = qm.split_label(d.get("label") or "")  # "Graduation > Last university attended": the words around the box
+    first = qm.graduation_only(d.get("section") or at["section"], at["question"].partition("|")[2], at["hint"], d.get("hint"))
+    return _text(d, qm.clean(F.get("university"))) if qm.school_fits(F, a.english, "bachelor" if first else a.scope.limit) else None
 
 
 def _preferred_cities(m, d, a, F, job):
@@ -603,7 +605,7 @@ _RULES = tuple((re.compile(form), rule) for form, rule in (
     (r"when are you available to start with .+", _start_with_company),
 ))
 # A number of employers is about his past; the year in an education entry is read by the name of its section alone. Every other rule needs a question about him.
-_ALSO = {_employers: "me_past", _prev_employer: "me_past", _end_year: "unknown"}
+_ALSO = {_employers: "me_past", _prev_employer: "me_past", _end_year: "unknown", _last_school: "unknown"}
 
 
 # ------------------------------------------------------------------------------------------------ topic guess

@@ -423,7 +423,7 @@ _RULES: dict[str, _Rule] = {
     "branch": _r("name", "branch", ("noun", r"branch|stream|(?:academic )?discipline|speciali[sz]ation|major|(?:field|area) of study|(?:(?:main|major|primary) )?(?:subject|field|area) of (?:(?:your|the) )?(?:study|studies|degree)"),
                  ("sentence", r"(?:what|which) (?:(?:main|major|primary) )?(?:subject|field|major) did you (?:study|major in|graduate in)|what did you (?:study|major in)")),
     "university": _r("name", "university", ("noun", rf"{_SCHOOL}(?: (?:/|or) {_SCHOOL})?(?: (?:name|attended))?|name of (?:(?:the|your) )?{_SCHOOL}|{_SCHOOL} (?:that )?you (?:graduated from|attended|studied (?:at|in))"),
-                     ("noun", rf"(?:name of (?:(?:the|your) )?)?{_SCHOOL}(?: name)? (?:(?:of|for|at) )?(?:your )?graduation"),
+                     ("noun", rf"(?:name of (?:(?:the|your) )?)?{_SCHOOL}(?: name)? (?:(?:of|for|at) )?(?:your )?(?P<grad>graduation)"),
                      ("sentence", rf"(?:which|what) {_SCHOOL} did you (?:attend|graduate from|study (?:at|in))")),
     "grad_year": _r("year", "grad_year", ("noun", r"(?:graduation|passing|passout|completion) year|year of (?:graduation|passing|completion|passout)(?: out)?(?: of (?:your )?(?:degree|graduation))?"), ("sentence", r"(?:in )?(?:which|what) year did you graduate(?: in)?|when did you graduate")),
     "graduated": _r("yesno", "grad_year", ("sentence", r"(?:have|are) you (?:already )?graduated|did you graduate|have you (?:already )?(?:completed|finished) your (?:graduation|degree)")),
@@ -805,7 +805,7 @@ def _slots(topic: str, groups: dict, plain: str, english: str, job: dict) -> _Re
         scope = replace(scope, limit=limit)
     if topic == "has_degree" and plain.startswith("have you "):
         scope = replace(scope, period="completed")
-    if topic == "university" and plain.endswith("graduation"):
+    if topic == "university" and "grad" in groups:
         scope = replace(scope, limit="bachelor")  # in India "graduation" is the first degree
     if days := groups.get("days"):  # five days a week are onsite; fewer are what the profile does not say
         scope = replace(scope, limit="onsite", period=f"{days} days a week")
@@ -1264,7 +1264,11 @@ def _hint_disagrees(topic: str, label: str, hint: str, yes_no: bool, job: dict) 
         plain = re.sub(r" today$", "", plain)
         if topic == "city":
             plain = re.sub(r"\btown\b", "city", plain)
-        read = [r for r in _clause(plain, sentence, job) if not r.rest] or _split(plain, job) or []
+        read = [r for r in _clause(plain, sentence, job) if not r.rest]
+        several = [] if read else _split(plain, job) or []
+        if topic == "university" and any(TOPICS[r.topic].fact != TOPICS[topic].fact for r in several):
+            return True  # "University | University and degree" asks for two facts
+        read = read or several
         if read:
             if not {TOPICS[r.topic].fact for r in read} & {TOPICS[topic].fact} or yes_no and topic not in {r.topic for r in read}:
                 return True
@@ -1336,6 +1340,9 @@ def understand(d: dict, job: dict | None = None) -> Asked:
 
     def result(**kw):
         out = replace(asked, **kw)
+        if graduation_only(section, parent, hint):  # "Graduation > University"
+            first = lambda a: replace(a, scope=replace(a.scope, limit="bachelor")) if a.topic == "university" else a
+            out = replace(first(out), parts=tuple(first(p) for p in out.parts))
         loose = not stands_alone(out)
         block = " ".join(x for x in (_fold(section), str(entry) if entry > 1 else "", _fold(parent)) if x)
         return replace(out, context=block if block and (loose or out.subject != "me") else "")
@@ -1428,6 +1435,8 @@ def understand(d: dict, job: dict | None = None) -> Asked:
             return result(topic=topic, wants=wants, subject=subject, rest=tuple(printed.split()))  # "hours", "per day"
         if topic == "phone" and re.search(rf"\b(?:10 digits?|(?:without|no|exclude|excluding|omit|(?:not|never) {_WRITE}) (?:the |your |any |a )?country code)\b", _plain(hint)):
             unit, hint = "national", re.sub(r"(?i)\b(?:do not include|exclude|omit)\b", "without", hint)
+        if topic == "university" and re.search(r"\byyyy\b", f"{at['question']} {hint}", re.I):
+            return result(topic=topic, wants=wants, subject=subject, rest=("yyyy",))  # "University (YYYY)" asks for a year too
         if hint and topic in TOPICS and _hint_disagrees(topic, plain, hint, wants == "yesno", job):
             return result(topic=topic, wants=wants, subject=subject, rest=tuple(w for w in _plain(hint).split() if w not in _SMALL) or ("hint",))
         if topic == "skill_presence" and not options and "?" not in question and d.get("kind") != "checkbox" and not (skill_presence(english) or {"asks": True})["asks"]:
@@ -2127,6 +2136,12 @@ def _same_topic(a: Asked, b: Asked) -> str:
 
 
 # ------------------------------------------------------------------------------------------------ stored facts
+def graduation_only(*around) -> bool:
+    """Whether the words around a box ask for the first degree alone: "Graduation", not "Graduation / Post-graduation"."""
+    said = [_fold(x) for x in around]
+    return any(re.search(r"\bgraduation\b", x) for x in said) and not any(re.search(r"\b(?:post ?graduat\w+|p ?g|masters?)\b", x) for x in said)
+
+
 _LEVELS = (("doctorate", r"doctorate|doctor|doctoral|ph ?d"), ("master", r"masters?|master s|post ?graduate|post ?graduation|pg"), ("bachelor", r"bachelors?|bachelor s|under ?graduate degree"),
            ("diploma", r"diploma"), ("associate", r"associates?|associate s"), ("vocational", r"vocational(?: training)?|apprenticeship|trade school|iti|berufsausbildung|ausbildung|grado medio"),
            ("high school", r"high school|higher secondary|12th|hsc|intermediate"))
@@ -2163,14 +2178,34 @@ def _own_education(F: dict) -> tuple:
     return tuple(x for x in (level or _LEVEL_NAMES.get(own, ""), degree) if x)
 
 
-def school_fits(F: dict, asked: str) -> bool:
-    """A high school is no answer to a question about a university or college."""
+_SECONDARY_NAME = re.compile(r"\b(?:high|secondary) school\b|\b(?:(?:jr|junior|p ?u) college|sixth form|higher secondary|pre ?university)\b")
+_SECONDARY = re.compile(r"(?<!post )\bsecondary\b|\b(?:high school|intermediate|sixth form|pre ?university|(?:jr|junior|p ?u) college|p ?u ?c|hsc|ssc|sslc|10th|12th)\b")
+_TERTIARY = re.compile(r"\b(?:bachelor|master|doctorate|b ed|m ed|b ?tech|m ?tech)\b")
+
+
+def school_fits(F: dict, asked: str, limit: str = "") -> bool:
+    """Whether the stored school answers the question: no year asked too, a finished or first degree, a university or college."""
+    if re.search(r"\byyyy\b", asked, re.I):
+        return False
+    if re.search(r"\bgraduat(?:e|ed) from\b", asked, re.I):
+        year = number(F.get("grad_year"), 2200)  # of the stored school itself; a later course may still run
+        if year is None or year >= date.today().year:
+            return False  # nothing shows that he has finished
+    if limit == "bachelor" and _level(F.get("degree_level")) != "bachelor":
+        return False  # the stored school is the one of his highest degree
     if not re.search(r"\b(?:universit\w+|college)\b", asked, re.I) or re.search(r"\bschools?\b", asked, re.I):
         return True
-    school = _fold(F.get("university"))
-    if re.search(r"\b(?:high|secondary) school\b|\b(?:junior college|sixth form|higher secondary|pre[- ]?university|pu college)\b", school):
+    if _SECONDARY_NAME.search(_fold(F.get("university"))):
         return False
-    return _level_of(F.get("degree_level")) != "high school" or bool(re.search(r"\b(?:universit|college|institut)", school))
+    level, degree = (str(F.get(k) or "") for k in ("degree_level", "degree"))
+    if _RANK.get(_level_of(degree), 0) >= _RANK["bachelor"] or _TERTIARY.search(_fold(degree)):
+        return True  # the level may name what he finished last, the degree what he studies or holds
+    if named := _level_of(level):
+        return named != "high school"
+    said = _fold(level) or _fold(degree)  # the degree speaks only when no level is stored
+    if _level_of(level or degree) == "high school":
+        return False
+    return bool(_TERTIARY.search(said)) or not _SECONDARY.search(said)
 
 
 def _yes(value) -> bool | None:
@@ -2493,10 +2528,8 @@ def fact_for(a: Asked, F: dict, job: dict) -> Fact | None:
         if s.period == "completed" and own == asked and (number(F.get("grad_year"), 2200) or 9999) >= date.today().year:
             return None  # the level may be the one he is still studying for
         return fact("yesno", _RANK[own] >= _RANK[asked] if s.limit.endswith(("higher", "above")) or _RANK[own] <= _RANK[asked] else None if own != asked else True)
-    if a.topic == "university" and not school_fits(F, a.english):
+    if a.topic == "university" and not school_fits(F, a.english, s.limit):
         return None
-    if a.topic == "university" and s.limit == "bachelor" and _level(F.get("degree_level")) != "bachelor":
-        return None  # the stored school is the one of his highest degree
     if a.topic == "grad_year" and F.get("currently_studying") and F.get("expected_grad_year") and str(F.get("expected_grad_year")) != str(F.get(key) or ""):
         return None  # finished school year vs expected degree year: ask instead of picking the wrong one
     if a.topic == "graduated":

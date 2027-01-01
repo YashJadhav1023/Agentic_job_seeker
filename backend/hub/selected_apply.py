@@ -2478,7 +2478,7 @@ def decorate(jobs: list[dict]) -> list[dict]:
             job["display"] = core.application_display(task["state"], job["application_outcome"], url=task["target_url"] or "")
             if (again := job.get("retry")) and task["state"] == "retryable":
                 outcome = job["application_outcome"]
-                if outcome.get("reason_code") in (ANSWERS_READY, durable.INTERRUPTED):  # stored words may promise too much
+                if outcome.get("reason_code") in (ANSWERS_READY, durable.INTERRUPTED, "form_not_loaded"):  # stored words may promise too much
                     outcome["reason"] = _RETRY_PROMISE_RX.sub("", str(outcome.get("reason") or "")) + " " + again["text"]
                 if not again["automatic"]:
                     job["display"].update(label="Not retried by itself", **({} if again["possible"] else {"action": "view_reason"}))

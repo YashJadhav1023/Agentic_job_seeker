@@ -11,6 +11,7 @@ import json
 import re
 import time
 from pathlib import Path
+from urllib.parse import urlsplit
 
 EVAL_MS = 2000
 SHOW_MS = 5000       # how long an idle page may take to show the file
@@ -138,6 +139,21 @@ _TAG_BUTTON_JS = r"""() => {
   return !!b;
 }"""
 
+_TAG_CONFIRM_UPLOAD_JS = r"""() => {
+  document.querySelectorAll('[data-ajs-confirmup]').forEach(e => e.removeAttribute('data-ajs-confirmup'));
+  const box = document.querySelector('[data-ajs-upbox]');
+  if (!box) return false;
+  const rx = /^(?:upload|attach|hochladen|importer|subir|carica|uploaden)(?: (?:file|resume|r[ée]sum[ée]|cv|document|now))?\W*$/i;
+  const b = [...box.querySelectorAll('button,[role=button],input[type=button]')].find(e => {
+    if (!e.getClientRects().length || e.disabled || e.getAttribute('aria-disabled') === 'true') return false;
+    if (e.tagName === 'BUTTON' && e.type === 'submit' && e.form) return false;
+    const t = (e.innerText || e.value || e.getAttribute('aria-label') || '').replace(/\s+/g, ' ').trim();
+    return t.length < 40 && rx.test(t);
+  });
+  if (b) b.setAttribute('data-ajs-confirmup', '1');
+  return !!b;
+}"""
+
 _TAG_DEVICE_JS = r"""() => {
   const rx = /^(?:(?:upload|choose|select|browse|add|import) )?(?:a file )?(?:from )?(?:(?:my|this|your|local) )?(?:device|computer|local files?|files?)$/i;
   const b = [...document.querySelectorAll('[role=menuitem],[role=option],[role=menu] button,[role=menu] a,[class*=menu i] button,[class*=menu i] li,[class*=dropdown i] button,[class*=dropdown i] li')]
@@ -190,7 +206,12 @@ class _Traffic:
             body = 0
             if r.method != "GET" and "json" in kind:
                 body = len(r.post_data or "")
-            upload = r.method != "GET" and (re.match(r"multipart/form-data|application/(?:x-)?(?:pdf|rtf|msword|vnd|(?:offset\+)?octet-stream)", kind) or body > 20000)
+            path = urlsplit(r.url).path.casefold()
+            upload = r.method != "GET" and (
+                re.match(r"multipart/form-data|application/(?:x-)?(?:pdf|rtf|msword|vnd|(?:offset\+)?octet-stream)", kind)
+                or body > 20000
+                or bool(re.search(r"/(?:upload|attach|files?|resume|cv)(?:/|$)", path))
+            )
             (self.files if upload else self.other).append(key)
         except Exception:  # noqa: BLE001 - an unreadable request is not waited for
             pass
@@ -399,6 +420,15 @@ def attach(scope, d: dict, path, why: dict | None = None) -> bool:
             done = watch(SHOW_MS)
             if done is not None:
                 if done:
+                    now = _state(scope, name)
+                    if (not now.get("done") and not traffic.ok and not traffic.files
+                            and not re.search(r"\b(?:attached|uploaded)\b", now.get("text") or "", re.I)
+                            and scope.evaluate(_TAG_CONFIRM_UPLOAD_JS)):
+                        try:
+                            scope.locator("[data-ajs-confirmup]").first.click(timeout=3000)
+                            _settle(page, scope, traffic)
+                        except Exception:  # noqa: BLE001 - file is already in the input; later checks report any error
+                            pass
                     return True
             else:
                 return False

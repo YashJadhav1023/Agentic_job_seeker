@@ -299,7 +299,7 @@ def _site(host: str) -> str:
 # A request that ends the application by its own words, not a draft that is saved while the form is filled.
 _ENDS_RX = re.compile(r"[/_-](?:submit|finali[sz]e)(?:application|form)?/?(?:[?\s]|$)|[\"']?\b(?:_?action|operation|event|command|intent|status|state)[\"']?\s*[=:]\s*[\"']?submit(?:ted)?\b|"
                       r"[\"']?\b(?:is_?)?(?:final_?)?submit(?:ted)?[\"']?\s*[=:]\s*[\"']?(?:true|1)\b")
-_SAVES_RX = re.compile(r"draft|auto-?_?save|validat|preview|progress|parse|check")
+_SAVES_RX = re.compile(r"draft|auto-?_?save|(?<![a-z])save(?![a-z])|validat|preview|progress|parse|check")
 # A request without any answer of the form that still ends the application: ".../submit", ".../applications", {"action": "submit"}.
 _SUBMITS_RX = re.compile(r"\b(?:submit(?:ted)?|finali[sz]e|complete)\b|/(?:apply|applications?)/?(?:[?\s]|$)")
 
@@ -657,9 +657,21 @@ class Traffic:
                 return True
         return False
 
+    def has_open_write(self, max_s: float = 25.0) -> bool:
+        """A non-noise write request to the application's own site is still open (bounded by max_s)."""
+        now = time.monotonic()
+        for r, started in list(self.open.items()):
+            try:
+                if (now - started < max_s and r is not None and not isinstance(r, str)
+                        and r.method not in ("GET", "HEAD", "OPTIONS") and self._own(r.url)):
+                    return True
+            except Exception:  # noqa: BLE001
+                continue
+        return False
+
     def only_saved(self) -> bool:
-        """Every write since the press was answered and only saved the open form: its own path says so (draft, autosave,
-        validate) and nothing in it says "submit"; or the site refused it."""
+        """Every write since the press only saved the open form: its own path says so (draft, save, autosave,
+        validate) and nothing in it says "submit"; or the site refused it / cut the save connection."""
         if not self.on or self.writes is None or self.sockets or len(self.ctx.pages) > self.pages:
             return False
         for r in self.writes:
@@ -668,8 +680,12 @@ class Traffic:
                 if reply in _REFUSED_STATUS:
                     continue
                 path, text = urlsplit(r.url).path.casefold(), self._text(r)
-                if (text is None or not reply or not 200 <= reply < 300 or not self._own(r.url) or not _SAVES_RX.search(path)
-                        or _ENDS_RX.search(f"{path} ") or _ENDS_RX.search(text) or re.search(r"\b(?:submit|finali[sz]e)", path)):
+                is_save_path = (self._own(r.url) and bool(_SAVES_RX.search(path))
+                                and not _ENDS_RX.search(f"{path} ") and not re.search(r"\b(?:submit|finali[sz]e)", path)
+                                and (text is None or not _ENDS_RX.search(text)))
+                if is_save_path and (reply == 0 or (reply is not None and reply >= 400)):
+                    continue
+                if text is None or not reply or not 200 <= reply < 300 or not is_save_path:
                     return False
             except Exception:  # noqa: BLE001
                 return False

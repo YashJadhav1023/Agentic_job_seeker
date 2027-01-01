@@ -1210,6 +1210,11 @@ def _route_changed(job, res, page, scope=None, after_click=False, shot_dir=None)
         if cross_scope and page_ok:
             import form_embeds
             embedded, unproven = form_embeds.destination(job, page, scope)
+            if not embedded:
+                attempted = bool(res["submission_attempted"])
+                res.update(status="unconfirmed" if attempted else "no_form", reason_code="unverified_redirect",
+                           reason=_unproven(page, scope, unproven or "it could not be tied to this job", attempted))
+                return True
         if (title and not blockers["challenge"] and not blockers.get("denied")
                 and not _login_required(page, blockers)
                 and (embedded or title_rendered())
@@ -1275,7 +1280,7 @@ def _route_changed(job, res, page, scope=None, after_click=False, shot_dir=None)
             pass
     attempted = bool(res["submission_attempted"])
     res.update(status="unconfirmed" if attempted else "no_form", reason_code="unverified_redirect",
-               reason=_unproven(page, scope if page_ok else None, unproven or "the page asks for a sign-in or a human check, or does not show the exact job title", attempted))
+               reason=_unproven(page, scope if page_ok else None, unproven or ("the page did not show a verified application form for this job" if after_click else "the page asks for a sign-in or a human check, or does not show the exact job title"), attempted))
     return True
 
 
@@ -4238,12 +4243,14 @@ def _await_embed(page, res: dict, until: float, targets, pressed: bool = False, 
         scope, descs = _find_form(page)
         if scope is not None:
             return scope, descs, ""
-        if _blockers(page)["challenge"] or time.monotonic() >= until:
+        if _blockers(page)["challenge"]:
+            return None, [], "challenge"
+        if time.monotonic() >= until:
             break
-        if reload and form_embeds.loader_failed(page, blanks.traffic_of(page)):
+        if reload and until - time.monotonic() > 5.0 and form_embeds.loader_failed(page, blanks.traffic_of(page)):
             reload = False
             res["form_reloads"] = 1
-            if not _navigate_initial(page, page.url.split("#")[0], res):
+            if not _navigate_initial(page, page.url, res):
                 return None, [], "failed"
             settle(page)
             _dismiss_cookies(page)
@@ -4388,11 +4395,14 @@ def _open_form(ctx, page, job: dict, res: dict, check_title, drawer, mark, press
             targets = aims
             at = page.url
             scope, descs, missing = _await_embed(page, res, opened_at + EMBED_WAIT_MS / 1000, targets, reload=check_title and not res["submission_attempted"])
-            if missing == "failed":
+            if missing == "failed" or missing == "challenge" and _blocked(page, res):
                 return page, None, []
             if (page.url != at or res.get("form_reloads")) and _route_changed(job, res, page) or _blocked(page, res):
                 return page, None, []
-            if missing:
+            if scope is not None and ALREADY_APPLIED_RX.search(_body_text(page)) and not res["submission_attempted"]:
+                res.update(status="already_applied", reason="the selected job shows a preexisting application", historical_confirmation=True)
+                return page, None, []
+            if missing and missing != "challenge":
                 form_embeds.not_loaded(res, time.monotonic() - opened_at)
                 return page, None, []
     while scope is None and hops < 2:  # a job description page: go through its Apply button
@@ -4871,7 +4881,9 @@ def _open_form(ctx, page, job: dict, res: dict, check_title, drawer, mark, press
                 return page, None, []
             if scope is None and platform == "career" and not res.get("ats") and not manual_ready and page.url.split("#")[0] == entry_url.split("#")[0]:
                 scope, descs, missing = _await_embed(page, res, opened_at + EMBED_WAIT_MS / 1000, targets, pressed=True)
-                if missing and not res["submission_attempted"]:
+                if missing == "challenge" and _blocked(page, res):
+                    return page, None, []
+                if missing and missing != "challenge" and not res["submission_attempted"]:
                     form_embeds.not_loaded(res, time.monotonic() - opened_at)
                     return page, None, []
             if scope is None and page.url == entry_url and not manual_ready:
@@ -4890,7 +4902,10 @@ def _open_form(ctx, page, job: dict, res: dict, check_title, drawer, mark, press
             mark("filling")
     if scope is None:
         if not _blocked(page, res):
-            if not _set_sign_in_only(page, platform, res):
+            if res.get("submission_attempted"):
+                res.update(status="unconfirmed", reason_code="apply_unclear",
+                           reason="After Apply was pressed, no application form appeared and it is not clear whether something was sent. Check with the employer.")
+            elif not _set_sign_in_only(page, platform, res):
                 hints = _aria_fallback_hints(page)
                 if hints:
                     res["aria_hints"] = hints
@@ -6202,12 +6217,15 @@ def apply_one(ctx, job: dict, F: dict, dry: bool, ask=None, shot_dir: Path = SHO
                 _close_layer(page, scope, descs)  # a window that opened over the form before anything was filled
             plan_again = False
             stuck: list[tuple[dict, list, str]] = []  # required boxes that took no answer: (field, entries of its list, why)
-            filling_at = ""
+            filling_at: tuple = ()
 
-            def still_here() -> bool:  # the page can move on by itself at any moment; res says why it may not be filled
+            def still_here() -> bool:  # the page or frame can move on by itself at any moment; res says why it may not be filled
                 nonlocal filling_at
-                if platform == "career" and page.url != filling_at:
-                    filling_at = _checked_address(job, res, page, scope, shot_dir)
+                frame_url = "" if scope is None or scope is page else str(getattr(scope, "url", "") or "")
+                now_at = (page.url, frame_url)
+                if platform == "career" and now_at != filling_at:
+                    checked = _checked_address(job, res, page, scope, shot_dir)
+                    filling_at = (checked, frame_url) if checked else ()
                 return platform != "career" or bool(filling_at)
             form_state.still_here = still_here
             for d, act, val in plan:

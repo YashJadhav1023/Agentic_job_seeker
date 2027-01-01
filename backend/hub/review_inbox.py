@@ -24,6 +24,7 @@ _PLAIN_REASONS = {
     "company_site_manual": "This company's site needs you to apply yourself.",
     "route_unverified": "The bot could not confirm this is the real application page.",
     "unverified_redirect": "The bot could not prove that the page or form it found belongs to this job. Nothing more was filled.",
+    "posting_mismatch": "The page or form switched to a different job posting. Nothing more was filled.",
     "unsupported_control": "The form uses a control the bot cannot fill yet.",
     "captcha": "Human check: apply by hand",
     "human_verification": "Human check: apply by hand",

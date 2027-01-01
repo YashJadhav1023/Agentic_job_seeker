@@ -61,15 +61,19 @@ def frame_of(url: str) -> tuple[str, str, str] | None:
         return None  # one name with two values: nobody can tell which one counts
     for name, where, path in _MORE:
         if where.fullmatch(host):
-            found = (m.groupdict() if (m := path.match(u.path)) else {})
-            co, no = unquote(found.get("co") or "").lower(), (found.get("no") or "").lower()
+            m = path.match(unquote(u.path))
+            if not m:
+                return None  # unrecognized path on a known embed host must not pass as an empty-id match
+            found = m.groupdict()
+            co, no = found.get("co", "").lower(), found.get("no", "").lower()
             if co and args.get("companyuid", co).lower() != co or no and args.get("positionuid", no).lower() != no:
                 return None
             return name, co or ("" if name in _CODED or "co" in path.groupindex else host.split(".")[0]), no
     kind = ats.detect(url)
     if not kind:
         return None
-    where = u.path + (f"?{u.query}" if u.query else "")
+    decoded_query = urlencode([(k, v) for k, v in pairs])
+    where = unquote(u.path) + (f"?{decoded_query}" if decoded_query else "")
     for rx in posting_identity.SHARED_ATS.get(kind, ()):
         if m := re.search(rx, where, re.I):
             return kind, m[1].lower(), m[2].lower()
@@ -98,16 +102,18 @@ def _is_the_posting(url: str, job: dict) -> bool:
 
     def parts(address):
         u = urlsplit(cb._strip_tracking(address))
-        return u.path.rstrip("/").lower(), dict(parse_qsl(u.query))
+        return u.path.rstrip("/").lower(), sorted((k.lower(), v) for k, v in parse_qsl(u.query, keep_blank_values=True))
     path, asked = parts(url)
     for source in (job.get("_verified_origin"), job.get("url")):
         if not source or not cb._same_brand_subdomain(source, url, str(job.get("company") or "")):
             continue
         before, wanted = parts(source)
-        if path == before and all(asked.get(k, v) == v for k, v in wanted.items()):
+        if path == before and all(pair in asked for pair in wanted):
+            return True
+        if path in (f"{before}/apply", f"{before}/application") and all(pair in asked for pair in wanted):
             return True
         number = posting_identity.site_number(source)
-        if number and number == posting_identity.site_number(url) or path.startswith(before + "/") and before.count("/") > 1:
+        if number and number == posting_identity.site_number(url) and all(pair in asked for pair in wanted):
             return True
     return False
 
@@ -140,6 +146,16 @@ def _names_another(scope, job: dict) -> bool:
     return any(posting_page.is_other_title(t, job, True) for t in [*(str(p.get("title") or "") for p in seen.get("posts") or []), *(seen.get("h1") or [])])
 
 
+_JOB_ID_KEYS = {"gh_jid", "ashby_jid", "jobid", "job", "positionuid", "position-uid", "req", "reqid", "career_job_req_id", "token", "opportunityid"}
+
+
+def _page_job_tokens(page_url: str) -> list[str]:
+    u = urlsplit(page_url)
+    segs = [unquote(p).lower() for p in u.path.split("/") if p]
+    qvals = [v.strip().lower() for k, v in parse_qsl(u.query) if re.sub(r"[\W_]+", "", k).lower() in {re.sub(r"[\W_]+", "", x) for x in _JOB_ID_KEYS}]
+    return segs + qvals
+
+
 def destination(job: dict, page, scope, known: tuple | None = None) -> tuple[str, str]:
     """(address of the form without anything private, "") when this frame holds the form of this job, else ("", why not).
     known: what frame_of said when the same frame was accepted before; a later step of the form need not prove it again."""
@@ -162,7 +178,7 @@ def destination(job: dict, page, scope, known: tuple | None = None) -> tuple[str
                 return "", "it stands inside a page of somebody else"
             above = above.parent_frame
         system, employer, number = what
-        here = [x.lower() for x in re.split(r"[/?&=#]+", unquote(urlsplit(page.url)._replace(scheme="", netloc="").geturl())) if x]
+        here = _page_job_tokens(page.url)
         tied = len(number) > 2 and bool(re.search(r"\d", number)) and number in here  # "devops-engineer" is a name, no number
         if not tied and number:  # the page's address holds a number of the same system: then it must be this one
             import posting_identity
@@ -171,22 +187,31 @@ def destination(job: dict, page, scope, known: tuple | None = None) -> tuple[str
                 return "", "the page and the form have different job numbers"
         if employer and system not in _CODED and not _company_fits(employer, company, page.url, tied):
             return "", "its address names another company"
+        page_parts = urlsplit(page.url)
+        page_q = sorted((k.lower(), v) for k, v in parse_qsl(cb._strip_tracking(page.url).split("?", 1)[1] if "?" in cb._strip_tracking(page.url) else ""))
         for key, value in parse_qsl(urlsplit(scope.url).query):
             key = re.sub(r"[\W_]+", "", key).lower()
-            if key == "companyname" and not _company_fits(value, company, page.url, True):
+            if key == "companyname" and not _company_fits(value, company, page.url, False):
                 return "", "it names another company"
             if key in ("pageurl", "parenturl", "hosturl", "positionurl"):
-                said = urlsplit(unquote(value))
-                if said.scheme and (not cb._same_brand_subdomain(page.url, said.geturl(), company) or said.path.rstrip("/") != urlsplit(page.url).path.rstrip("/") and not (
-                        len(number) > 2 and number in said.path.lower().split("/"))):
-                    return "", "it was made for another page"
+                raw_said = unquote(value).strip()
+                if raw_said.startswith("//"):
+                    raw_said = "https:" + raw_said
+                said = urlsplit(raw_said)
+                if said.scheme:
+                    said_q = sorted((k.lower(), v) for k, v in parse_qsl(cb._strip_tracking(raw_said).split("?", 1)[1] if "?" in cb._strip_tracking(raw_said) else ""))
+                    same_path = said.path.rstrip("/") == page_parts.path.rstrip("/")
+                    if (not cb._same_brand_subdomain(page.url, said.geturl(), company)
+                            or (not same_path and not (len(number) > 2 and number in [p.lower() for p in said.path.split("/")]))
+                            or (same_path and any(k in _JOB_ID_KEYS and (k, v) not in page_q for k, v in said_q if any(pk == k for pk, _ in page_q)))):
+                        return "", "it was made for another page"
         # The tag in the page must ask for what the frame shows, and no second form of such a system may stand beside it.
         asked = urljoin(scope.parent_frame.url, scope.frame_element().get_attribute("src") or "")
         if frame_of(asked) is None and not cb._same_application_origin(page.url, asked):
             return "", "the page asked for another address"
         others = [f for f in page.frames if f != scope and f != page.main_frame and frame_of(f.url)]
         sources = [x for x in map(frame_of, [asked, *(urljoin(page.url, s) for s in page.evaluate(_FRAMES_JS) if s)]) if x and x[2]]
-        if number and any(x[0] == system and x[2] != number for x in sources) or any(cb._looks_like_application(cb._collect(f)) for f in others):
+        if number and any(x[0] == system and (x[2] != number or (x[1] and employer and x[1] != employer)) for x in sources) or any(cb._looks_like_application(cb._collect(f)) for f in others):
             return "", "the page shows forms of several jobs"
         if _names_another(scope, job) or cb._shows_another_job(dict(job), {"submission_attempted": False}, page):
             return "", "it names another job"
@@ -254,11 +279,10 @@ def announced(page, targets=(), pressed: bool = False) -> str:
 
 
 def loader_failed(page, traffic) -> bool:
-    """A script of such a system, or of the page's own site, did not arrive."""
-    import career_apply_browser as cb
+    """A script of a known application system did not arrive."""
     for request, status in list(getattr(traffic, "status", {}).items()):
         try:
-            if (status == 0 or status >= 400) and request.resource_type == "script" and (_LOADER_RX.search(_host(request.url)) or cb._same_application_origin(page.url, request.url)):
+            if (status == 0 or status >= 400) and request.resource_type == "script" and _LOADER_RX.search(_host(request.url)):
                 return True
         except Exception:  # noqa: BLE001
             continue

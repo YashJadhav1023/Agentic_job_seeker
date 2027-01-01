@@ -215,3 +215,52 @@ def test_a_page_with_its_own_way_in_does_not_wait_for_a_widget(world):  # noqa: 
     form = "https://careers.acme.com/apply/4711"
     r = go(world, {JOBPAGE: posting(f'<a href="/apply/4711">Apply now</a><script src="{LOADER}"></script>'), LOADER: "/* */", form: posting(BARE)}, url=JOBPAGE)
     applied(r, form)
+
+
+# ---------------------------------------------------------------- follow-up security regressions
+def test_encoded_tenant_in_shared_ats_frame_is_refused(world):  # noqa: F811
+    url = "https://boards.greenhouse.io/embed/job_app?for=acme%2Dtools&token=5550123"
+    refused(go(world, {JOBPAGE: posting(f'<iframe src="{url}" width=900 height=800></iframe>'), url: BARE}, url=JOBPAGE))
+
+
+def test_matching_number_in_unrelated_query_does_not_loosen_company_check(world):  # noqa: F811
+    at = "https://www.acme.com/careers/devops-engineer?ref=5550123"
+    url = "https://boards.greenhouse.io/embed/job_app?for=acmegroup&token=5550123"
+    refused(go(world, {at: posting(f'<iframe src="{url}" width=900 height=800></iframe>'), url: BARE}, url=at))
+
+
+def test_comeet_unrecognized_path_and_scheme_relative_page_url_are_refused():
+    import form_embeds
+    assert form_embeds.frame_of("https://www.comeet.co/jobs/not-an-apply-path") is None
+    assert form_embeds.frame_of("https://boards.greenhouse.io/embed/job_app?for=acme%2Dtools&token=5550123") == ("greenhouse", "acme-tools", "5550123")
+
+
+def test_failed_destination_does_not_fall_back_to_allowed_ats(world):  # noqa: F811
+    """A Greenhouse frame with conflicting duplicate token parameters must stay refused even when both pages show the title."""
+    url = "https://boards.greenhouse.io/embed/job_app?for=acme&token=5550123&token=9999999"
+    refused(go(world, {JOBPAGE: posting(f'<iframe src="{url}" width=900 height=800></iframe>'), url: f"<h1>DevOps Engineer</h1>{BARE}"}, url=JOBPAGE))
+
+
+def test_unrelated_same_origin_script_failure_does_not_reload():
+    from types import SimpleNamespace
+    import form_embeds
+    class Req:
+        def __init__(self, url):
+            self.url, self.resource_type = url, "script"
+    page = SimpleNamespace(url="https://www.acme.com/careers/vacancy/7C.41D/")
+    assert form_embeds.loader_failed(page, SimpleNamespace(status={Req("https://www.acme.com/assets/analytics.js"): 503})) is False
+    assert form_embeds.loader_failed(page, SimpleNamespace(status={Req("https://www.comeet.co/careers-api/api.js"): 503})) is True
+
+
+def test_is_the_posting_rejects_dropped_query_and_arbitrary_subpath():
+    import form_embeds
+    job = {"company": "Acme", "url": "https://www.acme.com/careers?gh_jid=5550199"}
+    assert form_embeds._is_the_posting("https://www.acme.com/careers", job) is False
+    assert form_embeds._is_the_posting("https://www.acme.com/careers/other-role", {"company": "Acme", "url": "https://www.acme.com/careers/role"}) is False
+    assert form_embeds._is_the_posting("https://www.acme.com/careers/role/apply", {"company": "Acme", "url": "https://www.acme.com/careers/role"}) is True
+
+
+def test_posting_mismatch_has_plain_inbox_reason():
+    import review_inbox
+    assert "posting_mismatch" in review_inbox._PLAIN_REASONS
+    assert "different job" in review_inbox._PLAIN_REASONS["posting_mismatch"].lower()

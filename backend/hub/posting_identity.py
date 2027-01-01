@@ -263,7 +263,7 @@ _GLUED_NUMBER_RX = re.compile(r"(?:^|[^0-9])((?:20\d\d[-_])?\d{4,})(?:external[a
 _PLAIN_NUMBER_RX = re.compile(r"^(?:(?:r|req|jr|job|j|id)[-_]?)?0*(\d{4,})(?:-\d{1,2})?$", re.I)
 _YEAR_NUMBER_RX = re.compile(r"^(?:(?:r|req|jr|job|j|id)[-_]?)?(20\d\d)[-_]0*(\d{4,})(?:-\d{1,2})?$", re.I)
 _DEPT_NUMBER_RX = re.compile(r"^([a-z]{2,8})[-_]0*(\d{4,})(?:-\d{1,2})?$", re.I)
-_PATH_PREFIX_NUM_RX = re.compile(r"^((?:r|req|jr)[-_]?\d{4,})(?:[-_]|$)", re.I)
+_PATH_PREFIX_NUM_RX = re.compile(r"^((?:r|req|jr)[-_]?(?:20\d\d[-_]\d{4,}|\d{4,}))(?:[-_]|$)", re.I)
 _SEQUENCE_PARAM_RX = re.compile(r"^(?:job_?seq_?(?:no|num|number)|gh_jid|ashby_jid|career_job_req_id|jobreqid)$", re.I)
 
 

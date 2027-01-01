@@ -34,6 +34,11 @@ TITLE = "Site Reliability Engineer"
     ("https://quillmoor.wd1.myworkdayjobs.com/Ext/job/Pune/Dev_ENG-4711", {"eng-4711"}),
     ("https://quillmoor.wd1.myworkdayjobs.com/Ext/job/Pune/Dev_FIN-4711", {"fin-4711"}),
     ("https://jobs.quillmoor.com/jobs/r-88120-devops", {"88120"}),
+    ("https://jobs.quillmoor.com/jobs/R-2025-51382", {"2025-51382"}),
+    ("https://jobs.quillmoor.com/jobs/R-2025-99999", {"2025-99999"}),
+    ("https://jobs.quillmoor.com/jobs/R-2025-51382-sre", {"2025-51382"}),
+    ("https://jobs.quillmoor.com/jobs/JR-2026-10001", {"2026-10001"}),
+    ("https://jobs.quillmoor.com/jobs/REQ-2026-20002", {"2026-20002"}),
     ("https://careers.quillmoor.com/apply?jobSeqNo=ABC1234567EXT", {"1234567"}),
     ("https://jobs.quillmoor.com/firm/90210/jobs/engineer-4711", {"4711"}),
     # The postcode in the words of an address is no vacancy number.
@@ -237,6 +242,14 @@ def test_distinct_requisition_numbers_never_share_number_even_with_same_title():
     assert pi.shared_number(
         row("Quillmoor", "https://quillmoor.wd1.myworkdayjobs.com/Ext/job/Pune/Dev_ENG-4711", title=TITLE),
         row("Quillmoor", "https://quillmoor.wd1.myworkdayjobs.com/Ext/job/Pune/Dev_FIN-4711", title=TITLE),
+    ) is False
+    assert pi.same_opening(
+        row("Quillmoor", "https://jobs.quillmoor.com/jobs/R-2025-51382", title="SRE", location="Pune"),
+        row("Quillmoor", "https://jobs.quillmoor.com/jobs/R-2025-99999", title="Backend", location="Delhi"),
+    ) is False
+    assert pi.same_opening(
+        row("Quillmoor", "https://jobs.quillmoor.com/jobs/JR-2026-10001", title="SRE", location="Pune"),
+        row("Quillmoor", "https://jobs.quillmoor.com/jobs/JR-2026-20002", title="Backend", location="Delhi"),
     ) is False
 
 

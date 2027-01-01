@@ -1,0 +1,41 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Android 12 and newer draw the app icon on this colour. -->
+    <style name="LaunchTheme" parent="@android:style/Theme.Light.NoTitleBar">
+        <item name="android:windowBackground">@color/launch_ground</item>
+        <item name="android:windowSplashScreenBackground">@color/launch_ground</item>
+        <item name="android:windowDrawsSystemBarBackgrounds">true</item>
+        <item name="android:statusBarColor">@android:color/transparent</item>
+        <item name="android:navigationBarColor">@android:color/transparent</item>
+        <item name="android:windowLightStatusBar">@bool/launch_dark_icons</item>
+        <item name="android:windowLightNavigationBar">@bool/launch_dark_icons</item>
+        <item name="android:enforceNavigationBarContrast">false</item>
+        <item name="android:forceDarkAllowed">false</item>
+    </style>
+    <!-- One for each theme. Look.kt tells Android which one to use at the next
+         start. Android keeps the name, so never rename or remove one. -->
+    <style name="LaunchTheme.BlueLight">
+        <item name="android:windowBackground">@color/ground_blue_light</item>
+        <item name="android:windowSplashScreenBackground">@color/ground_blue_light</item>
+        <item name="android:windowLightStatusBar">true</item>
+        <item name="android:windowLightNavigationBar">true</item>
+    </style>
+    <style name="LaunchTheme.BlueDark">
+        <item name="android:windowBackground">@color/ground_blue_dark</item>
+        <item name="android:windowSplashScreenBackground">@color/ground_blue_dark</item>
+        <item name="android:windowLightStatusBar">false</item>
+        <item name="android:windowLightNavigationBar">false</item>
+    </style>
+    <style name="LaunchTheme.PlumLight">
+        <item name="android:windowBackground">@color/ground_plum_light</item>
+        <item name="android:windowSplashScreenBackground">@color/ground_plum_light</item>
+        <item name="android:windowLightStatusBar">true</item>
+        <item name="android:windowLightNavigationBar">true</item>
+    </style>
+    <style name="LaunchTheme.PlumDark">
+        <item name="android:windowBackground">@color/ground_plum_dark</item>
+        <item name="android:windowSplashScreenBackground">@color/ground_plum_dark</item>
+        <item name="android:windowLightStatusBar">false</item>
+        <item name="android:windowLightNavigationBar">false</item>
+    </style>
+</resources>

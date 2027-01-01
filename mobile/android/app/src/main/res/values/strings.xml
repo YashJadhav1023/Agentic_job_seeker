@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="run_channel">Running task</string>
+    <string name="run_channel_about">Shows the task that runs now. No sound.</string>
+    <string name="run_public">Open NextRole to see your task</string>
+    <string name="run_stop">Stop</string>
+</resources>

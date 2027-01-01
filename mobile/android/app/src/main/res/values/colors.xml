@@ -1,4 +1,14 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <color name="ic_launcher_background">#2563EB</color>
+    <!-- The page colour of each theme, the same as `ground` in lib/ui/theme.dart.
+         test/native_android_files_test.dart compares them. -->
+    <color name="ground_blue_light">#F5F8FE</color>
+    <color name="ground_blue_dark">#0D111B</color>
+    <color name="ground_plum_light">#FBF7F1</color>
+    <color name="ground_plum_dark">#151012</color>
+    <!-- Until the app has told Android which theme is chosen: its first theme. -->
+    <color name="launch_ground">@color/ground_blue_light</color>
+    <bool name="launch_dark_icons">true</bool>
+    <color name="notice_accent">#2F54DB</color>
 </resources>

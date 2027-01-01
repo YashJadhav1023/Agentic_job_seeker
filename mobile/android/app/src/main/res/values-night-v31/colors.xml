@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Android 12 and newer remember the theme chosen in the app (Look.kt).
+         Before the first choice the app is light, also on a dark phone. -->
+    <color name="launch_ground">@color/ground_blue_light</color>
+    <bool name="launch_dark_icons">true</bool>
+</resources>

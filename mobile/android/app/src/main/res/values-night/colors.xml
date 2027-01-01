@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Android 11 and older: the first window can only follow the phone, not
+         the theme chosen in the app. -->
+    <color name="launch_ground">@color/ground_blue_dark</color>
+    <bool name="launch_dark_icons">false</bool>
+</resources>

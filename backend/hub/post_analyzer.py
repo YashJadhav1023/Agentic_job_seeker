@@ -22,7 +22,14 @@ HIRING_INTENT = [re.compile(p, re.I) for p in (
     r"\bjoin\s+(?:our|the|my)\s+team\b", r"\b(?:open|new)\s+(?:role|position|vacanc|opening|req)",
     r"\bjob\s+(?:opening|post(?:ing)?|opportunit)", r"\bvacanc(?:y|ies)\b", r"\bopenings?\b",
     r"\bimmediate\s+joiners?\b", r"\bwalk-?in\b", r"\b(?:share|send|drop|mail)\s+(?:your\s+)?(?:updated\s+)?(?:cv|resume)",
-    r"\binterested\s+candidates?\b", r"\bpositions?\s+(?:open|available)\b")]
+    r"\binterested\s+candidates?\b", r"\bpositions?\s+(?:open|available)\b",
+    # Employers' wording in other languages ("we are looking for", never "I am looking for").
+    r"\bwir\s+(?:suchen|stellen\s+ein)\b", r"\bstellen(?:angebot|anzeige)\b", r"\([mwfd]\s*/\s*[mwfd]\s*/\s*[mwfdx]\)",
+    r"\bnous\s+(?:recrutons|recherchons|cherchons)\b", r"\boffre\s+d['\u2019]emploi\b",
+    r"\b(?:estamos\s+(?:contratando|buscando)|buscamos|se\s+busca|oferta\s+de\s+(?:empleo|trabajo))\b",
+    r"\b(?:estamos\s+a?\s*(?:recrutar|contratar)|vaga\s+de\s+emprego)\b",
+    r"\b(?:stiamo\s+(?:assumendo|cercando)|cerchiamo)\b", r"\b(?:wij|we)\s+zoeken\b", r"\bvacature\b",
+    r"\b(?:zatrudnimy|poszukujemy)\b")]
 # First-person job seekers, new-job announcements and referral requests are not vacancies.
 NOT_VACANCY = re.compile(
     r"referral request|#?open\s*to\s*work|\bi\s+am\s+looking\s+for\s+(?:a\s+)?(?:new\s+)?(?:job|role|opportunit)|"
@@ -77,7 +84,8 @@ def location_ok(profile: dict, text: str) -> bool:
     aliases = {"bangalore": "bengaluru", "bengaluru": "bangalore", "gurgaon": "gurugram", "gurugram": "gurgaon",
                "bombay": "mumbai", "mumbai": "bombay"}
     for l in locs:
-        for name in {l.lower(), aliases.get(l.lower(), l.lower())}:
+        city = l.lower().split(",")[0].strip()  # a post says "in Berlin", not "in Berlin, Germany"
+        for name in {l.lower(), city, aliases.get(city, city)}:
             if re.search(r"(?<![\w])" + re.escape(name) + r"(?![\w])", t, re.I):
                 return True
     if REMOTE.search(t) and any(re.match(r"remote|anywhere", l, re.I) for l in locs):
@@ -88,6 +96,10 @@ def location_ok(profile: dict, text: str) -> bool:
 def rules_verdict(profile: dict, text: str, role: str = "") -> tuple:
     """Profile hard rules. `role` is the extracted title when an LLM produced one, else the whole text is used."""
     s = profile["search"]
+    if "title_include" not in s:  # no filter in the file: the one made from the chosen titles
+        import profile_settings
+        found = profile_settings.title_filter(profile)
+        s = {**s, "title_include": found["include"], "title_exclude": found["exclude"]}
     head = (role or (text or "")[:3000])
     if not re.search(s["title_include"], head, re.I):
         return False, "role not in search.title_include"

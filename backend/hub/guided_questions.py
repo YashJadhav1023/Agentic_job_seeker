@@ -72,7 +72,8 @@ def _specs(profile: dict) -> list[dict]:
     """Every question that can be asked about this person, with whether its answer is there already."""
     from career_apply_fields import facts
     from screening_answers import skill_key
-    F = facts(profile)
+    import resume
+    F = facts(resume.without_placeholders(profile))  # what only the old sample file says is still to be asked
     country, employed = str(F.get("country") or "").strip(), F.get("currently_employed")
     out = []
     for key, heading, label, path, kind, question, more in _ASKED:
@@ -191,11 +192,13 @@ def _changed(profile: dict, answers: dict) -> tuple[dict, list[dict]]:
     from master_profile_qa import MAX_MASTER_PROMPT_CHARS
     if not isinstance(answers, dict) or not answers:
         raise ValueError("There is no answer to save.")
-    out, shown = copy.deepcopy(profile), []
+    import resume
+    # Saving removes the old sample values, so none turns into a fact once the value beside it is replaced.
+    out, shown = resume.without_placeholders(profile), []
     left = dict(answers)
     while left:  # the country has to be there before the questions about it exist
         specs = {s["key"]: s for s in _specs(out)}
-        now = [k for k in left if k in specs]
+        now = [k for k in specs if k in left]  # the order of the list, never the order of the keys he sent
         if not now:
             raise ValueError(f"This is not a question of the list: {sorted(map(str, left))[0][:60]}")
         for key in now[:1]:
@@ -219,16 +222,17 @@ def _changed(profile: dict, answers: dict) -> tuple[dict, list[dict]]:
     return out, shown
 
 
-def _code(profile: dict, answers: dict) -> str:
+def _code(profile: dict, changes: list[dict]) -> str:
+    """The review code: of the profile and of the changes as they were shown, in their fixed order."""
     import profile_settings
     profile = profile_settings.effective(profile)  # the same for the file and for the profile that core.load_profile() made of it
-    return hashlib.sha256(json.dumps([profile, answers], sort_keys=True, default=str).encode()).hexdigest()[:32]
+    return hashlib.sha256(json.dumps([profile, changes], sort_keys=True, default=str).encode()).hexdigest()[:32]
 
 
 def preview(profile: dict, answers: dict) -> dict:
     """{"changes": [{"key", "question", "answer", "line"}], "master_prompt": the whole new text, "review": code for save(), "saved": False}"""
     out, shown = _changed(profile, answers)
-    return {"changes": shown, "master_prompt": out["applicant"]["master_prompt"], "review": _code(profile, answers), "saved": False}
+    return {"changes": shown, "master_prompt": out["applicant"]["master_prompt"], "review": _code(profile, shown), "saved": False}
 
 
 def save(answers: dict, review: str) -> dict:
@@ -241,9 +245,12 @@ def save(answers: dict, review: str) -> dict:
         profile = profile_promote._read_profile(path)
         if not isinstance(profile, dict):
             raise ValueError("The profile can not be read.")
-        if not isinstance(review, str) or review != _code(profile, answers):
+        try:
+            out, shown = _changed(profile, answers)
+        except ValueError:  # no longer a question of the list: what was shown does not hold any more
+            out, shown = None, None
+        if out is None or not isinstance(review, str) or review != _code(profile, shown):
             raise NotReviewed("Your profile or answers changed. Look at the changes again before saving.")
-        out, _ = _changed(profile, answers)
         profile_promote._write_profile(path, out)
     return {"saved": True, **questions(out)}
 

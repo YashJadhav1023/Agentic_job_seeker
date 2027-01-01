@@ -26,6 +26,8 @@ H = {"Authorization": f"Bearer {TOKEN}"}
 def prof(tmp_path, monkeypatch):
     src = (Path(__file__).resolve().parent.parent / "profile.example.yaml").read_text()
     src = src.replace("/app/data/resume.pdf", str(tmp_path / "resume.pdf"))
+    # The example file chooses no job title: this owner did.
+    src = src.replace("  keywords: []", "  keywords: [DevOps Engineer, Cloud Engineer, Site Reliability Engineer, Platform Engineer]")
     f = tmp_path / "profile.yaml"
     f.write_text(src)
     (tmp_path / "resume.pdf").write_bytes(b"%PDF-1.4 test")

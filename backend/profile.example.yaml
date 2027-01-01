@@ -81,16 +81,14 @@ answer_rules:
 search:
   auto_from_resume: true          # on resume upload, also replace keywords/title rules (needs an LLM, see llm:)
   # Job titles searched on LinkedIn, Naukri and in hiring posts (every keyword x location, rotated across runs)
-  keywords:
-    - DevOps Engineer
-    - Cloud Engineer
-    - Site Reliability Engineer
-    - Platform Engineer
+  keywords: []                    # your job titles, e.g. [Registered Nurse] (set in Candidate Profile or Search)
   # Hard title filter applied before ANY application is submitted (regex)
   title_include: "devops|cloud|sre|site reliability|kubernetes|platform engineer|infrastructure"
   title_exclude: "senior|\\bsr\\b|\\blead\\b|manager|architect|principal|\\bhead\\b|\\bstaff\\b|director|\\bvp\\b|\\bintern\\b"
   locations: []   # any cities, states, countries, or "Remote" (set in Candidate Profile or Search)
   experience_years_filter: "0-3"
+  min_job_years: null             # both null = automatic: up to your own experience plus 2 years
+  max_job_years: null
   skills: []                      # filled from your resume; used to score jobs for any profession
 
 limits:
@@ -104,14 +102,14 @@ browser:
   headless: true                  # apply runs in a hidden browser; login_platform is always visible
 
 hr_outreach:
-  industries: ["IT services", "software product company"]
+  industries: []
   cities: []   # add any {country, state, city} entries or enter them in Search > HR Emails
   company_sizes: ["51-200", "201-500", "501-1000", "1001-5000"]
   min_confidence: medium          # high | medium | low  (low = unverified guesses, never sent by default)
   max_emails_per_day: 20
   one_email_per_company_days: 60
   send_delay_sec: [45, 90]
-  gmail_user: you@gmail.com       # set from the app (Settings -> Linked accounts -> Gmail)
+  gmail_user: ""                  # set from the app (Settings -> Linked accounts -> Gmail)
 
 safety:
   dry_run_default: true           # tools default to dry-run

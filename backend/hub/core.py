@@ -125,11 +125,20 @@ def load_profile() -> dict:
     return profile_settings.effective(stored_profile())
 
 
+def _says_current_pay(applicant: dict) -> bool:
+    """His Master Prompt gives the current pay (any currency and period, never converted), or says that he has no job."""
+    from master_profile_facts import parse_master_facts  # lazy: it is not needed to start
+    said = parse_master_facts(str(applicant.get("master_prompt") or ""))[0]
+    by_country = (said.get("pay_in") or {}).values()
+    return (said.get("current_ctc") is not None or said.get("currently_employed") is False
+            or any((x or {}).get("current") for x in (said.get("pay") or {}, *by_country)))
+
+
 def missing_profile_fields(p: dict) -> list:
     out = []
     compensation = p.get("compensation") or {}
     applicant = p.get("applicant") or {}
-    if compensation.get("current_ctc_inr") in (None, ""):
+    if compensation.get("current_ctc_inr") in (None, "") and not _says_current_pay(applicant):
         out.append("compensation.current_ctc_inr")
     if compensation.get("notice_period_days") in (None, ""):
         out.append("compensation.notice_period_days")

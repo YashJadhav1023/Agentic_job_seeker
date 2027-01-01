@@ -628,6 +628,32 @@ def state_only_preferred(profile: dict, location: str) -> bool:
     return _state_only_match(_search_locations(profile), str(location or ""))
 
 
+def _same_place(want: set, text: str) -> bool:
+    """A preferred "City[, Region], Country" also covers that city written shorter, with a district or with the country
+    in another spelling or as its code, and the bare country. Another city, region or country is not covered."""
+    import careerops
+    from question_meaning import _STATE_CODES, _iso
+    segments = [s.strip() for s in re.sub(r"\([^()]*\)", " ", text.lower()).split(",") if s.strip()]
+    for wanted in want:
+        parts = [s.strip() for s in wanted.split(",") if s.strip()]
+        if len(parts) < 2:
+            continue
+        city, last = parts[0], parts[-1]
+        # "Austin, TX": two letters of a state name no country.
+        iso = "" if len(parts) == 2 and last.upper() in _STATE_CODES else _iso(last)
+
+        def is_country(s):
+            return s == last or bool(iso) and (s.upper() == iso or len(s) > 2 and _iso(s) == iso)
+        if iso and len(segments) == 1 and len(segments[0]) > 2 and _iso(segments[0]) == iso:
+            return True
+        names = {city, careerops.CITY_ALIASES.get(city, city)}
+        for i, segment in enumerate(segments):
+            after = segments[i + 1:]
+            if segment in names and (not after or is_country(after[-1]) or all(a in names or a in parts[:-1] for a in after)):
+                return True
+    return False
+
+
 def location_mismatch(profile: dict, job: dict) -> str:
     """Skip reason when a job is outside the owner's search.locations, else "".
     Empty list or Global / Worldwide / Anywhere: everything passes. A remote job passes from any country (owner, B48).
@@ -645,7 +671,7 @@ def location_mismatch(profile: dict, job: dict) -> str:
         return ""
     if not text or _OPEN_WORDS_RX.search(text):
         return ""
-    if _state_only_match(want, text):
+    if _state_only_match(want, text) or _same_place(want, text):
         return ""
     import careerops
     import form_qa
@@ -856,7 +882,14 @@ def score_new(profile: dict, c: dict) -> dict:
             "SELECT * FROM jobs WHERE status='skip' AND "
             "(reason='location outside search preferences' OR reason LIKE 'remote restricted %')")
         rows.extend(job for row in excluded if not location_mismatch(profile, job := dict(row)))
+        weak = [dict(r) for r in db.execute("SELECT * FROM jobs WHERE status='skip' AND reason='weak skill overlap'")]
         seen = _active_postings(db)
+
+    # Skipped before he had said all his skills: back only when it passes now, so the others are not rewritten each run.
+    for job in weak:
+        sc, _, reason = score_job(profile, c, rp, job)
+        if not reason and sc >= c["min_score"]:
+            rows.append(job)
 
     for j in rows:
         previous = seen.find(j)

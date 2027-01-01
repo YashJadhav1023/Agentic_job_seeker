@@ -37,8 +37,8 @@ def candidate(tmp_path, monkeypatch):
 
 def add_job(url):
     with core.db() as db:
-        return db.execute("INSERT INTO jobs(source,url,title,company,status,score,matched) VALUES('naukri',?,'Engineer','Example','scored',80,'[]')",
-                          (url,)).lastrowid
+        return db.execute("INSERT INTO jobs(source,url,title,company,location,status,score,matched) VALUES('naukri',?,'Engineer','Example',?,'scored',80,'[]')",
+                          (url, 'Pune' if url.endswith('0') else 'Mumbai')).lastrowid
 
 
 def states():

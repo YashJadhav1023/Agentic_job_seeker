@@ -237,7 +237,7 @@ function doSubmit() {{
     && document.getElementById('resume').files.length
     && REQ.every(id => !!window.__picked[id]);
   if (!ok) {{ fetch('/__event/rejected'); return; }}
-  fetch('/__event/submitted');
+  fetch('/__event/submitted', {method:'POST'});
   document.getElementById('app').innerHTML = '<h2>Thank you for applying.</h2><p>Your application has been received.</p>';
 }}
 </script></body></html>"""
@@ -278,7 +278,7 @@ function doSubmit() {{
     && document.getElementById('resume').files.length
     && REQ.every(id => !!document.getElementById(id).value);
   if (!ok) {{ fetch('/__event/rejected'); return; }}
-  fetch('/__event/submitted');
+  fetch('/__event/submitted', {method:'POST'});
   document.getElementById('app').innerHTML = '<h2>Thank you for applying.</h2><p>Your application has been received.</p>';
 }}
 </script></body></html>"""
@@ -742,7 +742,7 @@ function doSubmit() {{
     && document.getElementById('resume').files.length
     && ({submit_check});
   if (!ok) {{ fetch('/__event/rejected'); return; }}
-  fetch('/__event/submitted');
+  fetch('/__event/submitted', {method:'POST'});
   document.getElementById('app').innerHTML = '<h2>Thank you for applying.</h2><p>Your application has been received.</p>';
 }}
 </script></body></html>"""

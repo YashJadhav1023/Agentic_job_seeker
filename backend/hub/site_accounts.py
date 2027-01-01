@@ -566,7 +566,13 @@ def account_key(url: str, host: str) -> str:
     key = site_key(url)
     if key.partition("/")[0] == _key(host):
         return known_key(key)
-    return "" if shared_portal(host) else known_key(_key(host))  # which employer it is, the page does not say: nobody's password fits
+    if not shared_portal(host):
+        return known_key(_key(host))
+    # The page does not say whose it is: the company of the chosen job does. Without one, nobody's password fits here.
+    import posting_page
+    from posting_identity import _company_slug
+    company = _company_slug(str((posting_page.job_of_run.get() or {}).get("company") or ""))
+    return f"{_key(host)}/~{company}" if company else ""
 
 
 def shared_portal(host: str) -> bool:

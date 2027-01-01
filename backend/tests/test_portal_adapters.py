@@ -169,7 +169,7 @@ def test_duplicate_ambiguous_ids_and_wrong_board_are_not_followed():
 
 
 FORM = """
-<form id="application-form" onsubmit="event.preventDefault();fetch('/__event/submitted')">
+<form id="application-form" onsubmit="event.preventDefault();fetch('/__event/submitted', {method:'POST'})">
   <label>Full name*<input name="name" required></label>
   <label>Email*<input name="email" type="email" required></label>
   <label>Resume*<input type="file" name="resume" required></label>

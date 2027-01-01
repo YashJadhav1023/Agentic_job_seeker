@@ -28,7 +28,7 @@ def test_lever_application_control_scope(browser, F, tmp_path):
     html += """
 <script>
 document.getElementById('btn-submit').addEventListener('click', () => {
-  fetch('/__event/submitted');
+  fetch('/__event/submitted', {method:'POST'});
   document.body.innerHTML = '<h2>Thank you for applying.</h2>';
 });
 document.querySelector('a[href="/unrelated"]').addEventListener('click', () => fetch('/__event/unrelated'));
@@ -54,7 +54,7 @@ document.getElementById('name').addEventListener('input', () => {
   scheduled = true;
   setTimeout(() => host.appendChild(submit), 1500);
 });
-submit.addEventListener('click', () => fetch('/__event/submitted'));
+submit.addEventListener('click', () => fetch('/__event/submitted', {method:'POST'}));
 </script>
 """
     html = '<title>DevOps Engineer</title><h1>DevOps Engineer</h1>' + html
@@ -72,7 +72,7 @@ def test_lever_captcha_stops_and_asks_owner(browser, F, tmp_path):
     html = '<title>DevOps Engineer</title><h1>DevOps Engineer</h1>' + html
     html += """
 <script>
-document.getElementById('btn-submit').addEventListener('click', () => fetch('/__event/submitted'));
+document.getElementById('btn-submit').addEventListener('click', () => fetch('/__event/submitted', {method:'POST'}));
 </script>
 """
     asked = []

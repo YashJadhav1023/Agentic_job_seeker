@@ -188,7 +188,7 @@ def test_c2_career_web_generic_page_cannot_self_certify_aggregator_or_lookalike(
 
     monkeypatch.setattr(autopilot, "score_new", fake_score)
     applied = []
-    monkeypatch.setattr(server, "apply_to_jobs", lambda a: applied.append(a) or {"run_id": "r1", "note": "dry"})
+    monkeypatch.setattr(server, "apply_to_jobs", lambda a, **k: applied.append(a) or {"run_id": "r1", "note": "dry"})
     monkeypatch.setenv("JOBHUB_RUN_ID", "gs-c2-test")
 
     summary = globalsearch.run(

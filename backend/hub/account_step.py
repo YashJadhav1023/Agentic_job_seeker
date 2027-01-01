@@ -133,7 +133,7 @@ def sign_in_request(reason: str, issue: str = "", offer: bool = False) -> str:
 # A page that ends the way: the mailed link is used up, the site refuses or has an error. Nobody is signed in on it.
 DEAD_END_RX = re.compile(r"\b(?:link|code|token|url)\b[^.\n]{0,30}\b(?:(?:already |been )*used|expired|invalid|no longer (?:valid|active)|not valid)\b|\b(?:expired|invalid|used) (?:link|token|url)\b|\baccess (?:is )?denied\b|"
                          r"\b(?:not have|no) permission\b|\bsession (?:has |is )?(?:expired|timed out)\b|\b(?:page|site) (?:was |is |could |can )?not (?:be )?(?:found|available)\b|\berror [45]\d\d\b|\bforbidden\b", re.I)
-WRONG_CODE_RX = re.compile(r"\b(?:wrong|incorrect|invalid|expired)\b[^.\n]{0,40}\b(?:code|otp|passcode|pin)\b|\b(?:code|otp|passcode|pin)\b[^.\n]{0,40}\b(?:wrong|incorrect|invalid|expired|not (?:correct|valid|match|recogni[sz]ed|accepted)|does ?n[o'\u2019]t match)\b|"
+WRONG_CODE_RX = re.compile(r"\b(?:wrong|incorrect|invalid|expired)\b[^.\n]{0,40}\b(?:code|otp|passcode|pin)\b|\b(?:code|otp|passcode|pin)\b[^.\n]{0,40}\b(?:wrong|incorrect|invalid|expired|(?:not|n['\u2019]t) (?:quite )?(?:correct|right|valid|match|recogni[sz]ed|accepted|found|work)|unknown)\b|"
                            r"\btry again\b", re.I)
 
 
@@ -1060,7 +1060,7 @@ def _enter_code(page, host: str, code: str, ask_value, wanted: str, empty: str, 
         _settle(page)
         body = _blockers(page).get("body", "")
         said = _new_text(before, body)
-        if _scope(page, "code")[0] is None or not (_says(WRONG_CODE_RX, said) or not said.strip()):
+        if _scope(page, "code")[0] is None or not _says(WRONG_CODE_RX, said):
             if signed_in_page(page):  # a code can also confirm the address only
                 _proven()
             return "ok"

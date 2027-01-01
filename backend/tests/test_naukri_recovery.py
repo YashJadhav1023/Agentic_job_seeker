@@ -186,7 +186,7 @@ def test_denial_after_click_stays_uncertain_instead_of_offering_another_applicat
 
 @pytest.mark.parametrize("dry", [True, False])
 def test_hard_403_stops_board_for_batch_but_saves_every_selected_posting(candidate, monkeypatch, dry):
-    ids = [posting(), posting(url=POST + "2", location="Mumbai"), posting(DESC, url=POST+"3", company="Acme Ltd")]
+    ids = [posting(location="Chennai"), posting(url=POST + "2", location="Mumbai"), posting(DESC, url=POST + "3", company="Acme Ltd")]
     intercept_ats(monkeypatch)
     calls = []
 
@@ -225,7 +225,7 @@ def test_hard_403_stops_board_for_batch_but_saves_every_selected_posting(candida
 ])
 @pytest.mark.parametrize("dry", [True, False])
 def test_naukri_transport_failure_stops_batch_and_preserves_phone_handoffs(candidate, monkeypatch, dry, failure):
-    ids = [posting(), posting(url=POST + "2", location="Mumbai"), posting(DESC, url=POST + "3", company="Acme Ltd")]
+    ids = [posting(location="Chennai"), posting(url=POST + "2", location="Mumbai"), posting(DESC, url=POST + "3", company="Acme Ltd")]
     intercept_ats(monkeypatch)
     calls = []
 

@@ -380,6 +380,22 @@ def _registrable_label(host: str) -> str:
     return parts[-2]
 
 
+def hyphens_fit(label: str, company: str) -> bool:
+    """A hyphen in a domain or tenant name stands where the company's own name has a space or a sign: quill-moor is
+    "Quill Moor", never "Quillmoor"."""
+    parts = [re.sub(r"[^a-z0-9]", "", p) for p in str(label or "").lower().split("-")]
+    ends, at = {0}, 0
+    for word in re.findall(r"[a-z0-9]+", _without_country(company).lower()):
+        at += len(word)
+        ends.add(at)
+    seen = 0
+    for part in parts[:-1]:
+        seen += len(part)
+        if seen < at and seen not in ends:
+            return False
+    return True
+
+
 def owned_registrable_domain(url: str, company: str) -> bool:
     """True only when `url`'s registrable domain name is built from `company`'s name.
 
@@ -395,7 +411,7 @@ def owned_registrable_domain(url: str, company: str) -> bool:
     if not host or ATS_HOST_RX.search(host):
         return False
     reg_label = _registrable_label(host)
-    if not reg_label or not _company_words(company):
+    if not reg_label or not _company_words(company) or not hyphens_fit(reg_label, company):
         return False
     reg_alnum = re.sub(r"[^a-z0-9]", "", reg_label)
     if len(reg_alnum) < 3:
@@ -711,7 +727,7 @@ def verify_explicit_route(job: dict, value: str, http=None, detail: dict | None 
         if not workday:
             company_slug = re.sub(r"[^a-z0-9]", "", legal_suffix.sub(" ", job["company"].lower()))
             board_slug = re.sub(r"[^a-z0-9]", "", parts[0])
-            if board_slug != company_slug:
+            if board_slug != company_slug or not hyphens_fit(parts[0], job["company"]):
                 ats_name = _ats_company_name(body, raw_body if isinstance(raw_body, dict) else None)
                 if not ats_name or not owned_by(ats_name, job["company"]):
                     return fail("board_name_mismatch", job["company"], ats_name or parts[0])

@@ -146,7 +146,10 @@ SYSTEMS = {
 
 @pytest.mark.parametrize("name", SYSTEMS)
 @pytest.mark.parametrize("mail", ["", "code", "link"])
-def test_signs_up_on_every_system(tab, name, mail):
+def test_signs_up_on_every_system(tab, name, mail, request):
+    import posting_page  # a shared portal whose address names no employer: the chosen job says whose account it is
+    token = posting_page.job_of_run.set({"company": "Nordwind"})
+    request.addfinalizer(lambda: posting_page.job_of_run.reset(token))
     host, form, more = SYSTEMS[name]
     site = Site(tab, host, form, LOGIN, mail=mail, **more)
     tab.goto(site.url())

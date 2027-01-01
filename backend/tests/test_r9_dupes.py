@@ -146,7 +146,8 @@ def test_different_location_and_different_description_is_not_refused(candidate):
     assert _guard_for(j_linkedin) is None
 
 
-def test_empty_location_and_empty_description_does_not_match_as_duplicate(candidate):
+def test_the_same_company_and_title_without_any_place_is_asked_not_applied_twice(candidate):
+    """Neither row says where the job is: it may be the same one. Never two applications, so the second is left to him."""
     add_job(
         "https://in.indeed.com/viewjob?jk=501",
         source="indeed",
@@ -165,7 +166,8 @@ def test_empty_location_and_empty_description_does_not_match_as_duplicate(candid
         description="",
         status="scored",
     )
-    assert _guard_for(j_linkedin) is None
+    found = _guard_for(j_linkedin)
+    assert found["status"] == "unresolved" and "may be the same job" in found["reason"], found
 
 
 GOOD = dict(

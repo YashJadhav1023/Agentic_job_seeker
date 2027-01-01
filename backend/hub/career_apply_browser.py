@@ -5,6 +5,7 @@ career_apply re-exports every name.
 """
 from __future__ import annotations
 
+import datetime
 import ipaddress
 import re
 import time
@@ -141,9 +142,11 @@ def _scopes(page):
 
 def _collect(scope) -> list:
     try:
-        return scope.evaluate(COLLECT_JS)
+        found = scope.evaluate(COLLECT_JS)
     except Exception:  # noqa: BLE001 - frame navigated away / cross-origin quirk
         return []
+    import posting_page
+    return posting_page.without_other_forms(scope, found) if isinstance(found, list) and found and isinstance(found[0], dict) else found
 
 
 # Which of these controls stand in a form of their own that has its own button. A form without one is a part of the
@@ -165,6 +168,11 @@ def _this_form(scope) -> list:
     except Exception:  # noqa: BLE001 - the page moved on
         return descs
     return [d for d in descs if d.get("i") not in others]
+
+
+def _navigates_on(scope, descs) -> bool:
+    """The next step is a part of the application itself: it asks for the resume or the person, or another Next follows."""
+    return any(d.get("kind") == "file" or intent(d) in ("email", "first", "last", "name", "phone") for d in descs) or bool(_nav_controls(_buttons(scope))[0])
 
 
 def _several_forms(descs) -> bool:
@@ -737,13 +745,19 @@ def _same_application_origin(source, target):
             return False
         if not a.hostname or not b.hostname:
             return False
-        if a.port != b.port or not (a.scheme == b.scheme or a.scheme == "http" and b.scheme == "https"):
-            return False
-        one, two = (h.hostname.lower().removeprefix("www.") for h in (a, b))
-        if one == two:
-            return True
-        import site_accounts  # careers.acme.com and login.acme.com: two service addresses of one employer's own domain
-        return b.scheme == "https" and site_accounts._same_employer(one, two, both=True)
+        return (a.hostname.lower().removeprefix("www.") == b.hostname.lower().removeprefix("www.")
+                and a.port == b.port and (a.scheme == b.scheme or a.scheme == "http" and b.scheme == "https"))
+    except (TypeError, ValueError):
+        return False
+
+
+def _own_sign_in_host(origin: str, page, company: str) -> bool:
+    """The employer's own sign-in page on another service address of his domain: careers.acme.com and login.acme.com."""
+    import site_accounts
+    try:
+        one, two = ((urlparse(u).hostname or "").lower().removeprefix("www.") for u in (origin, page.url))
+        return (site_accounts._same_employer(one, two, both=True) and _same_brand_subdomain(origin, page.url, company)
+                and _login_required(page, _blockers(page)))
     except (TypeError, ValueError):
         return False
 
@@ -881,7 +895,8 @@ def _portal_proof(page, url: str, job: dict) -> str:
         return ""
     if job.get("_linked_portal") == (kind, *who):
         return "employer_link"
-    tenant = re.sub(r"[^a-z0-9]", "", _TENANT_EXTRA_RX.sub("", re.split(r"[.:]", str(who[0]).lower())[0]))
+    slug = _TENANT_EXTRA_RX.sub("", re.split(r"[.:]", str(who[0]).lower())[0])
+    tenant = re.sub(r"[^a-z0-9]", "", slug) if career_resolve.hyphens_fit(slug, company) else ""
     names = {re.sub(r"[^a-z0-9]", "", x) for x in (career_resolve._LEGAL_WORD_RX.sub(" ", company.lower()), company.lower())}
     if len(tenant) >= 3 and tenant in names:
         return "tenant"
@@ -991,6 +1006,23 @@ def _redirected_to_job_index(origin, page):
     return prefix == dst.path.rstrip("/").rsplit("/", 1)[0]
 
 
+def _shows_another_job(job, res, page, scope=None) -> bool:
+    """True (res says why) when the open page, or the frame with its form, names another job, employer or place than the
+    chosen job: a reused job number, a link that moved on, a single page app that shows its next job."""
+    import posting_page
+    if res.get("submission_attempted") and scope is None:
+        return False  # the page after a press is judged by what it says about the application
+    why = posting_page.another_job(page, job, form=scope is not None)
+    if not why and scope is not None and scope is not page:
+        why = posting_page.another_job(scope, job, url=str(job.get("url") or ""))
+    if not why:
+        return False
+    attempted = bool(res.get("submission_attempted"))
+    res.update(status="unconfirmed" if attempted else "no_form", reason_code="posting_mismatch",
+               reason=f"{why} {'Check with the employer.' if attempted else 'Nothing was sent. Open the job and check its link.'}")
+    return True
+
+
 def _route_changed(job, res, page, scope=None, after_click=False, shot_dir=None):
     """True (res says why) when the page or form left the verified origin. A move to the company's own verified ATS is
     accepted before any submission, but never right after a click a live run counts as a possible submission
@@ -1002,7 +1034,8 @@ def _route_changed(job, res, page, scope=None, after_click=False, shot_dir=None)
         return True
     origin = job.get("_verified_origin") or job["url"]
     scope_origin = job.get("_verified_scope") or origin
-    page_ok = _same_application_origin(origin, page.url)
+    page_ok = _same_application_origin(origin, page.url) or (
+        scope is None and not res.get("submission_attempted") and _own_sign_in_host(origin, page, str(job.get("company") or "")))
     scope_ok = scope is None or _same_application_origin(origin, scope.url) or _same_application_origin(scope_origin, scope.url)
     if scope is not None and job.get("_comeet_destination"):
         if _comeet_destination(job, page, scope) != job["_comeet_destination"]:
@@ -1023,6 +1056,7 @@ def _route_changed(job, res, page, scope=None, after_click=False, shot_dir=None)
                     res.update(status="unconfirmed" if attempted else "no_form", reason_code="posting_mismatch",
                                reason="The application changed employer or posting. Check the job before continuing.")
                     return True
+            return _shows_another_job(job, res, page, scope)
         return False
 
     if (not page_ok and res.get("application_method", "career") == "career"
@@ -1113,7 +1147,7 @@ def _route_changed(job, res, page, scope=None, after_click=False, shot_dir=None)
             return dst.scheme == "https" and bool(_portal_proof(page if url == page.url else None, url, job))
         if kind == "greenhouse" and slug == "embed":
             slug = (parse_qs(dst.query).get("for") or [""])[0].lower()
-        board_slug = re.sub(r"[^a-z0-9]", "", slug)
+        board_slug = re.sub(r"[^a-z0-9]", "", slug) if career_resolve.hyphens_fit(slug, company) else ""
         company_slug = re.sub(r"[^a-z0-9]", "", legal_rx.sub(" ", company.lower()))
         full_slug = re.sub(r"[^a-z0-9]", "", company.lower())
         return bool(board_slug) and board_slug in {x for x in (company_slug, full_slug) if x}
@@ -1199,6 +1233,8 @@ def _route_changed(job, res, page, scope=None, after_click=False, shot_dir=None)
                 scope is None or scope_ok or _same_application_origin(page.url, scope.url)
                 or comeet or allowed_ats(scope.url) or _same_brand_subdomain(origin, scope.url, company)
             )
+            if urls_ok and _shows_another_job(job, res, page, scope):
+                return True
             if urls_ok:
                 import ats
                 from posting_identity import canonical_posting_url
@@ -2490,6 +2526,10 @@ def _same_number(page_url: str, target: str) -> bool:
         return set(re.findall(r"\d+", f"{u.path} {u.query}"))
     named, page_named = numbers(target), re.findall(r"\d+", urlparse(page_url).path)
     own = [n for n in page_named if len(n) >= 3 and not re.fullmatch(r"(?:19|20)\d\d", n)]
+    from posting_identity import site_number
+    here, there = site_number(page_url), site_number(target)
+    if here and there and here != there or here and here not in "".join(f" {n} " for n in named).split():
+        return False  # the number of a department or a branch is in every address of it
     return bool(own) and own[-1] in named and named <= numbers(page_url)
 
 
@@ -2518,7 +2558,8 @@ def _page_apply(page, job, cands):
             continue  # a similar job below: the same title in another place
         if b.get("href"):
             target = urljoin(page.url, b["href"]).split("#")[0]
-            if career_resolve.names_one_posting(target) and not target.split("?")[0].startswith(here) and not _same_number(page.url, target):
+            path = target.split("?")[0].rstrip("/")
+            if career_resolve.names_one_posting(target) and path != here and not path.startswith(here + "/") and not _same_number(page.url, target):
                 continue  # another posting's Apply
         own.append(b)
     if len(own) == 1:
@@ -2614,12 +2655,25 @@ def _open_apply(ctx, page, cands=None, holder=None):
                 _click_button(holder or page, b)
             np = newp.value
             np.wait_for_load_state("domcontentloaded", timeout=20000)
-            return np
         except Exception:  # noqa: BLE001 - no new tab: same-page navigation or a modal
             settle(page, 4000, 600)
             extra = [p for p in ctx.pages if p not in before_pages]
-            return extra[0] if extra else page
+            return _own_tab(page, extra) if extra else page
+        return _own_tab(page, [np, *(p for p in ctx.pages if p not in before_pages and p is not np)])
     return page
+
+
+def _own_tab(page, tabs: list):
+    """The tab an Apply opened. When it opened several, the one on the page's own site (an advert opens beside it)."""
+    if len(tabs) > 1:
+        for tab in tabs:
+            try:
+                tab.wait_for_load_state("domcontentloaded", timeout=8000)
+            except Exception:  # noqa: BLE001
+                continue
+        mine = [t for t in tabs if not t.is_closed() and _same_application_origin(page.url, t.url)]
+        return mine[0] if len(mine) == 1 else tabs[0]
+    return tabs[0]
 
 
 _DROPZONE_SHOWS_JS = """(e, name) => {
@@ -3053,6 +3107,20 @@ def _home_words(F: dict) -> set[str]:
     return out
 
 
+_PLACE_NEUTRAL = {"city", "district", "division", "metropolitan", "area", "region", "greater", "urban", "rural", "state", "taluka", "of", "the", "and"}
+
+
+def _in_his_country(entry: str, F: dict) -> bool:
+    """An entry that begins with his city may still be a place of the same name elsewhere: "Pune, Indiana, United States"."""
+    import career_resolve
+    first = _entry_words(re.split(r"\s*[,(]", entry.strip())[0])
+    if set(first) - set(_entry_words(F.get("city"))) - _PLACE_NEUTRAL - _home_words(F):
+        return False
+    his = ", ".join(str(F.get(k)) for k in ("city", "state", "country") if F.get(k))
+    known = [[p for p in career_resolve._places(t) if p[-1].isupper()] for t in (his, entry)]
+    return not (known[0] and known[1]) or career_resolve._locations_match(his, entry)
+
+
 def _own_entry(fact, entries: list, F: dict, place: bool = True) -> int | None:
     """Which entry of the site's own list is the applicant's fact; None unless it is exactly one. An entry may write a street
     word shorter and add the short name of what it names ("... (RIT)") and, for a place, his own city, state, postcode
@@ -3143,7 +3211,7 @@ def _choose_suggestion(scope, loc, d, val, F, why) -> bool | None:
         if not hits and intent(d) == "city":
             from ats import kit
             for rx in kit.city_patterns(F) if F.get("city") else []:
-                hits = [i for i, t in enumerate(shown) if re.search(rx, t, re.I)]
+                hits = [i for i, t in enumerate(shown) if re.search(rx, t, re.I) and _in_his_country(t, F)]
                 if hits:
                     break
         if not hits:
@@ -3458,7 +3526,7 @@ def _apply_control(scope, d, act, val, F=None, why: dict | None = None) -> bool:
                     visible = vis_opts
                     texts = [o.inner_text().strip() for o in visible]
                     for p in pats:
-                        hits = [i for i, t in enumerate(texts) if re.search(p, t, re.I)]
+                        hits = [i for i, t in enumerate(texts) if re.search(p, t, re.I) and (not (F and F.get("city")) or _in_his_country(t, F))]
                         if hits:
                             if len(hits) != 1:
                                 return False  # ambiguous: never guess
@@ -4005,9 +4073,28 @@ def _known_here(page, job: dict, traffic, urls) -> bool:
             if (_registrable_domain(host) or host) in before or site_accounts.get(key) or site_accounts.pending(key) \
                     or site_accounts.owner_managed(url) or site_accounts.signed_in(url):
                 return True
-        return bool(_SIGNED_IN_RX.search(_body_text(page)))
+        return _known_by_page(page, urls) or bool(_SIGNED_IN_RX.search(_body_text(page)))
     except Exception:  # noqa: BLE001 - an unreadable store or page: assume he is known
         return True
+
+
+# Which entries of the site's own storage know the visitor. Read before the first page of this attempt could write one.
+_STORED_JS = r"""() => { try { if (sessionStorage.getItem('__ajsKnown') !== null) return;
+  const rx = /token|session|auth|jwt|user|candidate|applicant|member|profile|account|login/i, anon = /anon|analytic|amplitude|mixpanel|segment|_ga|visitor|csrf|consent/i;
+  const hit = Object.keys(localStorage).some(k => rx.test(k) && !anon.test(k) && String(localStorage.getItem(k) || '').length > 3 && !/^(?:null|false|undefined|\{\}|\[\])$/.test(localStorage.getItem(k)));
+  sessionStorage.setItem('__ajsKnown', hit ? '1' : '0'); } catch (_) {} }"""
+# A link that carries the visitor's own key: he is known without a cookie.
+_PERSONAL_LINK_RX = re.compile(r"[?&](?:candidate|applicant|user|member|person|profile|contact|recipient|invite|invitation|(?:auth|access|login)?[_-]?token|auth|jwt|sso|e-?mail|uid)(?:[_-]?(?:id|key|token|hash))?=[^&#]{4,}", re.I)
+
+
+def _known_by_page(page, urls) -> bool:
+    if any(_PERSONAL_LINK_RX.search(str(u or "")) for u in urls):
+        return True
+    try:
+        return any(f.evaluate("() => { try { return sessionStorage.getItem('__ajsKnown') === '1'; } catch (_) { return false; } }") is True
+                   for f in page.frames if f.url.startswith("http") and _same_application_origin(page.url, f.url))
+    except Exception:  # noqa: BLE001
+        return False
 
 
 def _press_proof(page, before: str, traffic, known: bool) -> str:
@@ -4106,9 +4193,19 @@ def _closed(page, body: str) -> bool:
     return bool(CLOSED_RX.search(body) or _CLOSED_TOO_RX.search(body) and _find_form(page)[0] is None and not _apply_candidates(page))
 
 
-def _reset_login_attempt(page, platform: str, res: dict, before_apply: str) -> None:
+def _press_took(page, press: dict) -> bool:
+    """The site knows the visitor, and it took a request of this press that is not explained by opening or saving something."""
+    import career_apply_blanks as blanks
+    traffic = blanks.traffic_of(page)
+    return bool(press.get("known") and traffic is not None and traffic.took_something())
+
+
+def _reset_login_attempt(page, platform: str, res: dict, before_apply: str, press: dict | None = None) -> None:
     """Clicking Apply on a generic career page can redirect straight to a login/sign-up wall (nothing filled or sent).
     Clear submission_attempted so apply_one runs account_step instead of reporting form_unconfirmed."""
+    if press and res["submission_attempted"] and _press_took(page, press):
+        res.update(status="unconfirmed", reason_code="apply_unclear", reason="The site took a request of the Apply button and then asked to sign in. Check with the employer.")
+        return
     if (platform == "career" and res.get("status") == "login"
             and not res.get("filled") and not res.get("steps")
             and not _may_be_sent(before_apply, _body_text(page))):
@@ -4147,6 +4244,7 @@ def _settle_press(page, res: dict, scope, press: dict) -> None:
         return
     if not res["submission_attempted"]:
         if (_may_be_sent(press["before"], _body_text(page))
+                or proof == "known_portal" and res["status"] not in ("login", "captcha") and _press_took(page, press)
                 or proof == "silent" and res["status"] not in ("login", "captcha") and not traffic.silent()):
             res.update(status="unconfirmed", submission_attempted=True, reason_code="apply_unclear",
                        reason="After Apply the site sent something or showed a text that may be a confirmation. Check with the employer.")
@@ -4161,10 +4259,15 @@ def _open_form(ctx, page, job: dict, res: dict, check_title, drawer, mark, press
     import career_apply_blanks as blanks
 
     def confirmed(before: str, form) -> str:
-        """After a press of Apply: the page's own confirmation. form: the application form that is open now, if any."""
-        traffic = blanks.traffic_of(page)
-        return submission_evidence(before, _body_text(page), form_gone=form is None,
-                                   sent=bool(traffic is not None and traffic.accepted()))
+        """After a press of Apply: the page's own confirmation, when the site also took a request of it. form: the application
+        form that is open now, if any. Words of progress ("Application submitted", step 2 of 3) beside it are none."""
+        traffic, after = blanks.traffic_of(page), _body_text(page)
+        if traffic is not None and traffic.on and not traffic.accepted():
+            return ""  # _settle_press says "not sure" when the words may be a confirmation
+        if form is not None:
+            return _finished(before, after)
+        said = submission_evidence(before, after, form_gone=True, sent=bool(traffic is not None and traffic.accepted()), job=job, page=page)
+        return said if said and not _open_point(_new_text(before, after), job) else ""
     platform = res.get("application_method", "career")
     if _route_changed(job, res, page):
         return page, None, []
@@ -4210,7 +4313,7 @@ def _open_form(ctx, page, job: dict, res: dict, check_title, drawer, mark, press
         """Right after a press settled: did it send an application? False clears submission_attempted, with its proof."""
         traffic = blanks.traffic_of(page)
         known = board or not check_title or bool(res.get("filled") or res.get("steps")) or _known_here(page, job, traffic, urls)
-        press.update(before=before, kind="board_apply" if board else "entry", proof=_press_proof(page, before, traffic, known))
+        press.update(before=before, kind="board_apply" if board else "entry", proof=_press_proof(page, before, traffic, known), known=known)
         if board and _blockers(page)["challenge"]:
             press["proof"] = ""  # the board holds this press back: passing its check may still send it
         if press["proof"]:
@@ -4247,6 +4350,14 @@ def _open_form(ctx, page, job: dict, res: dict, check_title, drawer, mark, press
                 return page, None, []
             if menu_open:
                 cands = [b for b in cands if b.get("in_menu")]
+            if cands:
+                import posting_page
+                own = posting_page.of_this_job(page, job, cands)
+                if not own:
+                    res.update(status="no_form", reason_code="ambiguous_posting",
+                               reason="The Apply button on this page belongs to another job, so it was not pressed. This job shows no Apply button of its own: it may be closed.")
+                    return page, None, []
+                cands = own
             if (cands or scope is not None) and _on_job_site(page, job):
                 res.update(status="no_form", reason_code="job_site",
                            reason="This is a job site, not the employer's own page, so its Apply button was not pressed. "
@@ -4406,10 +4517,10 @@ def _open_form(ctx, page, job: dict, res: dict, check_title, drawer, mark, press
                                 return page, None, []
                             _dismiss_cookies(page)
                             if _blocked(page, res):
-                                _reset_login_attempt(page, platform, res, before_apply)
+                                _reset_login_attempt(page, platform, res, before_apply, press)
                                 return page, None, []
                             scope, descs = _find_form(page, in_progress=True)
-                            if scope is not None:
+                            if scope is not None and not _press_took(page, press):
                                 res["submission_attempted"] = False
                                 res["tier3_fallback"] = True
                                 if stagehand_used:
@@ -4529,14 +4640,16 @@ def _open_form(ctx, page, job: dict, res: dict, check_title, drawer, mark, press
                     press["proof"] = "no_apply_request"
                     res["submission_attempted"] = False
             elif res.get("ats"):
-                press.update(before=before_apply, kind="entry", proof="known_portal")
+                press.update(before=before_apply, kind="entry", proof="known_portal",
+                             known=not check_title or _known_here(page, job, blanks.traffic_of(page), (entry_url, page.url)))
             elif (unclear := judge(before_apply, entry_url, page.url, board=one_click)) and followed \
                     and not _may_be_sent(before_apply, _body_text(page)) \
-                    and (not blanks.says_apply(target) or _find_form(page)[0] is not None or _apply_candidates(page, platform)
+                    and ((taken := blanks.traffic_of(page)) is None or not taken.took_something(opens=False)) \
+                    and (_find_form(page)[0] is not None or _apply_candidates(page, platform)
                          or _set_sign_in_only(page, platform, {**res, "submission_attempted": False})):
-                # He is known here, but the browser only opened the address the link declares: that is reading a page. If the
-                # address itself says "apply", something to go on with must have opened: a form, the next Apply, or a page
-                # that offers only to sign in (so nobody is signed in there, and nobody applied).
+                # He is known here, but the browser only opened the address the link declares: that is reading a page, when
+                # something to go on with opened: a form, the next Apply, or a page that offers only to sign in (so nobody
+                # is signed in there, and nobody applied). Else opening the address may have been the application itself.
                 press["proof"], unclear = "link_opened", False
                 res["submission_attempted"] = False
                 mark("filling")
@@ -4576,7 +4689,7 @@ def _open_form(ctx, page, job: dict, res: dict, check_title, drawer, mark, press
                                               form_layouts.build_entry_recipe(entry_btn_used, hops=hops),
                                               status="account_opened")
         if _blocked(page, res):
-            _reset_login_attempt(page, platform, res, before_apply)
+            _reset_login_attempt(page, platform, res, before_apply, press)
             return page, None, []
         scope, descs = _find_form(page, in_progress=True)
         if not one_click and (res["submission_attempted"] or pressed):
@@ -4662,7 +4775,7 @@ def _open_form(ctx, page, job: dict, res: dict, check_title, drawer, mark, press
             manual_ready = False
             while time.monotonic() < deadline:
                 if _blocked(page, res):
-                    _reset_login_attempt(page, platform, res, before_apply)
+                    _reset_login_attempt(page, platform, res, before_apply, press)
                     return page, None, []
                 if page.url != seen_url:
                     seen_url = page.url
@@ -4696,6 +4809,10 @@ def _open_form(ctx, page, job: dict, res: dict, check_title, drawer, mark, press
                 break
         if scope is not None and not one_click and res["submission_attempted"]:
             if _route_changed(job, res, page, scope, after_click=entry_click):
+                return page, None, []
+            if _press_took(page, press) and not any(d.get("kind") == "file" and intent(d) == "resume" for d in descs):
+                res.update(status="unconfirmed", reason_code="apply_unclear", reason="The site took a request of the Apply button and then showed more questions without "
+                           "asking for a resume: the application may be sent already. Check with the employer.")
                 return page, None, []
             # A distinct, trusted application form appeared: the entry action
             # opened that form rather than providing submission evidence.
@@ -5315,9 +5432,12 @@ def apply_one(ctx, job: dict, F: dict, dry: bool, ask=None, shot_dir: Path = SHO
     import career_apply_blanks as blanks
     itself = None
     traffic = blanks.Traffic(ctx)  # from before the first page: proof of what a press of Submit sent
+    import posting_page
+    posting_page.job_of_run.set(job)
     try:  # sites with a cookie from before this attempt may know the visitor (see _known_here)
         hosts = {str(c.get("domain") or "").lower().lstrip(".") for c in ctx.cookies()}
         job["_known_sites"] = {_registrable_domain(h) or h for h in hosts}
+        ctx.add_init_script(f"({_STORED_JS})()")
     except Exception:  # noqa: BLE001 - unknown stays unknown: he counts as known everywhere
         pass
     budget = {"left": MAX_USER_QUESTIONS}
@@ -6013,7 +6133,12 @@ def apply_one(ctx, job: dict, F: dict, dry: bool, ask=None, shot_dir: Path = SHO
                 _close_layer(page, scope, descs)  # a window that opened over the form before anything was filled
             plan_again = False
             stuck: list[tuple[dict, list, str]] = []  # required boxes that took no answer: (field, entries of its list, why)
+            filling_at = page.url
             for d, act, val in plan:
+                if platform == "career" and page.url != filling_at:  # the page moved on by itself while it was being filled
+                    if _route_changed(job, res, page, scope, shot_dir=shot_dir):
+                        return res
+                    filling_at = page.url
                 if act == "upload" and _stop_requested():  # the switch keeps files off the employer's server too
                     res.update(status="stopped", reason="kill switch requested before submission")
                     return res
@@ -6356,6 +6481,8 @@ def apply_one(ctx, job: dict, F: dict, dry: bool, ask=None, shot_dir: Path = SHO
                         res.update(status="no_form", reason_code="unsupported_control",
                                    reason="The Submit button changed or was disabled just before it could be pressed. Nothing was sent.")
                         return res
+                if _route_changed(job, res, page, scope, shot_dir=shot_dir):
+                    return res
                 looked = _last_look(page, scope, platform, form_state)  # the page may have changed while the button was awaited
                 if looked is None:
                     if not sent_itself():
@@ -6409,13 +6536,14 @@ def apply_one(ctx, job: dict, F: dict, dry: bool, ask=None, shot_dir: Path = SHO
                             return res
                         after = "\n".join([_body_text(page), *native.messages, *_popup_texts(page, native.pages)])
                         said.update(dict.fromkeys(_new_text(before, after).splitlines()))
-                        evidence = submission_evidence(before, after) or _may_be_sent(before, after) and submission_evidence(
-                            before, after, form_gone=pressed.form_gone(), sent=traffic.accepted())
+                        evidence = submission_evidence(before, after, job=job, page=page) or _may_be_sent(before, after) and submission_evidence(
+                            before, after, form_gone=pressed.form_gone(), sent=traffic.accepted(), job=job, page=page)
                         claim = evidence or claim  # a short message may be gone when the server answers
                         if claim:
                             doubt = press.contradicted() if press else ""
                             if not doubt and not evidence and _FAILED_RX.search(_new_text(before, after)):
                                 doubt = "it then showed an error"
+                            doubt = doubt or _open_point(_new_text(before, after), job)
                             if not doubt:
                                 return sent_with(claim)
                     if claim and doubt == "wait":  # shown, and still no answer that speaks against it
@@ -6606,8 +6734,8 @@ def apply_one(ctx, job: dict, F: dict, dry: bool, ask=None, shot_dir: Path = SHO
                     if receipt and sc2 is not None and _nav_controls(_buttons(sc2), platform, kind)[1] and not _finished(before, shown):
                         receipt = False
                     if receipt and press.form_gone() and traffic.accepted():
-                        evidence = _finished(before, shown) if sc2 is not None else submission_evidence(before, shown, form_gone=True, sent=True)
-                        if evidence:  # this Next was the last step
+                        evidence = _finished(before, shown) if sc2 is not None else submission_evidence(before, shown, form_gone=True, sent=True, job=job, page=page)
+                        if evidence and not press.contradicted() and not _open_point(_new_text(before, shown), job):  # this Next was the last step
                             res.update(status="applied", reason="new application confirmation shown", submission_confirmed=True,
                                        submission_attempted=True, evidence=evidence, confirmation_url=page.url)
                             return res
@@ -6636,6 +6764,8 @@ def apply_one(ctx, job: dict, F: dict, dry: bool, ask=None, shot_dir: Path = SHO
                                 status="step_advanced",
                             )
                         res["submission_attempted"] = prior_attempt
+                        if press is not None and not prior_attempt and traffic.sent_whole() and not _navigates_on(sc2, desc2):
+                            res["_sent_by_step"] = True  # the last step may only add to an application that has left
                         form_account.accepted(page)
                         if not dry and not prior_attempt:
                             mark("filling")
@@ -6725,6 +6855,7 @@ def apply_one(ctx, job: dict, F: dict, dry: bool, ask=None, shot_dir: Path = SHO
                    reason=("submission may have been sent; " if res["submission_attempted"] else "") + f"browser action failed ({code})")
         return res
     finally:
+        posting_page.job_of_run.set(None)
         if getattr(account, "owner_help", False):
             res["owner_help"] = True
         if res["submission_confirmed"] and page is not None:
@@ -6740,6 +6871,9 @@ def apply_one(ctx, job: dict, F: dict, dry: bool, ask=None, shot_dir: Path = SHO
                 itself()
             except Exception:  # noqa: BLE001 - the page is gone: the result stands
                 pass
+        if res.pop("_sent_by_step", False) and not res["submission_attempted"] and not dry:
+            res.update(submission_attempted=True, maybe_sent=True, reason_code="apply_unclear",
+                       reason="An earlier step already sent your details and resume, and the last page asks for more: " + str(res.get("reason") or "")[:300] + ". The application may be sent. Check with the employer.")
         if res.get("refused_submits") and not res["submission_attempted"] and traffic.sent_later():
             res.update(submission_attempted=True, maybe_sent=True, reason="The site showed an error and then sent the application by itself; check with the employer.")
         if res["submission_attempted"] and not res["submission_confirmed"] and not dry:
@@ -7166,11 +7300,79 @@ _MORE_TO_DO_RX = re.compile(r"\b(?:verify|confirm|validate) (?:your|the|this) (?
                             r"\b(?:one|a|the) (?:more|last|final|next) step\b|\bis not (?:yet )?(?:complete|submitted|finished)\b", re.I)
 
 
-def submission_evidence(before: str, after: str, *, form_gone: bool = False, sent: bool = False) -> str:
+_MONTHS = {m: i + 1 for i, m in enumerate("jan feb mar apr may jun jul aug sep oct nov dec".split())}
+_DATE_RX = re.compile(r"\b(\d{4})-(\d\d)-(\d\d)\b|\b(\d{1,2})[./](\d{1,2})[./](\d{4})\b|\b(\d{1,2})(?:st|nd|rd|th)?\.? (jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\.?,?(?: (\d{4}))?\b|"
+                      r"\b(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\.? (\d{1,2})(?:st|nd|rd|th)?\b,?(?: (\d{4}))?", re.I)
+
+
+def _older_date(line: str) -> bool:
+    """The line carries a day that is over: it speaks about an earlier application."""
+    today = datetime.date.today()
+    for m in _DATE_RX.finditer(line):
+        g = m.groups()
+        tries = ([(g[0], g[1], g[2])] if g[0] else [(g[5], g[4], g[3]), (g[5], g[3], g[4])] if g[3] else
+                 [(g[8] or today.year, _MONTHS[g[7].lower()], g[6])] if g[6] else [(g[11] or today.year, _MONTHS[g[9].lower()], g[10])])
+        days = []
+        for y, mo, d in tries:
+            with suppress(ValueError):
+                day = datetime.date(int(y), int(mo), int(d))
+                if not (g[0] or g[3] or g[8] or g[11]) and (day - today).days > 180:
+                    day = day.replace(year=day.year - 1)  # "3 December" read in January
+                days.append((today - day).days)
+        if days and all(gone > 1 for gone in days):
+            return True
+    return False
+
+
+def _about_this(new: str, job: dict | None) -> str:
+    """The new lines without those about another application: one that names another job, or a day that is over."""
+    if not job:
+        return new
+    import posting_page
+    return "\n".join(x for x in new.splitlines() if not _older_date(x) and not any(
+        posting_page.is_other_title(p, job) for p in re.split(r"\t+|\s*[|,•·:]\s*|\s[-–—]\s|\b(?:as|for|as an?|for the)\b(?= )", x)))
+
+
+# Something is still open, or the site did not take it, whatever else the page says.
+_OPEN_STEP_RX = re.compile(r"\b(?:open|click|follow|use|press|tap)\b[^.\n]{0,40}\b(?:link|button)\b[^.\n]{0,40}\b(?:e-?mail|mail|inbox|message)\b(?![^.\n]{0,60}\b(?:track|view|manage|see|check|follow|status)\b)|\bonly then\b|"
+                           r"\b(?:could|can|did|was|were)(?: ?not|n['\u2019]t) (?:take|accept|process|save|store|register|receive) (?:your|the|this)\b", re.I)
+
+
+def _open_point(new: str, job: dict | None = None) -> str:
+    """Why the page's own confirmation is not believed: another line says that the site did not take it, or that a step is open."""
+    import career_apply_blanks as blanks
+    line = next((x for x in new.splitlines() if _OPEN_STEP_RX.search(x)), "")
+    if line:
+        return f'it also says "{line.strip()[:160]}"'
+    kind, sentence = blanks.site_refusal([x for x in new.splitlines() if not SUCCESS_RX.search(x)])
+    return f'it also says "{sentence[:160]}"' if kind in ("closed", "session_ended", "not_accepted", "not_eligible", "limit") else ""
+
+
+_BARE_RX = re.compile(r"\b(?:your|we|you|thanks?|thank|has|have|was|is)\b|\b(?:ihre?|deine?|votre|su|tu|sua|je|uw)\b", re.I)
+_LISTED_JS = r"""line => { const one = t => String(t || '').replace(/\s+/g, ' ').trim(), hits = [...document.querySelectorAll('li,td,th,dt,dd,ol *,[class*=step i],[class*=timeline i],[class*=progress i],[class*=tracker i],[class*=stage i]')]
+  .filter(e => e.getClientRects().length && one(e.innerText) === one(line)); return hits.length > 0; }"""
+
+
+def _only_a_label(line: str, page) -> bool:
+    """"Application submitted" as an entry of a list, a table or a row of steps names a state, not this application."""
+    if page is None or _BARE_RX.search(line) or len(line.split()) > 6 and "\t" not in line:
+        return False
+    if "\t" in line:
+        return True
+    try:
+        return any(sc.evaluate(_LISTED_JS, line) is True for sc in _scopes(page))
+    except Exception:  # noqa: BLE001
+        return False
+
+
+def submission_evidence(before: str, after: str, *, form_gone: bool = False, sent: bool = False, job: dict | None = None, page=None) -> str:
     """Require a new, explicit application confirmation. URLs and generic thanks are insufficient.
-    form_gone: nothing of the form is left. sent: the application's own site accepted a write (blanks.Traffic.accepted)."""
+    form_gone: nothing of the form is left. sent: the application's own site accepted a write (blanks.Traffic.accepted).
+    job, page: lines about another job or an older application, and mere labels in a list of states, are left out."""
     previous = {norm(m.group(0)) for rx in (SUCCESS_RX, SITE_SUCCESS_RX) for m in rx.finditer(before)}
-    new = _new_text(before, after)
+    new = _about_this(_new_text(before, after), job)
+    if page is not None:
+        new = "\n".join(x for x in new.splitlines() if not (SUCCESS_RX.search(x) or _RECEIPT_RX.search(x)) or not _only_a_label(x, page))
     lines = new.splitlines()
     failed = {i + near for i, line in enumerate(lines) if _FAILED_RX.search(line) for near in (-2, -1, 0, 1, 2)}
     for i, line in enumerate(lines):

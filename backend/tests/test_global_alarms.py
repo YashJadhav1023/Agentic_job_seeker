@@ -211,7 +211,7 @@ def test_global_search_auto_apply_hands_good_jobs_to_apply_step(prof, monkeypatc
         return {"jobs": [j], "filtered_out_by_title": 0}
 
     seen = {}
-    monkeypatch.setattr(server, "apply_to_jobs", lambda a: seen.update(a) or {"run_id": "sel-1", "note": "x"})
+    monkeypatch.setattr(server, "apply_to_jobs", lambda a, **k: seen.update(a) or {"run_id": "sel-1", "note": "x"})
     monkeypatch.setattr(autopilot, "score_new", lambda p, c: (_ for _ in ()).throw(AssertionError) if False else _fake_score())
     out = globalsearch.run({"auto_apply": True, "dry_run": True, "max_pairs": 1}, search=fake, log=lambda m: None)
     assert seen["job_ids"] and seen["dry_run"] is True
@@ -331,7 +331,7 @@ def test_linkedin_search_save_and_auto_apply(prof, monkeypatch):
     plain = server.search_jobs({"query": "devops"})
     assert "saved_to_hub" not in plain and plain["kept_after_title_filter"] == 1
     seen = {}
-    monkeypatch.setattr(server, "apply_to_jobs", lambda a: seen.update(a) or {"run_id": "sel"})
+    monkeypatch.setattr(server, "apply_to_jobs", lambda a, **k: seen.update(a) or {"run_id": "sel"})
     out = server.search_jobs({"query": "devops", "auto_apply": True, "dry_run": True})
     assert out["saved_to_hub"] == 1 and out["jobs"][0]["id"]
     if out["jobs"][0]["status"] == "scored":
@@ -347,7 +347,7 @@ def test_post_scan_defaults_are_bulk():
 
 def test_post_auto_apply_saves_links_and_emails(prof, monkeypatch):
     calls = {}
-    monkeypatch.setattr(server, "apply_to_jobs", lambda a: calls.setdefault("apply", a) and {"run_id": "sel"})
+    monkeypatch.setattr(server, "apply_to_jobs", lambda a, **k: calls.setdefault("apply", a) and {"run_id": "sel"})
     monkeypatch.setattr(server, "send_hr_emails", lambda a: calls.setdefault("mail", a) and {"dry_run": True, "results": []})
     leads = [{"role": "DevOps Engineer", "company": "Acme", "location": "Pune", "links": ["https://acme.example/careers/1"],
               "emails": ["hr@acme.example"], "excerpt": "We are hiring", "found_at": core.now_iso()},

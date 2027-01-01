@@ -46,7 +46,7 @@ FORM_HTML = """<!doctype html><html><head><title>{page_title}</title></head><bod
 </form>
 </body></html>"""
 
-THANKS_JS = "fetch('/__event/submitted'); document.body.innerHTML='<h2>Thank you! Your application has been submitted.</h2>';"
+THANKS_JS = "fetch('/__event/submitted', {method:'POST'}); document.body.innerHTML='<h2>Thank you! Your application has been submitted.</h2>';"
 
 
 @pytest.fixture(autouse=True)

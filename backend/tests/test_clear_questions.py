@@ -136,7 +136,8 @@ def test_time_zone_of_the_city_he_lives_in():
           + [(LENA, "What time zone are you in?", (), "Central European Time (CET / CEST)"), (OWEN, "What time zone do you live in?", (), "Mountain Time (MT, US)"),
              (ILESH, "What time zone are you in?", ("PST", "EST", "GMT", "IST"), "IST"), (ILESH, "Time zone", ("Asia/Karachi", "Asia/Kolkata", "Europe/Berlin"), "Asia/Kolkata"),
              (ILESH, "Time zone", WINDOWS, WINDOWS[0]), (LENA, "Time zone", WINDOWS, WINDOWS[3]), (ILESH, "Time zone", ("UTC+5", "UTC+5:30", "UTC+6"), "UTC+5:30"),
-             (ILESH, "Time zone", ("UTC+1 to UTC+3", "UTC+4 to UTC+6"), "UTC+4 to UTC+6"), (ILESH, "Time zone", ("Americas", "EMEA", "APAC"), "APAC"), (LENA, "Time zone", ("Americas", "EMEA", "APAC"), "EMEA"), (LENA, "Time zone", ("UTC+0 to UTC+1", "UTC+2 to UTC+3"), ASK),
+             (ILESH, "Time zone", ("Pakistan", "India", "Nepal"), "India"), (ILESH, "Time zone", ("Indian Standard Time", "Irish Standard Time"), "Indian Standard Time"), (ILESH, "Time zone", ("GMT +5", "GMT +5.5", "GMT +5.75"), "GMT +5.5"),
+             (OWEN, "Time zone", ("United States", "Canada"), ASK), (ILESH, "Time zone", ("India", "India (Andaman)"), ASK), (ILESH, "Time zone", ("India (UTC+6)", "Nepal"), ASK), (ILESH, "Time zone", ("UTC+1 to UTC+3", "UTC+4 to UTC+6"), "UTC+4 to UTC+6"), (ILESH, "Time zone", ("Americas", "EMEA", "APAC"), "APAC"), (LENA, "Time zone", ("Americas", "EMEA", "APAC"), "EMEA"), (LENA, "Time zone", ("UTC+0 to UTC+1", "UTC+2 to UTC+3"), ASK),
              (OWEN, "Time zone", ("Eastern Time", "Central Time", "Mountain Time", "Pacific Time"), "Mountain Time")])
 
 

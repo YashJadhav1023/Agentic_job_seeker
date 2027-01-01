@@ -289,7 +289,8 @@ def test_workday_listbox_buttons_phone_code_dates_and_drop_zone(page):
     assert page.inner_text("#country") == "India" and page.inner_text("#degree") == "Bachelors"
     assert page.input_value("#code") == "India (+91)" and page.input_value("#phone") == "9999900000"
     assert page.input_value("#start") == "02/15/2031" and page.input_value("#iso") == "2031-02-15"
-    assert page.inner_text("#device") == "Select One" and "Phone Device Type" in result["missingLabels"]
+    # changed on purpose: +91 99999 00000 can only be a mobile number, so the type is known; any other first digit is still asked
+    assert page.inner_text("#device") == "Mobile" and "Phone Device Type" not in result["missingLabels"]
     assert page.locator("ul").count() == 0 and page.evaluate("window.sent") == 0
     assert attach(page, url)["status"] == "uploaded", "the drop zone empties its input and shows the file name"
     assert page.inner_text("#files") == NAME

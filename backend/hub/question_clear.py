@@ -103,6 +103,7 @@ def _region(iso: str) -> set[str]:
 
 
 def _offsets(text: str) -> set[int]:
+    text = re.sub(r"(?<=\d)\.(5|25|75)(?!\d)", lambda m: {"5": ":30", "25": ":15", "75": ":45"}[m[1]], text)  # "GMT +5.5"
     return {(1 if m[1] == "+" else -1) * (int(m[2]) * 60 + int(m[3] or 0)) for m in _OFFSET.finditer(text)}
 
 
@@ -115,7 +116,8 @@ def _time_zone(m, d, a, F, job):
     texts = {i: qm.clean(o.get("text")) for i, o in enumerate(d["options"]) if not qm._is_placeholder(o)}
     right = {zone.minutes, zone.minutes + 60} if zone.summer else {zone.minutes}
     fits = {i: t for i, t in texts.items() if _offsets(t) <= right and not (zone.short == ("IST",) and _OTHER_IST.search(t))}
-    names = {qm._fold(x) for x in (zone.name, zone.name.replace(" Time", " Standard Time"), *zone.places)}
+    land = locale_options._NAMES.get(qm._iso(qm.clean(F.get("country"))), [])[:1] if zone in _COUNTRY_ZONES.values() else []
+    names = {qm._fold(x) for x in (*land, "Indian Standard Time" if zone.minutes == 330 else zone.name, zone.name, zone.name.replace(" Time", " Standard Time"), *zone.places)}
     tests = (lambda t: any(f" {n} " in f" {qm._fold(t)} " for n in names), lambda t: any(re.search(rf"(?<![A-Za-z]){s}(?![A-Za-z])", t) for s in (*zone.short, zone.short[0][0] + "T" if zone.minutes < -240 else zone.short[0])),
              lambda t: not zone.summer and _offsets(t) == right)
     for test in tests:

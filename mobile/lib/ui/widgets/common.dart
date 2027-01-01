@@ -10,6 +10,7 @@ import 'package:go_router/go_router.dart';
 import '../../api/client.dart';
 import '../../state/providers.dart';
 import '../theme.dart';
+import 'lucide_icon.dart';
 import 'nextrole.dart';
 
 /// Convert the hub's pause refusal into the name of the switch in the app.
@@ -264,22 +265,29 @@ class _ErrorPanelState extends ConsumerState<ErrorPanel> {
       label: 'Try again',
       onPressed: _retry,
       busy: _trying != null,
+      busyLabel: 'Trying again',
       kind: settingsFirst ? NrButtonKind.plain : NrButtonKind.primary,
     );
-    return Center(
+    return Align(
+      alignment: Alignment.topCenter,
       child: SingleChildScrollView(
         padding: const EdgeInsets.symmetric(horizontal: s16, vertical: s16),
         child: ConstrainedBox(
-          constraints: const BoxConstraints(maxWidth: 420),
+          constraints: const BoxConstraints(maxWidth: 560),
           child: Column(
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              const Center(
-                child: NrIconTile('circle-alert', tint: NrTint.failed),
+              Align(
+                alignment: AlignmentDirectional.centerStart,
+                child: LucideIcon(
+                  'circle-alert',
+                  size: s24,
+                  color: NrColors.of(context).failed,
+                ),
               ),
-              const SizedBox(height: s16),
-              Text(
+              const SizedBox(height: s8),
+              NrHeadline(
                 notConfigured
                     ? 'Connect to your server first'
                     : unauth
@@ -291,13 +299,11 @@ class _ErrorPanelState extends ConsumerState<ErrorPanel> {
                     : serverError
                     ? 'Server error'
                     : 'Connection error',
-                textAlign: TextAlign.center,
-                style: nrType(context, NrType.title),
+                type: NrType.title,
               ),
               const SizedBox(height: s8),
               Text(
                 hint,
-                textAlign: TextAlign.center,
                 style: nrType(
                   context,
                   NrType.text,
@@ -308,7 +314,6 @@ class _ErrorPanelState extends ConsumerState<ErrorPanel> {
                 const SizedBox(height: s8),
                 Text(
                   raw,
-                  textAlign: TextAlign.center,
                   style: nrType(
                     context,
                     NrType.small,
@@ -362,17 +367,16 @@ class _NrErrorDetailsState extends State<NrErrorDetails> {
     return Padding(
       padding: const EdgeInsets.only(top: s16),
       child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           if (widget.host.isNotEmpty)
             Text(
               'Tried: ${widget.host}',
               key: const ValueKey('error-tried-host'),
-              textAlign: TextAlign.center,
               style: nrType(context, NrType.small, strong: true),
             ),
           SelectableText(
             widget.text,
-            textAlign: TextAlign.center,
             style: nrType(
               context,
               NrType.small,
@@ -545,7 +549,7 @@ class NotConnectedCard extends StatelessWidget {
   final String message;
   final String buttonLabel;
 
-  /// Kept for callers; the shared illustration is drawn instead.
+  /// Without effect.
   final String icon;
   final bool focusServer;
   final VoidCallback? onConnect;
@@ -560,49 +564,17 @@ class NotConnectedCard extends StatelessWidget {
             : () => router.push(
                 focusServer ? '/settings?focus=server' : '/settings',
               ));
-    return Padding(
-      padding: const EdgeInsets.symmetric(vertical: s32),
-      child: Center(
-        child: ConstrainedBox(
-          constraints: const BoxConstraints(maxWidth: 420),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              const Center(
-                child: NrIllustration(NrIllustrationKind.disconnected),
-              ),
-              const SizedBox(height: s24),
-              Text(
-                title,
-                textAlign: TextAlign.center,
-                style: nrType(context, NrType.title),
-              ),
-              const SizedBox(height: s8),
-              Text(
-                message,
-                textAlign: TextAlign.center,
-                style: nrType(
-                  context,
-                  NrType.text,
-                  color: AppTheme.textSecondaryOf(context),
-                ),
-              ),
-              const SizedBox(height: s24),
-              NrButton(
-                key: const ValueKey('not-connected-connect'),
-                label: buttonLabel,
-                icon: 'link',
-                onPressed: handleConnect,
-              ),
-            ],
-          ),
-        ),
-      ),
+    return NrNothing(
+      title: title,
+      message: message,
+      actionKey: const ValueKey('not-connected-connect'),
+      actionLabel: buttonLabel,
+      onAction: handleConnect,
     );
   }
 }
 
+/// Kept for old calls: an [NrNote].
 class InfoNotice extends StatelessWidget {
   const InfoNotice({
     super.key,
@@ -612,40 +584,17 @@ class InfoNotice extends StatelessWidget {
     this.action,
   });
   final String message;
+
+  /// Without effect: the tone decides.
   final IconData icon;
   final bool attention;
   final Widget? action;
 
   @override
-  Widget build(BuildContext context) => Container(
-    padding: const EdgeInsets.all(s16),
-    decoration: BoxDecoration(
-      color: attention
-          ? AppTheme.warnSoftOf(context)
-          : AppTheme.softOf(context),
-      borderRadius: BorderRadius.circular(AppTheme.radiusObject),
-    ),
-    child: Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Row(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Icon(
-              icon,
-              size: s24,
-              color: attention
-                  ? AppTheme.warnOf(context)
-                  : AppTheme.textSecondaryOf(context),
-            ),
-            const SizedBox(width: s16),
-            Expanded(
-              child: Text(message, style: nrType(context, NrType.small)),
-            ),
-          ],
-        ),
-        if (action != null) ...[const SizedBox(height: s8), action!],
-      ],
-    ),
+  Widget build(BuildContext context) => NrNote(
+    message: message,
+    icon: attention ? 'circle-alert' : 'info',
+    tone: attention ? NrTone.needsYou : NrTone.neutral,
+    action: action,
   );
 }

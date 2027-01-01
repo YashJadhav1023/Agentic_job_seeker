@@ -1,19 +1,34 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import '../kit/skeleton.dart';
 import '../theme.dart';
 import 'lucide_icon.dart';
 import 'nr_kit.dart';
 
-export '../theme.dart' show NrColors, NrPalette, NrType;
+export '../kit/kit.dart';
+export '../theme.dart'
+    show
+        NrColors,
+        NrDigits,
+        NrMotion,
+        NrPalette,
+        NrRadius,
+        NrSpring,
+        NrTiming,
+        NrType,
+        nrEqualDigits,
+        nrShape,
+        nrStill,
+        NrClip;
 export 'nr_ambient.dart' show NrLight;
 export 'nr_kit.dart';
 
 /// Side margin of every screen.
 const nrGutter = s16;
 
-/// Space between two blocks of a page. A pair, such as two tiles, uses [s8].
-const nrBlockGap = s16;
+/// Space between two cards of a page. Two groups have [s24], two answers [s8].
+const nrBlockGap = s12;
 
 /// One of the four text sizes. [strong] is the 600 weight of `text` and
 /// `small`; `display` and `title` are always bold.
@@ -58,6 +73,7 @@ enum NrTint {
 }
 
 /// One solid object to read or to tap: `card` fill, hairline edge, corner 16.
+/// A part that lies in its corner takes `NrRadius.inside(NrRadius.card, pad)`.
 /// Never put one inside another. For stacked rows use [NrGroup].
 class NrCard extends StatelessWidget {
   const NrCard({
@@ -82,19 +98,18 @@ class NrCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final shape = BorderRadius.circular(AppTheme.radiusObject);
+    final shape = nrShape(NrRadius.card);
     final card = Container(
       decoration: AppTheme.cardDecoration(
         context,
         color: color,
         edge: borderColor ?? color,
       ),
-      child: ClipRRect(
-        borderRadius: shape,
+      child: NrClip(
         child: Material(
           type: MaterialType.transparency,
           child: InkWell(
-            borderRadius: shape,
+            customBorder: shape,
             onTap: onTap,
             child: Padding(padding: padding, child: child),
           ),
@@ -142,10 +157,7 @@ class NrIconTile extends StatelessWidget {
       height: size,
       decoration: bare
           ? null
-          : BoxDecoration(
-              color: background ?? fill,
-              borderRadius: BorderRadius.circular(radius),
-            ),
+          : ShapeDecoration(color: background ?? fill, shape: nrShape(radius)),
       alignment: Alignment.center,
       child: LucideIcon(icon, size: iconSize, color: foreground ?? ink),
     );
@@ -154,13 +166,14 @@ class NrIconTile extends StatelessWidget {
 
 /// The app mark in the colour of the theme. Drawn, so nothing has to load.
 class NrBrandMark extends StatelessWidget {
-  const NrBrandMark({super.key});
+  const NrBrandMark({super.key, this.size = 40});
+  final double size;
 
   @override
   Widget build(BuildContext context) {
     final c = NrColors.of(context);
     return CustomPaint(
-      size: const Size.square(40),
+      size: Size.square(size),
       painter: _MarkPainter(c.button, c.onButton),
     );
   }
@@ -174,11 +187,8 @@ class _MarkPainter extends CustomPainter {
   @override
   void paint(Canvas canvas, Size size) {
     canvas
-      ..drawRRect(
-        RRect.fromRectAndRadius(
-          Offset.zero & size,
-          const Radius.circular(AppTheme.radiusTile),
-        ),
+      ..drawPath(
+        nrShape(NrRadius.tile).getOuterPath(Offset.zero & size),
         Paint()..color = fill,
       )
       // The path is drawn on a 38 grid.
@@ -205,7 +215,8 @@ class _MarkPainter extends CustomPainter {
   bool shouldRepaint(_MarkPainter old) => old.fill != fill || old.ink != ink;
 }
 
-/// Switch: 48 x 32 inside a 48 touch area.
+/// Switch: 52 x 32 inside a 52 x 48 touch area. Off is an outline, on is filled,
+/// so the state does not hang on the colour alone.
 class NrSwitch extends StatelessWidget {
   const NrSwitch({
     super.key,
@@ -222,14 +233,13 @@ class NrSwitch extends StatelessWidget {
   Widget build(BuildContext context) {
     final c = NrColors.of(context);
     final disabled = onChanged == null;
-    final motion = nrMotion(context, 180);
     return Semantics(
       toggled: value,
       enabled: !disabled,
       label: semanticLabel,
       button: true,
       child: Opacity(
-        opacity: disabled ? 0.55 : 1,
+        opacity: disabled ? .55 : 1,
         child: GestureDetector(
           behavior: HitTestBehavior.opaque,
           onTap: disabled
@@ -240,25 +250,17 @@ class NrSwitch extends StatelessWidget {
                 },
           child: Padding(
             padding: const EdgeInsets.symmetric(vertical: s8),
-            child: AnimatedContainer(
-              duration: motion,
-              width: s48,
-              height: s32,
-              padding: const EdgeInsets.all(s4),
-              decoration: BoxDecoration(
-                borderRadius: BorderRadius.circular(s16),
-                color: value ? c.button : c.controlEdge,
-              ),
-              child: AnimatedAlign(
-                duration: motion,
-                curve: Curves.easeOut,
-                alignment: value ? Alignment.centerRight : Alignment.centerLeft,
-                child: Container(
-                  width: s24,
-                  height: s24,
-                  decoration: BoxDecoration(
-                    color: value ? c.onButton : c.card,
-                    shape: BoxShape.circle,
+            child: NrBone(
+              child: TweenAnimationBuilder<double>(
+                tween: Tween(end: value ? 1 : 0),
+                duration: NrMotion.toggle.of(context),
+                curve: NrMotion.toggle.curve,
+                builder: (context, v, _) => CustomPaint(
+                  size: const Size(52, s32),
+                  painter: _SwitchPainter(
+                    v,
+                    c,
+                    Directionality.of(context) == TextDirection.rtl,
                   ),
                 ),
               ),
@@ -268,6 +270,44 @@ class NrSwitch extends StatelessWidget {
       ),
     );
   }
+}
+
+class _SwitchPainter extends CustomPainter {
+  const _SwitchPainter(this.v, this.c, this.flip);
+  final double v;
+  final NrColors c;
+  final bool flip;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    if (flip) {
+      canvas
+        ..translate(size.width, 0)
+        ..scale(-1, 1);
+    }
+    final track = RRect.fromRectAndRadius(
+      Offset.zero & size,
+      const Radius.circular(s16),
+    );
+    canvas
+      ..drawRRect(track, Paint()..color = Color.lerp(c.card, c.button, v)!)
+      ..drawRRect(
+        track.deflate(1),
+        Paint()
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = 2
+          ..color = Color.lerp(c.controlEdge, c.button, v)!,
+      )
+      ..drawCircle(
+        Offset(s16 + (size.width - s32) * v, s16),
+        8 + 4 * v,
+        Paint()..color = Color.lerp(c.controlEdge, c.onButton, v)!,
+      );
+  }
+
+  @override
+  bool shouldRepaint(_SwitchPainter old) =>
+      old.v != v || old.c != c || old.flip != flip;
 }
 
 /// The box of a row that can be selected. The row itself is the target and
@@ -284,10 +324,12 @@ class NrCheck extends StatelessWidget {
         width: s24,
         height: s24,
         alignment: Alignment.center,
-        decoration: BoxDecoration(
+        decoration: ShapeDecoration(
           color: value ? c.button : c.card,
-          borderRadius: BorderRadius.circular(AppTheme.radiusTile),
-          border: Border.all(color: value ? c.button : c.controlEdge, width: 2),
+          shape: nrShape(
+            NrRadius.tile,
+            side: BorderSide(color: value ? c.button : c.controlEdge, width: 2),
+          ),
         ),
         child: value ? LucideIcon('check', size: s16, color: c.onButton) : null,
       ),
@@ -332,19 +374,31 @@ class NrProgressBar extends StatelessWidget {
   final List<Color> colors;
 
   @override
-  Widget build(BuildContext context) => ClipRRect(
-    borderRadius: BorderRadius.circular(s4),
-    child: Container(
-      height: s8,
-      color: AppTheme.softOf(context),
-      alignment: Alignment.centerLeft,
-      child: FractionallySizedBox(
-        widthFactor: value.clamp(0.0, 1.0),
-        heightFactor: 1,
-        child: DecoratedBox(
-          decoration: BoxDecoration(
-            borderRadius: BorderRadius.circular(s4),
-            color: colors.isEmpty ? AppTheme.primaryOf(context) : colors.last,
+  Widget build(BuildContext context) => NrBone(
+    child: DecoratedBox(
+      decoration: ShapeDecoration(
+        color: NrColors.of(context).soft,
+        shape: const StadiumBorder(),
+      ),
+      child: SizedBox(
+        height: s8,
+        width: double.infinity,
+        child: TweenAnimationBuilder<double>(
+          tween: Tween(end: value.clamp(0.0, 1.0)),
+          duration: NrMotion.line.of(context),
+          curve: NrMotion.line.curve,
+          builder: (context, v, _) => FractionallySizedBox(
+            alignment: AlignmentDirectional.centerStart,
+            widthFactor: v,
+            heightFactor: 1,
+            child: DecoratedBox(
+              decoration: ShapeDecoration(
+                color: colors.isEmpty
+                    ? NrColors.of(context).button
+                    : colors.last,
+                shape: const StadiumBorder(),
+              ),
+            ),
           ),
         ),
       ),

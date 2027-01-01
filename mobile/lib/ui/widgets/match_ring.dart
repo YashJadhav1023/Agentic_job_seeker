@@ -27,11 +27,7 @@ class MatchPercent extends StatelessWidget {
           '$value%',
           maxLines: 1,
           textAlign: TextAlign.center,
-          style: nrType(
-            context,
-            NrType.title,
-            color: colorFor(context, value),
-          ).copyWith(fontFeatures: const [FontFeature.tabularFigures()]),
+          style: nrType(context, NrType.title, color: colorFor(context, value)),
         ),
       ),
     );

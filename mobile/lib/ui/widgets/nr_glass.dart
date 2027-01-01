@@ -24,7 +24,7 @@ class NrGlassScope extends InheritedWidget {
 
 /// The edge that meets the content.
 enum NrGlassEdge {
-  /// Navigation, action bar and sheet: rounded top corners.
+  /// Navigation and action bar.
   top,
 
   /// Header.
@@ -33,7 +33,7 @@ enum NrGlassEdge {
 
 /// Blurred, tinted bar that content slides under, or a solid one where
 /// [NrGlassScope] says so. Only for the four bars of the app; never put one
-/// over another, and never fade one.
+/// over another, and never fade one. Solid, it has a hairline and no shadow.
 class NrGlass extends StatefulWidget {
   const NrGlass({
     super.key,
@@ -67,10 +67,7 @@ class _NrGlassState extends State<NrGlass> {
     final c = NrColors.of(context);
     final glass = NrGlassScope.of(context);
     final onTop = edge == NrGlassEdge.top;
-    final radius = onTop
-        ? const BorderRadius.vertical(top: Radius.circular(s24))
-        : BorderRadius.zero;
-    final lineColor = glass ? c.glassEdge : c.controlEdge;
+    final lineColor = glass ? c.glassEdge : c.hairline;
     final line = BorderSide(
       color: lineColor.withValues(alpha: lineColor.a * amount),
     );
@@ -80,7 +77,7 @@ class _NrGlassState extends State<NrGlass> {
       child: ColoredBox(
         color: glass
             ? c.glassTint.withValues(alpha: tint * amount)
-            : c.card.withValues(alpha: amount),
+            : (onTop ? c.card : c.ground).withValues(alpha: amount),
         child: RepaintBoundary(
           // Without it the ink of a tap is painted under the tint.
           child: Material(type: MaterialType.transparency, child: child),
@@ -96,24 +93,26 @@ class _NrGlassState extends State<NrGlass> {
     return RepaintBoundary(
       child: DecoratedBox(
         decoration: BoxDecoration(
-          borderRadius: radius,
           boxShadow: [
-            BoxShadow(
-              color: c.glassShadow.withValues(alpha: c.glassShadow.a * amount),
-              blurRadius: 24,
-              // Outside only, so the shadow does not darken the glass.
-              blurStyle: BlurStyle.outer,
-            ),
+            if (glass)
+              BoxShadow(
+                color: c.glassShadow.withValues(
+                  alpha: c.glassShadow.a * amount,
+                ),
+                blurRadius: 24,
+                // Outside only, so the shadow does not darken the glass.
+                blurStyle: BlurStyle.outer,
+              ),
           ],
         ),
         // Without the clip the blur covers the whole screen.
-        child: ClipRRect(borderRadius: radius, child: body),
+        child: ClipRect(child: body),
       ),
     );
   }
 }
 
-/// One line along the edge, following the rounded corners.
+/// One line along the edge that meets the content.
 class _EdgeLine extends CustomPainter {
   const _EdgeLine(this.color, this.onTop);
   final Color color;
@@ -121,26 +120,13 @@ class _EdgeLine extends CustomPainter {
 
   @override
   void paint(Canvas canvas, Size size) {
-    final paint = Paint()
-      ..color = color
-      ..style = PaintingStyle.stroke
-      ..strokeWidth = 1;
-    if (!onTop) {
-      final y = size.height - .5;
-      canvas.drawLine(Offset(0, y), Offset(size.width, y), paint);
-      return;
-    }
-    const r = s24 - .5;
-    canvas.drawPath(
-      Path()
-        ..moveTo(.5, s24)
-        ..arcToPoint(const Offset(s24, .5), radius: const Radius.circular(r))
-        ..lineTo(size.width - s24, .5)
-        ..arcToPoint(
-          Offset(size.width - .5, s24),
-          radius: const Radius.circular(r),
-        ),
-      paint,
+    final y = onTop ? .5 : size.height - .5;
+    canvas.drawLine(
+      Offset(0, y),
+      Offset(size.width, y),
+      Paint()
+        ..color = color
+        ..strokeWidth = 1,
     );
   }
 

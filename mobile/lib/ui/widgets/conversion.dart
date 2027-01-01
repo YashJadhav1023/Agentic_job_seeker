@@ -30,7 +30,19 @@ class ConversionPanel extends StatelessWidget {
                 ref
                     .watch(conversionProvider)
                     .when(
-                      loading: () => const LinearProgressIndicator(),
+                      loading: () => NrSkeletonOf(
+                        label: 'Loading results',
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(nrFake(28)),
+                            for (var i = 0; i < 3; i++) ...[
+                              const SizedBox(height: s8),
+                              Text(nrFake(18)),
+                            ],
+                          ],
+                        ),
+                      ),
                       data: (data) => ConversionResults(data),
                       error: (_, _) => const Text(
                         'Results are unavailable. Check that your server is up to date.',

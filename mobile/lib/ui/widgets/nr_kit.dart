@@ -9,12 +9,16 @@ import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 
+import '../kit/blocks.dart';
+import '../kit/focus.dart';
+import '../kit/panel.dart';
+import '../kit/skeleton.dart';
+import '../kit/states.dart';
 import '../theme.dart';
 import 'lucide_icon.dart';
 import 'nextrole.dart'
     show
         NrBrandMark,
-        NrCard,
         NrIconTile,
         NrSwitch,
         NrTint,
@@ -22,7 +26,7 @@ import 'nextrole.dart'
         nrGutter,
         nrTintColors,
         nrType;
-import 'nr_ambient.dart';
+import 'nr_ambient.dart' show NrLight;
 import 'nr_glass.dart';
 
 // ---------------------------------------------------------------------------
@@ -178,8 +182,9 @@ class NrPageScope extends InheritedWidget {
   bool updateShouldNotify(NrPageScope old) => old.pixels != pixels;
 }
 
-/// Body of every screen: the light, one scrolling column of [children] with the
-/// side margin, and a [header] that turns to glass once the page has scrolled.
+/// Body of every screen: one scrolling column of [children] with the side
+/// margin, a [panel] on top that runs behind the status bar, and a [header] that
+/// stays and gets its own ground once the page has scrolled.
 /// Give it to a `Scaffold` without an app bar. Put the space between blocks
 /// ([nrBlockGap]) between the children.
 class NrPage extends StatefulWidget {
@@ -187,6 +192,7 @@ class NrPage extends StatefulWidget {
     super.key,
     required this.header,
     required this.children,
+    this.panel,
     this.onRefresh,
     this.light = NrLight.page,
     this.controller,
@@ -196,7 +202,12 @@ class NrPage extends StatefulWidget {
   /// Usually an [NrHeader]. Null leaves only the strip under the status bar.
   final Widget? header;
   final List<Widget> children;
+
+  /// The coloured top with the sentence of the page.
+  final NrPanel? panel;
   final Future<void> Function()? onRefresh;
+
+  /// Without effect. To be deleted.
   final NrLight light;
   final ScrollController? controller;
   final double maxWidth;
@@ -207,6 +218,11 @@ class NrPage extends StatefulWidget {
 
 class _NrPageState extends State<NrPage> {
   final _pixels = ValueNotifier<double>(0);
+
+  /// The header still lies on the panel.
+  final _onPanel = ValueNotifier<bool>(true);
+  final _panelKey = GlobalKey();
+  final _headerKey = GlobalKey();
   ScrollController? _own;
 
   ScrollController get _controller =>
@@ -215,6 +231,7 @@ class _NrPageState extends State<NrPage> {
   @override
   void dispose() {
     _pixels.dispose();
+    _onPanel.dispose();
     _own?.dispose();
     super.dispose();
   }
@@ -222,17 +239,24 @@ class _NrPageState extends State<NrPage> {
   bool _moved(ScrollMetrics m, int depth) {
     if (depth == 0 && m.axis == Axis.vertical) {
       _pixels.value = m.pixels.clamp(0, 65).toDouble();
+      double height(GlobalKey key) {
+        final box = key.currentContext?.findRenderObject();
+        return box is RenderBox && box.hasSize ? box.size.height : 0;
+      }
+
+      _onPanel.value =
+          m.pixels < 1 || height(_panelKey) - m.pixels > height(_headerKey);
     }
     return false;
   }
 
   void _toTop() {
     if (!_controller.hasClients) return;
-    final motion = nrMotion(context, 300);
+    final motion = NrMotion.page.of(context);
     if (motion == Duration.zero) {
       _controller.jumpTo(0);
     } else {
-      _controller.animateTo(0, duration: motion, curve: Curves.easeOutCubic);
+      _controller.animateTo(0, duration: motion, curve: NrMotion.page.curve);
     }
   }
 
@@ -248,6 +272,7 @@ class _NrPageState extends State<NrPage> {
   @override
   Widget build(BuildContext context) {
     final header = widget.header;
+    final panel = widget.panel;
     final hint = header is NrHeader && nrLargeText(context)
         ? header.hint
         : null;
@@ -266,20 +291,28 @@ class _NrPageState extends State<NrPage> {
             key: key is LocalKey ? ValueKey<(String, Key)>(('nr', key)) : null,
             top: top + s8,
             bottom: bottom + s8,
-            child: _centred(child),
+            child: panel == null
+                ? _centred(child)
+                : Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: s16),
+                    child: _centred(child),
+                  ),
           );
         }
 
         Widget list = ListView(
           controller: _controller,
           physics: const AlwaysScrollableScrollPhysics(),
-          padding: EdgeInsets.fromLTRB(
-            s16,
-            top + s8 - raised,
-            s16,
-            bottom + s16,
-          ),
+          padding: panel != null
+              ? EdgeInsets.only(bottom: bottom + s16)
+              : EdgeInsets.fromLTRB(s16, top + s8 - raised, s16, bottom + s16),
           children: [
+            if (panel != null)
+              KeyedSubtree(
+                key: _panelKey,
+                child: panel.under(top, widget.maxWidth),
+              ),
+            if (panel != null) const SizedBox(height: s12),
             if (hint != null)
               block(
                 Padding(
@@ -314,12 +347,13 @@ class _NrPageState extends State<NrPage> {
         child: CustomMultiChildLayout(
           delegate: _PageLayout(),
           children: [
-            LayoutId(id: 0, child: NrAmbient(light: widget.light)),
+            LayoutId(id: 0, child: const SizedBox.expand()),
             LayoutId(id: 1, child: body),
             LayoutId(
               id: 2,
-              child: ValueListenableBuilder(
-                valueListenable: _pixels,
+              child: ListenableBuilder(
+                key: _headerKey,
+                listenable: Listenable.merge([_pixels, _onPanel]),
                 child: SafeArea(
                   bottom: false,
                   child: header == null
@@ -329,13 +363,27 @@ class _NrPageState extends State<NrPage> {
                           child: _centred(header),
                         ),
                 ),
-                builder: (context, pixels, child) => NrGlass(
-                  edge: NrGlassEdge.bottom,
-                  tint: NrColors.of(context).glassBar,
-                  // No words reach the header in the first 16.
-                  amount: (pixels / s16).clamp(0.0, 1.0),
-                  child: child!,
-                ),
+                builder: (context, child) {
+                  final onPanel = panel != null && _onPanel.value;
+                  return NrGlass(
+                    edge: NrGlassEdge.bottom,
+                    tint: NrColors.of(context).glassBar,
+                    // No words reach the header in the first 16.
+                    amount: onPanel ? 0 : (_pixels.value / s16).clamp(0.0, 1.0),
+                    child: AnimatedContainer(
+                      duration: NrMotion.toggle.fade(context),
+                      // Words that pass under it on the panel are not seen
+                      // through it.
+                      color: panel == null
+                          ? null
+                          : nrPanelColor(
+                              context,
+                              panel.tone,
+                            ).withValues(alpha: onPanel ? 1 : 0),
+                      child: child,
+                    ),
+                  );
+                },
               ),
             ),
           ],
@@ -508,7 +556,11 @@ class NrHeader extends StatelessWidget {
     final veryLarge = nrVeryLargeText(context);
     final lineRoom = _lineRoom(context);
     final scope = NrPageScope.maybeOf(context);
-    final arrow = back ?? (onBack != null || Navigator.canPop(context));
+    final arrow =
+        back ??
+        (onBack != null ||
+            // A sheet over this page is no page to go back to.
+            (ModalRoute.of(context)?.impliesAppBarDismissal ?? false));
     final small = nrType(context, NrType.small);
     Widget line(String text) => Text(
       text,
@@ -572,7 +624,7 @@ class NrHeader extends StatelessWidget {
             .split(' ')
             .any(
               (word) =>
-                  _textWidth(context, word, nrType(context, NrType.title)) >
+                  nrTextWidth(context, word, nrType(context, NrType.title)) >
                   MediaQuery.sizeOf(context).width -
                       (arrow ? s4 + s48 + s4 : s16) -
                       s48 * actions.length -
@@ -592,8 +644,8 @@ class NrHeader extends StatelessWidget {
           const SizedBox(width: s4),
         ],
         if (mark && !veryLarge) ...[
-          const NrBrandMark(),
-          const SizedBox(width: s16),
+          const NrBrandMark(size: s32),
+          const SizedBox(width: s12),
         ],
         Expanded(
           child: GestureDetector(
@@ -690,33 +742,35 @@ class NrBarScope extends InheritedWidget {
 // Buttons
 
 enum NrButtonKind {
-  /// Filled, 56. One per screen, and none while something needs the owner.
+  /// Filled. One per screen, and none while something needs the owner.
   primary,
 
-  /// The main button while something is still missing, 56, no fill. It can be
-  /// tapped and says what is missing.
+  /// Kept for old calls: an outline in the colour of a link. New code uses
+  /// `primary` with a null `onPressed` and words that say what is missing.
   primaryOutlined,
 
-  /// Second action, 48.
+  /// The chosen or next-best action. Never on the panel: the two colours are
+  /// nearly the same.
   tonal,
 
-  /// Quiet action with an edge, 48, such as Stop.
+  /// Second action with an edge, such as Stop.
   outlined,
 
-  /// Orange, 48, only inside a needs-you block.
+  /// Orange: only the first thing that needs the owner.
   needsYou,
 
-  /// Words in the orange of a needs-you block, 48.
+  /// Words on a needs-you block.
   needsYouPlain,
 
-  /// Red tint, 48, for delete.
+  /// Red tint, for delete.
   danger,
 
-  /// Words only, 48.
+  /// Words only.
   plain,
 }
 
-/// Button with round ends. Grows with large text instead of clipping.
+/// Button with round ends, 48 high. Grows with large text instead of clipping.
+/// While [busy] the label says what happens ("Saving") and taps do nothing.
 class NrButton extends StatefulWidget {
   const NrButton({
     super.key,
@@ -725,19 +779,31 @@ class NrButton extends StatefulWidget {
     this.icon,
     this.kind = NrButtonKind.primary,
     this.busy = false,
+    this.busyLabel,
+    this.small = false,
     this.height,
     this.expand = true,
   });
 
   final String label;
+
+  /// Null: not ready. The label then says what is missing, such as "Choose an
+  /// answer first".
   final VoidCallback? onPressed;
   final String? icon;
   final NrButtonKind kind;
 
-  /// Shows a spinner and blocks taps.
+  /// The request is open. The button keeps its place and blocks taps.
   final bool busy;
 
-  /// Least height when it is not the one of the [kind].
+  /// What happens now: "Saving", "Sending", "Stopping". Always set it where a
+  /// button can be [busy].
+  final String? busyLabel;
+
+  /// 36 high inside a 48 touch area, for a button at the end of a row.
+  final bool small;
+
+  /// Least height when it is not 48.
   final double? height;
 
   /// Fill the available width. Use false inside a Row or Wrap.
@@ -753,21 +819,24 @@ class _NrButtonState extends State<NrButton> {
   @override
   Widget build(BuildContext context) {
     final c = NrColors.of(context);
-    final NrButton(:kind, :label, :onPressed, :busy, :icon, :expand) = widget;
+    final NrButton(:kind, :onPressed, :busy, :icon, :small) = widget;
+    final expand = widget.expand && !small;
     final enabled = onPressed != null && !busy;
+    final label = busy ? widget.busyLabel ?? widget.label : widget.label;
     var (Color? fill, Color ink, Color? edge) = switch (kind) {
       NrButtonKind.primary => (c.button, c.onButton, null),
       NrButtonKind.primaryOutlined => (null, c.link, c.selectedEdge),
-      NrButtonKind.tonal => (c.selected, c.link, c.selectedEdge),
-      NrButtonKind.outlined => (null, c.text, c.controlEdge),
-      NrButtonKind.needsYou => (c.needsYouFill, c.needsYouOn, c.needsYouMark),
-      NrButtonKind.needsYouPlain => (null, c.needsYouText, null),
+      NrButtonKind.tonal => (c.selected, c.link, null),
+      NrButtonKind.outlined => (c.card, c.text, c.controlEdge),
+      NrButtonKind.needsYou => (c.needsYouFill, c.needsYouOn, null),
+      NrButtonKind.needsYouPlain => (null, c.text, null),
       NrButtonKind.danger => (c.failedSoft, c.failed, null),
       NrButtonKind.plain => (null, c.link, null),
     };
     final words =
         kind == NrButtonKind.plain || kind == NrButtonKind.needsYouPlain;
-    if (onPressed == null && !busy) {
+    if (!enabled) {
+      // Busy and not ready look the same: nothing to tap. The words differ.
       ink = c.text2;
       edge = null;
       if (!words) fill = c.soft;
@@ -777,82 +846,85 @@ class _NrButtonState extends State<NrButton> {
       onPressed!();
     }
 
-    final main =
-        kind == NrButtonKind.primary || kind == NrButtonKind.primaryOutlined;
+    final least = small ? 36.0 : math.max(s48, widget.height ?? s48);
     // The corner stays when the words need a second line.
-    final corner = BorderRadius.circular((main ? s56 : s48) / 2);
-    final motion = nrMotion(context, 120);
+    final shape = RoundedRectangleBorder(
+      borderRadius: BorderRadius.circular(least / 2),
+      side: edge == null ? BorderSide.none : BorderSide(color: edge),
+    );
+    Widget drawn = NrBone(
+      shape: shape,
+      child: NrFocusRing(
+        shape: shape,
+        child: Material(
+          color: fill ?? Colors.transparent,
+          shape: shape,
+          child: ConstrainedBox(
+            constraints: BoxConstraints(
+              minHeight: least,
+              minWidth: small ? 76 : s48,
+            ),
+            child: Padding(
+              padding: EdgeInsets.symmetric(
+                horizontal: words
+                    ? s8
+                    : small
+                    ? s16
+                    : 20,
+                vertical: small ? s4 : s8,
+              ),
+              child: Center(
+                widthFactor: expand ? null : 1,
+                heightFactor: 1,
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    if (icon != null) ...[
+                      LucideIcon(icon, size: small ? s16 : s24, color: ink),
+                      const SizedBox(width: s8),
+                    ],
+                    Flexible(
+                      child: Text(
+                        label,
+                        textAlign: TextAlign.center,
+                        // Keeps the icon beside the words when they wrap.
+                        textWidthBasis: TextWidthBasis.longestLine,
+                        style: nrType(
+                          context,
+                          small ? NrType.small : NrType.text,
+                          strong: true,
+                          color: ink,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+    if (small) drawn = NrTarget(child: drawn);
     return Semantics(
       container: true,
       button: true,
       enabled: enabled,
+      liveRegion: busy,
       label: label,
       onTap: enabled ? press : null,
       child: ExcludeSemantics(
         child: AnimatedScale(
-          scale: _down && motion > Duration.zero ? .98 : 1,
-          duration: motion,
+          scale: _down && !nrStill(context) ? NrMotion.pressScale : 1,
+          duration: NrMotion.press.of(context),
+          curve: NrMotion.press.curve,
           child: Material(
-            color: fill ?? Colors.transparent,
-            shape: RoundedRectangleBorder(
-              borderRadius: corner,
-              side: edge == null ? BorderSide.none : BorderSide(color: edge),
-            ),
+            type: MaterialType.transparency,
             child: InkWell(
-              borderRadius: corner,
+              customBorder: small ? const StadiumBorder() : shape,
               onTap: enabled ? press : null,
               onHighlightChanged: (down) => setState(() => _down = down),
-              child: ConstrainedBox(
-                constraints: BoxConstraints(
-                  minHeight: math.max(s48, widget.height ?? (main ? s56 : s48)),
-                  minWidth: s48,
-                ),
-                child: Padding(
-                  padding: EdgeInsets.symmetric(
-                    horizontal: switch (kind) {
-                      NrButtonKind.primary ||
-                      NrButtonKind.primaryOutlined => s24,
-                      NrButtonKind.needsYouPlain => s8,
-                      _ => s16,
-                    },
-                    vertical: s8,
-                  ),
-                  child: Center(
-                    widthFactor: expand ? null : 1,
-                    heightFactor: 1,
-                    child: Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        if (busy)
-                          SizedBox.square(
-                            dimension: s16,
-                            child: CircularProgressIndicator(
-                              strokeWidth: 2,
-                              color: ink,
-                            ),
-                          )
-                        else if (icon != null)
-                          LucideIcon(icon, size: s24, color: ink),
-                        if (busy || icon != null) const SizedBox(width: s8),
-                        Flexible(
-                          child: Text(
-                            label,
-                            textAlign: TextAlign.center,
-                            // Keeps the icon beside the words when they wrap.
-                            textWidthBasis: TextWidthBasis.longestLine,
-                            style: nrType(
-                              context,
-                              NrType.text,
-                              strong: true,
-                              color: ink,
-                            ),
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                ),
-              ),
+              child: drawn,
             ),
           ),
         ),
@@ -897,9 +969,22 @@ class NrPair extends StatelessWidget {
 /// Words that can be tapped, at the end of a line: "All tasks", "See all".
 /// 48 high, flush with the edge it stands at.
 class NrLink extends StatelessWidget {
-  const NrLink(this.label, {super.key, required this.onPressed, this.icon});
+  const NrLink(
+    this.label, {
+    super.key,
+    required this.onPressed,
+    this.icon,
+    this.leading,
+    this.type = NrType.text,
+  });
   final String label;
   final VoidCallback? onPressed;
+
+  /// Small icon before the words, such as `search` for "Find jobs".
+  final String? leading;
+
+  /// `small` at the end of a section heading.
+  final NrType type;
 
   /// Small icon after the words, such as `chevron-down` for a menu.
   final String? icon;
@@ -914,7 +999,7 @@ class NrLink extends StatelessWidget {
       button: true,
       enabled: onPressed != null,
       child: InkWell(
-        borderRadius: BorderRadius.circular(AppTheme.radiusTile),
+        customBorder: nrShape(NrRadius.tile),
         onTap: onPressed,
         child: ConstrainedBox(
           constraints: const BoxConstraints(minHeight: s48, minWidth: s48),
@@ -922,10 +1007,18 @@ class NrLink extends StatelessWidget {
             mainAxisSize: MainAxisSize.min,
             mainAxisAlignment: MainAxisAlignment.end,
             children: [
+              if (leading != null) ...[
+                LucideIcon(
+                  leading!,
+                  size: type == NrType.small ? s16 : s24,
+                  color: ink,
+                ),
+                const SizedBox(width: s8),
+              ],
               Flexible(
                 child: Text(
                   label,
-                  style: nrType(context, NrType.text, strong: true, color: ink),
+                  style: nrType(context, type, strong: true, color: ink),
                 ),
               ),
               if (icon != null) ...[
@@ -952,7 +1045,7 @@ class NrHeaderCancel extends StatelessWidget {
     button: true,
     enabled: onPressed != null,
     child: InkWell(
-      borderRadius: BorderRadius.circular(AppTheme.radiusTile),
+      customBorder: nrShape(NrRadius.tile),
       onTap: onPressed,
       child: ConstrainedBox(
         constraints: const BoxConstraints(minHeight: s48, minWidth: s48),
@@ -991,6 +1084,55 @@ class NrDot extends StatelessWidget {
   }
 }
 
+/// Orange number on an icon: how many things need the owner. The screen reader
+/// skips it, so the icon must say it.
+class NrCount extends StatelessWidget {
+  const NrCount(this.value, {super.key, this.ring});
+  final int value;
+
+  /// Colour of the surface below, to part it from an icon.
+  final Color? ring;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = NrColors.of(context);
+    return IgnorePointer(
+      child: ExcludeSemantics(
+        child: MediaQuery.withClampedTextScaling(
+          maxScaleFactor: 1.15,
+          child: Container(
+            constraints: const BoxConstraints(minWidth: 20, minHeight: 20),
+            padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 2),
+            decoration: ShapeDecoration(
+              color: c.needsYouFill,
+              shape: StadiumBorder(
+                side: ring == null
+                    ? BorderSide.none
+                    : BorderSide(
+                        color: ring!,
+                        width: 2,
+                        strokeAlign: BorderSide.strokeAlignOutside,
+                      ),
+              ),
+            ),
+            child: Text(
+              value > 99 ? '99+' : '$value',
+              maxLines: 1,
+              textAlign: TextAlign.center,
+              style: nrType(
+                context,
+                NrType.small,
+                strong: true,
+                color: c.needsYouOn,
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
 /// Icon to tap, 48. [tooltip] is the accessible name.
 class NrIconButton extends StatelessWidget {
   const NrIconButton({
@@ -999,6 +1141,7 @@ class NrIconButton extends StatelessWidget {
     required this.tooltip,
     required this.onPressed,
     this.badge = false,
+    this.count,
   });
 
   final String icon;
@@ -1007,6 +1150,9 @@ class NrIconButton extends StatelessWidget {
 
   /// Orange "needs you" dot. Also say it in [tooltip].
   final bool badge;
+
+  /// How many things need the owner, in place of the dot. Null while unknown.
+  final int? count;
 
   @override
   Widget build(BuildContext context) => Stack(
@@ -1023,7 +1169,10 @@ class NrIconButton extends StatelessWidget {
               : AppTheme.textOf(context),
         ),
       ),
-      if (badge) const Positioned(top: 6, right: 6, child: NrDot()),
+      if (count != null && count! > 0)
+        Positioned(top: 2, right: 0, child: NrCount(count!))
+      else if (badge)
+        const Positioned(top: 6, right: 6, child: NrDot()),
     ],
   );
 }
@@ -1083,7 +1232,7 @@ class NrSection extends StatelessWidget {
                       title,
                       style: nrType(
                         context,
-                        NrType.text,
+                        NrType.small,
                         strong: true,
                         color: AppTheme.textSecondaryOf(context),
                       ),
@@ -1092,7 +1241,11 @@ class NrSection extends StatelessWidget {
                   if (trailing != null)
                     trailing!
                   else if (actionLabel != null)
-                    NrLink(actionLabel!, onPressed: onAction),
+                    NrLink(
+                      actionLabel!,
+                      onPressed: onAction,
+                      type: NrType.small,
+                    ),
                 ],
               ),
             ),
@@ -1132,12 +1285,11 @@ class NrGroup extends StatelessWidget {
                 icon != null && !nrVeryLargeText(context),
               _ => false,
             }
-            ? 72
+            ? 68
             : s16);
     return Container(
       decoration: AppTheme.cardDecoration(context),
-      child: ClipRRect(
-        borderRadius: BorderRadius.circular(AppTheme.radiusObject),
+      child: NrClip(
         child: Material(
           type: MaterialType.transparency,
           child: Column(
@@ -1278,10 +1430,9 @@ class NrListRow extends StatelessWidget {
                 if (_hasTile(context)) ...[
                   leading ??
                       NrIconTile(icon!, tint: danger ? NrTint.failed : tint),
-                  const SizedBox(width: s16),
+                  const SizedBox(width: s12),
                 ],
                 Expanded(
-                  flex: 3,
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     mainAxisSize: MainAxisSize.min,
@@ -1315,14 +1466,16 @@ class NrListRow extends StatelessWidget {
                   ),
                 ),
                 if (value != null && !large) ...[
-                  const SizedBox(width: s16),
-                  Flexible(
-                    flex: 2,
+                  const SizedBox(width: s12),
+                  ConstrainedBox(
+                    constraints: BoxConstraints(
+                      maxWidth: MediaQuery.sizeOf(context).width * .36,
+                    ),
                     child: Text(value!, textAlign: TextAlign.end, style: small),
                   ),
                 ],
                 if (end != null && !below) ...[
-                  const SizedBox(width: s16),
+                  const SizedBox(width: s12),
                   end,
                 ] else if (end == null && onTap != null && meta == null) ...[
                   const SizedBox(width: s8),
@@ -1429,7 +1582,7 @@ class _NrDisclosureState extends State<NrDisclosure> {
         ),
         AnimatedSize(
           duration: motion,
-          curve: Curves.easeOutCubic,
+          curve: NrMotion.page.curve,
           alignment: Alignment.topCenter,
           child: !_open
               ? const SizedBox(width: double.infinity)
@@ -1502,8 +1655,8 @@ class NrChipItem<T> {
   final Key? key;
 }
 
-/// Tabs in equal parts, 48 high, or 64 with a number over each name. When the
-/// words do not fit at the present text size they scroll instead.
+/// Tabs in equal parts on one soft track, 48 high, or 56 with a number over each
+/// name. When the words do not fit at the present text size they scroll instead.
 class NrTabs<T> extends StatelessWidget {
   const NrTabs({
     super.key,
@@ -1528,11 +1681,19 @@ class NrTabs<T> extends StatelessWidget {
         numbers ? NrType.small : NrType.text,
         strong: true,
       );
-      final room = (box.maxWidth - s8 * (items.length - 1)) / items.length;
-      final fits = items.every(
-        (i) => _textWidth(context, i.label, style) <= room - s8,
+      bool fit(int n) => items.every(
+        (i) =>
+            nrTextWidth(context, i.label, style) <=
+            (box.maxWidth - s8 - s4 * (n - 1)) / n - s8,
       );
-      if (!fits) {
+      // With large text the numbers stand two by two: all of them stay in
+      // sight.
+      final columns = fit(items.length)
+          ? items.length
+          : numbers && items.length.isEven && fit(2)
+          ? 2
+          : 0;
+      if (columns == 0) {
         return NrChipBar<T>(
           items: items,
           selected: selected,
@@ -1543,30 +1704,46 @@ class NrTabs<T> extends StatelessWidget {
           look: NrChipLook.tab,
         );
       }
-      return Row(
-        children: [
-          for (var i = 0; i < items.length; i++) ...[
-            if (i > 0) const SizedBox(width: s8),
-            Expanded(
-              child: NrChip(
-                key: items[i].key,
-                look: numbers ? NrChipLook.numberTab : NrChipLook.tab,
-                sidePadding: s4,
-                label: items[i].label,
-                count: items[i].count,
-                needsYou: items[i].needsYou,
-                selected: items[i].value == selected,
-                onTap: () => onSelected(items[i].value),
-              ),
-            ),
-          ],
-        ],
+      Widget tab(NrChipItem<T> item) => Expanded(
+        child: NrChip(
+          key: item.key,
+          look: numbers ? NrChipLook.numberTab : NrChipLook.tab,
+          sidePadding: s4,
+          label: item.label,
+          count: item.count,
+          needsYou: item.needsYou,
+          selected: item.value == selected,
+          onTap: () => onSelected(item.value),
+        ),
+      );
+      return DecoratedBox(
+        decoration: ShapeDecoration(
+          color: NrColors.of(context).soft,
+          shape: nrShape(NrRadius.card),
+        ),
+        child: Padding(
+          padding: const EdgeInsets.all(s4),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            spacing: s4,
+            children: [
+              for (var at = 0; at < items.length; at += columns)
+                Row(
+                  spacing: s4,
+                  children: [
+                    for (final item in items.skip(at).take(columns)) tab(item),
+                  ],
+                ),
+            ],
+          ),
+        ),
       );
     },
   );
 }
 
-double _textWidth(BuildContext context, String text, TextStyle style) {
+/// Width of [text] on one line at the text size of the phone.
+double nrTextWidth(BuildContext context, String text, TextStyle style) {
   final painter = TextPainter(
     text: TextSpan(text: text, style: style),
     textDirection: TextDirection.ltr,
@@ -1692,13 +1869,13 @@ class _NrChipBarState<T> extends State<NrChipBar<T>> {
 }
 
 enum NrChipLook {
-  /// 32 high inside a 48 touch area: a job role, a filter.
+  /// 36 high inside a 48 touch area: a job role, a filter.
   chip,
 
   /// 48 high tab, number before the name.
   tab,
 
-  /// 64 high tab, number over the name.
+  /// 56 high tab, number over the name.
   numberTab,
 }
 
@@ -1707,13 +1884,14 @@ class NrChip extends StatelessWidget {
   const NrChip({
     super.key,
     required this.label,
-    required this.onTap,
+    this.onTap,
     this.selected = false,
     this.count,
     this.needsYou = false,
     this.icon,
     this.look = NrChipLook.chip,
-    this.sidePadding = s16,
+    this.sidePadding = s12,
+    this.onRemove,
   });
 
   final String label;
@@ -1725,8 +1903,14 @@ class NrChip extends StatelessWidget {
   final NrChipLook look;
   final double sidePadding;
 
+  /// An active filter: the chip has a cross and a tap takes it off.
+  final VoidCallback? onRemove;
+
   @override
   Widget build(BuildContext context) {
+    final onRemove = this.onRemove;
+    final onTap = onRemove ?? this.onTap;
+    final selected = this.selected || onRemove != null;
     final c = NrColors.of(context);
     final chip = look == NrChipLook.chip;
     final numberTab = look == NrChipLook.numberTab;
@@ -1736,10 +1920,14 @@ class NrChip extends StatelessWidget {
         ? c.text
         : c.text2;
     final attention = needsYou && (count ?? 0) > 0;
-    final numberInk = attention ? c.needsYouText : ink;
+    final numberInk = attention
+        ? c.needsYouText
+        : numberTab && !selected
+        ? c.text
+        : ink;
     void tap() {
       HapticFeedback.selectionClick();
-      onTap!();
+      onTap?.call();
     }
 
     final name = Text(
@@ -1749,7 +1937,7 @@ class NrChip extends StatelessWidget {
       style: nrType(
         context,
         look == NrChipLook.tab ? NrType.text : NrType.small,
-        strong: !chip || selected,
+        strong: true,
         color: ink,
       ),
     );
@@ -1761,11 +1949,7 @@ class NrChip extends StatelessWidget {
           Text(
             count == null ? '–' : '$count',
             maxLines: 1,
-            style: nrType(
-              context,
-              NrType.title,
-              color: numberInk,
-            ).copyWith(fontFeatures: const [FontFeature.tabularFigures()]),
+            style: nrType(context, NrType.title, color: numberInk),
           ),
           name,
         ],
@@ -1776,6 +1960,9 @@ class NrChip extends StatelessWidget {
         children: [
           if (icon != null) ...[
             LucideIcon(icon!, size: s16, color: ink),
+            const SizedBox(width: s8),
+          ] else if (chip && selected && onRemove == null && count == null) ...[
+            LucideIcon('check', size: s16, color: ink),
             const SizedBox(width: s8),
           ],
           if (count != null) ...[
@@ -1792,70 +1979,70 @@ class NrChip extends StatelessWidget {
             const SizedBox(width: s4),
           ],
           Flexible(child: name),
+          if (onRemove != null) ...[
+            const SizedBox(width: s8),
+            LucideIcon('x', size: s16, color: ink),
+          ],
         ],
       );
     }
-    final radius = BorderRadius.circular(AppTheme.radiusObject);
+    final OutlinedBorder shape = chip
+        ? const StadiumBorder()
+        : nrShape(NrRadius.inside(NrRadius.card, s4));
     return Semantics(
       container: true,
       button: true,
       selected: selected,
-      label: count == null ? label : '$label, $count',
+      label: onRemove != null
+          ? 'Remove filter $label'
+          : count == null
+          ? label
+          : '$label, $count',
       onTap: onTap == null ? null : tap,
       excludeSemantics: true,
-      child: Material(
-        type: MaterialType.transparency,
-        child: InkWell(
-          borderRadius: radius,
-          onTap: onTap == null ? null : tap,
-          child: Padding(
-            padding: EdgeInsets.symmetric(vertical: chip ? s8 : 0),
-            child: AnimatedContainer(
-              duration: nrMotion(context, 160),
-              constraints: BoxConstraints(
-                minHeight: switch (look) {
-                  NrChipLook.chip => s32,
-                  NrChipLook.tab => s48,
-                  NrChipLook.numberTab => s64,
-                },
-              ),
-              clipBehavior: Clip.antiAlias,
-              decoration: BoxDecoration(
-                color: selected
-                    ? c.selected
-                    : chip
-                    ? c.soft
-                    : c.selected.withValues(alpha: 0),
-                borderRadius: radius,
-                border: chip
-                    ? Border.all(color: selected ? c.selectedEdge : c.soft)
-                    : null,
-              ),
-              child: Stack(
-                alignment: Alignment.center,
-                children: [
-                  Padding(
-                    padding: EdgeInsets.symmetric(
-                      horizontal: sidePadding,
-                      vertical: chip ? s4 : s8,
-                    ),
-                    child: words,
+      child: NrBone(
+        shape: shape,
+        child: Material(
+          type: MaterialType.transparency,
+          child: InkWell(
+            customBorder: shape,
+            onTap: onTap == null ? null : tap,
+            child: Padding(
+              padding: EdgeInsets.symmetric(vertical: chip ? 6 : 0),
+              child: NrFocusRing(
+                shape: shape,
+                child: AnimatedContainer(
+                  duration: NrMotion.toggle.of(context),
+                  constraints: BoxConstraints(
+                    minHeight: switch (look) {
+                      NrChipLook.chip => 36,
+                      NrChipLook.tab => s48,
+                      NrChipLook.numberTab => s56,
+                    },
                   ),
-                  if (selected && !chip)
-                    Positioned(
-                      bottom: 0,
-                      child: Container(
-                        width: s24,
-                        height: s4,
-                        decoration: BoxDecoration(
-                          color: c.link,
-                          borderRadius: const BorderRadius.vertical(
-                            top: Radius.circular(s4),
-                          ),
+                  decoration: ShapeDecoration(
+                    color: chip
+                        ? (selected ? c.selected : c.card)
+                        : c.card.withValues(alpha: selected ? 1 : 0),
+                    shape: shape.copyWith(
+                      side: switch ((chip, selected)) {
+                        (true, false) => BorderSide(color: c.controlEdge),
+                        (_, true) when onRemove == null => BorderSide(
+                          color: c.selectedEdge,
+                          width: 2,
                         ),
-                      ),
+                        _ => BorderSide(
+                          color: c.selectedEdge.withValues(alpha: 0),
+                        ),
+                      },
                     ),
-                ],
+                  ),
+                  padding: EdgeInsets.symmetric(
+                    horizontal: sidePadding,
+                    vertical: s4,
+                  ),
+                  child: Center(widthFactor: 1, heightFactor: 1, child: words),
+                ),
               ),
             ),
           ),
@@ -1929,7 +2116,7 @@ class NrChoiceGrid<T> extends StatelessWidget {
               ? choices.every(
                   (choice) =>
                       choice.detail == null &&
-                      _textWidth(context, choice.label, style) <= room,
+                      nrTextWidth(context, choice.label, style) <= room,
                 )
               : columns == 2);
       Widget cell(NrChoice<T> choice) => _ChoiceBox(
@@ -1939,7 +2126,7 @@ class NrChoiceGrid<T> extends StatelessWidget {
         icon: choice.icon,
         multi: multi,
         tickInCorner:
-            corner && two && _textWidth(context, choice.label, style) > beside,
+            corner && two && nrTextWidth(context, choice.label, style) > beside,
         selected: selected.contains(choice.value),
         onTap: onSelected == null ? null : () => onSelected!(choice.value),
       );
@@ -2018,8 +2205,8 @@ class _ChoiceBox extends StatelessWidget {
       excludeSemantics: true,
       child: Material(
         color: selected ? c.selected : c.card,
-        shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(AppTheme.radiusObject),
+        shape: nrShape(
+          NrRadius.control,
           side: BorderSide(
             color: selected ? c.selectedEdge : c.controlEdge,
             width: selected ? 2 : 1,
@@ -2119,15 +2306,7 @@ class NrLabelled extends StatelessWidget {
     crossAxisAlignment: CrossAxisAlignment.stretch,
     children: [
       ExcludeSemantics(
-        child: Text(
-          label,
-          style: nrType(
-            context,
-            NrType.small,
-            strong: true,
-            color: AppTheme.textSecondaryOf(context),
-          ),
-        ),
+        child: Text(label, style: nrType(context, NrType.text, strong: true)),
       ),
       const SizedBox(height: s8),
       Semantics(label: label, child: child),
@@ -2183,8 +2362,7 @@ class NrStatusPill extends StatelessWidget {
   }
 }
 
-/// Orange block for the thing only the owner can do. The first thing on its
-/// screen, so its title has the largest size.
+/// Kept for old calls: an [NrBlock] with its one or two buttons.
 class NrNeedsYou extends StatelessWidget {
   const NrNeedsYou({
     super.key,
@@ -2199,7 +2377,7 @@ class NrNeedsYou extends StatelessWidget {
     this.secondaryLabel,
     this.onSecondary,
     this.secondaryKey,
-    this.titleType = NrType.display,
+    this.titleType = NrType.title,
     this.quiet = false,
   });
 
@@ -2229,55 +2407,28 @@ class NrNeedsYou extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final stack = secondaryLabel == null || nrLargeText(context);
-    final action = NrButton(
-      key: actionKey,
-      label: actionLabel,
-      onPressed: onAction,
-      busy: busy,
-      kind: quiet ? NrButtonKind.needsYouPlain : NrButtonKind.needsYou,
-      expand: stack,
-    );
-    final second = secondaryLabel == null
-        ? null
-        : NrButton(
+    return NrBlock(
+      title: title,
+      message: message,
+      overline: overline,
+      titleType: titleType,
+      actions: [
+        NrButton(
+          key: actionKey,
+          label: actionLabel,
+          onPressed: onAction,
+          busy: busy,
+          kind: quiet ? NrButtonKind.needsYouPlain : NrButtonKind.needsYou,
+        ),
+        if (secondaryLabel != null)
+          NrButton(
             key: secondaryKey,
             label: secondaryLabel!,
             onPressed: onSecondary,
             kind: NrButtonKind.needsYouPlain,
-            expand: stack,
-          );
-    return Container(
-      padding: const EdgeInsets.all(s16),
-      decoration: BoxDecoration(
-        color: NrColors.of(context).needsYouSoft,
-        borderRadius: BorderRadius.circular(AppTheme.radiusObject),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          if (overline != null) ...[overline!, const SizedBox(height: s8)],
-          Text(title, style: nrType(context, titleType)),
-          if (message != null) ...[
-            const SizedBox(height: s8),
-            Text(message!, style: nrType(context, NrType.small)),
-          ],
-          if (child != null) ...[const SizedBox(height: s16), child!],
-          const SizedBox(height: s16),
-          if (second == null)
-            action
-          else if (stack)
-            NrPair(action, second)
-          else
-            // One under the other when the words are too long for one line.
-            OverflowBar(
-              spacing: s8,
-              overflowSpacing: s8,
-              children: [action, second],
-            ),
-        ],
-      ),
+          ),
+      ],
+      child: child,
     );
   }
 }
@@ -2336,9 +2487,7 @@ class NrStatFigure extends StatelessWidget {
                 child: Text(
                   value == null ? '–' : '$value',
                   key: ValueKey(value),
-                  style: nrType(context, NrType.title, color: color).copyWith(
-                    fontFeatures: const [FontFeature.tabularFigures()],
-                  ),
+                  style: nrType(context, NrType.title, color: color),
                 ),
               ),
               if (detail != null) ...[
@@ -2369,7 +2518,7 @@ class NrStatFigure extends StatelessWidget {
     final merged = MergeSemantics(child: figure);
     if (onTap == null) return merged;
     return InkWell(
-      borderRadius: BorderRadius.circular(AppTheme.radiusTile),
+      customBorder: nrShape(NrRadius.tile),
       onTap: onTap,
       child: ConstrainedBox(
         constraints: const BoxConstraints(minHeight: s48),
@@ -2505,8 +2654,8 @@ class NrBarChart extends StatelessWidget {
                     Padding(
                       padding: const EdgeInsets.symmetric(horizontal: s4),
                       child: AnimatedContainer(
-                        duration: nrMotion(context, 250),
-                        curve: Curves.easeOutCubic,
+                        duration: NrMotion.line.of(context),
+                        curve: NrMotion.line.curve,
                         constraints: const BoxConstraints(maxWidth: s32),
                         height: bar.value <= 0
                             ? s4
@@ -2545,7 +2694,7 @@ class NrBarChart extends StatelessWidget {
   }
 }
 
-/// Initials of a person or company on a 40 tile. Decorative: the name itself
+/// First letter of a person or company on a 40 tile. Decorative: the name itself
 /// must be on screen as text.
 class NrMonogram extends StatelessWidget {
   const NrMonogram(this.name, {super.key, this.size = 40});
@@ -2566,18 +2715,15 @@ class NrMonogram extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final (fill, ink) = nrTintColors(context, NrTint.profile);
+    final (fill, ink) = nrTintColors(context, NrTint.jobs);
     return ExcludeSemantics(
       child: Container(
         width: size,
         height: size,
         alignment: Alignment.center,
-        decoration: BoxDecoration(
-          color: fill,
-          borderRadius: BorderRadius.circular(AppTheme.radiusTile),
-        ),
+        decoration: ShapeDecoration(color: fill, shape: nrShape(NrRadius.tile)),
         child: Text(
-          initials(name),
+          initials(name).characters.first,
           textScaler: TextScaler.noScaling,
           style: nrType(context, NrType.text, strong: true, color: ink),
         ),
@@ -2589,64 +2735,33 @@ class NrMonogram extends StatelessWidget {
 // ---------------------------------------------------------------------------
 // Loading and empty states
 
-/// Gently pulsing block. Still when animations are off.
-class NrSkeleton extends StatefulWidget {
+/// One still grey block. New code builds the real layout in an [NrSkeletonOf]
+/// instead.
+class NrSkeleton extends StatelessWidget {
   const NrSkeleton({
     super.key,
     this.width,
     this.height = s16,
-    this.radius = s8,
+    this.radius = NrRadius.tile,
   });
   final double? width;
   final double height;
   final double radius;
 
   @override
-  State<NrSkeleton> createState() => _NrSkeletonState();
-}
-
-class _NrSkeletonState extends State<NrSkeleton>
-    with SingleTickerProviderStateMixin {
-  late final _pulse = AnimationController(
-    vsync: this,
-    duration: const Duration(milliseconds: 900),
-    lowerBound: .55,
-    value: 1,
-  );
-
-  @override
-  void didChangeDependencies() {
-    super.didChangeDependencies();
-    if (MediaQuery.disableAnimationsOf(context)) {
-      _pulse
-        ..stop()
-        ..value = 1;
-    } else if (!_pulse.isAnimating) {
-      _pulse.repeat(reverse: true);
-    }
-  }
-
-  @override
-  void dispose() {
-    _pulse.dispose();
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) => FadeTransition(
-    opacity: _pulse,
-    child: Container(
-      width: widget.width,
-      height: widget.height,
-      decoration: BoxDecoration(
-        color: AppTheme.softOf(context),
-        borderRadius: BorderRadius.circular(widget.radius),
+  Widget build(BuildContext context) => SizedBox(
+    width: width,
+    height: height,
+    child: DecoratedBox(
+      decoration: ShapeDecoration(
+        color: NrColors.of(context).bone,
+        shape: nrShape(radius),
       ),
     ),
   );
 }
 
-/// Placeholder rows: tile, two lines and a short value.
+/// A card of rows while a list loads.
 class NrSkeletonList extends StatelessWidget {
   const NrSkeletonList({
     super.key,
@@ -2662,44 +2777,19 @@ class NrSkeletonList extends StatelessWidget {
   final EdgeInsets padding;
 
   @override
-  Widget build(BuildContext context) => Semantics(
-    container: true,
-    label: 'Loading',
+  Widget build(BuildContext context) => NrSkeletonOf(
     // Clips instead of overflowing in a short space.
     child: SingleChildScrollView(
+      primary: false,
       physics: const NeverScrollableScrollPhysics(),
       padding: padding,
-      child: Column(
+      child: NrGroup(
         children: [
           for (var i = 0; i < rows; i++)
-            Padding(
-              padding: const EdgeInsets.symmetric(vertical: s8),
-              child: Row(
-                children: [
-                  if (leading) ...[
-                    const NrSkeleton(width: 40, height: 40),
-                    const SizedBox(width: s16),
-                  ],
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        FractionallySizedBox(
-                          widthFactor: i.isEven ? .8 : .62,
-                          child: const NrSkeleton(),
-                        ),
-                        const SizedBox(height: s8),
-                        FractionallySizedBox(
-                          widthFactor: i.isEven ? .5 : .68,
-                          child: const NrSkeleton(height: 12),
-                        ),
-                      ],
-                    ),
-                  ),
-                  const SizedBox(width: s24),
-                  const NrSkeleton(width: s32),
-                ],
-              ),
+            NrListRow(
+              icon: leading ? 'circle' : null,
+              title: nrFake(i.isEven ? 20 : 15),
+              subtitle: nrFake(i.isEven ? 14 : 22),
             ),
         ],
       ),
@@ -2707,9 +2797,20 @@ class NrSkeletonList extends StatelessWidget {
   );
 }
 
+/// Kept for old calls of [NrEmpty]. To be deleted.
 enum NrIllustrationKind { disconnected, jobs, search, done, quiet }
 
-/// Friendly empty state: picture, what is going on, what to do next.
+/// Kept for old calls and empty: pages without data have words and one button.
+/// To be deleted.
+class NrIllustration extends StatelessWidget {
+  const NrIllustration(this.kind, {super.key});
+  final NrIllustrationKind kind;
+
+  @override
+  Widget build(BuildContext context) => const SizedBox.shrink();
+}
+
+/// Kept for old calls: [NrNothing], without a picture. To be deleted.
 class NrEmpty extends StatelessWidget {
   const NrEmpty({
     super.key,
@@ -2724,6 +2825,8 @@ class NrEmpty extends StatelessWidget {
 
   final String title;
   final String message;
+
+  /// Without effect.
   final NrIllustrationKind kind;
   final String? actionLabel;
   final VoidCallback? onAction;
@@ -2731,254 +2834,14 @@ class NrEmpty extends StatelessWidget {
   final Widget? secondary;
 
   @override
-  Widget build(BuildContext context) => Padding(
-    padding: const EdgeInsets.symmetric(vertical: s32),
-    child: Center(
-      child: ConstrainedBox(
-        constraints: const BoxConstraints(maxWidth: 380),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            NrIllustration(kind, width: 120),
-            const SizedBox(height: s24),
-            Text(
-              title,
-              textAlign: TextAlign.center,
-              style: nrType(context, NrType.title),
-            ),
-            const SizedBox(height: s8),
-            Text(
-              message,
-              textAlign: TextAlign.center,
-              style: nrType(
-                context,
-                NrType.text,
-                color: AppTheme.textSecondaryOf(context),
-              ),
-            ),
-            if (actionLabel != null) ...[
-              const SizedBox(height: s24),
-              NrButton(
-                key: actionKey,
-                label: actionLabel!,
-                onPressed: onAction,
-                expand: false,
-              ),
-            ],
-            if (secondary != null) ...[const SizedBox(height: s8), secondary!],
-          ],
-        ),
-      ),
-    ),
+  Widget build(BuildContext context) => NrNothing(
+    title: title,
+    message: message,
+    actionLabel: actionLabel,
+    onAction: onAction,
+    actionKey: actionKey,
+    secondary: secondary,
   );
-}
-
-/// Pictures painted in code from a few flat shapes. Height is 0.66 of [width].
-class NrIllustration extends StatelessWidget {
-  const NrIllustration(this.kind, {super.key, this.width = 120});
-  final NrIllustrationKind kind;
-  final double width;
-
-  @override
-  Widget build(BuildContext context) => ExcludeSemantics(
-    child: CustomPaint(
-      size: Size(width, width * .66),
-      painter: _IllustrationPainter(kind, NrColors.of(context)),
-    ),
-  );
-}
-
-class _IllustrationPainter extends CustomPainter {
-  const _IllustrationPainter(this.kind, this.colors);
-
-  final NrIllustrationKind kind;
-  final NrColors colors;
-
-  Color get tint => colors.selected;
-  Color get ink => colors.text;
-  Color get paper => colors.card;
-  Color get line => colors.barOther;
-  Color get accent => colors.button;
-
-  @override
-  void paint(Canvas canvas, Size size) {
-    // Drawn on a 240 x 158 board.
-    canvas.scale(size.width / 240, size.height / 158.4);
-    switch (kind) {
-      case NrIllustrationKind.disconnected:
-        _disconnected(canvas);
-      case NrIllustrationKind.jobs:
-        _dome(canvas);
-        _card(canvas, const Rect.fromLTWH(70, 26, 112, 44), line, .06);
-        _card(canvas, const Rect.fromLTWH(52, 60, 132, 52), accent, -.05);
-        _card(canvas, const Rect.fromLTWH(62, 102, 124, 46), ink, 0);
-      case NrIllustrationKind.search:
-        _dome(canvas);
-        _card(canvas, const Rect.fromLTWH(44, 40, 124, 46), line, 0);
-        _card(canvas, const Rect.fromLTWH(44, 94, 124, 46), line, 0);
-        canvas
-          ..drawLine(
-            const Offset(172, 108),
-            const Offset(202, 138),
-            _stroke(ink, 15),
-          )
-          ..drawCircle(const Offset(148, 82), 41, _fill(accent))
-          ..drawCircle(const Offset(148, 82), 27, _fill(paper))
-          ..drawArc(
-            Rect.fromCircle(center: const Offset(148, 82), radius: 17),
-            math.pi * 1.02,
-            math.pi * .42,
-            false,
-            _stroke(line, 6),
-          );
-      case NrIllustrationKind.done:
-        _dome(canvas);
-        _card(canvas, const Rect.fromLTWH(24, 92, 96, 44), line, -.08);
-        _card(canvas, const Rect.fromLTWH(122, 96, 96, 44), line, .08);
-        canvas
-          ..drawCircle(const Offset(120, 78), 50, _fill(accent))
-          ..drawPath(
-            Path()
-              ..moveTo(97, 79)
-              ..lineTo(113, 95)
-              ..lineTo(144, 62),
-            _stroke(colors.onButton, 11),
-          );
-      case NrIllustrationKind.quiet:
-        _dome(canvas);
-        canvas
-          ..drawCircle(const Offset(120, 84), 54, _fill(accent))
-          ..drawCircle(const Offset(120, 84), 40, _fill(paper))
-          ..drawPath(
-            Path()
-              ..moveTo(120, 60)
-              ..lineTo(120, 84)
-              ..lineTo(137, 94),
-            _stroke(ink, 8),
-          );
-    }
-  }
-
-  Paint _fill(Color c) => Paint()..color = c;
-
-  Paint _stroke(Color c, double w) => Paint()
-    ..color = c
-    ..style = PaintingStyle.stroke
-    ..strokeWidth = w
-    ..strokeCap = StrokeCap.round
-    ..strokeJoin = StrokeJoin.round;
-
-  void _dome(Canvas canvas) => canvas.drawPath(
-    Path()
-      ..moveTo(8, 158)
-      ..arcToPoint(const Offset(232, 158), radius: const Radius.circular(112))
-      ..close(),
-    _fill(tint),
-  );
-
-  /// A job card: monogram block and two lines.
-  void _card(Canvas canvas, Rect r, Color block, double turn) {
-    canvas
-      ..save()
-      ..translate(r.center.dx, r.center.dy)
-      ..rotate(turn)
-      ..translate(-r.center.dx, -r.center.dy)
-      ..drawRRect(
-        RRect.fromRectAndRadius(r, const Radius.circular(13)),
-        _fill(paper),
-      )
-      ..drawRRect(
-        RRect.fromRectAndRadius(r, const Radius.circular(13)),
-        _stroke(line, 1.5),
-      );
-    final side = r.height - 22;
-    canvas
-      ..drawRRect(
-        RRect.fromRectAndRadius(
-          Rect.fromLTWH(r.left + 11, r.top + 11, side, side),
-          const Radius.circular(7),
-        ),
-        _fill(block),
-      )
-      ..drawLine(
-        Offset(r.left + side + 26, r.center.dy - 6),
-        Offset(r.right - 18, r.center.dy - 6),
-        _stroke(line, 6),
-      )
-      ..drawLine(
-        Offset(r.left + side + 26, r.center.dy + 7),
-        Offset(r.right - 42, r.center.dy + 7),
-        _stroke(line, 6),
-      )
-      ..restore();
-  }
-
-  /// A phone and a server with the cable between them pulled apart.
-  void _disconnected(Canvas canvas) {
-    _dome(canvas);
-    RRect box(double x, double y, double w, double h, double r) =>
-        RRect.fromRectAndRadius(Rect.fromLTWH(x, y, w, h), Radius.circular(r));
-    // Cable behind both objects.
-    canvas
-      ..drawPath(
-        Path()
-          ..moveTo(82, 104)
-          ..cubicTo(96, 104, 92, 78, 105, 78),
-        _stroke(ink, 5),
-      )
-      ..drawPath(
-        Path()
-          ..moveTo(168, 104)
-          ..cubicTo(150, 104, 156, 78, 143, 78),
-        _stroke(ink, 5),
-      );
-    // Phone.
-    canvas
-      ..drawRRect(box(32, 34, 60, 112, 14), _fill(accent))
-      ..drawRRect(box(39, 43, 46, 94, 8), _fill(paper))
-      ..drawRRect(box(46, 54, 14, 14, 4), _fill(accent))
-      ..drawLine(const Offset(68, 58), const Offset(77, 58), _stroke(line, 5))
-      ..drawLine(const Offset(48, 84), const Offset(76, 84), _stroke(line, 5))
-      ..drawLine(const Offset(48, 97), const Offset(68, 97), _stroke(line, 5))
-      ..drawRRect(box(46, 116, 32, 12, 6), _fill(accent));
-    // Server: three slabs.
-    for (var i = 0; i < 3; i++) {
-      final y = 52.0 + i * 32;
-      canvas
-        ..drawRRect(box(156, y, 60, 27, 8), _fill(i == 1 ? accent : ink))
-        ..drawCircle(Offset(168, y + 13.5), 3.6, _fill(paper))
-        ..drawLine(
-          Offset(182, y + 13.5),
-          Offset(204, y + 13.5),
-          _stroke(i == 1 ? colors.onButton : line, 4),
-        );
-    }
-    // Plug and socket, apart.
-    canvas
-      ..drawRRect(box(101, 68, 13, 20, 4), _fill(ink))
-      ..drawLine(const Offset(114, 73), const Offset(119, 73), _stroke(ink, 3))
-      ..drawLine(const Offset(114, 83), const Offset(119, 83), _stroke(ink, 3))
-      ..drawRRect(box(131, 66, 14, 24, 5), _fill(ink))
-      ..drawLine(
-        const Offset(117, 54),
-        const Offset(114, 45),
-        _stroke(accent, 4),
-      )
-      ..drawLine(
-        const Offset(125, 53),
-        const Offset(125, 42),
-        _stroke(accent, 4),
-      )
-      ..drawLine(
-        const Offset(133, 54),
-        const Offset(136, 45),
-        _stroke(accent, 4),
-      );
-  }
-
-  @override
-  bool shouldRepaint(_IllustrationPainter old) =>
-      old.kind != kind || old.colors != colors;
 }
 
 // ---------------------------------------------------------------------------
@@ -3075,7 +2938,7 @@ class NrSearchField extends StatelessWidget {
   }
 }
 
-/// Glass bar at the bottom of a screen for its main or selection actions. Give
+/// Bar at the bottom of a screen for its main or selection actions. Give
 /// it to `Scaffold.bottomNavigationBar` of a Scaffold with `extendBody: true`.
 /// In a tab it takes the place of the navigation bar by itself. With very large
 /// text keep only the main button in it.
@@ -3115,216 +2978,11 @@ class _NrActionBarState extends State<NrActionBar> {
     child: Padding(
       padding: EdgeInsets.fromLTRB(
         s16,
+        s12,
         s16,
-        s16,
-        s8 + MediaQuery.paddingOf(context).bottom,
+        s12 + MediaQuery.paddingOf(context).bottom,
       ),
       child: widget.child,
     ),
   );
 }
-
-/// Bottom sheet: title and Close on glass, then a solid card that scrolls and
-/// an optional pinned [footer] on the same glass. Moves above the keyboard.
-/// Open it with [showNrSheet].
-class NrSheet extends StatelessWidget {
-  const NrSheet({
-    super.key,
-    required this.title,
-    required this.child,
-    this.subtitle,
-    this.footer,
-    this.footerNote,
-    this.onClose,
-    this.card = true,
-    this.bodyPadding,
-  });
-
-  final String title;
-
-  /// One short line. Moves into the scrolling part with very large text.
-  final String? subtitle;
-  final Widget child;
-
-  /// Only the main button, and under it the second one with normal text.
-  final Widget? footer;
-
-  /// Lines above [footer], such as where an answer is saved. Moves into the
-  /// scrolling part with very large text, or a small phone has no room left.
-  final Widget? footerNote;
-
-  /// Defaults to popping the sheet.
-  final VoidCallback? onClose;
-
-  /// Puts [child] on one solid card. Set it to false when the child brings its
-  /// own [NrCard] or [NrGroup]: a card never stands in a card.
-  final bool card;
-
-  /// Inside the card; around the child when there is no [card].
-  final EdgeInsets? bodyPadding;
-
-  @override
-  Widget build(BuildContext context) {
-    final keyboard = MediaQuery.viewInsetsOf(context).bottom;
-    final inset = MediaQuery.paddingOf(context).bottom;
-    final small = nrType(context, NrType.small);
-    final veryLarge = nrVeryLargeText(context);
-    final note = footerNote;
-    final edge =
-        bodyPadding ?? (card ? const EdgeInsets.all(s16) : EdgeInsets.zero);
-    final body = SingleChildScrollView(
-      padding: edge,
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          if (veryLarge && subtitle != null) ...[
-            Padding(
-              padding: EdgeInsets.fromLTRB(
-                math.max(0, s16 - edge.left),
-                math.max(0, s16 - edge.top),
-                math.max(0, s16 - edge.right),
-                s16,
-              ),
-              child: Text(subtitle!, style: small),
-            ),
-          ],
-          child,
-          if (veryLarge && note != null) ...[const SizedBox(height: s16), note],
-        ],
-      ),
-    );
-    final words = Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Semantics(
-          header: true,
-          child: Text(title, style: nrType(context, NrType.text, strong: true)),
-        ),
-        if (subtitle != null && !veryLarge) Text(subtitle!, style: small),
-      ],
-    );
-    // A very long title must leave room for the rest: it scrolls by itself.
-    final longTitle = title.length + (subtitle?.length ?? 0) > 100;
-    return ConstrainedBox(
-      constraints: BoxConstraints(
-        maxHeight: MediaQuery.sizeOf(context).height - s56,
-      ),
-      child: NrGlass(
-        edge: NrGlassEdge.top,
-        tint: NrColors.of(context).glassSheet,
-        // The glass also fills the space behind the keyboard.
-        child: Padding(
-          padding: EdgeInsets.only(bottom: keyboard),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              const SizedBox(height: s8),
-              Center(
-                child: Container(
-                  width: s32,
-                  height: s4,
-                  decoration: BoxDecoration(
-                    color: AppTheme.textSecondaryOf(context),
-                    borderRadius: BorderRadius.circular(s4),
-                  ),
-                ),
-              ),
-              Padding(
-                padding: const EdgeInsets.fromLTRB(s24, s4, s8, s8),
-                child: Row(
-                  children: [
-                    Expanded(
-                      child: longTitle
-                          ? ConstrainedBox(
-                              constraints: BoxConstraints(
-                                maxHeight:
-                                    MediaQuery.sizeOf(context).height * .25,
-                              ),
-                              child: SingleChildScrollView(child: words),
-                            )
-                          : words,
-                    ),
-                    NrIconButton(
-                      icon: 'x',
-                      tooltip: 'Close',
-                      onPressed:
-                          onClose ?? () => Navigator.of(context).maybePop(),
-                    ),
-                  ],
-                ),
-              ),
-              Flexible(
-                child: Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: s8),
-                  child: card
-                      ? NrCard(padding: EdgeInsets.zero, child: body)
-                      : ClipRRect(
-                          borderRadius: BorderRadius.circular(
-                            AppTheme.radiusObject,
-                          ),
-                          child: body,
-                        ),
-                ),
-              ),
-              if (footer == null)
-                SizedBox(height: s8 + inset)
-              else
-                Padding(
-                  padding: EdgeInsets.fromLTRB(s16, s16, s16, s8 + inset),
-                  child: Column(
-                    mainAxisSize: MainAxisSize.min,
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [
-                      if (note != null && !veryLarge) ...[
-                        note,
-                        const SizedBox(height: s16),
-                      ],
-                      // Whatever stands here, the text above it keeps its room.
-                      if (veryLarge)
-                        ConstrainedBox(
-                          constraints: BoxConstraints(
-                            maxHeight: MediaQuery.sizeOf(context).height * .4,
-                          ),
-                          child: SingleChildScrollView(child: footer),
-                        )
-                      else
-                        footer!,
-                    ],
-                  ),
-                ),
-            ],
-          ),
-        ),
-      ),
-    );
-  }
-}
-
-/// Opens [builder], normally an [NrSheet], over the whole app, so that the
-/// navigation bar gives way.
-Future<T?> showNrSheet<T>(
-  BuildContext context, {
-  required WidgetBuilder builder,
-  bool isDismissible = true,
-}) => showModalBottomSheet<T>(
-  context: context,
-  useRootNavigator: true,
-  isScrollControlled: true,
-  useSafeArea: true,
-  // `NrSheet` draws the glass and the handle.
-  showDragHandle: false,
-  backgroundColor: Colors.transparent,
-  elevation: 0,
-  barrierColor: NrColors.of(context).scrim,
-  isDismissible: isDismissible,
-  enableDrag: isDismissible,
-  sheetAnimationStyle: MediaQuery.disableAnimationsOf(context)
-      ? AnimationStyle.noAnimation
-      : const AnimationStyle(
-          duration: Duration(milliseconds: 240),
-          reverseDuration: Duration(milliseconds: 180),
-        ),
-  builder: builder,
-);

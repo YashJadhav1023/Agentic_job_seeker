@@ -1,9 +1,16 @@
 import 'package:flutter/material.dart';
 
+import 'kit/shape.dart';
+import 'kit/transitions.dart';
+
+export 'kit/motion.dart';
+export 'kit/shape.dart';
+
 /// The 8-point grid. 4 is only for lines of one text group and for the gap
 /// between an icon and its text.
 const s4 = 4.0;
 const s8 = 8.0;
+const s12 = 12.0;
 const s16 = 16.0;
 const s24 = 24.0;
 const s32 = 32.0;
@@ -19,6 +26,14 @@ enum NrPalette {
 
   const NrPalette(this.label);
   final String label;
+}
+
+/// Digits of equal width. Every [NrType] style has them; use [NrDigits.digits]
+/// for a style from elsewhere.
+const nrEqualDigits = [FontFeature.tabularFigures()];
+
+extension NrDigits on TextStyle {
+  TextStyle get digits => copyWith(fontFeatures: nrEqualDigits);
 }
 
 /// The only four text sizes of the app. Use `nrType` for a style in a screen.
@@ -52,6 +67,8 @@ enum NrType {
         : FontWeight.w400,
     color: color,
     leadingDistribution: TextLeadingDistribution.even,
+    // Counters, times and amounts keep their width when a digit changes.
+    fontFeatures: nrEqualDigits,
   );
 }
 
@@ -63,6 +80,7 @@ class NrColors extends ThemeExtension<NrColors> {
     required this.ground,
     required this.card,
     required this.soft,
+    required this.panel,
     required this.text,
     required this.text2,
     required this.hairline,
@@ -82,6 +100,7 @@ class NrColors extends ThemeExtension<NrColors> {
     required this.failed,
     required this.failedSoft,
     required this.barOther,
+    required this.rise,
     required this.tint1,
     required this.onTint1,
     required this.tint2,
@@ -102,6 +121,7 @@ class NrColors extends ThemeExtension<NrColors> {
     required this.glassEdge,
     required this.glassShadow,
     required this.cardShadow,
+    required this.sheetShadow,
     required this.scrim,
   });
 
@@ -113,6 +133,9 @@ class NrColors extends ThemeExtension<NrColors> {
 
   /// Chip, track and neutral tile.
   final Color soft;
+
+  /// The coloured top of a page that carries its one sentence, [NrPanel].
+  final Color panel;
 
   /// Main text, and all text and icons on a glass bar.
   final Color text;
@@ -155,6 +178,10 @@ class NrColors extends ThemeExtension<NrColors> {
   /// Chart, days other than today.
   final Color barOther;
 
+  /// The part of the line of the N that is still to come. Decoration: the
+  /// words beside it say the same.
+  final Color rise;
+
   /// Icon tiles: 1 jobs, 2 people and emails, 3 times, 4 profile and answers.
   final Color tint1;
   final Color onTint1;
@@ -183,9 +210,13 @@ class NrColors extends ThemeExtension<NrColors> {
   final Color glassEdge;
   final Color glassShadow;
   final Color cardShadow;
+  final Color sheetShadow;
 
   /// Over the page while a sheet is open.
   final Color scrim;
+
+  /// A block that stands for something that is still loading.
+  Color get bone => controlEdge.withValues(alpha: .26);
 
   static NrColors of(BuildContext context) {
     final theme = Theme.of(context);
@@ -207,8 +238,9 @@ class NrColors extends ThemeExtension<NrColors> {
     ground: Color(0xFFF5F8FE),
     card: Color(0xFFFFFFFF),
     soft: Color(0xFFEAF0FB),
+    panel: Color(0xFFDCE6FF),
     text: Color(0xFF141A2B),
-    text2: Color(0xFF505A72),
+    text2: Color(0xFF4B556D),
     hairline: Color(0xFFDDE4F1),
     controlEdge: Color(0xFF737E97),
     button: Color(0xFF2F54DB),
@@ -226,6 +258,7 @@ class NrColors extends ThemeExtension<NrColors> {
     failed: Color(0xFFB3261E),
     failedSoft: Color(0xFFFCE6E3),
     barOther: Color(0xFF6E8AE4),
+    rise: Color(0xFFA3B8F2),
     tint1: Color(0xFFDEE7FF),
     onTint1: Color(0xFF2F50BE),
     tint2: Color(0xFFD8F0F6),
@@ -246,32 +279,35 @@ class NrColors extends ThemeExtension<NrColors> {
     glassEdge: Color(0xE6FFFFFF),
     glassShadow: Color(0x1F1B2F6B),
     cardShadow: Color(0x0F1B2F6B),
-    scrim: Color(0x470B1226),
+    sheetShadow: Color(0x291B2F6B),
+    scrim: Color(0x660B1226),
   );
 
   static const morningBlueDark = NrColors(
-    ground: Color(0xFF0E121C),
-    card: Color(0xFF171D2B),
-    soft: Color(0xFF222A3C),
+    ground: Color(0xFF0D111B),
+    card: Color(0xFF182033),
+    soft: Color(0xFF252E45),
+    panel: Color(0xFF1D2A55),
     text: Color(0xFFF0F3FA),
-    text2: Color(0xFFAEB7CC),
-    hairline: Color(0xFF2A3347),
-    controlEdge: Color(0xFF7E8AA6),
+    text2: Color(0xFFB3BCD1),
+    hairline: Color(0xFF303B55),
+    controlEdge: Color(0xFF8390AD),
     button: Color(0xFF9DB3FF),
     onButton: Color(0xFF0D1A45),
     link: Color(0xFFA9BCFF),
     selected: Color(0xFF26376A),
     selectedEdge: Color(0xFF9DB3FF),
-    needsYouSoft: Color(0xFF33251A),
+    needsYouSoft: Color(0xFF3A2A1C),
     needsYouFill: Color(0xFFFFB066),
     needsYouOn: Color(0xFF2B1400),
     needsYouText: Color(0xFFFFBD80),
     needsYouMark: Color(0xFFFFB066),
     confirmed: Color(0xFF74D69A),
     confirmedSoft: Color(0xFF183325),
-    failed: Color(0xFFFF8585),
+    failed: Color(0xFFFF8F8F),
     failedSoft: Color(0xFF3D2122),
-    barOther: Color(0xFF5D74C4),
+    barOther: Color(0xFF6680D6),
+    rise: Color(0xFF4C61A6),
     tint1: Color(0xFF23315C),
     onTint1: Color(0xFFA9BCFF),
     tint2: Color(0xFF143843),
@@ -292,15 +328,17 @@ class NrColors extends ThemeExtension<NrColors> {
     glassEdge: Color(0x2EDCE6FF),
     glassShadow: Color(0x66000000),
     cardShadow: Color(0x00000000),
-    scrim: Color(0x8F04060C),
+    sheetShadow: Color(0x00000000),
+    scrim: Color(0xA304060C),
   );
 
   static const plumCreamLight = NrColors(
     ground: Color(0xFFFBF7F1),
     card: Color(0xFFFFFFFF),
     soft: Color(0xFFF3ECE3),
+    panel: Color(0xFFF7E0EA),
     text: Color(0xFF271C20),
-    text2: Color(0xFF65565B),
+    text2: Color(0xFF604F55),
     hairline: Color(0xFFE9DFD4),
     controlEdge: Color(0xFF8B7A7C),
     button: Color(0xFF85295F),
@@ -318,6 +356,7 @@ class NrColors extends ThemeExtension<NrColors> {
     failed: Color(0xFFB3261E),
     failedSoft: Color(0xFFFCE6E3),
     barOther: Color(0xFFBD789F),
+    rise: Color(0xFFDDA6C3),
     tint1: Color(0xFFF8E2EC),
     onTint1: Color(0xFF7A2456),
     tint2: Color(0xFFDFEAF7),
@@ -338,32 +377,35 @@ class NrColors extends ThemeExtension<NrColors> {
     glassEdge: Color(0xE6FFFFFF),
     glassShadow: Color(0x1F4A1737),
     cardShadow: Color(0x0F4A1737),
-    scrim: Color(0x471E0D16),
+    sheetShadow: Color(0x294A1737),
+    scrim: Color(0x661E0D16),
   );
 
   static const plumCreamDark = NrColors(
-    ground: Color(0xFF161113),
-    card: Color(0xFF211A1D),
-    soft: Color(0xFF2E2529),
+    ground: Color(0xFF151012),
+    card: Color(0xFF251D21),
+    soft: Color(0xFF342A2F),
+    panel: Color(0xFF432439),
     text: Color(0xFFF7EFF1),
-    text2: Color(0xFFC3B3B8),
-    hairline: Color(0xFF3B3035),
-    controlEdge: Color(0xFF97858B),
+    text2: Color(0xFFC8B9BE),
+    hairline: Color(0xFF43373C),
+    controlEdge: Color(0xFF9C8A90),
     button: Color(0xFFDDA3CC),
     onButton: Color(0xFF340F2A),
     link: Color(0xFFE6B5D8),
     selected: Color(0xFF482B40),
     selectedEdge: Color(0xFFDDA3CC),
-    needsYouSoft: Color(0xFF35271A),
+    needsYouSoft: Color(0xFF3A2B1B),
     needsYouFill: Color(0xFFFFB45C),
     needsYouOn: Color(0xFF2B1400),
     needsYouText: Color(0xFFFFC27D),
     needsYouMark: Color(0xFFFFB45C),
     confirmed: Color(0xFF7FD6A4),
     confirmedSoft: Color(0xFF1A3326),
-    failed: Color(0xFFFF8A7A),
+    failed: Color(0xFFFF9585),
     failedSoft: Color(0xFF43211F),
-    barOther: Color(0xFFA6618A),
+    barOther: Color(0xFFB06C95),
+    rise: Color(0xFF7D4C6D),
     tint1: Color(0xFF482B40),
     onTint1: Color(0xFFE6B5D8),
     tint2: Color(0xFF1E3247),
@@ -384,7 +426,8 @@ class NrColors extends ThemeExtension<NrColors> {
     glassEdge: Color(0x2EFFE3F1),
     glassShadow: Color(0x66000000),
     cardShadow: Color(0x00000000),
-    scrim: Color(0x8F0A0507),
+    sheetShadow: Color(0x00000000),
+    scrim: Color(0xA30A0507),
   );
 
   @override
@@ -396,6 +439,8 @@ class NrColors extends ThemeExtension<NrColors> {
       : NrColors(
           ground: Color.lerp(ground, other.ground, t)!,
           card: Color.lerp(card, other.card, t)!,
+          panel: Color.lerp(panel, other.panel, t)!,
+          rise: Color.lerp(rise, other.rise, t)!,
           soft: Color.lerp(soft, other.soft, t)!,
           text: Color.lerp(text, other.text, t)!,
           text2: Color.lerp(text2, other.text2, t)!,
@@ -436,6 +481,7 @@ class NrColors extends ThemeExtension<NrColors> {
           glassEdge: Color.lerp(glassEdge, other.glassEdge, t)!,
           glassShadow: Color.lerp(glassShadow, other.glassShadow, t)!,
           cardShadow: Color.lerp(cardShadow, other.cardShadow, t)!,
+          sheetShadow: Color.lerp(sheetShadow, other.sheetShadow, t)!,
           scrim: Color.lerp(scrim, other.scrim, t)!,
         );
 }
@@ -447,14 +493,10 @@ class AppTheme {
   /// Bundled Plus Jakarta Sans (assets/fonts), the NextRole design typeface.
   static const fontFamily = 'PlusJakartaSans';
 
-  /// Cards, fields, answers, tabs and chips.
-  static const radiusObject = 16.0;
-
-  /// Icon tiles and check boxes.
-  static const radiusTile = 8.0;
-
-  /// Top corners of sheets and of the bars at the bottom.
-  static const radiusField = 24.0;
+  // Old names of the corners in [NrRadius]. To be deleted.
+  static const radiusObject = NrRadius.card;
+  static const radiusTile = NrRadius.tile;
+  static const radiusField = NrRadius.sheet;
 
   static bool isDark(BuildContext context) =>
       Theme.of(context).brightness == Brightness.dark;
@@ -495,17 +537,19 @@ class AppTheme {
       NrColors.of(context).failedSoft;
 
   /// The surface everything is read on. Solid in every theme.
-  static BoxDecoration cardDecoration(
+  static ShapeDecoration cardDecoration(
     BuildContext context, {
     Color? color,
     Color? edge,
   }) {
     final c = NrColors.of(context);
-    return BoxDecoration(
+    return ShapeDecoration(
       color: color ?? c.card,
-      borderRadius: BorderRadius.circular(radiusObject),
-      border: Border.all(color: edge ?? c.hairline),
-      boxShadow: c.cardShadow.a == 0
+      shape: nrShape(
+        NrRadius.card,
+        side: BorderSide(color: edge ?? c.hairline),
+      ),
+      shadows: c.cardShadow.a == 0
           ? null
           : [
               BoxShadow(
@@ -578,14 +622,13 @@ class AppTheme {
     final reading = NrType.text.style(color: c.text);
     final small = NrType.small.style(color: c.text2);
     final smallStrong = NrType.small.style(strong: true, color: c.text);
-    const rounded = RoundedRectangleBorder(
-      borderRadius: BorderRadius.all(Radius.circular(radiusObject)),
-    );
+    final rounded = nrShape(NrRadius.card);
+    final control = nrShape(NrRadius.control);
     OutlineInputBorder field(Color color, [double width = 1]) =>
         OutlineInputBorder(
           // The label stands above the field, so the words start at 16.
           gapPadding: 0,
-          borderRadius: BorderRadius.circular(radiusObject),
+          borderRadius: BorderRadius.circular(NrRadius.control),
           borderSide: BorderSide(color: color, width: width),
         );
     ButtonStyle button(
@@ -611,6 +654,9 @@ class AppTheme {
     );
     return base.copyWith(
       materialTapTargetSize: MaterialTapTargetSize.padded,
+      pageTransitionsTheme: const PageTransitionsTheme(
+        builders: {TargetPlatform.android: NrPageTransitionsBuilder()},
+      ),
       scaffoldBackgroundColor: c.ground,
       canvasColor: c.ground,
       textTheme: base.textTheme.copyWith(
@@ -679,7 +725,6 @@ class AppTheme {
             disabledBackgroundColor: c.soft,
             disabledForegroundColor: c.text2,
           ),
-          height: s56,
           side: s24,
         ),
       ),
@@ -687,6 +732,7 @@ class AppTheme {
         style: button(
           OutlinedButton.styleFrom(
             foregroundColor: c.text,
+            backgroundColor: c.card,
             disabledForegroundColor: c.text2,
             side: BorderSide(color: c.controlEdge),
           ),
@@ -717,7 +763,7 @@ class AppTheme {
         extendedTextStyle: NrType.text.style(strong: true),
       ),
       chipTheme: ChipThemeData(
-        backgroundColor: c.soft,
+        backgroundColor: c.card,
         selectedColor: c.selected,
         secondarySelectedColor: c.selected,
         checkmarkColor: c.link,
@@ -729,28 +775,28 @@ class AppTheme {
           ),
         ),
         secondaryLabelStyle: NrType.small.style(strong: true, color: c.link),
-        labelPadding: const EdgeInsets.symmetric(horizontal: s8),
+        labelPadding: const EdgeInsets.symmetric(horizontal: s4),
         padding: const EdgeInsets.all(s8),
         side: WidgetStateBorderSide.resolveWith(
           (s) => s.contains(WidgetState.selected)
-              ? BorderSide(color: c.selectedEdge)
-              : BorderSide(color: c.soft),
+              ? BorderSide(color: c.selectedEdge, width: 2)
+              : BorderSide(color: c.controlEdge),
         ),
-        shape: rounded,
+        shape: const StadiumBorder(),
       ),
       switchTheme: SwitchThemeData(
         thumbColor: WidgetStateProperty.resolveWith(
-          (s) => s.contains(WidgetState.selected) ? c.onButton : c.card,
+          (s) => s.contains(WidgetState.selected) ? c.onButton : c.controlEdge,
         ),
-        trackOutlineColor: const WidgetStatePropertyAll(Colors.transparent),
-        trackColor: WidgetStateProperty.resolveWith(
+        trackOutlineColor: WidgetStateProperty.resolveWith(
           (s) => s.contains(WidgetState.selected) ? c.button : c.controlEdge,
+        ),
+        trackColor: WidgetStateProperty.resolveWith(
+          (s) => s.contains(WidgetState.selected) ? c.button : c.card,
         ),
       ),
       checkboxTheme: CheckboxThemeData(
-        shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(radiusTile),
-        ),
+        shape: nrShape(NrRadius.tile),
         side: BorderSide(color: c.controlEdge, width: 2),
         checkColor: WidgetStatePropertyAll(c.onButton),
       ),
@@ -780,7 +826,9 @@ class AppTheme {
         contentTextStyle: NrType.text.style(color: c.ground),
         actionTextColor: other.link,
         closeIconColor: c.ground,
-        shape: rounded,
+        shape: control,
+        elevation: 0,
+        insetPadding: const EdgeInsets.all(s8),
         behavior: SnackBarBehavior.floating,
       ),
       dialogTheme: DialogThemeData(
@@ -797,7 +845,7 @@ class AppTheme {
         contentTextStyle: reading,
         shape: rounded,
       ),
-      // Every sheet is an `NrSheet`, which draws the glass and the handle.
+      // Every sheet is an `NrSheet`, which draws its own surface and handle.
       bottomSheetTheme: BottomSheetThemeData(
         backgroundColor: Colors.transparent,
         surfaceTintColor: Colors.transparent,

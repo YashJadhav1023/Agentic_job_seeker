@@ -27,8 +27,8 @@ const nextRoleNavItems = <NrNavItem>[
   NrNavItem('layout-grid', 'More', id: 'Menu'),
 ];
 
-/// Bottom navigation: five equal places on a glass bar over the full width,
-/// always with all five names. The open one has a filled icon on a solid pill.
+/// Bottom navigation: five equal places over the full width, always with all
+/// five names. The open one has a pill behind its icon.
 /// The shell uses `extendBody`, so a tab reads the space it covers from
 /// `MediaQuery.padding.bottom`.
 class NextRoleNavBar extends StatelessWidget {
@@ -37,6 +37,7 @@ class NextRoleNavBar extends StatelessWidget {
     required this.selectedIndex,
     required this.onSelected,
     this.badgeIndexes = const {},
+    this.counts = const {},
   });
 
   final int selectedIndex;
@@ -44,6 +45,10 @@ class NextRoleNavBar extends StatelessWidget {
 
   /// Tabs that show the orange "needs you" dot.
   final Set<int> badgeIndexes;
+
+  /// How many things need the owner in a tab, in place of the dot. Leave a tab
+  /// out while its number is unknown.
+  final Map<int, int> counts;
 
   /// Height above the system inset, at normal text size.
   static const height = s64;
@@ -81,6 +86,7 @@ class NextRoleNavBar extends StatelessWidget {
                       item: nextRoleNavItems[i],
                       selected: i == selectedIndex,
                       badge: badgeIndexes.contains(i),
+                      count: counts[i] ?? 0,
                       onTap: () {
                         HapticFeedback.selectionClick();
                         onSelected(i);
@@ -101,37 +107,45 @@ class _NavButton extends StatelessWidget {
     required this.item,
     required this.selected,
     required this.badge,
+    required this.count,
     required this.onTap,
   });
 
   final NrNavItem item;
   final bool selected;
   final bool badge;
+  final int count;
   final VoidCallback onTap;
 
   @override
   Widget build(BuildContext context) {
     final c = NrColors.of(context);
+    // Grey words need a solid ground.
+    final rest = NrGlassScope.of(context) ? c.text : c.text2;
     return Semantics(
       key: ValueKey('nav:${item.id}'),
       button: true,
       selected: selected,
       label: item.label,
-      value: badge ? 'Needs you' : null,
+      value: count > 0
+          ? '$count need you'
+          : badge
+          ? 'Needs you'
+          : null,
       onTap: onTap,
       excludeSemantics: true,
       child: InkResponse(
         onTap: onTap,
         containedInkWell: true,
         highlightShape: BoxShape.rectangle,
-        borderRadius: BorderRadius.circular(AppTheme.radiusObject),
+        customBorder: nrShape(NrRadius.card),
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
             const SizedBox(height: s4),
             AnimatedContainer(
-              duration: nrMotion(context, 160),
-              width: s64,
+              duration: NrMotion.toggle.of(context),
+              width: 60,
               height: s32,
               decoration: ShapeDecoration(
                 color: selected ? c.selected : c.selected.withValues(alpha: 0),
@@ -141,15 +155,22 @@ class _NavButton extends StatelessWidget {
                 alignment: Alignment.center,
                 clipBehavior: Clip.none,
                 children: [
-                  if (selected)
-                    CustomPaint(
-                      size: const Size.square(s24),
-                      painter: _FilledGlyph(item.icon, c.link, c.selected),
+                  LucideIcon(
+                    item.icon,
+                    size: s24,
+                    color: selected ? c.link : rest,
+                  ),
+                  if (count > 0)
+                    Positioned(
+                      top: -4,
+                      left: 34,
+                      child: NrCount(
+                        count,
+                        ring: NrGlassScope.of(context) ? null : c.card,
+                      ),
                     )
-                  else
-                    LucideIcon(item.icon, size: s24, color: c.text),
-                  if (badge)
-                    const Positioned(top: -2, right: 10, child: NrDot()),
+                  else if (badge)
+                    const Positioned(top: 0, right: 12, child: NrDot()),
                 ],
               ),
             ),
@@ -157,7 +178,12 @@ class _NavButton extends StatelessWidget {
             Text(
               item.label,
               maxLines: 1,
-              style: nrType(context, NrType.small, strong: true),
+              style: nrType(
+                context,
+                NrType.small,
+                strong: true,
+                color: selected ? c.text : rest,
+              ),
             ),
             const SizedBox(height: s8),
           ],
@@ -167,96 +193,14 @@ class _NavButton extends StatelessWidget {
   }
 }
 
-/// Solid versions of the five navigation icons, on the Lucide 24 grid.
-class _FilledGlyph extends CustomPainter {
-  const _FilledGlyph(this.name, this.color, this.cut);
-  final String name;
-  final Color color;
-
-  /// The ground behind the icon, for the lines cut out of it.
-  final Color cut;
-
-  @override
-  void paint(Canvas canvas, Size size) {
-    canvas.scale(size.width / 24, size.height / 24);
-    final solid = Paint()..color = color;
-    Paint line(Color c, double width) => Paint()
-      ..color = c
-      ..style = PaintingStyle.stroke
-      ..strokeWidth = width
-      ..strokeCap = StrokeCap.round
-      ..strokeJoin = StrokeJoin.round;
-    RRect box(double x, double y, double w, double h, double r) =>
-        RRect.fromRectAndRadius(Rect.fromLTWH(x, y, w, h), Radius.circular(r));
-    switch (name) {
-      case 'house':
-        final body = parseSvgPath(
-          'M3 10a2 2 0 0 1 .709-1.528l7-5.999a2 2 0 0 1 2.582 0l7 5.999A2 2 0 0 1 21 10v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z',
-        );
-        canvas
-          ..drawPath(body, solid)
-          ..drawPath(body, line(color, 2))
-          ..drawRRect(box(9.4, 13, 5.2, 9, 1.4), Paint()..color = cut);
-      case 'search':
-        canvas
-          ..drawCircle(const Offset(11, 11), 9, solid)
-          ..drawArc(
-            Rect.fromCircle(center: const Offset(11, 11), radius: 5),
-            math.pi,
-            math.pi / 2,
-            false,
-            line(cut, 2),
-          )
-          ..drawLine(
-            const Offset(17.5, 17.5),
-            const Offset(21, 21),
-            line(color, 3),
-          );
-      case 'briefcase':
-        canvas
-          ..drawPath(
-            parseSvgPath('M16 7V4a2 2 0 0 0-2-2h-4a2 2 0 0 0-2 2v3'),
-            line(color, 2),
-          )
-          ..drawRRect(box(1, 6, 22, 15, 3), solid)
-          ..drawLine(const Offset(1, 13), const Offset(9, 13), line(cut, 1.6))
-          ..drawLine(
-            const Offset(15, 13),
-            const Offset(23, 13),
-            line(cut, 1.6),
-          );
-      case 'activity':
-        canvas
-          ..drawRRect(box(1.5, 1.5, 21, 21, 6), solid)
-          ..drawPath(
-            parseSvgPath('M5 12.5h3l2.2-6 3.6 11 2.2-5H19'),
-            line(cut, 2.2),
-          );
-      default:
-        for (final (x, y) in const [
-          (2.5, 2.5),
-          (13.0, 2.5),
-          (2.5, 13.0),
-          (13.0, 13.0),
-        ]) {
-          canvas.drawRRect(box(x, y, 8.5, 8.5, 2.4), solid);
-        }
-    }
-  }
-
-  @override
-  bool shouldRepaint(_FilledGlyph old) =>
-      old.name != name || old.color != color || old.cut != cut;
-}
-
-/// Counts the open bottom sheets. The shell takes the navigation bar away while
-/// one is up: glass never lies on glass.
+/// Counts the open bottom sheets. The shell takes a navigation bar of glass away
+/// while one is up. A solid one stays on the page, which is set back.
 class NrSheetObserver extends NavigatorObserver {
   NrSheetObserver(this.open);
   final ValueNotifier<int> open;
 
   void _add(Route<dynamic>? route, int delta) {
-    if (route is! ModalBottomSheetRoute) return;
+    if (route is! NrSheetRoute && route is! ModalBottomSheetRoute) return;
     void apply() => open.value = math.max(0, open.value + delta);
     // A page change can drop a sheet while the tree is building.
     if (SchedulerBinding.instance.schedulerPhase ==

@@ -143,7 +143,7 @@ def test_presubmit_gate_blocks_submit_on_missed_required_radio(browser, tmp_path
           <label><input type="radio" name="vis" aria-required="true" value="all"> All recruiters</label>
           <label><input type="radio" name="vis" aria-required="true" value="job"> Only this job</label>
         </fieldset>
-        <button id="sub" type="button" onclick="fetch('/__event/submit')">Submit application</button>
+        <button id="sub" type="button" onclick="fetch('/__event/submit', {method:'POST'})">Submit application</button>
       </form>
     """
     ctx = browser.new_context(viewport={"width": 1280, "height": 900})

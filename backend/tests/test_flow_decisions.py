@@ -115,7 +115,7 @@ def test_a_message_that_was_going_out_is_asked_about_once(world, pushes):
 @pytest.mark.parametrize("sent", [True, False])
 def test_the_owner_decides_and_nothing_is_sent_by_it(world, monkeypatch, sent):
     monkeypatch.setattr(core, "send_via_gmail", lambda *a, **k: pytest.fail("deciding must not send"))
-    rid, jid = mail_row("uncertain"), job(1, status="emailed")
+    rid, jid = mail_row("uncertain", minutes=0), job(1, status="emailed")  # today, also right after midnight
     with core.db() as db:
         db.execute("UPDATE jobs SET contact='hr@acme.example',reason='Delivery could not be confirmed (TimeoutError).' WHERE id=?", (jid,))
     import server

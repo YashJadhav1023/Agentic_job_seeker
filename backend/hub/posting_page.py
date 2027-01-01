@@ -64,6 +64,8 @@ def is_other_title(text, job: dict, levels: bool = False) -> bool:
     """A text that is the title of another job: it names a profession, and each title has a word the other lacks. levels:
     another level alone ("Senior ...") makes it another job too. Boards often leave it out, so only where two jobs can meet."""
     from apply_confirm import JOB_NOUN_RX
+    if re.search(r"[.!?…]\s*$|(?<!\bsr)(?<!\bjr)[.!?]\s+\S|\b(?:we|you|our|your|us|wir|nous|nosotros)\b", str(text or "").strip(), re.I):
+        return False  # a sentence about a job ("We look for an engineer."), not its name
     if not text or len(str(text)) > 120 or not JOB_NOUN_RX.search(str(text)) or names_title(text, job) and not (levels and _words(text) & _LEVELS - _words(job.get("title"))):
         return False
     known = _words(f"{job.get('location') or ''} {job.get('company') or ''}")
@@ -161,7 +163,7 @@ def another_job(scope, job: dict, url: str = "", form: bool = False) -> str:
     moved = bool(sources) and url.startswith("http") and _where(url) != _where(sources[0])
     named = any(names_title(t, job) and not is_other_title(t, job, moved) for t in heads)
     if not named and any(is_other_title(t, job, moved) for t in heads or doc) and not (not moved and any(names_title(t, job) for t in doc)):
-        return "The page now shows another job than the one you chose."
+        return "The page now shows another job than the one you chose." if moved else "The job title on this page is not the one you chose."
     if not moved:
         return ""
     if _other_company(seen, job, sources[-1], url):
@@ -212,29 +214,31 @@ _ABOVE_JS = r"""ids => {
 }"""
 
 
-def _card_of_another(b: dict, near: dict, job: dict, url: str) -> bool:
+def _card_of_another(b: dict, near: dict, job: dict, url: str) -> str:
+    """"card": its box, heading or list belongs to another job. "line": only the words before it name one. "" = nothing says so."""
     title = str(b.get("card_title") or "")
     if is_other_title(title, job, True):
-        return True
+        return "card"
     place = str(b.get("card_location") or "")
     if title and names_title(title, job) and place and _other_place({"near": [place]}, job):
-        return True
+        return "card"
     lines, heads = near.get("lines") or [], near.get("heads") or []
+    if len(heads) > 1 and is_other_title(heads[0], job, True):
+        return "card"
+    by_line = ""
     for line in lines:
         if is_other_title(line, job, True) or any(is_other_title(p, job, True) for p in re.split(r"\s*[,|·•]\s*|\s[-–—]\s", line)):
-            return True
-        if names_title(line, job) and _other_place({"near": [", ".join(p for p in re.split(r"\s*[,|·•]\s*", line) if not names_title(p, job))]}, job):
-            return True
-        if names_title(line, job):
+            by_line = "line"
+        elif names_title(line, job) and _other_place({"near": [", ".join(p for p in re.split(r"\s*[,|·•]\s*", line) if not names_title(p, job))]}, job):
+            by_line = "line"
+        if by_line or names_title(line, job):
             break
-    if len(heads) > 1 and is_other_title(heads[0], job, True):
-        return True
     below = next((i for i, h in enumerate(heads) if _OTHERS_RX.search(h)), -1)
     if below < 0 or any(names_title(h, job) and not is_other_title(h, job) for h in heads[:below]) or any(names_title(x, job) for x in lines):
-        return False
+        return by_line
     from urllib.parse import urljoin
     here, there = site_number(url), site_number(urljoin(url, str(b.get("href") or "")))
-    return not (b.get("href") and here and here == there)
+    return by_line if b.get("href") and here and here == there else "card"
 
 
 def of_this_job(page, job: dict, cands: list) -> list:
@@ -246,7 +250,9 @@ def of_this_job(page, job: dict, cands: list) -> list:
     except Exception:  # noqa: BLE001
         near = {}
     near = near if isinstance(near, dict) else {}
-    return [b for b in cands if not _card_of_another(b, near.get(b.get("i")) or {}, job, getattr(page, "url", "") or "")]
+    of = [_card_of_another(b, near.get(b.get("i")) or {}, job, getattr(page, "url", "") or "") for b in cands]
+    # Words before a button can refuse it. They can not choose one of several: in a flat list they may belong to the one above.
+    return cands if "line" in of and "" in of else [b for b, other in zip(cands, of) if not other]
 
 
 # ---------------------------------------------------------------- the form

@@ -32,7 +32,7 @@ def gh_form(resume_js: str, cover_js: str = "") -> str:
     return """<!doctype html><title>Apply - DevOps Engineer</title><body><h1>DevOps Engineer</h1>
 <form id=f onsubmit="event.preventDefault(); window.pressed=(window.pressed||0)+1;
   if (!window.ghResume) { document.getElementById('out').textContent='Resume/CV is required.'; return; }
-  document.body.innerHTML='<h2>Thank you! Your application has been submitted.</h2>'">
+  fetch('/applications',{method:'POST'});document.body.innerHTML='<h2>Thank you! Your application has been submitted.</h2>'">
  <label for=fn>First Name *</label><input id=fn name=first_name required>
  <label for=ln>Last Name *</label><input id=ln name=last_name required>
  <label for=em>Email *</label><input id=em type=email name=email required>
@@ -95,7 +95,7 @@ def test_greenhouse_resume_not_taken_stops_before_submit(browser, site, F, tmp_p
 LEVER_FORM = """<!doctype html><title>Apply - DevOps Engineer</title><body><h1>DevOps Engineer</h1>
 <form id=f onsubmit="event.preventDefault(); window.pressed=(window.pressed||0)+1;
   if (window.analyzing) { window.pressedWhileBusy=1; return; }
-  document.body.innerHTML='<h2>Thank you! Your application has been submitted.</h2>'">
+  fetch('/applications',{method:'POST'});document.body.innerHTML='<h2>Thank you! Your application has been submitted.</h2>'">
  <ul>
  <li class="application-question resume"><label>
   <div class="application-label">Resume/CV<span class="required">&#x2731;</span></div>
@@ -205,7 +205,7 @@ def test_busy_resume_area_that_never_settles_still_submits_after_the_limit(brows
 # real Resume field holds the file; with no slot holding it, the bot stops before Submit.
 ASHBY = """<!doctype html><title>Apply - DevOps Engineer</title><body><h1>DevOps Engineer</h1>
 <form id=f onsubmit="event.preventDefault(); window.pressed=1;
-  document.body.innerHTML='<h2>Thank you! Your application has been submitted.</h2>'">
+  fetch('/applications',{method:'POST'});document.body.innerHTML='<h2>Thank you! Your application has been submitted.</h2>'">
  <div class=autofill><label for=af>Autofill from resume</label><input id=af type=file name=autofill></div>
  <div><label for=nm>Name *</label><input id=nm name=name required></div>
  <div><label for=em>Email *</label><input id=em type=email name=email required></div>
@@ -260,7 +260,7 @@ TWO_STEP = """<!doctype html><title>Apply - DevOps Engineer</title><body><h1>Dev
  <button type=button onclick="s1.hidden=true;s2.hidden=false">Next</button></div>
 <div id=s2 hidden>{s2}<label for=em>Email *</label><input id=em type=email name=email required>
  <label for=ph>Phone *</label><input id=ph type=tel name=phone required>
- <button type=button onclick="window.pressed=1;document.body.innerHTML='<h2>Thank you! Your application has been submitted.</h2>'">Submit application</button></div></form>
+ <button type=button onclick="window.pressed=1;fetch('/applications',{method:'POST'});document.body.innerHTML='<h2>Thank you! Your application has been submitted.</h2>'">Submit application</button></div></form>
 <script>
  document.querySelectorAll('#af').forEach(af => af.addEventListener('change', () => { af.value = ''; }));
  const rs = document.getElementById('rs');
@@ -304,7 +304,7 @@ def test_hidden_enter_manually_box_failed_resume_stops_before_submit(browser, si
 # slot is not uploaded into again, and the application goes through.
 DROPZONE_REPLAN = """<!doctype html><title>Apply - DevOps Engineer</title><body><h1>DevOps Engineer</h1>
 <form id=f onsubmit="event.preventDefault(); if (!window.dz) return;
-  document.body.innerHTML='<h2>Thank you! Your application has been submitted.</h2>'">
+  fetch('/applications',{method:'POST'});document.body.innerHTML='<h2>Thank you! Your application has been submitted.</h2>'">
  <div><label for=nm>Name *</label><input id=nm name=name required></div>
  <div><label for=em>Email *</label><input id=em type=email name=email required></div>
  <div class=dz><label for=rs>Resume *</label><input id=rs type=file name=resume><span class=fn></span></div>
@@ -359,7 +359,7 @@ TWO_PAGE_S2 = """<!doctype html><title>Apply - DevOps Engineer</title><body><h1>
 <form id=f onsubmit="event.preventDefault();
   const s1 = new URLSearchParams(location.search).get('s1') || '0';
   const s2 = document.getElementById('resume').files.length;
-  document.body.innerHTML='<h2>Thank you! Your application has been submitted. step1_files='+s1+' step2_files='+s2+'</h2>'">
+  fetch('/applications',{method:'POST'});document.body.innerHTML='<h2>Thank you! Your application has been submitted. step1_files='+s1+' step2_files='+s2+'</h2>'">
  <div><label for=ph>Phone *</label><input id=ph type=tel name=phone required></div>
  <div><label for=resume>Resume</label><input id=resume type=file name=resume></div>
  <button type=submit>Submit application</button>
@@ -377,7 +377,7 @@ def test_two_page_form_same_id_name_uploads_resume_on_both_pages(browser, site, 
 # ---- B45 fix 5 (review 5, blocker 2): pre-existing filename in helper text must not fail the upload.
 EXAMPLE_DROPZONE = """<!doctype html><title>Apply - DevOps Engineer</title><body><h1>DevOps Engineer</h1>
 <form id=f onsubmit="event.preventDefault();
-  document.body.innerHTML='<h2>Thank you! Your application has been submitted. uploaded='+(!!window.dz)+'</h2>'">
+  fetch('/applications',{method:'POST'});document.body.innerHTML='<h2>Thank you! Your application has been submitted. uploaded='+(!!window.dz)+'</h2>'">
  <div><label for=nm>Name *</label><input id=nm name=name required></div>
  <div><label for=em>Email *</label><input id=em type=email name=email required></div>
  <div class=dz><label for=rs>Resume *</label><input id=rs type=file name=resume aria-required="true">

@@ -404,11 +404,40 @@ def decide(d: dict, F: dict, job: dict, ask=None) -> tuple:
         return reconcile(d, _one_of_two_boxes(d, *pair, F, job), F, job)
     if (piece := _piece_of_the_pay(d, F, job)) is not None:
         return reconcile(d, piece, F, job)
+    if (entry := _this_posting(d, job)) is not None:
+        return entry
     empty = _emptied(d)
     if d.get("kind") not in ("text", "textarea", "radio", "select", "tel"):
         return reconcile(d, _decide(empty, F, job, ask), F, job)
     out = _behind_the_printed_start(d, _decide_text(d, empty, F, job, ask))
     return reconcile(d, (out[0], _dated(d.get("label", ""), out[1]), out[2]) if out[0] == "fill" else out, F, job)
+
+
+_WHICH_JOB_RX = re.compile(r"^(?:job |position )?(?:position|role|job|vacancy|opening)(?: title)?$|\b(?:position|role|job|vacancy|opening)\b.{0,30}\b(?:apply|applying|applied|application)\b|\b(?:apply|applying) (?:for|as)\b(?!.*\b(?:office|location|city|visa)\b)", re.I)
+_WHICH_OFFICE_RX = re.compile(r"\b(?:office|location|site|city|branch)\b.{0,30}\b(?:apply|applying|applied|application)\b|\b(?:apply|applying) (?:for|to|at|in)\b.{0,20}\b(?:office|location|site|city|branch)\b", re.I)
+
+
+def _this_posting(d: dict, job: dict) -> tuple | None:
+    """A list that asks which job, or which office, he applies for: the chosen job answers it when exactly one entry is it."""
+    options = d.get("options") or []
+    label = str(d.get("label") or "").split("|")[0].strip(" *:")
+    if d.get("kind") not in ("select", "radio") or d.get("multi") or len(options) < 2 or re.search(r"\b(?:current|previous|last|past|desired|other|also|already|before)\b", label, re.I):
+        return None
+    texts = [str(o.get("text") or "") for o in options]
+    if _WHICH_OFFICE_RX.search(label):
+        import career_resolve
+        here = [p for p in career_resolve._places(str(job.get("location") or "")) if p[-1].isupper()]
+        hits = [i for i, t in enumerate(texts) if here and len(here) == 1 and not options[i].get("placeholder") and re.match(rf"\W*{re.escape(here[0][0])}\b", " ".join(career_resolve._places(t)[:1] and career_resolve._places(t)[0]), re.I)
+                and career_resolve._locations_match(str(job.get("location")), t)]
+    elif _WHICH_JOB_RX.search(label):
+        import career_apply_browser as cb
+        import posting_page
+        hits = [i for i, t in enumerate(texts) if posting_page.names_title(t, job) and cb._title_key(t) in cb._title_keys(job)]
+    else:
+        return None
+    if len(hits) != 1:
+        return None
+    return ("select" if d["kind"] == "select" else "choose", hits[0], "the chosen job")
 
 
 def _decide_text(d: dict, empty: dict, F: dict, job: dict, ask) -> tuple:

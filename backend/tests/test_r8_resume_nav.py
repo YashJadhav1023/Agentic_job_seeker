@@ -12,7 +12,7 @@ from test_r7_easyapply import PAGE2, sha, resume  # noqa: F401
 GH_URL = "https://job-boards.eu.greenhouse.io/example/jobs/1"
 GH_HTML = """<h1>DevOps Engineer</h1><p>Acme</p>
 <button type="button" onclick="fetch('/__event/header')">Apply</button>
-<form id="application" onsubmit="event.preventDefault();fetch('/__event/submit');
+<form id="application" onsubmit="event.preventDefault();fetch('/__event/submit',{{method:'POST'}});
  document.body.innerHTML='Thank you! Your application has been submitted.'">
  <label>First name<input name="first_name" required></label>
  <label>Last name<input name="last_name" required></label>

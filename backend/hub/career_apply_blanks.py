@@ -374,6 +374,7 @@ class Traffic:
         self.alone = []  # what the page sent while the form was being filled, before any press of this step
         self.attaching, self.ours = False, set()  # requests of an upload this bot makes itself (career_apply_upload.attach)
         self.status, self.open = {}, {}   # request -> HTTP status (0 = failed); request -> when it began
+        self._heard, self._answers, self._read = set(), {}, {}  # pages listened to; address -> (session, id of the answer); request -> its JSON
         self.remote = getattr(getattr(ctx, "browser", None), "via_obscura", False) is True
         self._hooks = [("request", self._request), ("response", self._response), ("requestfailed", self._failed),
                        ("requestfinished", self._done), ("page", self._page)]
@@ -451,7 +452,8 @@ class Traffic:
             pass
 
     def _failed(self, r):
-        self.status[r] = 0
+        if not 200 <= (self.status.get(r) or 0) < 300:  # else the server did say yes, and only the rest of its words was cut off
+            self.status[r] = 0
         self.open.pop(r, None)
 
     def _done(self, r):
@@ -505,8 +507,33 @@ class Traffic:
             return True
         return any(r is None or isinstance(r, str) or self._reply(r) is None or 200 <= (self._reply(r) or 0) < 400 for r in self.writes)
 
+    def overhear(self, page) -> None:
+        """A page that never reads its server's answer leaves it unread in the browser, and for Playwright that request never
+        ends. The browser itself can show the part that arrived (_unread)."""
+        if self.remote or page in self._heard:
+            return
+        try:
+            cdp = self.ctx.new_cdp_session(page)
+            cdp.on("Network.responseReceived", lambda e: self._answers.__setitem__(e["response"]["url"].split("#", 1)[0], (cdp, e["requestId"])))
+            cdp.send("Network.enable")
+            self._heard.add(page)
+        except Exception:  # noqa: BLE001 - another engine, or a stand-in in a test: judged by the events alone
+            pass
+
+    def _unread(self) -> None:
+        """Take the answers that are complete JSON although their request never ended."""
+        for r in [r for r in self.open if 200 <= (self.status.get(r) or 0) < 300 and self._own(r.url)]:
+            at = self._answers.get(r.url.split("#", 1)[0])
+            try:
+                if at and (data := at[0].send("Network.streamResourceContent", {"requestId": at[1]}).get("bufferedData")):
+                    self._read[r] = json.loads(base64.b64decode(data))
+                    self.open.pop(r, None)
+            except Exception:  # noqa: BLE001 - not complete yet, no JSON, or the request has ended meanwhile
+                continue
+
     def reading(self) -> bool:
         """The server said "200" to the application, and the text of its answer is still on the way."""
+        self._unread()
         now = time.monotonic()
         return any(r in self.open and now - self.open[r] < 4 * OPEN_REQUEST_S and 200 <= (self.status.get(r) or 0) < 300 and self._own(r.url)
                    for r in self.writes or [] if r is not None and not isinstance(r, str))
@@ -662,6 +689,10 @@ class Traffic:
                 if r is None or isinstance(r, str) or r in self.open or not self._own(r.url) or not 200 <= (self._reply(r) or 0) < 300:
                     continue
                 text = self._text(r)
+                if r in self._read and (text is None or self._names_applicant(text)):
+                    if says_no(self._read[r]):
+                        return "its server answered that it did not work"
+                    continue
                 answer = r.response() if text is None or self._names_applicant(text) else None
                 if answer is None or "json" not in str(answer.headers.get("content-type") or "") or int(answer.headers.get("content-length") or 0) > 65536:
                     continue
@@ -784,6 +815,8 @@ class Submission:
         self.before = {key(d): d for d in look(scope)}
         self.url = page.url.split("#", 1)[0]
         self.token = f"{id(self)}"
+        if traffic.on:
+            traffic.overhear(page)
         try:
             scope.evaluate("""([t, ids]) => { window.__ajsPressed = t;
               window.__ajsDialogs = [...document.querySelectorAll('[role=dialog],[role=alertdialog],dialog[open],[aria-modal=true]')]
@@ -820,10 +853,10 @@ class Submission:
         reply = self.traffic.answer()
         if reply:
             return f"its server refused the request with the application (HTTP {reply})"
+        if reply is None or self.traffic.reading():  # first: an answer that is still being read says nothing yet
+            return "wait"
         if reply == 0 and (no := self.traffic.refusal()):
             return no
-        if reply is None or self.traffic.reading():
-            return "wait"
         if self.traffic.nothing_sent() and not self.maybe_sent():
             return "the form is still open and no request with the application left the browser"
         return "" if self.traffic.carried() else NONE_LEFT

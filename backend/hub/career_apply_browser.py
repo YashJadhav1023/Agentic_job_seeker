@@ -3118,7 +3118,9 @@ def _in_his_country(entry: str, F: dict) -> bool:
         return False
     his = ", ".join(str(F.get(k)) for k in ("city", "state", "country") if F.get(k))
     known = [[p for p in career_resolve._places(t) if p[-1].isupper()] for t in (his, entry)]
-    return not (known[0] and known[1]) or career_resolve._locations_match(his, entry)
+    if not known[1]:  # words after his city that name no place anybody knows: "Pune, Somewhere Else"
+        return not set(_entry_words(entry)) - set(_entry_words(F.get("city"))) - _PLACE_NEUTRAL - _home_words(F)
+    return not known[0] or career_resolve._locations_match(his, entry)
 
 
 def _own_entry(fact, entries: list, F: dict, place: bool = True) -> int | None:
@@ -4231,6 +4233,21 @@ def _reach_form(ctx, page, job: dict, res: dict, check_title: bool = True, drawe
     return page, scope, descs
 
 
+def _goes_on(page, platform: str, res: dict, traffic) -> bool:
+    """The page behind an Apply link has a next step (a form, another Apply, a sign-in, a human check), or it says that there
+    is none (closed, an error page): the address that was opened took no application."""
+    if _find_form(page)[0] is not None or _apply_candidates(page, platform) or _set_sign_in_only(page, platform, {**res, "submission_attempted": False}):
+        return True
+    seen = _blockers(page)
+    if seen.get("password") or seen.get("challenge") or seen.get("denied") or _closed(page, seen.get("body") or ""):
+        return True
+    import account_step
+    if account_step.kind(page) or account_step._scope(page, "code")[0] is not None or account_step._email_only_scope(page)[0] is not None:
+        return True
+    return traffic is not None and any(r.is_navigation_request() and (traffic.status.get(r) or 0) >= 400 and r.url.split("#")[0] == page.url.split("#")[0]
+                                       for r in traffic.log if not isinstance(r, str))
+
+
 def _settle_press(page, res: dict, scope, press: dict) -> None:
     """The last word about the presses of Apply in this step: what was called clean must still be clean (a request can leave
     late, a receipt can appear late), and the result says so in plain words. Evidence without anything private is kept."""
@@ -4355,7 +4372,8 @@ def _open_form(ctx, page, job: dict, res: dict, check_title, drawer, mark, press
                 own = posting_page.of_this_job(page, job, cands)
                 if not own:
                     res.update(status="no_form", reason_code="ambiguous_posting",
-                               reason="The Apply button on this page belongs to another job, so it was not pressed. This job shows no Apply button of its own: it may be closed.")
+                               reason="The Apply button on this page belongs to another job, so it was not pressed. This job shows no Apply button of its own: it may be closed."
+                               if len(cands) == 1 else "several Apply buttons: this is a job list, not one job, and none of them belongs to the job you chose")
                     return page, None, []
                 cands = own
             if (cands or scope is not None) and _on_job_site(page, job):
@@ -4642,17 +4660,23 @@ def _open_form(ctx, page, job: dict, res: dict, check_title, drawer, mark, press
             elif res.get("ats"):
                 press.update(before=before_apply, kind="entry", proof="known_portal",
                              known=not check_title or _known_here(page, job, blanks.traffic_of(page), (entry_url, page.url)))
-            elif (unclear := judge(before_apply, entry_url, page.url, board=one_click)) and followed \
-                    and not _may_be_sent(before_apply, _body_text(page)) \
-                    and ((taken := blanks.traffic_of(page)) is None or not taken.took_something(opens=False)) \
-                    and (_find_form(page)[0] is not None or _apply_candidates(page, platform)
-                         or _set_sign_in_only(page, platform, {**res, "submission_attempted": False})):
-                # He is known here, but the browser only opened the address the link declares: that is reading a page, when
-                # something to go on with opened: a form, the next Apply, or a page that offers only to sign in (so nobody
-                # is signed in there, and nobody applied). Else opening the address may have been the application itself.
-                press["proof"], unclear = "link_opened", False
-                res["submission_attempted"] = False
-                mark("filling")
+            else:
+                unclear = judge(before_apply, entry_url, page.url, board=one_click)
+                if followed and pressed and press.get("known") and press["proof"] in ("", "silent"):
+                    # He is known here, and the browser opened the address the link declares. That is reading a page when
+                    # something to go on with opened: a form, the next Apply, or a page that offers only to sign in (so nobody
+                    # is signed in there, and nobody applied). Else opening the address may have been the application itself.
+                    taken, goes_on = blanks.traffic_of(page), False
+                    for _ in range(12):
+                        goes_on = _goes_on(page, platform, res, taken)
+                        if goes_on:
+                            break
+                        page.wait_for_timeout(500)
+                    unclear = not goes_on or _may_be_sent(before_apply, _body_text(page)) or bool(taken is not None and taken.took_something(opens=False))
+                    press["proof"] = "" if unclear else press["proof"] or "link_opened"
+                    res["submission_attempted"] = bool(unclear)
+                    if not unclear:
+                        mark("filling")
             if not res.get("ats"):
                 entry_click = bool(press.get("proof", "") == "") if platform != "career" else unclear
         if direct and not _phenom_form_destination(direct, page.url):
@@ -6133,6 +6157,8 @@ def apply_one(ctx, job: dict, F: dict, dry: bool, ask=None, shot_dir: Path = SHO
                 _close_layer(page, scope, descs)  # a window that opened over the form before anything was filled
             plan_again = False
             stuck: list[tuple[dict, list, str]] = []  # required boxes that took no answer: (field, entries of its list, why)
+            if platform == "career" and plan and _route_changed(job, res, page, scope, shot_dir=shot_dir):  # it moved on while it was read
+                return res
             filling_at = page.url
             for d, act, val in plan:
                 if platform == "career" and page.url != filling_at:  # the page moved on by itself while it was being filled

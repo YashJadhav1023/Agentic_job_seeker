@@ -344,7 +344,9 @@ def _currently_employed(m, d, a, F, job):
 
 
 def _last_school(m, d, a, F, job):
-    return _text(d, qm.clean(F.get("university"))) if qm.school_fits(F, a.english, a.scope.limit) else None
+    at = qm.split_label(d.get("label") or "")  # "Graduation > Last university attended": the words around the box
+    first = qm.graduation_only(d.get("section") or at["section"], at["question"].partition("|")[2], at["hint"], d.get("hint"))
+    return _text(d, qm.clean(F.get("university"))) if qm.school_fits(F, a.english, "bachelor" if first else a.scope.limit) else None
 
 
 def _preferred_cities(m, d, a, F, job):

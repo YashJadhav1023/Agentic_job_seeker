@@ -1340,7 +1340,7 @@ def understand(d: dict, job: dict | None = None) -> Asked:
 
     def result(**kw):
         out = replace(asked, **kw)
-        if any(re.search(r"(?<!post )\bgraduation\b", _plain(x)) for x in (section, parent, hint)):  # "Graduation > University"
+        if graduation_only(section, parent, hint):  # "Graduation > University"
             first = lambda a: replace(a, scope=replace(a.scope, limit="bachelor")) if a.topic == "university" else a
             out = replace(first(out), parts=tuple(first(p) for p in out.parts))
         loose = not stands_alone(out)
@@ -2136,6 +2136,12 @@ def _same_topic(a: Asked, b: Asked) -> str:
 
 
 # ------------------------------------------------------------------------------------------------ stored facts
+def graduation_only(*around) -> bool:
+    """Whether the words around a box ask for the first degree alone: "Graduation", not "Graduation / Post-graduation"."""
+    said = [_fold(x) for x in around]
+    return any(re.search(r"\bgraduation\b", x) for x in said) and not any(re.search(r"\b(?:post ?graduat\w+|p ?g|masters?)\b", x) for x in said)
+
+
 _LEVELS = (("doctorate", r"doctorate|doctor|doctoral|ph ?d"), ("master", r"masters?|master s|post ?graduate|post ?graduation|pg"), ("bachelor", r"bachelors?|bachelor s|under ?graduate degree"),
            ("diploma", r"diploma"), ("associate", r"associates?|associate s"), ("vocational", r"vocational(?: training)?|apprenticeship|trade school|iti|berufsausbildung|ausbildung|grado medio"),
            ("high school", r"high school|higher secondary|12th|hsc|intermediate"))
@@ -2182,8 +2188,8 @@ def school_fits(F: dict, asked: str, limit: str = "") -> bool:
     if re.search(r"\byyyy\b", asked, re.I):
         return False
     if re.search(r"\bgraduat(?:e|ed) from\b", asked, re.I):
-        year = number(F.get("grad_year"), 2200)
-        if year is None or year >= date.today().year or F.get("currently_studying"):
+        year = number(F.get("grad_year"), 2200)  # of the stored school itself; a later course may still run
+        if year is None or year >= date.today().year:
             return False  # nothing shows that he has finished
     if limit == "bachelor" and _level(F.get("degree_level")) != "bachelor":
         return False  # the stored school is the one of his highest degree
@@ -2192,6 +2198,8 @@ def school_fits(F: dict, asked: str, limit: str = "") -> bool:
     if _SECONDARY_NAME.search(_fold(F.get("university"))):
         return False
     level, degree = (str(F.get(k) or "") for k in ("degree_level", "degree"))
+    if _RANK.get(_level_of(degree), 0) >= _RANK["bachelor"] or _TERTIARY.search(_fold(degree)):
+        return True  # the level may name what he finished last, the degree what he studies or holds
     if named := _level_of(level):
         return named != "high school"
     said = _fold(level) or _fold(degree)  # the degree speaks only when no level is stored

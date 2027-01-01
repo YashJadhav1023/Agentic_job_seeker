@@ -3,6 +3,7 @@ from datetime import date
 
 import pytest
 
+import question_clear
 import question_meaning as qm
 from ats import greenhouse
 from conftest import launch_chromium
@@ -54,7 +55,7 @@ GRADUATED = ["University you graduated from", "Which university did you graduate
 
 
 @pytest.mark.parametrize("label", GRADUATED)
-@pytest.mark.parametrize("change", [{"grad_year": str(date.today().year + 2)}, {"grad_year": str(date.today().year)}, {"grad_year": ""}, {"currently_studying": True}])
+@pytest.mark.parametrize("change", [{"grad_year": str(date.today().year + 2)}, {"grad_year": str(date.today().year)}, {"grad_year": ""}])
 def test_an_unfinished_degree_was_not_graduated_from(label, change):
     assert answer(label, {**F, **change}) is None
 
@@ -66,6 +67,32 @@ def test_a_finished_degree_was_graduated_from(label):
 
 def test_a_school_attended_needs_no_finished_degree():
     assert answer("Which university did you attend?", {**F, "grad_year": str(date.today().year + 2)}) == F["university"]
+
+
+@pytest.mark.parametrize("label", GRADUATED)
+def test_a_later_course_does_not_undo_a_finished_degree(label):
+    assert answer(label, {**F, "currently_studying": True}) == F["university"]
+
+
+# ---------------------------------------------------------------- "graduation or post-graduation" is not the first degree alone
+@pytest.mark.parametrize("around", ["Graduation / Post-graduation", "post graduation and graduation", "Graduation or PG", "Graduation / Masters"])
+@pytest.mark.parametrize("key", ["section", "hint", "parent"])
+def test_post_graduation_words_force_no_bachelor_limit(around, key):
+    assert qm.understand({"kind": "text", "label": "University", key: around}, JOB).scope.limit != "bachelor"
+
+# ---------------------------------------------------------------- the degree itself shows a tertiary school
+@pytest.mark.parametrize("degree", ["B.Tech Computer Science", "B.Sc", "Bachelor", "M.Tech", "MBA"])
+def test_a_tertiary_degree_outweighs_a_high_school_level(degree):
+    assert answer("University", {**F, "degree_level": "High school", "degree": degree}) == F["university"]
+    assert answer("University", {**F, "degree_level": "High school", "degree": degree, "university": "Tessaly P.U. College"}) is None
+
+
+# ---------------------------------------------------------------- the clear rules read "Graduation" around the box too
+@pytest.mark.parametrize("facts,expected", [(F, F["university"]), (MASTER, None)])
+def test_the_last_school_of_a_graduation_section_is_the_bachelor_school(facts, expected):
+    d = {"kind": "text", "type": "text", "label": "Graduation > Last university attended", "options": [], "value": ""}
+    fact = question_clear.answer(d, qm.understand(d, JOB), facts, JOB)
+    assert (fact and fact.value) == expected
 
 
 # ---------------------------------------------------------------- a year or a second fact is more than the name

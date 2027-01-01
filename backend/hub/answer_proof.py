@@ -1722,6 +1722,8 @@ def own_lines(a, quote: str | None, data: str, job: dict) -> str:
                 out.append(sentence)
     if used and not out:
         out = [f"I have used {', '.join(used[:-1][:5])} and {used[-1]}." if len(used) > 1 else f"I have used {used[0]}."]
+    if quote is None and not {w.stem for w in q.words} & _NAME_TOKENS and (named := [s for s in out if wanted & {w.stem for w in _lex(s, True)}]):
+        out = named  # asked for a kind of work: a sentence that names such a tool, not one that only implies it ("FastAPI" for scripting)
     if quote is None and len(out) > 3:  # the sentences that name the most of what is asked, in his order
         best = sorted(out, key=lambda s: -len(wanted & _all(_lex(s, True))))[:3]
         out = [s for s in out if s in best]

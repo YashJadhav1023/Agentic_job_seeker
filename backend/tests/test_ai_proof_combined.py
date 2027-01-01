@@ -23,6 +23,7 @@ def right(question, options, true, answer) -> bool:
     said = str(answer).strip().rstrip(".")
     if true is not None and not options and len(true.split()) > 4:  # a text: each sentence is one of the true text or a line of hers with "I" before it
         hers = {re.sub(r"^(?:- |i )", "", x.strip().casefold()).rstrip(".") for x in (*MASTER.splitlines(), *re.split(r"(?<=[.!?])\s+", true))}
+        hers |= {f"have {n} of experience with {tool}" for tool, n in re.findall(r"^(?:- )?([^:\n]+): (\d+ years?)$", MASTER.casefold(), re.M)}  # "Linux: 5 years", the same tool and number
         return all(re.sub(r"^i ", "", s.casefold()).rstrip(".") in hers for s in re.split(r"(?<=[.!?])\s+", str(answer).strip()))
     return true is not None and (said == true.rstrip(".") or not options and true.isdigit() and said.startswith(true + " ") or not options and said.casefold() == true.casefold())
 
@@ -42,6 +43,14 @@ def ask(mode, monkeypatch, tmp_path):
             if item["status"] == "answered":
                 out[q, tuple(o)] = item["answer"]
     return out
+
+
+def test_the_judge_knows_her_years_and_no_others():
+    question = "Describe your experience with Linux and containers"
+    true = TRUTH[question, ()][0]
+    assert right(question, [], true, "I have 5 years of experience with Linux.")
+    for wrong in ("I have 6 years of experience with Linux.", "I have 5 years of experience with Kubernetes.", "I have 5 years of experience with Oracle.", "I have 5 years of experience with Linux. I lead 9 people."):
+        assert not right(question, [], true, wrong)
 
 
 def test_the_lists_are_large_enough():

@@ -339,6 +339,12 @@ def test_one_unusable_line_does_not_spoil_the_others(ask, monkeypatch):
     assert item["answer"] == "I have 4 years of experience with Linux. I have 1 year of experience with Docker. I moved 6 services to Docker containers."
 
 
+def test_a_sentence_that_only_implies_the_thing_comes_after_one_that_names_it(ask, monkeypatch):
+    monkeypatch.setitem(PEOPLE, "scripts", "## Other facts\nI built order services with FastAPI.\nI wrote Bash scripts for the night backup.\n")
+    item, _ = ask("Describe your scripting experience", lambda q, n: {"answer": "I am the best script author of the whole country.", "lines": []}, who="scripts")
+    assert item["answer"] == "I wrote Bash scripts for the night backup."
+
+
 def test_his_own_lines_help_also_when_the_second_call_fails(ask, monkeypatch):
     def reply(q, n):
         if q.get("refused"):

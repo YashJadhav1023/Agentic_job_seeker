@@ -6,6 +6,7 @@ output is discarded unless it adds no new numbers, links or addresses (see `poli
 The resume PDF is always attached by core.send_via_gmail.
 """
 import json, re, subprocess
+from functools import lru_cache
 from pathlib import Path
 
 # canonical skill -> regex of spellings. Used on both the resume and the JD.
@@ -67,11 +68,22 @@ def resume_text(path: str) -> str:
 _custom_rx: dict = {}
 
 
+@lru_cache(maxsize=8)
+def _listed_skills(prompt: str) -> tuple:
+    from master_profile_facts import parse_master_facts
+    return tuple(parse_master_facts(prompt)[0].get("master_skills") or ())
+
+
+def prompt_skills(profile: dict | None) -> tuple:
+    """The skills his Master Prompt lists."""
+    return _listed_skills(str(((profile or {}).get("applicant") or {}).get("master_prompt") or ""))
+
+
 def custom_skills(profile: dict | None) -> dict:
     """search.skills from the profile (filled from the resume) as {name: regex}, so scoring works for any field,
     not only the built-in cloud/DevOps vocabulary."""
     out = {}
-    for s in ((profile or {}).get("search") or {}).get("skills") or []:
+    for s in [*(((profile or {}).get("search") or {}).get("skills") or []), *prompt_skills(profile)]:
         name = str(s).strip()
         if not name or name in SKILL_RX or len(name) > 40:
             continue
@@ -122,7 +134,8 @@ def resume_bullets(text: str, profile: dict | None = None) -> list:
 
 def resume_profile(profile: dict) -> dict:
     t = resume_text(profile["applicant"]["resume_path"])
-    return {"text": t, "skills": set(skills_in(t, profile)), "bullets": resume_bullets(t, profile)}
+    own = ", ".join(prompt_skills(profile))  # a skill he states counts also when the resume does not spell it out
+    return {"text": t, "skills": set(skills_in(f"{t}\n{own}", profile)), "bullets": resume_bullets(t, profile)}
 
 
 def sanitize_posting(text: str) -> tuple:

@@ -19,11 +19,17 @@ import core
 import mail_reader
 from mail_reader import text as _decode_str
 
-CODE_WORD_RX = re.compile(r"\b\w*code\b|\bc[oó]digo\b|\botp\b|\bpin\b|\bverification\b|\bone[- ]time\b", re.I)  # "code" ends many words: passcode, Bestätigungscode
-CODE_SHAPE_RX = re.compile(r"(?<![\w@/#.,+-])(?:(?P<d>\d{4,8})|(?P<s>\d{3}[ -]\d{3})|(?P<m>(?=[A-Z0-9]*\d)(?=[A-Z0-9]*[A-Z])[A-Z0-9]{5,8}))(?![\w@/%]|[.,-]\d)")
+CODE_WORD_RX = re.compile(
+    r"\b\w*code\b|\bc[oó]digo\b|\botp\b|\bpin\b|\bverification\b|\bone[- ]time\b|"  # "code" ends many words: passcode, Bestätigungscode
+    r"\b(?:kod(?:u|em)?|koodi|codice|κωδικός|код)\b|"
+    r"コード|認証番号|验证码|驗證碼|인증\s?(?:번호|코드)|رمز|קוד|कोड", re.I)
+# Chinese, Japanese and Korean put no space around a number: their letters beside it do not make it part of a word.
+_LETTER = r"[^\W\u3040-\u30ff\u3400-\u9fff\uac00-\ud7af]"
+CODE_SHAPE_RX = re.compile(r"(?<![@/#.,+-])(?<!" + _LETTER + r")(?:(?P<d>\d{4,8})|(?P<s>\d{3}[ -]\d{3})|(?P<m>(?=[A-Z0-9]*\d)(?=[A-Z0-9]*[A-Z])[A-Z0-9]{5,8}))(?![@/%]|[.,-]\d)(?!" + _LETTER + r")")
 _MONTH = r"(?:jan|feb|m[aä]r|apr|ma[iy]|jun|jul|aug|sep|o[ck]t|nov|de[cz]|ene|abr|ago|dic|f[eé]v|avr|ao[uû]|d[eé]c)[^\W\d_]*"
 # A number in one of these is a date, a price, a phone number, a postal code or the number of a job, whatever stands near it.
 NOT_CODE_RX = re.compile(
+    r"\b(?:kod pocztowy|código postal|codice (?:postale|fiscale|sconto)|code postal|kod rabatowy)\b(?:\W{0,4}(?=[\w-]*\d)[\w-]{3,12}\b)?|"
     r"\b(?:pin|zip|post|postal|area|country|job|req|requisition|ref|reference|vacancy|position|posting|employee|company|branch|"
     r"promo|discount|coupon|referral|offer|product|project|tracking|error)[ -]?code\b(?:\W{0,4}(?=[\w-]*\d)[\w-]{3,12}\b(?: \d{3}\b)?)?|"
     r"\b(?:india|pune|mumbai|bangalore|bengaluru|hyderabad|chennai|delhi|kolkata|noida|gurgaon|gurugram|ahmedabad|maharashtra|karnataka|telangana|"

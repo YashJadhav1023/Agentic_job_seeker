@@ -8,6 +8,7 @@
 """
 from __future__ import annotations
 
+import copy
 import hashlib
 import os
 import re
@@ -17,8 +18,52 @@ from pathlib import Path
 import core
 
 HISTORY_KEEP = 5
-PLACEHOLDERS = {"your name", "you@example.com", "+91xxxxxxxxxx", "https://linkedin.com/in/your-handle",
-                "https://github.com/your-handle", "you@gmail.com", ""}
+# What the old profile.example.yaml held. Profiles seeded before it was blanked still say it: none of it is a fact about him.
+SAMPLE_VALUES = {
+    "applicant.name": "your name", "applicant.email": "you@example.com", "applicant.phone": "+91xxxxxxxxxx",
+    "applicant.linkedin": "https://linkedin.com/in/your-handle", "applicant.github": "https://github.com/your-handle",
+    "applicant.portfolio": "https://your-portfolio.com",
+    "applicant.education.university": "your college", "experience.current_company": "your company",
+    "hr_outreach.gmail_user": "you@gmail.com",
+}
+# Real values for many people: a sample only while the neighbour still holds its sample.
+_SAMPLE_BESIDE = {
+    **{field: (value, "experience.current_company") for field, value in (
+        ("experience.current_title", "devops engineer"), ("experience.role_label", "devops & cloud engineer"),
+        ("applicant.headline", "devops & cloud engineer"))},
+    **{f"applicant.education.{key}": (value, "applicant.education.university") for key, value in (
+        ("degree", "b.tech computer science"), ("branch", "computer science"), ("highest_level", "bachelor's"),
+        ("graduation_year", "2025"), ("gpa", "8.0"))},
+}
+PLACEHOLDERS = {*SAMPLE_VALUES.values(), ""}
+
+
+def _value(profile: dict, field: str) -> str:
+    at = profile
+    for step in field.split("."):
+        at = at.get(step) if isinstance(at, dict) else None
+    return "" if at is None else str(at).strip().lower()
+
+
+def is_placeholder(profile: dict, field: str) -> bool:
+    """The field holds the sample value of the old example file."""
+    sample, beside = SAMPLE_VALUES.get(field), None
+    if field in _SAMPLE_BESIDE:
+        sample, beside = _SAMPLE_BESIDE[field]
+    return bool(sample) and _value(profile, field) == sample and (beside is None or is_placeholder(profile, beside))
+
+
+def without_placeholders(profile: dict) -> dict:
+    """A copy in which every sample value is empty, for reading facts."""
+    out = copy.deepcopy(profile)
+    for field in (*SAMPLE_VALUES, *_SAMPLE_BESIDE):
+        if is_placeholder(profile, field):
+            *way, last = field.split(".")
+            at = out
+            for step in way:
+                at = at[step]
+            at[last] = ""
+    return out
 
 
 def history_dir() -> Path:
@@ -143,7 +188,7 @@ def info(profile: dict) -> dict:
             "modified": datetime.fromtimestamp(p.stat().st_mtime).astimezone().isoformat(timespec="seconds"),
             "uploaded_at": meta.get("uploaded_at"), "original_filename": meta.get("original_filename"),
             "attachment_name": attachment_name(profile), "first_line": first[:120], "text_chars": len(text),
-            "readable": len(text) > 200, "skills": composer.skills_in(text, profile),
+            "readable": len(text) > 200 or bool(EMAIL.search(text) or find_phone(text) or section_skills(text)), "skills": composer.skills_in(text, profile),
             "experience": composer.estimate_resume_experience(text),
             "history": [f.name for f in sorted(history_dir().glob("*.pdf"), reverse=True)]}
 
@@ -153,17 +198,94 @@ EMAIL = re.compile(r"[\w.+-]+@[\w-]+(?:\.[\w-]+)+")
 PHONE = re.compile(r"(?<!\d)(?:\+\d[\d ]{0,3}\d(?:[\d ]|-(?=\d)){6,15}\d|\d(?:[\d ]|-(?=\d)){7,14}\d)(?!\d)")
 
 
+_DATES = re.compile(r"(?<!\d)(?:(?:19|20)\d\d[- ]\d\d[- ]\d\d|\d\d[- ]\d\d[- ](?:19|20)\d\d|(?:19|20)\d\d *- *(?:19|20)\d\d)(?!\d)")
+# A label stands right before its number; "mobile app with 10 000 000 users" labels nothing.
+_PHONE_LABEL = re.compile(r"\b(?:tel|telephone|telefon|phone|mobile|mob|cell|whatsapp|contact)\b\.?(?:\s*(?:no\.?|number))?\s*[:\-]?\s*(?=[+(\d])", re.I)
+_HEADING = re.compile(
+    r"(?:(?:work|professional|technical|key|core|personal|employment)\s+)?(?:contact(?:\s+(?:details|information|info))?|profile|"
+    r"summary|objective|about(?:\s+me)?|skills(?:\s*(?:&|and)\s*\w+)?|experience|volunteer\s+work|education|qualifications|languages|certifications?|"
+    r"licen[cs]es|projects|achievements|awards|interests|hobbies|references|details|publications|training|volunteering|history|activities)\s*:?", re.I)
+_SKILLS_HEADING = re.compile(r"(?:technical\s+|key\s+|core\s+)?skills(?:\s*(?:&|and)\s*\w+)?:?", re.I)
+_DOCUMENT_TITLE = re.compile(r"(?:resume|r\u00e9sum\u00e9|cv|curriculum vitae)", re.I)
+_COLUMN_END = "\x00"
+
+
+def find_phone(text: str) -> str:
+    """The phone number: one on a labelled line first. A date or a span of years is no number."""
+    lines = sorted(text.splitlines(), key=lambda line: not _PHONE_LABEL.search(line))  # stable: labelled lines first
+    for line in lines:
+        if m := PHONE.search(_DATES.sub("|", line)):
+            return re.sub(r"[\s-]", "", m.group(0))
+    return ""
+
+
+def _columns(path: str, text: str) -> list:
+    """The resume as columns of (line, font size) in reading order: a full-width head, then left, then right."""
+    try:
+        import pymupdf
+        out = []
+        with pymupdf.open(path) as doc:
+            for page in doc:
+                blocks = []
+                for b in page.get_text("dict")["blocks"]:
+                    lines = [("".join(s["text"] for s in l["spans"]), max(s["size"] for s in l["spans"]))
+                             for l in b.get("lines", []) if l["spans"]]
+                    if lines:
+                        blocks.append((*b["bbox"], lines))
+                out += [[line for b in column for line in b[4]] for column in _split(blocks)]
+        known = {line.strip() for line in text.splitlines()}
+        if any(out) and all(line.strip() in known for column in out for line, _ in column):  # the same reading of the same file
+            return out
+    except Exception:  # noqa: BLE001 - no layout to be had: the plain text is one column
+        pass
+    return [[(line, 0) for line in text.splitlines()]]
+
+
+def _split(blocks: list) -> list:
+    """Blocks (x0, y0, x1, y1, lines) of one page as columns, when a gutter runs through it below any full-width head."""
+    for gutter in sorted({b[0] for b in blocks}):
+        left, right = [b for b in blocks if b[2] <= gutter], [b for b in blocks if b[0] >= gutter]
+        across = [b for b in blocks if b not in left and b not in right]
+        if not left or not right or min(sum(len(b[4]) for b in side) for side in (left, right)) < 2:
+            continue
+        top = min(b[1] for b in left + right)
+        side_by_side = min(b[1] for b in right) < max(b[3] for b in left) and min(b[1] for b in left) < max(b[3] for b in right)
+        if side_by_side and all(b[3] <= top + 1 for b in across):
+            return [sorted(group, key=lambda b: (b[1], b[0])) for group in (across, left, right) if group]
+    return [blocks]
+
+
+def _name(columns: list) -> str:
+    """The largest of the first lines that stand above any section heading."""
+    found = []
+    for column in columns:
+        head = []
+        for line, size in column:
+            s = line.strip()
+            if _HEADING.fullmatch(s):
+                break
+            if s and len(s) <= 40 and not _DOCUMENT_TITLE.fullmatch(s) and not re.search(r"[\d@|:/]", s):
+                head.append((round(size, 1), s))
+        found += head[:3]
+    return max(found, key=lambda x: x[0])[1] if found else ""
+
+
 def section_skills(text: str) -> list:
     """Items listed under a 'Skills' heading (comma / pipe / bullet separated), no LLM needed."""
-    out, on = [], False
-    for line in text.splitlines():
+    out, on, mixed = [], False, False
+    for line in text.split("\n"):
         s = line.strip()
-        if re.fullmatch(r"(?:technical\s+|key\s+|core\s+)?skills(?:\s*(?:&|and)\s*\w+)?:?", s, re.I):
+        if _SKILLS_HEADING.fullmatch(s):
             on = True
             continue
-        if on and s and s.isupper() and len(s) > 4:
-            break
-        if on and s:
+        listed = re.search(r"[,|\u2022\u00b7;]", s)
+        # A heading ends the list. An unknown one in capitals only after skills written normally: a list in capitals stays.
+        # "Languages:" or "Cloud:" inside the list is a group of it.
+        if on and (s == _COLUMN_END or not s.endswith(":") and (_HEADING.fullmatch(s) or s.isupper() and len(s) > 4 and not listed and mixed)):
+            on = mixed = False
+            continue
+        if on and s and not s.endswith(":"):
+            mixed = mixed or not s.isupper()
             body = s.split(":", 1)[1] if ":" in s and len(s.split(":", 1)[0]) < 40 else s
             for item in re.split(r"[,|•·;/]| - ", body):
                 item = item.strip(" .\t")
@@ -178,19 +300,19 @@ def suggest_profile(profile: dict, use_llm: bool = True) -> dict:
     text = composer.resume_text(profile["applicant"]["resume_path"])
     if not text.strip():
         return {"error": "resume has no readable text (scanned image PDF?)"}
-    lines = [l.strip() for l in text.splitlines() if l.strip()]
+    columns = _columns(profile["applicant"]["resume_path"], text)
     sugg = {"applicant": {}, "search": {}, "via": "rules"}
-    if lines and len(lines[0]) <= 40 and not EMAIL.search(lines[0]):
-        sugg["applicant"]["name"] = lines[0].title() if lines[0].isupper() else lines[0]
+    if name := _name(columns):
+        sugg["applicant"]["name"] = name.title() if name.isupper() else name
     if (m := EMAIL.search(text)):
         sugg["applicant"]["email"] = m.group(0)
-    if (m := PHONE.search(text)):
-        sugg["applicant"]["phone"] = re.sub(r"[\s-]", "", m.group(0))
+    if phone := find_phone(text):
+        sugg["applicant"]["phone"] = phone
     if (m := re.search(r"(?:https?://)?(?:www\.)?linkedin\.com/in/[\w-]+", text, re.I)):
         sugg["applicant"]["linkedin"] = "https://" + re.sub(r"^https?://", "", m.group(0))
     if (m := re.search(r"(?:https?://)?github\.com/[\w-]+", text, re.I)):
         sugg["applicant"]["github"] = "https://" + re.sub(r"^https?://", "", m.group(0))
-    sugg["search"]["skills"] = section_skills(text)
+    sugg["search"]["skills"] = section_skills(f"\n{_COLUMN_END}\n".join("\n".join(line for line, _ in c) for c in columns))
     exp_est = composer.estimate_resume_experience(text)
     sugg["resume_experience"] = exp_est
     if exp_est.get("estimated_years") is not None:
@@ -238,7 +360,8 @@ def apply_suggestion(profile: dict, sugg: dict, replace_search: bool) -> dict:
     changed = {}
     a = profile.setdefault("applicant", {})
     for k, v in (sugg.get("applicant") or {}).items():
-        if v and str(a.get(k, "")).strip().lower() in PLACEHOLDERS and str(a.get(k, "")) != str(v):
+        field = f"applicant.{k}"
+        if v and (not _value(profile, field) or is_placeholder(profile, field)) and str(a.get(k, "")) != str(v):
             a[k] = v
             changed[f"applicant.{k}"] = v
     s = profile.setdefault("search", {})

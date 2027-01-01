@@ -305,7 +305,9 @@ def _waiting_questions():
 def reconcile(draft, profile, existing, brief, resume, additions, saved=()):
     """Validate runtime-readable facts, including values omitted by the model."""
     from career_apply_fields import facts
-    base = facts({**profile, "applicant": {**(profile.get("applicant") or {}), "master_prompt": ""}})
+    import resume as resume_rules
+    clean = resume_rules.without_placeholders(profile)
+    base = facts({**clean, "applicant": {**(clean.get("applicant") or {}), "master_prompt": ""}})
     missing = []
     recorded = {}
 
@@ -328,6 +330,7 @@ def reconcile(draft, profile, existing, brief, resume, additions, saved=()):
 
     explicit = {}
     historical = {}
+    said = {}  # key -> the different values his own texts give
     # Generated lines in the old prompt are a snapshot: they fill gaps but never conflict with a newer profile value.
     notes, snapshot = [], []
     for heading, lines in _sections(existing):
@@ -342,8 +345,11 @@ def reconcile(draft, profile, existing, brief, resume, additions, saved=()):
                 if not (is_snapshot and name in recorded):
                     record(name, duration)
             for key, value in fields.items():
-                if key not in _LABELS or value is None:
+                if key not in _LABELS or value is None or str(value).strip().lower() in resume_rules.PLACEHOLDERS:
                     continue
+                if not (is_snapshot or is_resume or key in _LISTS):
+                    shown = _format_field(key, value) or value
+                    said.setdefault(key, {}).setdefault(str(shown).casefold(), str(shown))
                 if is_snapshot:
                     explicit.setdefault(key, value)
                 elif not is_resume:
@@ -352,10 +358,15 @@ def reconcile(draft, profile, existing, brief, resume, additions, saved=()):
                              "name", "linkedin", "github", "portfolio"}:
                     historical[key] = value if historical.get(key, value) == value else None
 
+    # Two answers to one fact and no setting of the profile that decides: he is asked, none is called verified.
+    conflicts = {key for key, values in said.items() if len(values) > 1 and base.get(key) in (None, "", [])}
+    for key in sorted(conflicts):
+        missing.append(f"Conflicting values for {_LABELS[key].lower()}: {' / '.join(said[key].values())}. Confirm one.")
+
     verified = {}
     for key, label in _LABELS.items():
         value = base.get(key)
-        if value in (None, "", []):
+        if value in (None, "", []) and key not in conflicts:
             value = explicit.get(key, historical.get(key))
         display = _format_field(key, value)
         if not display or "\n" in display or "\r" in display:

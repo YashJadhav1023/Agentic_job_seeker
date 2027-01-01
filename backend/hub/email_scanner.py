@@ -128,28 +128,27 @@ def _init_db():
         c.execute(_TABLE_SQL)
 
 
+_ADDRESS = r"[a-zA-Z0-9_.+-]+@[a-zA-Z0-9-]+(?:\.[a-zA-Z0-9-]+)+"
+
+
 def extract_bounced_address(body: str, known_emails: set[str] | None = None) -> str:
-    """Extract failed recipient address from bounce notification body."""
-    body_lower = body.lower()
-    if known_emails:
-        for ke in known_emails:
-            if ke and ke in body_lower:
-                return ke
-    m = re.search(r"(?:Final-Recipient|Original-Recipient):\s*(?:rfc822;)?\s*([a-zA-Z0-9_.+-]+@[a-zA-Z0-9-]+\.[a-zA-Z0-9-.]+)", body, re.I)
+    """The recipient a bounce names as failed. With known_emails (those we wrote to), only one of them; any other
+    address in the mail (his own, a copy) is never taken."""
+    def ours(address: str) -> str:
+        address = address.lower()
+        return address if known_emails is None or address in known_emails else ""
+
+    reported = re.findall(rf"(?:Final-Recipient|Original-Recipient):\s*(?:rfc822;)?\s*({_ADDRESS})", body, re.I)
+    if named := next(filter(None, map(ours, reported)), ""):
+        return named
+    m = re.search(rf"(?:delivery to the following recipient failed[^\n]*|couldn't be delivered to|your message to(?=[^\n]*couldn't be delivered))"
+                  rf"\s*:?\s*<?({_ADDRESS})", body, re.I)
     if m:
-        return m.group(1).lower()
-    m = re.search(
-        r"(?:failed|undeliverable|delivery to the following recipient failed|couldn't be delivered to|mailbox unavailable)[^<>\n]{0,80}?<?([a-zA-Z0-9_.+-]+@[a-zA-Z0-9-]+\.[a-zA-Z0-9-.]+)?>?",
-        body,
-        re.I,
-    )
-    if m and m.group(1):
-        return m.group(1).lower()
-    for cand in re.findall(r"[\w.-]+@[\w.-]+\.\w+", body):
-        cand_l = cand.lower()
-        if not any(cand_l.startswith(p) for p in ("mailer-daemon", "postmaster", "noreply", "no-reply")):
-            return cand_l
-    return ""
+        return ours(m.group(1))
+    if reported:  # the report names somebody else: a mere mention of one of ours proves nothing
+        return ""
+    mentioned = {a.lower() for a in re.findall(_ADDRESS, body)} & (known_emails or set())
+    return mentioned.pop() if len(mentioned) == 1 else ""
 
 
 def classify_content(subject: str, body: str) -> str:
@@ -204,21 +203,25 @@ def build_ai_reply_draft(profile: dict, from_name: str, subject: str, body: str,
     """Draft a professional, contextual reply using candidate profile facts and AI."""
     if classification == "ignored":
         return ""
-    a = profile.get("applicant") or {}
-    comp = profile.get("compensation") or {}
-    loc = a.get("location") or {}
-    if not isinstance(loc, dict):
-        loc = {"city": str(loc)}
-    
-    candidate_name = a.get("name") or ""
-    def ctc(value):
-        return (f"{value/100000:.1f} LPA" if value >= 100000 else f"INR {value}") if isinstance(value, (int, float)) and not isinstance(value, bool) else "To be confirmed"
-    cur_ctc_str = ctc(comp.get("current_ctc_inr"))
-    exp_ctc_str = ctc(comp.get("expected_ctc_inr"))
-    notice_days = comp.get("notice_period_days")
-    notice = f"{notice_days} days" if notice_days not in (None, "") else "To be confirmed"
-    phone = a.get("phone") or ""
-    city = loc.get("city") or a.get("current_location") or "To be confirmed"
+    from career_apply_fields import facts  # the same confirmed facts as on forms: profile, then Master Prompt
+    import resume
+    known = facts(resume.without_placeholders(profile))
+    candidate_name = known["name"]
+
+    def ctc(kind):
+        """His own words in his own currency; else the rupees of the profile. Nothing is converted."""
+        if found := (known.get("pay") or {}).get(kind):
+            return found["text"]
+        value = known.get(f"{kind}_ctc")
+        if not isinstance(value, (int, float)) or isinstance(value, bool) or value <= 0:
+            return "To be confirmed"
+        return f"{value/100000:.1f} LPA" if value >= 100000 else f"INR {value}"
+    cur_ctc_str = ctc("current")
+    exp_ctc_str = ctc("expected")
+    days = known.get("notice_days")
+    notice = "To be confirmed" if days in (None, "") else f"{days:g} days" if isinstance(days, float) else f"{days} days"
+    phone = known["phone"]
+    city = known.get("city") or "To be confirmed"
 
     # Quick deterministic fallback draft if LLM is offline or not configured
     greeting = f"Hi {from_name.split()[0]}," if from_name and len(from_name.split()) > 0 else "Hi,"
@@ -337,12 +340,25 @@ def _sent_at(msg) -> float:
         return 0.0
 
 
+def _replied_job(db, address: str, subject: str):
+    """The one job of this contact that the reply is about: the only one, else the one whose title the subject names."""
+    jobs = db.execute("SELECT id, title FROM jobs WHERE LOWER(contact)=LOWER(?)", (address,)).fetchall()
+    if len(jobs) == 1:
+        return jobs[0]["id"]
+    named = [(j["id"], title) for j in jobs if (title := str(j["title"] or "").strip().casefold())
+             and re.search(rf"(?<!\w){re.escape(title)}(?!\w)", subject.casefold())]
+    if not named:
+        return None
+    best, longest = max(named, key=lambda x: len(x[1]))  # "Night Nurse" also names "Nurse"
+    return best if all(i == best or title != longest and title in longest for i, title in named) else None
+
+
 def _handle_message(p: dict, user: str, msg, sent_emails: set, results: dict) -> None:
     """One inbox message: a bounce, a recruiter reply, or nothing of ours."""
     import alerts
     import contacts
     from_raw, subject = _decode_str(msg.get("From", "")), _decode_str(msg.get("Subject", ""))
-    sent_at = _sent_at(msg)
+    sent_at = getattr(msg, "arrived", 0.0) or _sent_at(msg)  # the mailbox's clock; the sender's Date can be anything
     message_id = _decode_str(msg.get("Message-ID", "")).strip() or "imap-" + hashlib.sha256(
         f"{from_raw}|{subject}|{msg.get('Date', '')}".encode("utf-8", "replace")).hexdigest()[:32]
     fresh = not sent_at or time.time() - sent_at < 3 * 86400  # an old mail found late is listed, not announced
@@ -355,18 +371,21 @@ def _handle_message(p: dict, user: str, msg, sent_emails: set, results: dict) ->
     if from_email == user.lower():
         return
 
-    # Extract body
-    body = ""
+    # Extract body: the plain text; the HTML only when there is none
+    plain, html, failed = "", "", ""
     for part in msg.walk():
         ctype = part.get_content_type()
         if ctype == "text/plain":
-            body += mail_reader.payload(part)
-        elif ctype == "text/html" and not body:
-            body = _html_to_text(mail_reader.payload(part))
+            plain += mail_reader.payload(part)
+        elif ctype == "text/html":
+            html += mail_reader.payload(part)
+        if recipient := part.get("Final-Recipient"):  # a delivery report: its fields are headers, not text
+            failed += f"\nFinal-Recipient: {recipient}"
+    body = plain if plain.strip() else _html_to_text(html)
 
     classification = classify_content(subject, body)
     if classification == "bounce":
-        bounced = extract_bounced_address(body, sent_emails)
+        bounced = extract_bounced_address(body + failed, sent_emails)
         if bounced:
             contacts.suppress(bounced, "bounced")
             with core.db() as db:
@@ -403,7 +422,8 @@ def _handle_message(p: dict, user: str, msg, sent_emails: set, results: dict) ->
         # Flip contact status to replied
         if from_email:
             db.execute("UPDATE hr_contacts SET status='replied' WHERE LOWER(email)=LOWER(?)", (from_email,))
-            db.execute("UPDATE jobs SET status='replied' WHERE LOWER(contact)=LOWER(?)", (from_email,))
+            if job_id := _replied_job(db, from_email, subject):
+                db.execute("UPDATE jobs SET status='replied' WHERE id=?", (job_id,))
         if fresh:  # stored with the reply itself: a push that fails now is repeated, not lost
             alerts.queue(f"reply:{message_id}", label,
                          f"From: {from_name} ({from_email})\n"

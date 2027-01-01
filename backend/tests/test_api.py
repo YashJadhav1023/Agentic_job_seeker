@@ -14,6 +14,7 @@ from fastapi.testclient import TestClient  # noqa: E402
 import api  # noqa: E402
 import core  # noqa: E402
 import jobspy_tool  # noqa: E402
+import resume  # noqa: E402
 import server  # noqa: E402
 
 H = {"Authorization": f"Bearer {TOKEN}"}
@@ -202,6 +203,9 @@ def test_mcp_endpoint(client, monkeypatch):
 
 
 def test_multi_board_search_filters_and_saves(tmp_profile):
+    p = core.stored_profile()
+    p["search"]["keywords"] = ["DevOps Engineer"]  # the example file chooses no job title for him
+    resume.write_profile(p)
     rows = [{"site": "indeed", "title": "DevOps Engineer", "company": "Acme", "location": "Pune", "job_url": "https://x/1",
              "date_posted": None, "description": "Kubernetes", "id": "in-1", "min_amount": float("nan")},
             {"site": "linkedin", "title": "Senior DevOps Lead", "company": "Big", "location": "Pune", "job_url": "https://x/2"}]

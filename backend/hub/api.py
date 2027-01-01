@@ -62,7 +62,7 @@ import server  # noqa: E402
 API_VERSION = "1.0.0"
 MIN_TOKEN_LEN = 32
 MAX_RESUME_BYTES = 5 * 1024 * 1024
-MAX_PROFILE_BYTES = 64 * 1024
+MAX_PROFILE_BYTES = 160 * 1024  # UTF-8: a Master Prompt of 24,000 four-byte characters and the rest of the profile
 ALLOWED_SECRETS = {
     "gmail_app_password", "reacher.env", "kiro_api_key", "llm_api_key", "groq_api_key",
     "openai_api_key", "gemini_api_key", "grok_api_key",
@@ -103,6 +103,11 @@ def _validate_autopilot_limits(auto) -> None:
     for name, top in (("platform_apply_minutes", 120), ("platform_cooldown_hours", 168)):
         if auto.get(name) is not None and not 0 < number(auto[name]) <= top:
             raise HTTPException(422, f"autopilot.{name} must be a number above 0 and at most {top}")
+
+
+def _json_bytes(data) -> int:
+    """The size of a JSON value as UTF-8 text, however its characters were escaped on the way."""
+    return len(json.dumps(data, ensure_ascii=False, allow_nan=False).encode("utf-8", "surrogatepass"))
 
 
 def _validate_profile(data: dict, stored_resume_path=_RESUME_UNCHECKED, stored: dict | None = None) -> None:
@@ -859,10 +864,21 @@ def create_app() -> FastAPI:
     @app.put("/api/v1/profile", dependencies=auth)
     async def put_profile(req: Request):
         raw = await req.body()
-        if len(raw) > MAX_PROFILE_BYTES:
+        size = len(raw)
+        # JSON may write one character as 12 bytes of escapes: measure what it says. YAML aliases rule that out for YAML.
+        if MAX_PROFILE_BYTES < size <= 3 * MAX_PROFILE_BYTES and raw.lstrip().startswith(b"{"):
+            try:
+                size = _json_bytes(json.loads(raw))
+            except ValueError:
+                pass
+        if size > MAX_PROFILE_BYTES:
             raise HTTPException(413, "profile too large")
         try:
-            data = yaml.safe_load(raw.decode("utf-8"))
+            text = raw.decode("utf-8")
+            try:  # YAML would read the two escapes of one JSON character (\ud842\udfb7) as two characters
+                data = json.loads(text) if text.lstrip().startswith("{") and "\\u" in text else yaml.safe_load(text)
+            except json.JSONDecodeError:
+                data = yaml.safe_load(text)
         except (yaml.YAMLError, UnicodeDecodeError) as e:
             raise HTTPException(422, f"invalid YAML/JSON: {e}") from e
         import screening_answers
@@ -889,7 +905,7 @@ def create_app() -> FastAPI:
     async def patch_profile(req: Request, patch_data: dict = Body(...)):
         """Recursively update specific sections of profile.yaml from structured JSON."""
         try:
-            patch_size = len(json.dumps(patch_data, allow_nan=False).encode("utf-8"))
+            patch_size = _json_bytes(patch_data)
         except (ValueError, TypeError) as exc:
             raise HTTPException(422, "profile patch must contain finite JSON values") from exc
         if patch_size > MAX_PROFILE_BYTES:
@@ -1255,6 +1271,9 @@ def create_app() -> FastAPI:
         replace_search = replace_search or bool((p.get("search") or {}).get("auto_from_resume"))
         if update_profile and out["resume"].get("readable"):
             out["profile_update"] = await run_in_threadpool(server.resume_to_profile, {"apply": True, "replace_search": replace_search})
+        elif update_profile:
+            out["profile_update"] = {"applied": False, "changed": {}, "reason": "Your profile was not changed: no contact details or "
+                                     "skills could be read from this resume. Upload a PDF with selectable text, or fill the profile yourself."}
         if sync_naukri:
             out["naukri_sync"] = await run_in_threadpool(server.sync_resume, {})
         return out

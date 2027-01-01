@@ -6172,11 +6172,16 @@ def apply_one(ctx, job: dict, F: dict, dry: bool, ask=None, shot_dir: Path = SHO
             plan_again = False
             stuck: list[tuple[dict, list, str]] = []  # required boxes that took no answer: (field, entries of its list, why)
             filling_at = ""
-            for d, act, val in plan:
-                if platform == "career" and page.url != filling_at:  # the page moved on by itself while it was read or filled
+
+            def still_here() -> bool:  # the page can move on by itself at any moment; res says why it may not be filled
+                nonlocal filling_at
+                if platform == "career" and page.url != filling_at:
                     filling_at = _checked_address(job, res, page, scope, shot_dir)
-                    if not filling_at:
-                        return res
+                return platform != "career" or bool(filling_at)
+            form_state.still_here = still_here
+            for d, act, val in plan:
+                if not still_here():
+                    return res
                 if act == "upload" and _stop_requested():  # the switch keeps files off the employer's server too
                     res.update(status="stopped", reason="kill switch requested before submission")
                     return res
@@ -7453,6 +7458,8 @@ def _answers_lost(scope, state, F, res) -> bool:
     """Read the step back and refill what the page cleared; True (with the reason in res) when it cannot be kept."""
     import career_apply_upload
     lost = career_apply_upload.recheck(scope, state, F)
+    if lost.get("moved"):
+        return True  # res says where to
     refused = "" if lost else state.refusal(scope)
     if refused:
         slot = max(state.uploads.values(), key=lambda s: s["at"])["desc"]

@@ -598,6 +598,7 @@ class FormState:
         self.last_upload = 0.0
         self.last_answer = 0.0
         self.old_resume: dict = {}   # what replace_old_resume() did in this step
+        self.still_here = None   # set while a step is filled: may the page that is open now be filled?
 
     def wait_after_answer(self, page) -> None:
         """A question that depends on the last answer may need a moment to appear: Submit is not pressed sooner."""
@@ -671,7 +672,8 @@ class FormState:
 
 def recheck(scope, state: FormState, F=None) -> dict:
     """Read every verified answer again and restore what the page cleared or changed. {} = the form holds them; else the
-    control that cannot be kept: {field, resume, kept}. kept = the site puts a value of its own there: never sent."""
+    control that cannot be kept: {field, resume, kept}. kept = the site puts a value of its own there: never sent.
+    {moved} = the page went to an address where nothing may be filled."""
     import career_apply_browser as cb
 
     def missing(fresh):
@@ -707,6 +709,8 @@ def recheck(scope, state: FormState, F=None) -> dict:
         page = getattr(scope, "page", scope)
         _settle(page, scope, most_ms=3000)
         for d, act, val, _ in missing(cb._collect(scope)):
+            if state.still_here and not state.still_here():
+                return {"moved": True}  # the empty boxes are those of another page
             print(f"FIELD_REFILL kind={d.get('kind')} act={act} round={state.refills}", flush=True)  # never the answer
             ok = cb._apply_action(scope, d, act, val, F)
             if act == "upload":

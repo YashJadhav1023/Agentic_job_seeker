@@ -272,7 +272,7 @@ def _device_option(options, answer):
 
 
 # Numbers that belong to mobile phones alone. In America, and for most first digits in India (80 is Bengaluru), a number does not tell.
-_MOBILE_NUMBER_RX = re.compile(r"\+(?:919\d{9}|447[1-57-9]\d{8}|491[567]\d{7,10}|436[5-9]\d{6,11}|33[67]\d{8}|34[67]\d{8}|393\d{8,9}|316[1-58]\d{7}|614\d{8}|417[5-9]\d{7}|467[02369]\d{7})")
+_MOBILE_NUMBER_RX = re.compile(r"\+(?:919\d{9}|447[1-57-9]\d{8}|491[567]\d{7,10}|436(?:50|60|64|7[0678]|8[0168]|99)\d{4,10}|33[67]\d{8}|34[67]\d{8}|393\d{8,9}|316[1-58]\d{7}|614\d{8}|417[5-9]\d{7}|467[02369]\d{7})")
 _MOBILE_WORDS = {"mobile", "mobile phone", "cell", "cell phone", "cellular", "cellphone", "cellular phone", "mobile cell", "mobile cellular"}
 
 
@@ -1061,7 +1061,7 @@ def _from_profile(d: dict, a, F: dict, job: dict) -> tuple | None:
         return pay
     if (pay := _pay_with_currency(d, [asked for _, asked, _, _ in views], F, job)) is not None:
         return pay
-    if not d.get("options") and d.get("kind") in ("text", "textarea") and F.get("cover_note") and a.subject == "me" and _ABOUT_HIM_RX.fullmatch(
+    if not d.get("options") and d.get("kind") in ("text", "textarea") and F.get("cover_note") and F.get("cover_note_custom", True) and a.subject == "me" and _ABOUT_HIM_RX.fullmatch(
             re.sub(r"\s*\(?optional\)?$", "", " ".join(re.sub(r"[^a-z() ]+", " ", qm.clean(a.english).lower()).split()))):
         text = _fit(str(F["cover_note"]), _maxlength(d))
         return ("fill", text, "cover") if text else None
@@ -1171,6 +1171,14 @@ _LEAD_IN_RX = re.compile(
 _OWN_COUNTRY_RX = re.compile(r"\b(?:your (?:country of residence|(?:home|current) country)|the country (?:where|in which) you (?:currently )?(?:live|reside))\b", re.I)
 _AFFILIATES_RX = re.compile(r",?\s+(?:or|and|and/or)\s+(?:any of\s+)?(?:its|our|their|the)\s+(?:subsidiar(?:y|ies)|affiliates?|group companies)(?:\s+(?:or|and)\s+(?:subsidiar(?:y|ies)|affiliates?))?\b", re.I)
 _NAMED_SPONSOR_RX = re.compile(r"(?<=\b[Rr]equire )[A-Z][\w&.'-]*(?: (?:&|and|of|[A-Z][\w&.'-]*)){0,4}(?= to sponsor you\b)")
+_GENERIC_SPONSOR_RX = re.compile(r"^(?:the|my|your|our|his|her|their|a|an|any|another|other|some)\b|\b(?:government|employer|university|college|school|agency|third party|vendor|client|customer|someone|state|authority|authorities|embassy|consulate|ministry|department)\b", re.I)
+
+
+def _sponsor_as_us(m):
+    phrase = m.group(0).strip()
+    return phrase if _GENERIC_SPONSOR_RX.search(phrase) else "us"
+
+
 _PERMIT_RX = re.compile(r"^do you (?:have|hold) a (?:valid )?work permit (?:for|in) ([A-Za-z .]{2,40}?)\s*[?*]*$", re.I)
 _POSTAL_RX = re.compile(r"(?:(?:postal|post|zip|pin|eir) ?code|postcode|zip|pincode|eircode)(?: ?/ ?(?:(?:postal|post|zip|pin|eir) ?code|postcode|zip|pincode|eircode))*")
 _HOME_OR_MOVE_RX = re.compile(r"(?:please )?(?:(?:select|choose|enter|mention) )?(?:the |your )?(?:city|location) (?:where |in which |that )?you (?:are )?(?:currently |presently )?(?:residing|reside|living|live|based|located)(?: in)?,? or (?:are )?(?:willing|open|ready) to relocate(?: to)?")
@@ -1247,7 +1255,7 @@ def _same_question_as(d: dict, F: dict, job: dict) -> list[tuple[str, bool | Non
     plain = _ENGAGED_AS_RX.sub("", _NEEDED_HERE_RX.sub("", plain))
     for name in question_standing.names(job):  # "Will you require Acme to sponsor you?"
         plain = re.sub(rf"(?i)(?<=\brequire )(?:{re.escape(name)}|{re.escape(name.split()[0])})(?= to sponsor\b)", "us", plain)
-    plain = _NAMED_SPONSOR_RX.sub("us", plain)  # only the employer of the form is asked for like this, by whatever name it goes
+    plain = _NAMED_SPONSOR_RX.sub(_sponsor_as_us, plain)  # only the employer of the form is asked for like this, by whatever name it goes
     for rx, words, holds in _LONG_PERMISSION:
         if (long := rx.match(plain)) and (words.find("\\1") < 0 or qm._iso(re.sub(r"(?i)^the ", "", long[1])) or qm._JOB_PLACE.fullmatch(long[1].lower())):
             plain, only = long.expand(words), holds

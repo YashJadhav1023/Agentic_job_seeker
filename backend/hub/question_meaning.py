@@ -2250,7 +2250,8 @@ def _notice(F: dict) -> float | None:
 
 
 _MODES = {"remote": ("remote", "remotely", "from home", "work from home", "wfh", "fully remote", "100 remote"), "hybrid": ("hybrid",),
-          "onsite": ("onsite", "on site", "from office", "from the office", "work from office", "in office", "office", "wfo"), "any": ("any", "flexible", "no preference", "open to any", "open to all", "all")}
+          "onsite": ("onsite", "on site", "from office", "from the office", "work from office", "in office", "office", "wfo"),
+          "any": ("any", "flexible", "i am flexible", "im flexible", "no preference", "open to any", "open to all", "all", "any of the above", "all of the above", "remote hybrid or onsite", "remote hybrid or on site")}
 
 
 def _mode(text) -> str:
@@ -2318,13 +2319,20 @@ def fact_for(a: Asked, F: dict, job: dict) -> Fact | None:
     if a.topic in ("notice", "has_notice", "notice_limit"):
         days = number(F.get("notice_days"), 365)
         return None if days is None else fact("yesno", days > 0) if a.topic == "has_notice" else fact("yesno", _meets(days, s.limit, "days")) if a.topic == "notice_limit" else fact("duration", days, "days", limit=longer)
-    if a.topic == "join_in":
-        return fact("duration", _notice(F), "days", limit=longer)
-    if a.topic == "join_within":
-        days = _notice(F)
-        return None if days is None else fact("yesno", _meets(days, s.limit, "days"))
+    if a.topic in ("join_in", "join_within"):
+        days, day = _notice(F), _date(F.get("earliest_start_date"))
+        later = number(F.get("start_after_days"), 730)
+        if F.get("start_unclear") and not day and later is None:
+            return None
+        wait = [d for d in (days, (day - date.today()).days if day and day > date.today() else None, later) if d is not None]
+        if not wait:
+            return None
+        earliest = max(wait)
+        return fact("duration", earliest, "days", limit=longer) if a.topic == "join_in" else fact("yesno", _meets(earliest, s.limit, "days"))
     if a.topic == "join_now":
-        stored, days = _yes(F.get(key)), _notice(F)
+        stored, days, day = _yes(F.get(key)), _notice(F), _date(F.get("earliest_start_date"))
+        if day and day > date.today():
+            return fact("yesno", False)
         return fact("yesno", stored if stored is not None else None if days is None else days == 0)
     if a.topic == "start":
         day, days = _date(F.get(key)), _notice(F)

@@ -237,7 +237,7 @@ def _holds(matter: _Matter, parts: list, rule: str) -> str | None:
 
 
 # "a Bluepeak company", "any Bluepeak group company", "a Bluepeak affiliated company": the employer and whoever belongs to it.
-_OF_THE_GROUP = re.compile(r"^(?:an?|any|another|one|the) @co (?:(?:affiliated|associated|group|related|owned) )?(?:compan(?:y|ies)|affiliates?|subsidiar(?:y|ies)|entity|entities|business(?:es)?)(?= |$)")
+_OF_THE_GROUP = re.compile(r"(?:(?<=^)|(?<= ))(?:an?|any|another|one|the) @co (?:(?:affiliated|associated|group|related|owned) )?(?:compan(?:y|ies)|affiliates?|subsidiar(?:y|ies)|entity|entities|business(?:es)?)(?= |$)")
 
 
 _LONGER_NAME = re.compile(r"^(?:an?|any|the) @co ((?!affiliated|associated|group|related|owned)[a-z]+(?: (?!affiliated|associated|group|related|owned)[a-z]+)?) (?:affiliated|group) (?:compan(?:y|ies)|entity|business(?:es)?)(?= |$)")

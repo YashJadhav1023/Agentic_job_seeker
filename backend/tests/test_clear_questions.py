@@ -346,8 +346,8 @@ def test_office_question_with_a_note_or_a_lead():
 
 
 def test_sponsorship_where_the_country_is_named():
-    check([(ILESH, "Will you now or in the future require Quince & Co to sponsor you in the UK?*", YN, "Yes"), (ILESH, "Will you now or in the future require DRX to sponsor you in India?", YN, "No"), (OWEN, "Will you now or in the future require DRX to sponsor you in the UK?", YN, ASK),
-           (ILESH, "Will you require a friend to sponsor you in the UK?", YN, ASK), (ILESH, "Will you require DRX to sponsor your family in the UK?", YN, ASK)])
+    check([(ILESH, "Will you now or in the future require Quince & Co to sponsor you in the UK?*", YN, "Yes"), (ILESH, "Will you now or in the future require Veld Example to sponsor you in India?", YN, "No"), (OWEN, "Will you now or in the future require Veld Example to sponsor you in the UK?", YN, ASK),
+           (ILESH, "Will you require a friend to sponsor you in the UK?", YN, ASK), (ILESH, "Will you require Veld Example to sponsor your family in the UK?", YN, ASK)])
 
 
 NEED = "Will you now or in the future require sponsorship for employment visa status?"

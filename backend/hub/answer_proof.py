@@ -287,7 +287,7 @@ def _listed(value: str) -> list[str]:
 
 
 _SKILLS_TITLE = re.compile(r"(?!.*\b(?:learn\w*|want\w*|wish\w*|target|missing|gaps?|plan\w*|improve|future|required|needed|without|no)\b).*\b(?:skills?|technologies|tech stack)\b", re.I)
-_NO_USE = re.compile(r"\b(?:only|just|read|learn\w*|course|basics?|theor\w*|plan\w*|want\w*|wish|none|not|no|never|yet|beginner|interest\w*|colleague|team|vendor|manager|others?|training|stud(?:y|ied|ying)|exam|certif\w*|familiar|exposure|awareness|wanted|asked|required|hobby)\b", re.I)
+_NO_USE = re.compile(r"\b(?:only|just|read|learn\w*|course|basics?|theor\w*|plan\w*|want\w*|wish|none|not|no|never|yet|beginner|interest\w*|colleague|team|vendor|manager|others?|training|stud(?:y|ied|ying)|exam|certif\w*|familiar|exposure|awareness|wanted|asked|required|hobby|unfamiliar|zero|didn't|haven't|don't|isn't|aren't|won't|can't|couldn't)\b|\b0(?:\.0+)?\s*(?:yrs?|years?|months?|mos?)\b", re.I)
 _TOOL_WORK = re.compile(r"\s+(?:administration|scripting|programming|development|automation|clusters?|servers?|pipelines?|modules?)$", re.I)
 
 
@@ -1653,6 +1653,9 @@ def _check_sentence(sentence: str, data: str, job: dict, own: frozenset, theirs:
 _POINTS_BACK = re.compile(r"\W*(?:this|that|these|those|it|its|they|them|their|he|she|both|there|then|but|however|so|therefore|thus|as a result|instead|after that|since then|the (?:same|latter|former|result))\b", re.I)
 
 
+_CAVEAT_DROP = re.compile(r"\b(?:however|but|although|except|only|never|not|haven't|didn't|don't|isn't|cannot|can't|without|unless|limit\w*|not\s+yet)\b|n't\b", re.I)
+
+
 def proven_part(a, text: str, quote: str, data: str, job: dict) -> str:
     """The text without the sentences that the profile does not say, when the rest still answers the question; else ""."""
     text = qm.clean(text)
@@ -1662,10 +1665,15 @@ def proven_part(a, text: str, quote: str, data: str, job: dict) -> str:
     job = job or {}
     own, theirs = _said(data), _their_words(a, job)
     every, kept, gone = _sentences(text), [], False
+    dropped_after_kept = []
     for sentence in every:
         gone = bool(_MACHINE.search(sentence) or _PRIVATE.search(sentence) or gone and _POINTS_BACK.match(sentence) or _check_sentence(sentence, data, job, own, theirs))
         if not gone:
             kept.append(sentence)
+        elif kept:
+            dropped_after_kept.append(sentence)
+    if any(_CAVEAT_DROP.search(s) for s in dropped_after_kept):
+        return ""  # dropping a trailing caveat or negation can turn a qualified claim into an unqualified one
     if _WHY.search(q.text) and not any(_WISH.search(s) for s in kept):
         return ""  # facts without the reason do not say why
     if len(kept) == len(every) or not any(re.search(r"\bi\b", s, re.I) and not _WISH.search(s) for s in kept):
@@ -1705,7 +1713,7 @@ def own_lines(a, quote: str | None, data: str, job: dict) -> str:
         if line.kind != "prose":
             continue
         number = re.match(r"job (\d+)\b", line.label, re.I)
-        over = ends.get(number[1], "present") != "present" if number else bool(line.around) and not _is_now(line)
+        over = ends.get(number[1], "present" if int(number[1]) == 1 else "past") != "present" if number else bool(line.around) and not _is_now(line)
         for sentence in (s.strip() for t in _sentences(line.value) for s in t.split(";")):
             if not re.match(r"i\b", sentence, re.I):
                 if line.label and not _HIS_DUTIES.fullmatch(line.label) or not (first := _lex(sentence)) or not _does_first(first, 0) or first[0].raw.lower().endswith("ing"):

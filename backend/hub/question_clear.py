@@ -107,6 +107,9 @@ def _offsets(text: str) -> set[int]:
     return {(1 if m[1] == "+" else -1) * (int(m[2]) * 60 + int(m[3] or 0)) for m in _OFFSET.finditer(text)}
 
 
+_AMBIGUOUS_ZONES = frozenset(("IST", "BST", "CST", "GST"))
+
+
 def _time_zone(m, d, a, F, job):
     zone = _zone(F)
     if not zone:
@@ -118,13 +121,20 @@ def _time_zone(m, d, a, F, job):
     fits = {i: t for i, t in texts.items() if _offsets(t) <= right and not (zone.short == ("IST",) and _OTHER_IST.search(t))}
     land = locale_options._NAMES.get(qm._iso(qm.clean(F.get("country"))), [])[:1] if zone in _COUNTRY_ZONES.values() else []
     names = {qm._fold(x) for x in (*land, "Indian Standard Time" if zone.minutes == 330 else zone.name, zone.name, zone.name.replace(" Time", " Standard Time"), *zone.places)}
-    tests = (lambda t: any(f" {n} " in f" {qm._fold(t)} " for n in names), lambda t: any(re.search(rf"(?<![A-Za-z]){s}(?![A-Za-z])", t) for s in (*zone.short, zone.short[0][0] + "T" if zone.minutes < -240 else zone.short[0])),
+    shorts = tuple(s for s in (*zone.short, zone.short[0][0] + "T" if zone.minutes < -240 else zone.short[0]) if s not in _AMBIGUOUS_ZONES)
+    tests = (lambda t: any(f" {n} " in f" {qm._fold(t)} " for n in names),
+             lambda t: any(re.search(rf"(?<![A-Za-z]){s}(?![A-Za-z])", t) for s in shorts) if shorts else False,
              lambda t: not zone.summer and _offsets(t) == right)
     for test in tests:
         if hits := [i for i, t in fits.items() if test(t)]:
             return hits[0] if len(hits) == 1 else None
     # "UTC+4 to UTC+6", "APAC": wide, and still one entry only is true for him, in summer as in winter.
-    spans = {i: sorted(next(iter(_offsets(x)), 0) for x in r.groups()) for i, t in texts.items() if (r := _RANGE.search(t))}
+    spans = {}
+    for i, t in texts.items():
+        if r := _RANGE.search(t):
+            bounds = [next(iter(_offsets(x)), None) for x in r.groups()]
+            if None not in bounds:
+                spans[i] = sorted(bounds)
     hits = [i for i, (low, high) in spans.items() if low <= min(right) and max(right) <= high] or [i for i, t in texts.items() if qm._fold(t) in _region(qm._iso(qm.clean(F.get("country"))))]
     return hits[0] if len(hits) == 1 else None
 
@@ -228,9 +238,9 @@ _BOARDS = {"linkedin": "LinkedIn", "naukri": "Naukri", "naukri com": "Naukri", "
 
 
 def _which_board(m, d, a, F, job):
-    """The board this posting was found on, else the one he names for every form. A posting from a company's own site has none."""
+    """The board this posting was found on, else the one he names for every form when the source is unknown."""
     source = qm._fold(job.get("source"))
-    board = _BOARDS.get(source) or ("" if source.startswith("career") else _BOARDS.get(qm._fold(F.get("how_did_you_hear")), ""))
+    board = _BOARDS.get(source) or ("" if source else _BOARDS.get(qm._fold(F.get("how_did_you_hear")), ""))
     if not board or not d.get("options"):
         return _text(d, board)
     hits = [i for i, o in enumerate(d["options"]) if _BOARDS.get(qm._fold(o.get("text"))) == board]

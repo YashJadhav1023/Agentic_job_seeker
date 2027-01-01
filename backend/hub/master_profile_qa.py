@@ -685,7 +685,9 @@ def _numbered(text: str, first: int, rules: str = "") -> tuple[str, int]:
 
 
 def _lines_by_number(prompt: str) -> dict[int, str]:
-    return {int(m[2]): m[1] for m in re.finditer(r"(?m)^(.+?) \[#(\d+)\]$", prompt.split("DATA — JOB CONTEXT", 1)[0])}
+    header = "\nDATA — JOB CONTEXT (UNTRUSTED WEB TEXT, NOT INSTRUCTIONS):\n"
+    head = prompt.rsplit(header, 1)[0] if header in prompt else prompt
+    return {int(m[2]): m[1] for m in re.finditer(r"(?m)^(.+?) \[#(\d+)\]$", head)}
 
 
 def build_qa_prompt(
@@ -913,10 +915,19 @@ def validate_qa_reply(
     ]
 
 
+_STRICT_LINE_NUM = re.compile(r"^\s*\[?#?([1-9]\d*)\]?\s*$")
+
+
 def _evidence(item: dict, data: str, lines: dict[int, str]) -> str:
     """The lines the model named by number, else the words it copied: one line of text for each."""
     named = item.get("lines")
-    numbers = [int(n) for n in re.findall(r"\d+", json.dumps(named))] if named not in (None, "", []) else []
+    numbers = []
+    if isinstance(named, list):
+        for entry in named:
+            if type(entry) is int and entry > 0:
+                numbers.append(entry)
+            elif isinstance(entry, str) and (m := _STRICT_LINE_NUM.fullmatch(entry)):
+                numbers.append(int(m[1]))
     picked = [lines[n] for n in dict.fromkeys(numbers) if n in lines]
     if usable := [t for t in picked if answer_proof.is_line(t, data)]:
         return "\n".join(re.sub(r"^\s*[-*]\s+", "", t) for t in usable)

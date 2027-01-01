@@ -5,7 +5,7 @@ Pure functions (unit tested). career_apply re-exports every name.
 from __future__ import annotations
 
 import re
-from master_profile_facts import answer_rules, apply_master_facts
+from master_profile_facts import answer_rules, apply_master_facts, effective_stored_rules
 from screening_answers import BOOL_FIELDS, month_skill, skill_key, skill_question, skill_threshold, total_threshold, number
 
 
@@ -100,7 +100,12 @@ DEGREE_ALIASES = [
     (r"\bb\.?\s?sc\b|bachelor of science", ["B.Sc", "BSc", "Bachelor of Science"]),
     (r"\bm\.?\s?sc\b|master of science", ["M.Sc", "MSc", "Master of Science"]),
     (r"\bbca\b", ["BCA"]), (r"\bmca\b", ["MCA"]), (r"\bmba\b", ["MBA"]),
-    (r"\bb\.?\s?com\b", ["B.Com", "BCom"]), (r"diploma", ["Diploma"]),
+    (r"\bb\.?\s?com\b", ["B.Com", "BCom"]),
+    (r"\bll\.?\s?b\.?\b|bachelor of laws", ["LLB", "LL.B.", "Bachelor of Laws"]),
+    (r"\bll\.?\s?m\.?\b|master of laws", ["LLM", "LL.M.", "Master of Laws"]),
+    (r"\bj\.?\s?d\.?\b|juris doctor", ["JD", "J.D.", "Juris Doctor"]),
+    (r"\biti\b", ["ITI"]),
+    (r"diploma", ["Diploma"]),
 ]
 
 
@@ -115,10 +120,17 @@ def degree_wants(degree: str) -> list:
 
 
 def branch_of(degree: str) -> str:
-    """'B.Tech Computer Science' -> 'Computer Science'; 'Bachelor of Engineering (Computer)' -> 'Computer'."""
+    """'B.Tech Computer Science' -> 'Computer Science'; 'Bachelor of Engineering (Computer)' -> 'Computer'.
+    Returns '' when no recognized degree prefix matched, so a whole qualification name is never misreported as a major."""
     s = degree or ""
+    matched = False
     for rx, _ in DEGREE_ALIASES:
-        s = re.sub(rx, " ", s, flags=re.I)
+        updated = re.sub(rx, " ", s, flags=re.I)
+        if updated != s:
+            matched = True
+            s = updated
+    if not matched:
+        return ""
     s = re.sub(r"[()\[\],:|-]", " ", s)
     s = re.sub(r"^\s*(in|of)\b", " ", s.strip(), flags=re.I)
     return re.sub(r"\s+", " ", s).strip()
@@ -143,16 +155,25 @@ def facts(profile: dict, resume_text: str = "") -> dict:
     loc = _as_dict(a.get("location"))
     edu = a.get("education")
     edu = edu if isinstance(edu, dict) else education_from_text(edu)
-    name = (a.get("name") or "").strip()
+    _PLACEHOLDER_VALS = {
+        "your name", "you@example.com", "+91xxxxxxxxxx", "https://linkedin.com/in/your-handle",
+        "https://github.com/your-handle", "https://your-portfolio.com", "your company",
+        "your college", "you@gmail.com",
+    }
+
+    def _real(v):
+        return "" if str(v or "").strip().lower() in _PLACEHOLDER_VALS else v
+
+    name = str(_real(a.get("name")) or "").strip()
     parts = name.split()
     f = {
         "name": name, "first": parts[0] if parts else "", "last": " ".join(parts[1:]) if len(parts) > 1 else "",
-        "email": a.get("email", ""), "phone": str(a.get("phone", "")), "linkedin": a.get("linkedin", ""),
-        "github": a.get("github", ""), "portfolio": a.get("portfolio") or a.get("website", ""),
+        "email": _real(a.get("email", "")), "phone": str(_real(a.get("phone", ""))), "linkedin": _real(a.get("linkedin", "")),
+        "github": _real(a.get("github", "")), "portfolio": _real(a.get("portfolio") or a.get("website", "")),
         "city": loc.get("city") or a.get("current_location", ""),
         "state": loc.get("state", ""), "country": loc.get("country", ""), "postal_code": loc.get("postal_code", ""),
         "headline": a.get("headline", ""), "years": a.get("experience_years", ""),
-        "relocate": str(a.get("willing_to_relocate", "")), "company": exp.get("current_company", ""),
+        "relocate": str(a.get("willing_to_relocate", "")), "company": _real(exp.get("current_company", "")),
         "title": exp.get("current_title", ""), "expected_ctc": comp.get("expected_ctc_inr"),
         "current_ctc": comp.get("current_ctc_inr"), "current_fixed_ctc": comp.get("current_fixed_ctc_inr"), "min_ctc": comp.get("min_ctc_inr"),
         "notice_days": comp.get("notice_period_days"),
@@ -162,11 +183,12 @@ def facts(profile: dict, resume_text: str = "") -> dict:
         "sponsorship": a.get("requires_sponsorship"),
         "adult": a.get("at_least_18"),
         "employer_answers": a.get("employer_answers") or {},
-        "degree_level": edu.get("highest_level", ""), "degree": edu.get("degree", ""), "university": edu.get("university", ""),
+        "degree_level": edu.get("highest_level", ""), "degree": edu.get("degree", ""), "university": _real(edu.get("university", "")),
         "grad_year": edu.get("graduation_year", ""), "gpa": edu.get("gpa", ""),
         "branch": edu.get("branch") or branch_of(edu.get("degree", "")), "gender": str(a.get("gender") or "").strip(),
         "disability": str(a.get("disability") or "").strip(), "veteran": str(a.get("veteran") or "").strip(),
         "resume_path": a.get("resume_path", ""), "cover_note": (a.get("cover_note") or "").strip(),
+        "cover_note_custom": bool((a.get("cover_note") or "").strip()),
         "master_prompt": str(a.get("master_prompt") or "").strip(),
         "skills": ", ".join((profile.get("search") or {}).get("skills") or []), "resume_text": resume_text,
     }
@@ -194,7 +216,7 @@ def facts(profile: dict, resume_text: str = "") -> dict:
     apply_master_facts(f)
     # How the owner decided cases a fact alone does not settle, and what he wants done on employer sites. Missing = he is asked.
     f["answer_rules"] = answer_rules(profile)
-    stored = profile.get("answer_rules") if isinstance(profile.get("answer_rules"), dict) else {}
+    stored = effective_stored_rules(profile)
     f["past_employers"] = [*f["past_employers"], *(x for x in f.get("employers_named") or [] if x not in f["past_employers"])]
     # His own text says that he worked for no employer before, and it names no job at all: then no list is missing.
     f["worked_nowhere"] = f["answer_rules"].get("worked_at_company_before") is False and "worked_at_company_before" not in stored and not f["past_employers"] and not f.get("company")

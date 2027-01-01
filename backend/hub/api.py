@@ -919,6 +919,21 @@ def create_app() -> FastAPI:
                 opened = None if version else skills(_last_given())
                 if isinstance(mine, dict) and isinstance(saved, dict) and isinstance(opened, dict):
                     patch["screening"]["skill_years"] = _merge_edit(opened, mine, saved)  # one learned meanwhile stays
+            if isinstance(patch.get("answer_rules"), dict):
+                import master_profile_facts
+                was_untouched = not master_profile_facts.effective_stored_rules(p)
+                if was_untouched:
+                    p["answer_rules"] = {}
+                asked = set(p.get("answer_rules_asked") or ())
+                for rk, rv in patch["answer_rules"].items():
+                    if rv is None:
+                        asked.add(rk)
+                    else:
+                        asked.discard(rk)
+                if asked:
+                    p["answer_rules_asked"] = sorted(asked)
+                else:
+                    p.pop("answer_rules_asked", None)
             _merge(p, patch)
             import screening_answers
             screening_answers.merge_identical_skill_aliases(p)

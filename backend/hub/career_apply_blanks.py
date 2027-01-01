@@ -300,6 +300,12 @@ def _site(host: str) -> str:
 _ENDS_RX = re.compile(r"[/_-](?:submit|finali[sz]e)(?:application|form)?/?(?:[?\s]|$)|[\"']?\b(?:_?action|operation|event|command|intent|status|state)[\"']?\s*[=:]\s*[\"']?submit(?:ted)?\b|"
                       r"[\"']?\b(?:is_?)?(?:final_?)?submit(?:ted)?[\"']?\s*[=:]\s*[\"']?(?:true|1)\b")
 _SAVES_RX = re.compile(r"draft|auto-?_?save|validat|preview|progress|parse|check")
+_UNSAFE_SAVE_PATH_RX = re.compile(r"(?:^|[^a-z])(?:submit|finali[sz]e|send|confirm|lodge)(?:[^a-z]|$)")
+_UNSAFE_SAVE_SEG_RX = re.compile(r"(?:^|[^a-z])(?:submit|finali[sz]e|final|send|confirm|lodge|apply|complete|application)(?:[^a-z]|$)")
+_UNSAFE_SAVE_TEXT_RX = re.compile(
+    r"[\"']?\b(?:_?action|operation|event|command|intent|status|state)[\"']?\s*[=:]\s*[\"']?(?:submit(?:ted)?|apply|complete|final(?:i[sz]e)?)\b|"
+    r"[\"']?\b(?:is_?)?(?:final_?|complete_?)?(?:submit(?:ted)?|apply|complete|final)\b[\"']?\s*[=:]\s*[\"']?(?:true|1|yes)\b"
+)
 # A request without any answer of the form that still ends the application: ".../submit", ".../applications", {"action": "submit"}.
 _SUBMITS_RX = re.compile(r"\b(?:submit(?:ted)?|finali[sz]e|complete)\b|/(?:apply|applications?)/?(?:[?\s]|$)")
 
@@ -657,9 +663,47 @@ class Traffic:
                 return True
         return False
 
+    def _is_save_target(self, url: str, text: str | None, *, require_text: bool) -> bool:
+        if not self._own(url):
+            return False
+        path = urlsplit(url).path.casefold()
+        last = path.rstrip("/").rsplit("/", 1)[-1]
+        if _UNSAFE_SAVE_PATH_RX.search(path) or _UNSAFE_SAVE_SEG_RX.search(last) or _ENDS_RX.search(f"{path} "):
+            return False
+        if require_text and text is None:
+            return False
+        if text is not None and (_ENDS_RX.search(text) or _UNSAFE_SAVE_TEXT_RX.search(text)):
+            return False
+        return bool(_SAVES_RX.search(path))
+
+    def has_open_write(self, max_s: float = 45.0) -> bool:
+        """A non-noise write request to the application's own site is still open (bounded by max_s)."""
+        now = time.monotonic()
+        for r, started in list(self.open.items()):
+            try:
+                if (now - started < max_s and r is not None and not isinstance(r, str)
+                        and r.method not in ("GET", "HEAD", "OPTIONS") and self._own(r.url)):
+                    return True
+            except Exception:  # noqa: BLE001
+                continue
+        return False
+
+    def has_open_save(self, max_s: float = 25.0) -> bool:
+        """A non-noise draft/save write request to the application's own site is still open (bounded by max_s)."""
+        now = time.monotonic()
+        for r, started in list(self.open.items()):
+            try:
+                if (now - started < max_s and r is not None and not isinstance(r, str)
+                        and r.method not in ("GET", "HEAD", "OPTIONS")
+                        and self._is_save_target(r.url, self._text(r), require_text=False)):
+                    return True
+            except Exception:  # noqa: BLE001
+                continue
+        return False
+
     def only_saved(self) -> bool:
-        """Every write since the press was answered and only saved the open form: its own path says so (draft, autosave,
-        validate) and nothing in it says "submit"; or the site refused it."""
+        """Every write since the press only saved the open form: its own path says so (draft, autosave,
+        validate) and nothing in it says submit/apply/complete/final; or the site refused it / cut the save connection."""
         if not self.on or self.writes is None or self.sockets or len(self.ctx.pages) > self.pages:
             return False
         for r in self.writes:
@@ -667,9 +711,12 @@ class Traffic:
                 reply = self._reply(r)
                 if reply in _REFUSED_STATUS:
                     continue
-                path, text = urlsplit(r.url).path.casefold(), self._text(r)
-                if (text is None or not reply or not 200 <= reply < 300 or not self._own(r.url) or not _SAVES_RX.search(path)
-                        or _ENDS_RX.search(f"{path} ") or _ENDS_RX.search(text) or re.search(r"\b(?:submit|finali[sz]e)", path)):
+                text = self._text(r)
+                if not self._is_save_target(r.url, text, require_text=True):
+                    return False
+                if reply == 0 or (reply is not None and reply >= 400):
+                    continue
+                if not reply or not 200 <= reply < 300:
                     return False
             except Exception:  # noqa: BLE001
                 return False

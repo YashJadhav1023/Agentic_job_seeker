@@ -2238,6 +2238,28 @@ def enqueue(profile: dict, ids: list[int], dry: bool, fresh_preview: bool = Fals
                 if not career_open:
                     reason = "The career application daily cap has been reached."
             if reason:
+                if by_owner and not dry:
+                    rc = ("daily_cap" if hit_daily_cap and "daily application limit" in reason
+                          else "career_cap" if "career application daily cap" in reason
+                          else "run_limit")
+                    existing = db.execute(
+                        "SELECT state,by_owner,dry_run,result FROM application_tasks WHERE job_id=? ORDER BY id DESC LIMIT 1",
+                        (jid,),
+                    ).fetchone()
+                    already_waiting = bool(
+                        existing and existing["state"] == "cancelled" and existing["by_owner"] and not existing["dry_run"]
+                        and '"continue": true' in (existing["result"] or "")
+                    )
+                    if not already_waiting:
+                        now = core.now_iso()
+                        db.execute(
+                            "INSERT INTO application_tasks(batch_id,job_id,method,target_url,dry_run,state,previous_status,"
+                            "created_at,updated_at,by_owner,result) VALUES(?,?,?,?,0,'cancelled',?,?,?,1,?)",
+                            (uuid.uuid4().hex, jid, chosen["application_method"], chosen["target_url"],
+                             job.get("status") or "new", now, now,
+                             json.dumps({"status": "cancelled", "reason_code": rc, "submission_attempted": False,
+                                         "submission_confirmed": False, "continue": True, "reason": reason})),
+                        )
                 skipped.append({"job_id": jid, "reason": reason, "application_method": chosen["application_method"]})
                 continue
             if chosen["application_method"] == "career":
@@ -2693,6 +2715,23 @@ class BrowserExecutor:
             pass  # leftover browser processes are stopped with the launcher's process tree
         self.context = self.playwright = self.method = None
 
+    def _context_alive(self) -> bool:
+        if self.context is None:
+            return False
+        new_page = getattr(self.context, "new_page", None)
+        if not callable(new_page):
+            return True
+        try:
+            probe = new_page()
+        except Exception:  # noqa: BLE001 - dead browser context must be replaced
+            return False
+        if hasattr(probe, "close"):
+            try:
+                probe.close()
+            except Exception:  # noqa: BLE001 - closing a probe tab must not discard a live context
+                pass
+        return True
+
     def __call__(self, job: dict, method: str, dry: bool) -> dict:
         import attention
         import ats_preflight
@@ -2727,11 +2766,15 @@ class BrowserExecutor:
             if not signed_in:
                 return {"status": "login", "reason": f"Link or refresh your {method.title()} account, then retry this posting.",
                         "filled": 0, "submission_attempted": False, "submission_confirmed": False}
-        if self.context is None or self.method != method:
+        if self.context is None or self.method != method or not self._context_alive():
             report_stage(job, "browser_start")
             if self.context is not None:
-                self.context.close()
+                try:
+                    self.context.close()
+                except Exception:  # noqa: BLE001 - a dead context is dropped anyway
+                    pass
                 self.context = None
+                self.method = None
             if self.playwright is None:
                 from playwright.sync_api import sync_playwright
                 self.playwright = sync_playwright().start()
@@ -3172,7 +3215,10 @@ def run(task_id: str, *, profile: dict | None = None, execute=None, emit=print, 
                                         "UPDATE application_tasks SET state='cancelled',updated_at=? WHERE id=? AND state='running'",
                                         (core.now_iso(), task["id"]),
                                     )
-                                    result = {"status": "cancelled", "reason": "The daily application cap has been reached."}
+                                    result = {"status": "cancelled", "reason_code": "daily_cap",
+                                              "submission_attempted": False, "submission_confirmed": False,
+                                              "continue": bool(task.get("by_owner")),
+                                              "reason": "The daily application cap has been reached."}
                     except (TimeoutError, sqlite3.OperationalError):  # another process holds it: this job waits, the others go on
                         result = {"status": "cancelled", "reason_code": "limit_check_busy", "submission_attempted": False,
                                   "submission_confirmed": False, "continue": bool(task.get("by_owner")),
@@ -3195,14 +3241,17 @@ def run(task_id: str, *, profile: dict | None = None, execute=None, emit=print, 
             if result is None and phone_only:
                 result = naukri_routes.handoff(task["target_url"], naukri_routes.PAUSED)
             if result is None and not employer_link and task["method"] in ("linkedin", "naukri") and autopilot.platform_blocked(task["method"]):
-                result = {"status": "cancelled", "reason": "Platform on cooldown", "submission_attempted": False}
+                result = {"status": "cancelled", "reason_code": "platform_cooldown",
+                          "reason": "Platform on cooldown", "submission_attempted": False,
+                          "submission_confirmed": False, "continue": bool(task.get("by_owner"))}
             if result is None and not employer_link and signed_in.get(task["method"]) is False:
                 result = {"status": "login", "reason_code": "login_expired", "filled": 0,
                           "reason": f"Your {task['method'].title()} sign-in has expired. Sign in again from the app, then retry this posting.",
                           "submission_attempted": False, "submission_confirmed": False}
             if result is None and browser_failures >= 2:
                 result = {"status": "cancelled", "reason_code": "browser_down", "submission_attempted": False,
-                          "submission_confirmed": False, "reason": "The server's browser does not start, so this job was not opened. "
+                          "submission_confirmed": False, "continue": bool(task.get("by_owner")),
+                          "reason": "The server's browser does not start, so this job was not opened. "
                           "Nothing was sent; it stays in line for the next run."}
             if result is None:
                 _emit_progress(emit, task["id"], task["job_id"], task["method"], state="running")
@@ -3226,7 +3275,9 @@ def run(task_id: str, *, profile: dict | None = None, execute=None, emit=print, 
                                             "UPDATE application_tasks SET state='cancelled',updated_at=? WHERE id=? AND state='running'",
                                             (core.now_iso(), task["id"]),
                                         )
-                                    result = {"status": "cancelled", "reason": "Career application cap reached.", "submission_attempted": False}
+                                    result = {"status": "cancelled", "reason_code": "career_cap",
+                                              "reason": "Career application cap reached.", "submission_attempted": False,
+                                              "submission_confirmed": False, "continue": bool(task.get("by_owner"))}
                                 else:
                                     native_started += 1
                     if result is None and employer_link:

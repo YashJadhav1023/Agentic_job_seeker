@@ -733,8 +733,6 @@ def mark_submitted(job_id: int, *, url: str = "", task_id: int | None = None) ->
             return {"ok": True, "already_applied": True,
                     "task_id": done["id"] if done else task["id"] if task else None,
                     "state": done["state"] if done else job["status"]}
-        if any(t["state"] in ("queued", "running") for t in live):
-            raise ValueError("An application attempt for this job is still active")
         try:
             old = json.loads(task["result"] or "{}") if task else {}
         except ValueError:
@@ -749,12 +747,34 @@ def mark_submitted(job_id: int, *, url: str = "", task_id: int | None = None) ->
                 valid.add(dry)
             if task_id not in valid:
                 raise ValueError("task_id does not match this job's current task")
+        now = core.now_iso()
+        active_task = next((t for t in live if t["state"] in ("queued", "running")), None)
+        if active_task:
+            if active_task["state"] == "running":
+                target = _posting_url(active_task["target_url"], job["apply_url"], job["url"])
+                if not target:
+                    raise ValueError("Job has no valid posting URL")
+            import review_inbox
+            if not review_inbox._decide(db, job_id, "mark_applied", now):
+                raise ValueError(review_inbox.BEING_SENT)
+            if active_task["state"] == "running":
+                # Keep the running task row intact so its worker exits cleanly on owner_decided
+                # without overwriting form_unconfirmed on the job row.
+                db.execute("UPDATE jobs SET status='form_unconfirmed' WHERE id=?", (job_id,))
+                career_apply.record(
+                    {**dict(job), "board_url": job["url"], "url": target},
+                    {"status": "unconfirmed", "submission_attempted": True, "submission_confirmed": False,
+                     "reason": "Submitted by owner in WebView Copilot — waiting for email confirmation."},
+                    False,
+                    platform="career",
+                    db=db,
+                )
+                return {"ok": True, "task_id": active_task["id"], "state": "form_unconfirmed"}
         if task and task["state"] == "form_unconfirmed" and old.get("copilot"):
             return {"ok": True, "task_id": task["id"], "state": "form_unconfirmed"}
         target = _posting_url(task["target_url"] if task else "", job["apply_url"], job["url"])
         if not target:
             raise ValueError("Job has no valid posting URL")
-        now = core.now_iso()
         result_obj = {
             **old,
             "status": "unconfirmed",

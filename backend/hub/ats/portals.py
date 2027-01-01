@@ -85,6 +85,20 @@ def detect(parsed) -> str | None:
     return next((name for name, pattern in HOSTS.items() if pattern.fullmatch(host)), None)
 
 
+_LOCALE_RX = re.compile(r"[a-z]{2}(?:[_-][A-Za-z]{2})?")
+_AFTER_LOCALE = {"rippling": (2, "jobs"), "teamtailor": (1, "jobs"), "recruitee": (1, "o"), "breezy": (1, "p")}
+
+
+def _without_locale(kind: str, segments: list[str]) -> list[str]:
+    """The same posting with or without a language in its address."""
+    if kind == "recruitee" and len(segments) > 2 and segments[0].lower() == "l" and _LOCALE_RX.fullmatch(segments[1]):
+        return segments[2:]
+    place, word = _AFTER_LOCALE.get(kind, (0, ""))
+    if word and len(segments) > place and segments[place].lower() == word and _LOCALE_RX.fullmatch(segments[0]):
+        return segments[1:]
+    return segments
+
+
 def identity(kind: str, url: str) -> tuple[str, str] | None:
     """Tenant and requisition from the public posting, never inferred from a job title."""
     u = urlsplit(url)
@@ -94,6 +108,7 @@ def identity(kind: str, url: str) -> tuple[str, str] | None:
     if any(part in {".", ".."} or "/" in part or "\\" in part for part in segments):
         return None
     host = (u.hostname or "").lower().rstrip(".")
+    segments = _without_locale(kind, segments)
     if kind == "avature":
         # Locale may be added on redirect. The employer, career site and requisition must stay the same.
         if segments and re.fullmatch(r"[a-z]{2}[_-][a-z]{2}", segments[0], re.I):
@@ -171,6 +186,8 @@ def identity(kind: str, url: str) -> tuple[str, str] | None:
     if kind == "recruitee" and len(segments) >= 2 and segments[0].lower() == "o" and segments[1]:
         return host, segments[1].lower()
     if kind == "breezy" and len(segments) >= 2 and segments[0].lower() == "p":
+        if (job := re.match(r"([0-9a-f]{8,})(?:-|$)", segments[1], re.I)):  # the words after the number are only its title
+            return host, job[1].lower()
         if re.fullmatch(r"[A-Za-z0-9_-]{4,64}", segments[1]):
             return host, segments[1].lower()
     if kind == "jazzhr" and len(segments) >= 2 and segments[0].lower() == "apply":

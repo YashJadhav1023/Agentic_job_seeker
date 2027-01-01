@@ -22,6 +22,10 @@ def _whole_words(parts: str) -> str:
     return re.sub(r"\(([^()]*)\)", r"(?:^|[^\\p{L}])(?:\1)(?![\\p{L}])", parts)
 
 
+# Whole words for Yes and No, in the languages forms come in. Read by the page reader and by ats/onepage.py.
+YES_NO_JS = r"""  const YES = /^(?:yes|ja|oui|s[i\u00ed\u00ec]|sim|tak|evet|\u306f\u3044|\u662f|\uc608|\u0939\u093e\u0901)(?![\p{L}\p{N}])/iu, NO = /^(?:no|nein|non|n\u00e3o|nao|nee|nej|nie|hay\u0131r|\u3044\u3044\u3048|\u5426|\uc544\ub2c8\uc694|\u0928\u0939\u0940\u0902)(?![\p{L}\p{N}])/iu;
+"""
+
 _ELSEWHERE = json.dumps("|".join(_whole_words(x) for x in HEADINGS_OF_OTHERS.values()))
 
 # ---------------------------------------------------------------- text and visibility
@@ -1405,7 +1409,7 @@ _SCAN = r"""
           }
         }
       }
-      if (el.tagName === 'SELECT') { d.options = [...el.options].map(optionOf); if (el.multiple) d.multi = true; }
+      if (el.tagName === 'SELECT') { d.options = [...el.options].map(optionOf); if (el.multiple) { d.multi = true; d.selected = [...el.selectedOptions].map(o => o.index); } }
       if (type === 'file') { d.accept = el.accept || ''; d.uploaded = !!el.files?.length; d.linkedin_resume = el.hasAttribute('data-ajs-li-resume');
         d.resume_done = el.hasAttribute('data-ajs-resume-done');
         const fg = fileGroup(el); if (fg?.getAttribute('aria-required') === 'true') c.group = fg; }
@@ -1501,8 +1505,7 @@ _SCAN = r"""
     add(c);
   }
   // Tier 2: a question answered by pressing one of its buttons: Yes and No in any order and letter case, with or without a third choice.
-  const YES = /^(?:yes|ja|oui|s[i\u00ed\u00ec]|sim|tak|evet|\u306f\u3044|\u662f|\uc608|\u0939\u093e\u0901)(?![\p{L}\p{N}])/iu, NO = /^(?:no|nein|non|n\u00e3o|nao|nee|nej|nie|hay\u0131r|\u3044\u3044\u3048|\u5426|\uc544\ub2c8\uc694|\u0928\u0939\u0940\u0902)(?![\p{L}\p{N}])/iu;
-  const YES_START = new RegExp(YES.source.replace(/\(\?!.*$/, ''), 'iu');
+""" + YES_NO_JS + r"""  const YES_START = new RegExp(YES.source.replace(/\(\?!.*$/, ''), 'iu');
   const presses = e => e.tagName === 'BUTTON' || e.getAttribute('role') === 'button' || e.hasAttribute('onclick') || getComputedStyle(e).cursor === 'pointer';
   const pressAt = x => presses(x) ? x : [...x.children].length === 1 && presses(x.children[0]) ? x.children[0] : null;
   const seenYN = new Set();

@@ -10,26 +10,34 @@ Ashby parts; BambooHR is not ported). Answers come from decide().
 """
 from __future__ import annotations
 
+import json
 import re
 
 import question_meaning as qm
 from career_apply_decide import decide
+from page_reader_js import YES_NO_JS
 
 from ats import kit
+from ats.greenhouse import _press_combo_enter
 
+# Each suggestion a person sees is tagged with its number, so the one read is the one clicked.
 LEVER_OPTIONS_JS = r"""() => [...document.querySelectorAll('.dropdown-results .dropdown-location')]
-  .filter(x => x.offsetWidth || x.offsetHeight).map(x => x.innerText.trim())"""
+  .filter(x => { x.removeAttribute('data-ajs-lv'); return (x.offsetWidth || x.offsetHeight) && getComputedStyle(x).visibility !== 'hidden'; })
+  .map((x, i) => { x.setAttribute('data-ajs-lv', i); return x.innerText.trim(); })"""
 
 ASHBY_YESNO_JS = r"""() => {
-  """ + kit.IS_REQ_JS.strip("\n") + r"""
+  """ + kit.IS_REQ_JS.strip("\n") + "\n" + YES_NO_JS + r"""
+  const whole = (rx, t) => rx.test(t) && !t.replace(rx, '').replace(/[\s.!*\u2731]/g, '');
   const vis = e => !!(e.offsetWidth || e.offsetHeight || e.getClientRects().length);
   const txt = n => ((n && (n.innerText || n.textContent)) || '').replace(/\s+/g, ' ').trim();
   const out = [];
-  for (const yes of document.querySelectorAll('button')) {
-    if (!vis(yes) || txt(yes) !== 'Yes' || yes.closest('[data-ajs-skip]')) continue;
-    const box = yes.parentElement;
-    const btns = [...box.querySelectorAll(':scope > button')];
-    if (btns.length !== 2 || txt(btns[1]) !== 'No' || btns[0] !== yes) continue;
+  for (const first of document.querySelectorAll('button')) {
+    if (!vis(first) || first.closest('[data-ajs-skip]')) continue;
+    const box = first.parentElement;
+    const pair = [...box.querySelectorAll(':scope > button')];
+    if (pair.length !== 2 || pair[0] !== first) continue;
+    const btns = [YES, NO].map(rx => pair.find(b => whole(rx, txt(b))));  // always [yes, no], however they stand
+    if (!btns[0] || !btns[1]) continue;
     const entry = box.closest('[class*=fieldEntry], [class*=field-entry], fieldset') || box.parentElement;
     const lab = entry && entry.querySelector('label, legend');
     const k = 'y' + Math.random().toString(36).slice(2, 10);
@@ -64,6 +72,16 @@ def _lever_location(scope, F: dict, job: dict) -> list:
     loc = loc.first
     selected = scope.locator("#selected-location")
     picked = lambda: bool(selected.count() and selected.first.input_value())  # noqa: E731
+
+    def holds(place: str) -> bool:
+        """The location the form will send is the one chosen, not merely some location."""
+        if not picked():
+            return False
+        try:
+            name = json.loads(selected.first.input_value()).get("name")
+        except (ValueError, AttributeError):
+            name = None
+        return str(name or loc.input_value()).strip().casefold() == place.strip().casefold()
     label = "Current location"
     w = next((x for x in kit.widgets(scope, "#location-input")), None)
     required = bool(w and w["required"])
@@ -87,15 +105,15 @@ def _lever_location(scope, F: dict, job: dict) -> list:
             pick = _searched(opts, str(value).strip(), F, True)
             idx = opts.index(pick) if pick is not None else None
             if idx is not None:
-                scope.locator(".dropdown-results .dropdown-location").nth(idx).click(timeout=4000)
+                scope.locator(f'.dropdown-results [data-ajs-lv="{idx}"]').first.click(timeout=4000)
                 kit.pause(scope, 300)
                 if not picked():  # Lever's keyboard path (log-apply): ArrowDown to the suggestion, Enter
                     kb = kit.keyboard(scope)
                     for _ in range(idx + 1):
                         kb.press("ArrowDown")
-                    kb.press("Enter")
+                    _press_combo_enter(scope, loc)
                     kit.pause(scope, 500)
-            ok = picked()
+                ok = holds(pick)
         except Exception:  # noqa: BLE001
             ok = False
     kit.mark(loc)

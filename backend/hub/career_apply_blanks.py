@@ -17,6 +17,8 @@ import re
 import time
 from urllib.parse import unquote_plus, urlsplit
 
+from career_apply_js import ONE_OF_JS
+
 SKIP_ATTR = "data-ajs-skip"          # ats.kit: an adapter handled this control
 REQUIRED_ATTR = "data-ajs-required"  # the site refused a Submit because of this control: required, marked or not
 MAX_REFUSALS = 2   # corrected and submitted again at most this often, each time only after a proven refusal
@@ -79,7 +81,7 @@ HELD_JS = r"""
 _SHOW_JS = """([attr, hide]) => { const from = hide ? attr + '-aside' : attr, to = hide ? attr : attr + '-aside';
   document.querySelectorAll('[' + from + ']').forEach(e => { e.removeAttribute(from); e.setAttribute(to, '1'); }); }"""
 
-_LOOK_JS = "(ids) => {" + HELD_JS + r"""
+_LOOK_JS = "(ids) => {" + HELD_JS + ONE_OF_JS + r"""
   const bad = /\b(?:required|invalid|error|missing|must|cannot|can't|not valid|please|enter|select|choose|provide|complete|fill|incorrect|wrong|too (?:short|long)|pflichtfeld|erforderlich|ungültig|obligatoire|requis|invalide|obligatorio|requerido|obrigat[oó]rio|obbligatorio|verplicht|påkrevd|wymagane|必須|必填|필수)/i;
   const out = {};
   for (const id of ids) {
@@ -102,7 +104,9 @@ _LOOK_JS = "(ids) => {" + HELD_JS + r"""
     add(box);
     // An error line put right after the field, in a form without a box per field.
     for (let s = (group || e).nextElementSibling; s && !s.matches('input,select,textarea,button,label,fieldset') && !s.querySelector('input,select,textarea,button'); s = s.nextElementSibling) add(s);
-    out[id] = {held: held(e), invalid: e.getAttribute('aria-invalid') === 'true' || !!(group && group.getAttribute('aria-invalid') === 'true'),
+    const box_ = e.type === 'checkbox';
+    out[id] = {own: box_ && (e.required || e.getAttribute('aria-required') === 'true' || /[*\u2731]\s*$/.test((e.labels?.[0]?.innerText || '').trim())),
+      one_of: box_ && oneOfMany(e), held: held(e), invalid: e.getAttribute('aria-invalid') === 'true' || !!(group && group.getAttribute('aria-invalid') === 'true'),
       native: e.validity?.valid === false && !!e.form && !e.form.noValidate, said: [...new Set(said)].filter(x => x.length <= 300 && (bad.test(x) || errors.has(x)))};
   }
   return out;
@@ -143,12 +147,24 @@ def look(scope, strict: bool = False) -> list[dict]:
         if strict:
             raise
         return []
+    return settle(descs, seen)
+
+
+def _stands_alone(d: dict) -> bool:
+    """A box required on its own: no other box's tick answers for it."""
+    return bool(d.get("own_required") and not d.get("one_of"))
+
+
+def settle(descs: list[dict], seen: dict | None = None) -> list[dict]:
+    seen = seen or {}
     ticked = {d["group"] for d in descs if d.get("kind") == "checkbox" and d.get("group") and d.get("checked")}
     for d in descs:
         got = seen.get(d.get("i") or "") or {}
         state = got.get("held")
+        if d.get("kind") == "checkbox":
+            d.update(own_required=got.get("own", d.get("own_required")), one_of=got.get("one_of", d.get("one_of")))
         if d.get("kind") in ("radio", "checkbox"):
-            state = bool(d.get("checked") or d.get("group") in ticked or state is True)
+            state = bool(d.get("checked") or d.get("group") in ticked and not _stands_alone(d) or state is True)
         elif d.get("chooser"):
             state = bool(d.get("uploaded") or d.get("resume_done"))
         elif d.get("kind") == "file":
@@ -171,7 +187,7 @@ def gaps(scope, *, files: bool = True, uploads: dict | None = None, strict: bool
             continue
         if d.get("kind") == "file" and (not files or (uploads or {}).get(_slot(d), {}).get("ok")):
             continue
-        if d.get("kind") == "checkbox" and d.get("group"):
+        if d.get("kind") == "checkbox" and d.get("group") and not _stands_alone(d):
             if d["group"] in groups:
                 continue
             groups.add(d["group"])

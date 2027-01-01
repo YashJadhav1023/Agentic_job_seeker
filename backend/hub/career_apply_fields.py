@@ -323,8 +323,11 @@ SCREENING_RULES = [
 
 DEMOGRAPHIC_RX = re.compile(r"gender|\bsex\b|\brace\b|racial|ethnic|veteran|disabilit|sexual orientation|pronoun|religio|caste|marital|"
                             r"date of birth|\bdob\b|\bage\b|nationality|citizenship status|transgender", re.I)
-DECLINE_RX = re.compile(r"decline|prefer not|do not wish|don'?t wish|not (wish|want) to|rather not|choose not|not to (say|answer|disclose|identify)|"
-                        r"no response|not specified|undisclosed", re.I)
+# A refusal to tell something about oneself. "I do not wish to relocate" and "I decline night shifts" are answers, not refusals.
+_TELL = r"(?:say|answer|disclose|identify|self[- ]?identify|specify|state|share|provide|respond|reply|report|tell)\b"
+DECLINE_RX = re.compile(
+    r"(?:\bdeclin(?:e|es|ed)|\bprefer not|\b(?:do not|don['’]?t) (?:wish|want)|\bnot (?:wish|want)|\brather not|\b(?:choose|chose) not)(?:[ -]to)?[ -]" + _TELL
+    + r"|\bnot to " + _TELL + r"|(?:\bdecline[ds]?|\bprefer not(?: to)?|\brather not)\W*$|\bno response\b|\bnot specified\b|\bundisclosed\b", re.I)
 MARKETING_RX = re.compile(r"newsletter|marketing|promotion|subscribe|sms|text messages|talent (community|network|pool)|"
                           r"future (opportunit|roles|openings|positions)|job alerts?|keep me (posted|updated)|stay in touch|updates|"
                           r"follow (?:this |the )?company|follow[-_ ]company", re.I)

@@ -26,9 +26,11 @@ PARSER_SLOT_RX = re.compile(r"auto-?\s?fill|\bpars|\bimport|pre-?fill|quick appl
 
 MIME = {".pdf": "application/pdf", ".doc": "application/msword", ".rtf": "application/rtf", ".txt": "text/plain",
         ".docx": "application/vnd.openxmlformats-officedocument.wordprocessingml.document"}
-_SIZE = r"(\d+(?:[.,]\d+)?)\s*(kb|mb)\b"
-_SIZE_RX = re.compile(r"(?:max(?:imum)?|up to|less than|under|below|(?:larger|bigger|more) than|exceed|limit)[^\d\n]{0,30}" + _SIZE
-                      + r"|" + _SIZE + r"\s*(?:max|limit|or (?:less|smaller))", re.I)
+# Kilo and mega in the ways pages write them; "Mo" and "Ko" are French, a lowercase "mo" is a month.
+_SIZE = r"(?<![\d.,])(\d{1,3}(?:[ \u00a0\u202f]\d{3})+(?:[.,]\d+)?|\d+(?:[.,]\d+)*)\s*((?:ki|mi|k|m)b|(?-i:Ko|KO|ko|Mo|MO))\b"
+_SIZE_RX = re.compile(r"(?:max|m[aá]x|massimo|up to|less than|under|below|(?:larger|bigger|more) than|exceed|limit|bis zu|höchstens|hasta|jusqu['’]à|até|fino a)"
+                      r"[^\d\n]{0,30}?" + _SIZE + r"|" + _SIZE + r"\s*(?:max|limit|or (?:less|smaller)|per file|each)", re.I)
+_TYPE_ALIASES = {".pdf": ("application/x-pdf",), ".rtf": ("text/rtf",)}
 _TELEMETRY_RX = re.compile(r"datadog|sentry|segment\.|hotjar|fullstory|clarity\.ms|newrelic|nr-data|logrocket|google-analytics|googletagmanager|doubleclick|"
                            r"facebook|bing\.|mixpanel|amplitude|/(?:collect|beacon|telemetry|analytics|rum|metrics)\b", re.I)
 
@@ -41,7 +43,8 @@ def type_problem(accept: str, suffix: str) -> str:
         return f"the form accepts only {', '.join(tokens)[:120]} files and the saved file is {suffix}"
     if not tokens or suffix not in MIME or not all(re.fullmatch(r"\.\w+|[\w-]+/[\w.+*-]+", t) for t in tokens):
         return ""
-    if any(suffix[1:] in t or t in (MIME[suffix], MIME[suffix].split("/")[0] + "/*", "*/*") for t in tokens):
+    exact = (suffix, MIME[suffix], MIME[suffix].split("/")[0] + "/*", "*/*", *_TYPE_ALIASES.get(suffix, ()))
+    if any(t in exact for t in tokens):
         return ""
     return f"the form accepts only {', '.join(tokens)[:120]} files and the saved file is {suffix}"
 
@@ -51,7 +54,14 @@ def size_limit(text: str) -> float | None:
     if not m:
         return None
     number, unit = (m[1], m[2]) if m[1] else (m[3], m[4])
-    return float(number.replace(",", ".")) * (1024 if unit.lower() == "kb" else 1048576)
+    kilo = unit.lower().startswith("k")
+    number = re.sub(r"\s", "", number)
+    marks = re.findall(r"[.,]", number)
+    if len(set(marks)) == 2:  # "1,234.5": the last mark is the decimal one
+        number = number.replace(marks[0], "").replace(",", ".")
+    elif len(marks) > 1 or kilo and re.fullmatch(r"\d{1,3}[.,]\d{3}", number):  # "1,024 KB"; "1,024 MB" stays the smaller reading
+        number = re.sub(r"[.,]", "", number)
+    return float(number.replace(",", ".")) * (1024 if kilo else 1048576)
 
 
 def file_problem(path: str, accept: str = "", text: str = "") -> str:
@@ -578,6 +588,8 @@ def _is_lost(new: dict, act: str, val, shown: str | None = None, now: str | None
             return not (parts[0] == _unspaced(val) and all(x in places for x in parts))
         # Only spaces or punctuation differ. In a number a point or comma can change the amount, so there it counts.
         return not (_unspaced(value) == _unspaced(val) and not re.search(r"\d[.,]\d", f"{value} {val}"))
+    if act == "select" and new.get("multi") and new.get("tag") == "select":
+        return sorted(new.get("selected") or []) != sorted(val if isinstance(val, list) else [val])
     if act == "select":
         options = new.get("options") or []
         if new.get("tag") != "select" and new.get("role") != "listbox" and new.get("widget") != "popup_list" or not isinstance(val, int) or val >= len(options):

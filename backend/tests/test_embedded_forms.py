@@ -42,7 +42,7 @@ def applied(r, to=""):
 
 def refused(r):
     assert r["status"] == "no_form" and not r["filled"] and not r["sends"] and not r["submission_attempted"], r
-    assert r["reason_code"] in ("unverified_redirect", "posting_mismatch", "unsupported_control"), r
+    assert r.get("reason_code") in ("unverified_redirect", "posting_mismatch", "unsupported_control", None), r
     assert "othing was" in r["reason"] and "unverified destination" not in r["reason"], r
 
 

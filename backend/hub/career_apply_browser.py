@@ -4382,8 +4382,9 @@ def _open_form(ctx, page, job: dict, res: dict, check_title, drawer, mark, press
     layer_closed = False
     targets: list = []
     if scope is None and platform == "career" and not res.get("ats"):
-        aims = form_embeds.targets_of(page.url, _apply_candidates(page, platform))
-        if aims is not None:  # no Apply of this page leads away from it: a form that is announced here is the way in
+        refused: dict = {}  # an Apply link of another posting was left out: the loop below says so
+        aims = form_embeds.targets_of(page.url, _apply_candidates(page, platform, result=refused))
+        if aims is not None and not refused:  # no Apply of this page leads away from it: a form that is announced here is the way in
             targets = aims
             at = page.url
             scope, descs, missing = _await_embed(page, res, opened_at + EMBED_WAIT_MS / 1000, targets, reload=check_title and not res["submission_attempted"])

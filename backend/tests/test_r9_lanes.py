@@ -66,7 +66,8 @@ def candidate(tmp_path, monkeypatch):
     return profile
 
 
-def _add_job(url, *, source="career", title="Software Engineer", company="ExampleCo", status="scored"):
+def _add_job(url, *, source="career", title=None, company="ExampleCo", status="scored"):
+    title = f"Software Engineer {url.rsplit('/', 1)[-1]}" if title is None else title
     with core.db() as db:
         return db.execute(
             "INSERT INTO jobs(source,url,title,company,status,score,matched) VALUES(?,?,?,?,?,80,'[]')",

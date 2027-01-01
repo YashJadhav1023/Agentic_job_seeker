@@ -82,7 +82,7 @@ NOT_FINAL_RX = re.compile(r"\b(?:save (?:as )?(?:a )?draft|draft|for later|save 
                           r"verification|security code|resend|cookies?)\b|entwurf|abbrechen|brouillon|annuler|borrador|cancelar|rascunho|bozza|annulla|concept|annuleren", re.I)
 # The visible words of an Apply control that opens a posting's application (career sites only).
 _NOT_ADVANCE_RX = re.compile(
-    r"^(?:save|save for later|save (?:and|&) (?:continue|finish) later|save progress|continue later|zwischenspeichern|später fortsetzen|back|previous|zurück)\W*$",
+    r"^(?:save|save for later|save (?:and|&) (?:continue|finish) later|save progress|continue later|zwischenspeichern|später fortsetzen|back|previous|zurück|tallenna|保存|सहेजें)\W*$",
     re.I,
 )
 _RESUME_DRAFT_APPLY_RX = re.compile(r"^(?:continue|resume|view)(?: (?:your|my|the))? draft\W*$", re.I)
@@ -7088,7 +7088,9 @@ def apply_one(ctx, job: dict, F: dict, dry: bool, ask=None, shot_dir: Path = SHO
                             res.update(status="unresolved", reason_code="session_expired", site_message=line,
                                        reason=f'The site said: "{line}". Nothing was sent.')
                             return res
-                        if (saved and step not in save_retried and not _stop_requested()
+                        if (saved and not prior_attempt and step not in save_retried and not _stop_requested()
+                                and _FAILED_RX.search(new_after)
+                                and all((code := traffic._reply(r)) == 0 or code in range(500, 600) for r in traffic.writes)
                                 and any(not b["disabled"] and _nav_kind(b, platform, kind) == "next" for b in _buttons(sc2))):
                             save_retried.add(step)
                             advanced.discard(signature)

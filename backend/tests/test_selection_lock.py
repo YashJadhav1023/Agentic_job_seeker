@@ -169,7 +169,7 @@ def test_two_selections_at_the_same_moment_queue_every_vacancy_once(roomy):
     left += [add_job(greenhouse(n), title=f"G {n}", company="Beta") for n in range(20)]
     right = left[:10] + [add_job(f"https://www.naukri.com/job-listings-role-{n}", title=f"Role {n}", company="ACME", location="Pune")
                          for n in range(10, 20)]
-    right += left[20:30] + [add_job(linkedin(500 + n), title="Other name", company="Board",
+    right += left[20:30] + [add_job(linkedin(500 + n), title=f"Other name {n}", company="Board",
                                     apply_url=greenhouse(n, "job-boards.greenhouse.io")) for n in range(10, 20)]
     real, together, out = sa._used_today, threading.Barrier(2, timeout=60), {}
 

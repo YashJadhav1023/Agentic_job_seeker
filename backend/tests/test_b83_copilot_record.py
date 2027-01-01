@@ -68,13 +68,28 @@ def test_login_or_redirect_url_is_never_recorded(records, gate):
     assert _tasks(jid)[0]["target_url"] == POSTING and records == [POSTING]
 
 
-@pytest.mark.parametrize(("state", "offset"), [("queued", 0), ("running", 0), ("needs_review", 999)])
-def test_active_or_mismatched_task_is_rejected_without_writes(records, state, offset):
+@pytest.mark.parametrize(("state", "stage", "offset"), [
+    ("running", '{"stage":"confirmation","attempted":true}', 0),
+    ("running", '{"stage":"apply_click","attempted":true}', 0),
+    ("needs_review", "", 999),
+])
+def test_sending_or_mismatched_task_is_rejected_without_writes(records, state, stage, offset):
     jid, tid = _seed(state)
+    if stage:
+        _sql("UPDATE application_tasks SET stage=? WHERE id=?", stage, tid)
     before = _tasks(jid)
     with pytest.raises(ValueError):
         copilot.mark_submitted(jid, task_id=tid + offset)
     assert _tasks(jid) == before and records == []
+
+
+def test_queued_task_is_cancelled_when_owner_marks_submitted(records):
+    jid, tid = _seed("queued")
+    res = copilot.mark_submitted(jid, task_id=tid)
+    assert res == {"ok": True, "task_id": tid, "state": "form_unconfirmed"}
+    assert _tasks(jid)[0]["state"] == "form_unconfirmed"
+    assert _sql("SELECT status FROM jobs WHERE id=?", jid)[0]["status"] == "form_unconfirmed"
+    assert records == [POSTING]
 
 
 def test_stale_live_task_id_is_rejected(records):

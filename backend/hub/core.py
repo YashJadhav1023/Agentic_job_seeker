@@ -420,8 +420,97 @@ def now_iso() -> str:
     return datetime.now(timezone.utc).astimezone().isoformat(timespec="seconds")
 
 
-def start_of_today_iso() -> str:
-    return datetime.now(timezone.utc).astimezone().replace(hour=0, minute=0, second=0, microsecond=0).isoformat()
+_COUNTRY_TZ = {
+    "india": "Asia/Kolkata", "new zealand": "Pacific/Auckland", "united kingdom": "Europe/London",
+    "uk": "Europe/London", "great britain": "Europe/London", "england": "Europe/London",
+    "ireland": "Europe/Dublin", "germany": "Europe/Berlin", "deutschland": "Europe/Berlin",
+    "france": "Europe/Paris", "spain": "Europe/Madrid", "italy": "Europe/Rome",
+    "netherlands": "Europe/Amsterdam", "belgium": "Europe/Brussels", "switzerland": "Europe/Zurich",
+    "austria": "Europe/Vienna", "sweden": "Europe/Stockholm", "norway": "Europe/Oslo",
+    "denmark": "Europe/Copenhagen", "finland": "Europe/Helsinki", "poland": "Europe/Warsaw",
+    "czechia": "Europe/Prague", "czech republic": "Europe/Prague", "hungary": "Europe/Budapest",
+    "romania": "Europe/Bucharest", "portugal": "Europe/Lisbon", "greece": "Europe/Athens",
+    "turkey": "Europe/Istanbul", "ukraine": "Europe/Kyiv", "israel": "Asia/Jerusalem",
+    "united arab emirates": "Asia/Dubai", "uae": "Asia/Dubai", "saudi arabia": "Asia/Riyadh",
+    "singapore": "Asia/Singapore", "malaysia": "Asia/Kuala_Lumpur", "thailand": "Asia/Bangkok",
+    "vietnam": "Asia/Ho_Chi_Minh", "philippines": "Asia/Manila", "japan": "Asia/Tokyo",
+    "south korea": "Asia/Seoul", "korea": "Asia/Seoul", "china": "Asia/Shanghai",
+    "hong kong": "Asia/Hong_Kong", "taiwan": "Asia/Taipei", "pakistan": "Asia/Karachi",
+    "bangladesh": "Asia/Dhaka", "sri lanka": "Asia/Colombo", "nepal": "Asia/Kathmandu",
+    "south africa": "Africa/Johannesburg", "egypt": "Africa/Cairo", "nigeria": "Africa/Lagos",
+    "kenya": "Africa/Nairobi", "brazil": "America/Sao_Paulo", "argentina": "America/Argentina/Buenos_Aires",
+    "colombia": "America/Bogota", "chile": "America/Santiago", "mexico": "America/Mexico_City",
+    "canada": "America/Toronto", "australia": "Australia/Sydney", "united states": "America/New_York",
+    "usa": "America/New_York", "us": "America/New_York",
+}
+_REGION_TZ = (
+    ({"san jose", "san francisco", "los angeles", "san diego", "sacramento", "oakland", "fremont", "sunnyvale",
+      "mountain view", "palo alto", "cupertino", "santa clara", "seattle", "bellevue", "portland", "las vegas",
+      "california", "ca", "oregon", "or", "washington", "wa", "nevada", "nv", "vancouver", "british columbia", "bc"},
+     "America/Los_Angeles"),
+    ({"denver", "boulder", "salt lake city", "colorado", "co", "utah", "ut", "albuquerque", "new mexico", "nm",
+      "calgary", "edmonton", "alberta", "ab"}, "America/Denver"),
+    ({"phoenix", "tucson", "arizona", "az"}, "America/Phoenix"),
+    ({"chicago", "dallas", "houston", "austin", "san antonio", "minneapolis", "st. louis", "new orleans", "nashville",
+      "illinois", "il", "texas", "tx", "minnesota", "mn", "missouri", "mo", "louisiana", "la", "wisconsin", "wi",
+      "winnipeg", "manitoba", "mb"}, "America/Chicago"),
+    ({"new york", "ny", "boston", "massachusetts", "ma", "maine", "me", "vermont", "vt", "new hampshire", "nh",
+      "atlanta", "georgia", "ga", "miami", "florida", "fl", "charlotte", "north carolina", "nc", "virginia", "va",
+      "philadelphia", "pennsylvania", "pa", "new jersey", "nj", "maryland", "md", "ohio", "oh", "michigan", "mi",
+      "toronto", "ottawa", "ontario", "on", "montreal", "quebec", "qc"}, "America/New_York"),
+    ({"perth", "western australia"}, "Australia/Perth"),
+    ({"adelaide", "south australia"}, "Australia/Adelaide"),
+    ({"brisbane", "queensland"}, "Australia/Brisbane"),
+    ({"melbourne", "victoria", "sydney", "new south wales", "canberra"}, "Australia/Sydney"),
+    ({"auckland", "wellington", "christchurch"}, "Pacific/Auckland"),
+    ({"pune", "mumbai", "bengaluru", "bangalore", "hyderabad", "chennai", "delhi", "new delhi", "noida", "gurugram",
+      "gurgaon", "kolkata", "ahmedabad", "jaipur", "kochi", "indore", "nagpur"}, "Asia/Kolkata"),
+)
+
+
+def owner_timezone(profile: dict | None = None):
+    """IANA timezone from the owner's profile (explicit timezone first, then location), else server local."""
+    from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
+    if profile is None:
+        try:
+            profile = load_profile()
+        except Exception:  # noqa: BLE001 - fall back to local time if profile cannot be read
+            profile = {}
+    profile = profile if isinstance(profile, dict) else {}
+    applicant = profile.get("applicant") if isinstance(profile.get("applicant"), dict) else {}
+    explicit = str(applicant.get("timezone") or profile.get("timezone") or "").strip()
+    if explicit:
+        try:
+            return ZoneInfo(explicit)
+        except (ZoneInfoNotFoundError, ValueError):
+            pass
+    loc = applicant.get("location") if isinstance(applicant.get("location"), dict) else {}
+    state = str(loc.get("state") or "").strip().casefold()
+    city = str(loc.get("city") or "").strip().casefold()
+    country = str(loc.get("country") or "").strip().casefold()
+    iana = ""
+    if country in ("united states", "usa", "us", "canada", "australia", "new zealand", "india", ""):
+        for place in (state, city):
+            if not place:
+                continue
+            for names, zone in _REGION_TZ:
+                if place in names:
+                    iana = zone
+                    break
+            if iana:
+                break
+    if not iana:
+        iana = _COUNTRY_TZ.get(country, "")
+    if iana:
+        try:
+            return ZoneInfo(iana)
+        except (ZoneInfoNotFoundError, ValueError):
+            pass
+    return datetime.now(timezone.utc).astimezone().tzinfo
+
+
+def start_of_today_iso(profile: dict | None = None) -> str:
+    return datetime.now(owner_timezone(profile)).replace(hour=0, minute=0, second=0, microsecond=0).isoformat()
 
 
 def sent_today() -> int:

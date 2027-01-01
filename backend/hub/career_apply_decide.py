@@ -759,6 +759,8 @@ def _answered(d: dict, F: dict, job: dict, ask=None) -> tuple:
         return _put(d, way, "resume upload")
     if kind == "file":
         return _file(d, it, F)
+    if (doc_type := _doc_type_for_uploaded(d, F)) is not None:
+        return doc_type
     if (extension := _phone_extension(d, F, job)) is not None:
         return extension
     if kind == "checkbox" and it == "marketing":
@@ -1503,6 +1505,25 @@ def _consent(d: dict, it, F: dict, job: dict, a) -> tuple:
         # application" gates Apply Now without a required mark. Consent only for this application, nothing else.
         return ("check", None, "consent for this application")
     return ("unresolved", None, "checkbox question") if need_of(d) == "yes" else ("skip", None, "optional checkbox")
+
+
+_DOC_TYPE_LABEL_RX = re.compile(r"^(?:document|attachment|file) type|type of (?:document|attachment|file)|kind of document$", re.I)
+_RESUME_OPT_RX = re.compile(r"\b(?:resume|r[ée]sum[ée]|cv|curriculum vitae)\b", re.I)
+_OTHER_DOC_OPT_RX = re.compile(r"\b(?:cover|certificate|transcript|portfolio|id|passport|license|licence|other)\b", re.I)
+
+
+def _doc_type_for_uploaded(d: dict, F: dict) -> tuple | None:
+    if F.get("_uploaded_doc") != "resume" or d.get("kind") not in ("select", "radio"):
+        return None
+    label = re.sub(r"\s*\([^)]*\)|\s*[*:\u2731]+$", "", str(d.get("label") or "")).strip()
+    if not _DOC_TYPE_LABEL_RX.fullmatch(label):
+        return None
+    opts = d.get("options") or []
+    hits = [i for i, o in enumerate(opts)
+            if _RESUME_OPT_RX.search(str(o.get("text") or "")) and not _OTHER_DOC_OPT_RX.search(str(o.get("text") or ""))]
+    if len(hits) != 1:
+        return None
+    return _put(d, hits[0], "uploaded document type: resume")
 
 
 def _file(d: dict, it, F: dict) -> tuple:

@@ -52,12 +52,12 @@ def candidate(tmp_path, monkeypatch):
 
 
 def add_job(url=LINKEDIN, *, source="linkedin", status="scored", apply_url="", apply_type="unknown",
-            resolve_note="", score=80):
+            resolve_note="", score=80, title="Software Engineer"):
     with core.db() as db:
         return db.execute(
             "INSERT INTO jobs(source,url,title,company,status,score,matched,apply_url,apply_type,resolve_note) "
             "VALUES(?,?,?,?,?,?,'[]',?,?,?)",
-            (source, url, "Software Engineer", "Example", status, score, apply_url, apply_type, resolve_note)).lastrowid
+            (source, url, title, "Example", status, score, apply_url, apply_type, resolve_note)).lastrowid
 
 
 def tasks():
@@ -196,7 +196,7 @@ def test_naukri_preview_uses_the_verified_employer_link_for_the_same_job(candida
 
 def test_live_naukri_task_access_denied_blocks_platform_and_cancels_remaining_tasks(candidate, monkeypatch):
     monkeypatch.setattr(autopilot, "platform_blocked", _REAL_PLATFORM_BLOCKED)
-    ids = [add_job(NAUKRI, source="naukri"), add_job(NAUKRI_2, source="naukri")]
+    ids = [add_job(NAUKRI, source="naukri"), add_job(NAUKRI_2, source="naukri", title="Platform Engineer")]
     queued = selected_apply.enqueue(candidate, ids, False)
     calls = []
 

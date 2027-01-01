@@ -222,25 +222,30 @@ def _can_email_from_jd(row: dict, days: int, suppressed: set[str], domain_cache:
 
 def _submission_guard_snapshot(db, selected_apply, vacancy_parts) -> dict:
     """Load submission-guard evidence once for a batch of _ready_rows checks."""
+    from posting_identity import job_numbers
     posting_urls = selected_apply._posting_urls
     parse_result = selected_apply._parse_task_result
 
     history_statuses: dict[str, set[str]] = {}
-    for url, status in db.execute(
-        "SELECT url, status FROM applications WHERE status IN ('applied','already_applied','unconfirmed')"
+    history_rows: list[dict] = []
+    for url, status, company, title, location in db.execute(
+        "SELECT url, status, company, title, location FROM applications WHERE status IN ('applied','already_applied','unconfirmed')"
     ):
+        history_rows.append({"url": url, "status": status, "company": company, "title": title, "location": location})
         for key in posting_urls({}, url):
             history_statuses.setdefault(key, set()).add(status)
 
     observed_by_job: dict[object, list[dict]] = {}
     observed_by_url: dict[str, list[dict]] = {}
     learned: dict[object, set] = {}  # job id -> what its attempts learned, as selected_apply._job_keys reads it
+    learned_urls_by_job: dict[object, list[str]] = {}
     for row in db.execute(
         f"SELECT t.id,t.job_id,t.target_url,t.state,t.dry_run,t.result,{selected_apply._LEARNED_SQL} AS learned,j.url,j.apply_url "
         "FROM application_tasks t LEFT JOIN jobs j ON j.id=t.job_id WHERE t.id<>0 ORDER BY t.id DESC"
     ):
         item = dict(row)
         learned.setdefault(item["job_id"], set()).update(selected_apply._learned(item["learned"]))
+        learned_urls_by_job.setdefault(item["job_id"], []).extend(selected_apply._learned_list(item["learned"]))
         if item["state"] in ("queued", "running", "reviewed_not_submitted"):
             continue
         item["_parsed_result"] = parse_result(item["result"])
@@ -248,9 +253,9 @@ def _submission_guard_snapshot(db, selected_apply, vacancy_parts) -> dict:
         for u in selected_apply._task_keys(item):
             observed_by_url.setdefault(u, []).append(item)
 
-    vacancy_by_key: dict[tuple[str, str], list[dict]] = {}
+    vacancy_by_key: dict[object, list[dict]] = {}  # (company, title), and the number of the vacancy
     for row in db.execute(
-        "SELECT j.id, j.company, j.title, j.location, j.description, j.status, "
+        f"SELECT j.id, j.url, j.apply_url, t.target_url, {selected_apply._LEARNED_SQL} AS learned, j.company, j.title, j.location, j.description, j.status, "
         "t.id AS task_id, t.state AS task_state, t.dry_run AS task_dry_run, t.result AS task_result "
         "FROM jobs j "
         "LEFT JOIN application_tasks t ON t.job_id = j.id "
@@ -261,19 +266,34 @@ def _submission_guard_snapshot(db, selected_apply, vacancy_parts) -> dict:
         "ORDER BY t.id DESC, j.id DESC"
     ):
         copy = dict(row)
-        company, title, _, _ = vacancy_parts(copy)
-        if not (company and title):
-            continue
+        copy["_learned_urls"] = selected_apply._learned_list(copy.get("learned"))
         copy["_parsed_result"] = parse_result(copy.get("task_result"))
-        vacancy_by_key.setdefault((company, title), []).append(copy)
+        company, title, _, _ = vacancy_parts(copy)
+        keys = set(job_numbers(copy, copy["target_url"]))
+        if company and title:
+            keys.add((company, title))
+        for key in keys:
+            vacancy_by_key.setdefault(key, []).append(copy)
+
+    held_ids = [int(r[0].rsplit(":", 1)[-1]) for r in db.execute("SELECT key FROM kv WHERE key LIKE 'owner_hold:%'")]
+    held_rows: list[dict] = []
+    if held_ids:
+        for r in db.execute("SELECT id,url,apply_url,company,title,location,description FROM jobs WHERE id IN (SELECT value FROM json_each(?))", (json.dumps(held_ids),)):
+            h = dict(r)
+            h["_learned_urls"] = list(dict.fromkeys(learned_urls_by_job.get(h["id"], ())))
+            held_rows.append(h)
 
     return {
         "history_statuses": history_statuses,
+        "history_rows": history_rows,
         "observed_by_job": observed_by_job,
         "observed_by_url": observed_by_url,
         "vacancy_by_key": vacancy_by_key,
+        "learned_urls_by_job": learned_urls_by_job,
+        "held_rows": held_rows,
         "job_keys": lambda job, target: posting_urls(job, target) | learned.get(job.get("id"), set()),
         "applied_elsewhere": selected_apply._applied_elsewhere,
+        "no_place": selected_apply.NO_PLACE,
     }
 
 
@@ -282,10 +302,20 @@ def _guard_blocked(snapshot: dict, job: dict, target: str, same_vacancy, vacancy
     if job.get("status") == "closed":
         return {"status": "closed", "reason": "This posting has closed.", "submission_attempted": False,
                 "submission_confirmed": False, "filled": 0}
+    from posting_identity import job_numbers, maybe_same_vacancy, shared_number
+    enriched = {**job}
+    if target:
+        enriched["target_url"] = target
+    extra_learned = snapshot.get("learned_urls_by_job", {}).get(job.get("id"), ())
+    if extra_learned:
+        enriched["_learned_urls"] = list(dict.fromkeys(extra_learned))
     urls = snapshot["job_keys"](job, target)
     h_statuses: set[str] = set()
     for u in urls:
         h_statuses.update(snapshot["history_statuses"].get(u, ()))
+    for hrow in snapshot.get("history_rows", ()):
+        if hrow["status"] not in h_statuses and shared_number(enriched, hrow):
+            h_statuses.add(hrow["status"])
 
     seen_ids: set[int] = set()
     observed: list[dict] = []
@@ -317,17 +347,24 @@ def _guard_blocked(snapshot: dict, job: dict, target: str, same_vacancy, vacancy
     if job.get("status") in ("form_unconfirmed", "form_submitted") or "unconfirmed" in h_statuses:
         return {**base, "status": "unresolved",
                 "reason": "An earlier submission is unconfirmed. Check its outcome before starting another application."}
+    if any(h["id"] == job.get("id") or same_vacancy(enriched, h) or maybe_same_vacancy(enriched, h) or shared_number(enriched, h)
+           for h in snapshot.get("held_rows", ())):
+        import durable
+        return {**base, "status": "cancelled", "reason_code": "owner_hold", "reason": durable.HOLD_REASON}
 
     if not job.get("company") or not job.get("title"):
         return None
-    from posting_identity import maybe_same_vacancy
-    company, title, _, _ = vacancy_parts(job)
+    company, title, _, _ = vacancy_parts(enriched)
     job_id = job.get("id") or 0
-    for copy in snapshot["vacancy_by_key"].get((company, title), ()):
+    lookup_keys = set(job_numbers(enriched, target))
+    if company and title:
+        lookup_keys.add((company, title))
+    copies = {(c["id"], c["task_id"]): c for key in lookup_keys for c in snapshot["vacancy_by_key"].get(key, ())}
+    for copy in sorted(copies.values(), key=lambda c: (c["task_id"] or 0, c["id"]), reverse=True):  # the order of _same_vacancy_guard
         if copy["id"] == job_id:
             continue
-        surely = same_vacancy(job, copy)
-        if not surely and not maybe_same_vacancy(job, copy):
+        surely = same_vacancy(enriched, copy) or shared_number(enriched, copy)
+        if not surely and not maybe_same_vacancy(enriched, copy):
             continue
         result = copy["_parsed_result"]
         confirmed = copy["status"] == "applied" or copy["task_state"] in ("applied", "already_applied")
@@ -344,8 +381,9 @@ def _guard_blocked(snapshot: dict, job: dict, target: str, same_vacancy, vacancy
             return {
                 **base,
                 **extra,
-                "status": "unresolved" if uncertain and not confirmed else "already_applied",
-                "reason": f"Another copy of this posting (job {copy['id']}) already has an application or an uncertain attempt.",
+                "status": "already_applied" if confirmed and surely else "unresolved",
+                "reason": f"Another copy of this posting (job {copy['id']}) already has an application or an uncertain attempt." if surely
+                else snapshot["no_place"].format(id=copy["id"]),
             }
     return None
 
@@ -386,15 +424,23 @@ def _ready_rows(rows: list[dict]) -> list[dict]:
                     or (method == "naukri" and career_apply_on and naukri_routes.advertised_ats(row))
                     or _can_email_from_jd(row, email_days, suppressed, domain_cache)):
                 usable.append((method != "career", row))
-    groups = {}
+    groups: dict[object, list[dict]] = {}
+    seen_grouped: list[dict] = []
     ids = set()
+    from posting_identity import job_numbers, shared_number
     for _, row in sorted(usable, key=lambda item: item[0]):  # stable; the employer's own link wins over a board copy
         # Same evidence rule as the application duplicate guard: company and title alone do not prove a copy.
         company, title, _, _ = vacancy_parts(row)
+        nums = job_numbers(row)
+        if any(shared_number(row, other) for n in nums for other in groups.get(("num", n), ())):
+            continue
         group = groups.setdefault((company, title), [])
         if company and title and any(same_vacancy(row, other) for other in group):
             continue
         group.append(row)
+        for n in nums:
+            groups.setdefault(("num", n), []).append(row)
+        seen_grouped.append(row)
         ids.add(row["id"])
     return [row for row in rows if row["id"] in ids]
 

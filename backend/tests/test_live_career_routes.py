@@ -206,15 +206,16 @@ def test_comeet_guarded_submission_and_redaction(browser, F, tmp_path, monkeypat
 
 
 def test_comeet_requires_exact_parent_tenant_and_position(browser):
+    import form_embeds
     job = {"url": PARENT, "company": "Acme", "title": "DevOps Engineer"}
     p = browser.new_page()
     try:
         p.route("**/*", lambda r: r.fulfill(body=FORM if r.request.url.startswith(DEST) else embedded(), content_type="text/html"))
         p.goto(PARENT)
-        assert cb._comeet_destination(job, p, p.frames[1]) == DEST
-        assert cb._comeet_destination(dict(job, url=PARENT.rstrip("/")), p, p.frames[1]) == DEST
-        assert not cb._comeet_destination(dict(job, url=PARENT.replace("69.679", "69.678")), p, p.frames[1])
-        job.update(_comeet_destination=DEST, _verified_scope=DEST)
+        assert form_embeds.destination(job, p, p.frames[1]) == (DEST, "")
+        assert form_embeds.destination(dict(job, url=PARENT.rstrip("/")), p, p.frames[1]) == (DEST, "")
+        assert not form_embeds.destination(dict(job, url=PARENT.replace("69.679", "69.678")), p, p.frames[1])[0]
+        job.update(_embedded_form=form_embeds.frame_of(DEST), _verified_scope=DEST)
         for html in [embedded(**{"position-uid": "69.678"}), embedded(**{"company-uid": "A.111"}),
                      embedded(**{"company-name": "Other"}), embedded(pageUrl="https://other.test"),
                      embedded().replace("token=", "embedded=true&token="), embedded() * 2,

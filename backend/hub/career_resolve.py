@@ -587,12 +587,324 @@ def _greenhouse_of_company_page(job: dict, url: str) -> str:
     """A link to the company's own https page that carries exactly one Greenhouse job number -> that posting's own address."""
     from urllib.parse import parse_qs, urlsplit
     u = urlsplit(url)
-    numbers = parse_qs(u.query, keep_blank_values=True).get("gh_jid") or []
+    numbers = list(set(parse_qs(u.query, keep_blank_values=True).get("gh_jid") or []))  # some sites write it twice
     if (u.scheme != "https" or u.username or u.password or u.port not in (None, 443) or len(numbers) != 1
             or not re.fullmatch(r"\d{4,}", numbers[0]) or not owned_registrable_domain(url, job["company"])):
         return ""
     import career_apply_browser
     return career_apply_browser._fallback_greenhouse_from_403(url, job)
+
+
+# ---------------------------------------------------------------- whose address, whose page is it?
+_LEGAL_WORDS = {"private", "pvt", "pte", "pty", "limited", "ltd", "llp", "llc", "inc", "incorporated", "corp", "corporation", "plc", "co",
+                "company", "gmbh", "ag", "se", "sa", "sas", "srl", "spa", "bv", "nv", "ab"}
+_COMMON_WORDS = WORKDAY_GENERIC_COMPANY_WORDS - {"company", "corp", "the"} | {
+    "business", "serv", "service", "solution", "system", "lab", "consultancy", "hq", "us", "usa", "uk", "eu", "it"}
+_WORD_FORMS = {"technologies": "tech", "technology": "tech", "service": "services", "serv": "services", "solution": "solutions",
+               "system": "systems", "lab": "labs", "consultancy": "consulting", "usa": "us"}
+_FORMER_RX = re.compile(r"[\s(\[,;-]*\b(?:formerly|previously|fka|f/k/a)\b(?:\s+known\s+as)?[\s:]*([^()\[\]]+)[)\]]?", re.I)
+_HOST_NAME_RX = re.compile(r"^(?:https?://)?((?:[a-z0-9-]+\.)+[a-z]{2,})(?:/\S*)?$", re.I)
+# Career systems that ats does not fill yet. True: the employer is the first part of the path; False: the address does not name him.
+_MORE_SYSTEMS = {"apply.clearcompany.com": True, "jobs.pyjamahr.com": True, "careers.smartrecruiters.com": True, "recruiting.paylocity.com": False,
+                 "recruiting.adp.com": False, "workforcenow.adp.com": False, "www.careers-page.com": True, "app.dover.com": False}
+_PATH_SYSTEMS = {"greenhouse", "lever", "ashby", "workable", "smartrecruiters", "jobvite", "rippling", "gem"}
+
+
+def _name_words(text: str) -> tuple:
+    import html
+    import unicodedata
+    plain = "".join(c for c in unicodedata.normalize("NFKD", html.unescape(str(text or ""))) if not unicodedata.combining(c)).lower()
+    return tuple(re.findall(r"[a-z0-9]+", re.sub(r"['\u2019`]", "", plain).replace("&", " and ")))
+
+
+def host_of_name(company: str) -> str:
+    """The host when a listing gives a career host in place of the company ('careers.acme.com'), else ''."""
+    found = _HOST_NAME_RX.match(str(company or "").strip())
+    return found[1].lower() if found else ""
+
+
+def _written_names(company: str) -> list:
+    """The names a company field holds: the name itself, with and without what stands in brackets, and its former names."""
+    text = _without_country(company)
+    host = host_of_name(text)
+    former = [m[1] for m in _FORMER_RX.finditer(text)]
+    now = _FORMER_RX.sub(" ", text)
+    return ([_registrable_label(host)] if host else []) + [now, re.sub(r"[(\[][^)\]]*[)\]]", " ", now), *former]
+
+
+def _full_forms(text: str) -> set:
+    words = _name_words(text)
+    out = set()
+    for form in (words, tuple(w for w in words if w != "and")):
+        out.add(form)
+        while form and form[-1] in _LEGAL_WORDS | {"and"}:
+            form = form[:-1]
+            out.add(form)
+    return {f for f in out if f and not set(f) <= _COMMON_WORDS | _LEGAL_WORDS}
+
+
+def _cores(words: tuple, glued: int = 0) -> list:
+    """[(the words that make the name, the common words behind them)]. With `glued` also one reading for every common word cut from
+    the last word, down to this many letters: 'acmeinc' may be "Acme Inc"."""
+    words, rest = list(words), set()
+    while len(words) > 1 and words[-1] in _COMMON_WORDS | _LEGAL_WORDS | {"and"}:
+        rest.add(words.pop())
+
+    def reading():
+        return tuple(words), {_WORD_FORMS.get(w, w) for w in rest if w not in _LEGAL_WORDS and w != "and"}
+    out = [reading()]
+    while glued and words:
+        # Two letters end many a word by chance ("campus" is no "Camp US"), so they need a longer name before them.
+        ending = next((w for w in sorted(_COMMON_WORDS | _LEGAL_WORDS, key=len, reverse=True)
+                       if words[-1].endswith(w) and len(words[-1]) - len(w) >= (glued if len(w) > 2 else 6)), "")
+        if not ending:
+            break
+        words[-1] = words[-1][:-len(ending)]
+        rest.add(ending)
+        out.append(reading())
+    return out
+
+
+_DIVISION_WORDS = {"data"}
+
+
+def _company_name_cores(name: str) -> list:
+    out = []
+    for text in _written_names(name):
+        for f in _full_forms(text):
+            words, extra = list(f), set()
+            while len(words) > 1 and words[-1] in _COMMON_WORDS | _LEGAL_WORDS | _DIVISION_WORDS | {"and"}:
+                w = words.pop()
+                if w not in _LEGAL_WORDS and w != "and":
+                    extra.add(_WORD_FORMS.get(w, w))
+            out.append((tuple(words), extra))
+            for core, more in _cores(f, glued=4):
+                out.append((core, more))
+    return out
+
+
+def _division_match(left: tuple, right: tuple) -> bool:
+    """Same core name where the only extra qualifier on one side is a common/division word like 'Data' (used only when
+    both postings already share the exact same vacancy number)."""
+    (a, more_a), (b, more_b) = left, right
+    name = "".join(a)
+    if name != "".join(b) or len(name) < 4 or name in _COMMON_WORDS | _LEGAL_WORDS | _DIVISION_WORDS:
+        return False
+    return more_a <= more_b or more_b <= more_a
+
+
+def _one_name(left: tuple, right: tuple) -> bool:
+    """The same name when only common words are added to it. 'Blue Tech' and 'Blue Systems' each have their own."""
+    (a, more_a), (b, more_b) = left, right
+    name = "".join(a)
+    return (name == "".join(b) and len(name) >= 4 and name not in _COMMON_WORDS | _LEGAL_WORDS
+            and (more_a <= more_b or more_b <= more_a))
+
+
+def name_fit(left: str, right: str) -> str:
+    """'exact': one company by its whole name or a former one, legal endings aside. 'near': the same but for common words. '' : not."""
+    lefts, rights = ({f for text in _written_names(name) for f in _full_forms(text)} for name in (left, right))
+    if {"".join(f) for f in lefts} & {"".join(f) for f in rights}:
+        return "exact"
+    return "near" if any(_one_name(*_cores(a), *_cores(b)) for a in lefts for b in rights) else ""
+
+
+def tenant_fit(label: str, company: str) -> str:
+    """name_fit for the name in an address ('acmeandco', 'acme-inc'). A hyphen stands only where the name has a space or sign."""
+    parts = tuple(p for p in re.split(r"[^a-z0-9]+", str(label or "").lower()) if p)
+    joined = "".join(parts)
+
+    def ends(words):
+        return {sum(map(len, words[:n])) for n in range(1, len(words) + 1)}
+    forms = {f for text in _written_names(company) for f in _full_forms(text)}
+    if len(joined) >= 3 and any("".join(f) == joined and ends(parts) <= ends(f) for f in forms):
+        return "exact"
+    return "near" if any(_one_name(core, c) and ends(core[0]) <= ends(c[0])
+                         for core in (_cores(parts, glued=4) if parts else ()) for f in forms for c in _cores(f)) else ""
+
+
+def short_names(company: str) -> set:
+    """The names without common and legal words, to recognise one employer under several names."""
+    return {"".join(core) for text in _written_names(company) for f in _full_forms(text) for core, _ in _cores(f, glued=3)}
+
+
+def _address(url: str):
+    from urllib.parse import unquote, urlsplit
+    try:
+        u = urlsplit(str(url or "").strip())
+        return (u.hostname or "").lower().rstrip("."), [unquote(p) for p in u.path.split("/") if p], u.query
+    except ValueError:
+        return "", [], ""
+
+
+def on_career_system(url: str) -> bool:
+    """The page stands on a known system that many employers use for their own postings, never on a site that copies them."""
+    import ats
+    host = _address(url)[0]
+    return bool(host and (ats.detect(url) or host in _MORE_SYSTEMS or ATS_HOST_RX.search(host)))
+
+
+def address_tenant(url: str) -> str:
+    """The employer as an address of a career system names him; '' when it does not."""
+    import ats
+    import career_page_finder
+    from urllib.parse import parse_qs
+    host, parts, query = _address(url)
+    kind = ats.detect(url)
+    if not host or not (kind or host in _MORE_SYSTEMS):
+        return ""
+    if kind == "workday":
+        found = career_page_finder.detect_ats_board(url)
+        return str(found[1].get("tenant") or "").lower() if found else ""
+    if kind == "successfactors":
+        names = parse_qs(query).get("company") or []
+        return names[0].lower() if len(names) == 1 else ""
+    if kind == "oracle":  # a code of the system, no name
+        return ""
+    if kind == "smartrecruiters" and len(parts) >= 3 and parts[0].lower() == "oneclick-ui" and parts[1].lower() == "company":
+        return parts[2].lower()
+    if kind in _PATH_SYSTEMS or _MORE_SYSTEMS.get(host):
+        if kind == "greenhouse" and parts[:1] == ["embed"]:
+            names = parse_qs(query).get("for") or []
+            return names[0].lower() if len(names) == 1 else ""
+        parts = [p for p in parts if not re.fullmatch(r"[a-z]{2}-[a-z]{2}", p, re.I)]
+        named = parts[0].lower() if parts else ""
+        return "" if named in ("j", "jobs", "job", "embed", "oneclick-ui", "view", "apply") else named
+    if host in _MORE_SYSTEMS:
+        return ""
+    return re.sub(r"^(?:careers?|jobs?|recruiting)-", "", host.split(".")[0])
+
+
+def lists_jobs(url: str) -> bool:
+    """A list of jobs, not one: the address of a career system names the employer only, or a site's page is called "acme-jobs"."""
+    import ats
+    host, parts, query = _address(url)
+    kind = ats.detect(url)
+    if kind == "workday":
+        return not re.search(r"/job/", "/" + "/".join(parts), re.I)
+    if kind in ("lever", "greenhouse", "ashby", "smartrecruiters", "workable", "jobvite", "rippling"):
+        return len(parts) < 2 or parts[-1].lower() in ("jobs", "careers", "vacancies", "openings", "positions")
+    by_path = kind in _PATH_SYSTEMS or _MORE_SYSTEMS.get(host)
+    if by_path:
+        return (len(parts) < 2 and not re.search(r"\d{3}", query)) or bool(
+            parts and parts[-1].lower() in ("jobs", "careers", "vacancies", "openings", "positions") and not re.search(r"\d{3}", query))
+    return bool(parts and not re.search(r"\d{3}", query) and re.fullmatch(r"(?:[a-z]+[-_])*(?:jobs|careers|vacancies|openings|positions)", parts[-1], re.I))
+
+
+def own_label(url: str) -> str:
+    """The name in the address of an employer's own site; '' for career systems and for sites that show other companies' jobs."""
+    host = _address(url)[0]
+    if not host or host == "freehire.me" or host.endswith(".freehire.me") or on_career_system(url) or is_job_site(url):
+        return ""
+    return _registrable_label(host)
+
+
+_CODE_RX = re.compile(r"(?:[0-9a-f]{12,}|\d{4,}|(?=[a-z0-9]*\d{3})[a-z0-9]{4,10})")
+_TITLE_NOISE_RX = re.compile(r"(?:careers?(?: page| site)?|jobs?(?: board)?|apply(?: now| online)?|job (?:details?|openings?)|current openings|"
+                             r"(?:in|for) .+|remote|hybrid|on-?site)", re.I)
+_AGENCY_WORD_RX = re.compile(r"\b(?:via|staffing|recruiting|recruiters?|recruitment|talent|search|agency|consultants?)\b", re.I)
+
+
+def _tenant_allows(url: str, company: str) -> bool:
+    """The address names this company, nobody, or only a code or his initials. The page then says who it is."""
+    tenant = address_tenant(url)
+    initials = {"".join(w[0] for w in f) for text in _written_names(company) for f in _full_forms(text) if len(f) > 2}
+    is_code = bool(_CODE_RX.fullmatch(tenant)) and not re.search(r"[a-z]{6,}", tenant)
+    return not tenant or bool(tenant_fit(tenant, company)) or is_code or tenant in initials
+
+
+def _title_names(heading: str, title: str, company: str) -> bool:
+    """A page title made of the job's title and this company and nothing else that could be a name."""
+    import html
+    text = " ".join(html.unescape(str(heading or "")).split())
+    at = text.casefold().find(" ".join(str(title or "").split()).casefold())
+    if not title or at < 0:
+        return False
+    before, after = text[:at], text[at + len(" ".join(str(title).split())):]
+    if _AGENCY_WORD_RX.search(before + " " + after):
+        return False
+    before = re.sub(r"(?:job )?application for\s*$", "", before, flags=re.I)
+    after = re.sub(r"^\s+(?:at|@)\s+", " | ", after)
+    pieces = [p.strip(" ,:") for side in (before, after) for p in re.split(r"\s[-\u2013\u2014|\u00b7]\s|\s*\|\s*|^\s*[-\u2013\u2014:]\s+|\s+[-\u2013\u2014:]\s*$", side)]
+    pieces = [p for p in pieces if p]
+    named = [p for p in pieces if name_fit(p, company) == "exact"]
+    return bool(named) and all(p in named or _TITLE_NOISE_RX.fullmatch(p) for p in pieces)
+
+
+def _is_front_page_link(link: str) -> bool:
+    from urllib.parse import urlsplit
+    return bool(re.fullmatch(r"/?(?:[a-z]{2}(?:[-_][a-z]{2})?/?){0,2}(?:(?:index|home)(?:\.\w+)?/?|careers?/?|jobs?/?)?", urlsplit(str(link)).path, re.I))
+
+
+def read_employer(job: dict, url: str) -> dict:
+    """What the public posting says about its employer. {"says", "name", "url"}:
+    company: this company (name = as the page writes it, url = the posting's own address); other: somebody else;
+    gone: the posting is closed; unreadable: the page did not open now; nothing: it does not tell."""
+    import html as entities
+    import ats
+    import ats_preflight
+    import career_page_finder
+    from urllib.parse import parse_qsl, urlsplit
+    company, title = job.get("company") or "", job.get("title") or ""
+    as_host = host_of_name(company)
+
+    def says(what: str, name: str = "", at: str = "") -> dict:
+        return {"says": what, "name": name, "url": at or url}
+
+    def judge(name, at: str) -> dict:
+        name = " ".join(entities.unescape(name).split()) if isinstance(name, str) else ""
+        if not name:
+            return says("nothing")
+        if not name_fit(name, company):
+            return says("other", name)
+        return says("company", name, at) if _tenant_allows(at, company) else says("nothing", name)
+    endpoint = ats_preflight.endpoint(url)
+    if endpoint and ats_preflight.is_workday_host(urlsplit(endpoint).hostname or ""):
+        ok, body, status, _ = career_page_finder.safe_fetch_json(endpoint, timeout=8, max_redirects=0)
+        info = workday_posting(url, body) if ok else {}
+        if not info:
+            return says("nothing" if ok else "unreadable")
+        if info.get("canApply") is False:
+            return says("gone")
+        org = body.get("hiringOrganization")
+        return judge(org.get("name") if isinstance(org, dict) else org, url) if _same_title(info["title"], title) else says("nothing")
+    ok, final, text, _, status, _ = career_page_finder.safe_fetch_page(url, timeout=8, max_redirects=2)
+    if not ok:
+        return says("gone" if status in (404, 410) else "unreadable")
+    fu = urlsplit(str(final or ""))
+    if fu.scheme != "https" or fu.username is not None or fu.password is not None or fu.port not in (None, 443):
+        return says("nothing")
+    hosted = on_career_system(final)
+    (host, parts, query), (to, to_parts, to_query) = _address(url), _address(final)
+    if ats.detect(url) == "greenhouse" and to == host and ("error", "true") in parse_qsl(to_query):
+        return says("gone")
+    # The same posting still: the same host, and the part that names the job stays in the path or under the same query key.
+    path_id = parts[-1].lower() if parts else ""
+    q_ids = {(k.lower(), v.lower()) for k, v in parse_qsl(query) if re.search(r"\d{3}", v)}
+    to_q = {(k.lower(), v.lower()) for k, v in parse_qsl(to_query)}
+    kept_id = bool(path_id and path_id in {p.lower() for p in to_parts}) or bool(q_ids and q_ids <= to_q)
+    if to.removeprefix("www.") != host.removeprefix("www.") or not kept_id:
+        return says("nothing")
+    data = job_data(text)
+    if data:
+        if len(data) != 1 or not _same_title(entities.unescape(str(data[0].get("title") or "")), title):
+            return says("nothing")
+        org = data[0].get("hiringOrganization")
+        name = org.get("name") if isinstance(org, dict) else org
+        if hosted:
+            return judge(name, final)
+        # His own site: the organisation's website is this very domain's front/careers page, never a /company/ profile.
+        links = [x for v in ((org.get("sameAs"), org.get("url")) if isinstance(org, dict) else ()) for x in (v if isinstance(v, list) else [v]) if x]
+        mine = _registrable_label(to)
+        here = to[to.rindex(mine + "."):] if mine else ""
+        own = bool(here and links) and all(
+            ((h := _address(x)[0]) == here or h.endswith("." + here)) and _is_front_page_link(x)
+            for x in links)
+        return judge(name, final) if own and not is_job_site(final) and isinstance(name, str) and name_fit(name, company) else says("nothing")
+    if not hosted or as_host or not _tenant_allows(final, company):
+        return says("nothing")
+    heading = re.search(r"<title[^>]*>(.*?)</title>", text, re.I | re.S)
+    return says("company", company, final) if heading and _title_names(heading[1], title, company) else says("nothing")
 
 
 _TEMPORARY_HTTP = {429, 500, 502, 503, 504}

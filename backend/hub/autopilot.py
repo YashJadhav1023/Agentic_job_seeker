@@ -1975,6 +1975,11 @@ def run(opts: dict) -> dict:
                 }
         except Exception as e:  # noqa: BLE001 - a feed failure must not stop scoring / applying
             summary["public_feeds"] = {"error": f"{type(e).__name__}: {str(e)[:150]}"}
+    if not stopped():
+        import career_discovery  # lazy: career_discovery imports this module
+        again, ok = _phase(summary, "jobs put aside", career_discovery.look_again, p, c)
+        if ok:
+            summary["put_aside"] = again
     log("phase: scoring")
     scoring, ok = _phase(summary, "scoring", score_new, p, c)
     if ok:

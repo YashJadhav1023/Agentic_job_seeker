@@ -122,20 +122,46 @@ def title_matches(profile: dict, title: str) -> bool:
 
 def is_live(url: str, http=None, timeout: int = 8):
     """True live, False dead (4xx/5xx, or a job URL that redirects to a page without the job id), None unknown."""
+    from urllib.parse import urljoin
     if not str(url or "").startswith("http"):
         return False
-    get = http or requests.get
-    try:
-        r = get(url, headers=career_resolve.UA, timeout=timeout, allow_redirects=True, stream=True)
-        r.close()
-    except requests.RequestException:
+    current = str(url)
+    r = None
+    if http is not None:
+        try:
+            r = http(current, headers=career_resolve.UA, timeout=timeout, allow_redirects=True, stream=True)
+            r.close()
+        except requests.RequestException:
+            return None
+        final = str(getattr(r, "url", "") or current)
+    else:
+        import career_page_finder
+        final = current
+        for _ in range(4):
+            ip, _err = career_page_finder.validate_public_url(final)
+            if not ip:
+                return False
+            try:
+                r = requests.get(final, headers=career_resolve.UA, timeout=timeout, allow_redirects=False, stream=True)
+                r.close()
+            except requests.RequestException:
+                return None
+            if r.status_code in (301, 302, 303, 307, 308):
+                loc = str(r.headers.get("Location") or "")
+                if not loc:
+                    return None
+                final = urljoin(final, loc)
+                continue
+            break
+        else:
+            return None
+    if r is None:
         return None
     if r.status_code in (404, 410) or 500 <= r.status_code < 600:
         return False
     if r.status_code >= 400:
         return None  # 401/403/429: bot protection, not proof that the job is gone
     job_id = next((p for p in reversed(url.rstrip("/").split("/")) if re.search(r"\d{4,}|[0-9a-f]{8}-", p)), "")
-    final = str(getattr(r, "url", "") or url)
     return not (job_id and job_id not in final)
 
 
@@ -183,11 +209,19 @@ def untrack(url: str) -> str:
 def freehire_search(query: str, country: str | None = "in", limit: int = 50, http=None) -> list:
     """Open postings on company career sites / ATS boards (freehire source_type=ats) matching `query`.
     Pass country=None or '' for worldwide results."""
+    import career_discovery
+    if http is None and float(core.kv_get(career_discovery._PAUSE_KEY) or 0) > career_discovery._now():
+        return []
     params = {"q": query, "source_type": "ats", "limit": limit}
     if country:
         params["countries"] = country
     try:
         r = (http or requests.get)(FREEHIRE_API, params=params, headers=career_resolve.UA, timeout=30)
+        headers = getattr(r, "headers", None) or {}
+        if r.status_code == 429 or (r.status_code == 503 and headers.get("Retry-After")):
+            until = career_discovery._now() + career_discovery._pause_seconds(str(headers.get("Retry-After") or ""))
+            core.kv_set(career_discovery._PAUSE_KEY, max(float(core.kv_get(career_discovery._PAUSE_KEY) or 0), until))
+            return []
         return (r.json().get("data") or []) if r.status_code == 200 else []
     except (requests.RequestException, ValueError):
         return []
@@ -208,7 +242,7 @@ def freehire_run(profile: dict, per_query: int = 25, http=None, log=print) -> di
         if autopilot.stopped():
             break
         out["queries"] += 1
-        saved = 0
+        saved, links = 0, []
         rows = list(freehire_search(kw, country=pref_country, limit=per_query))
         if pref_country and not autopilot.stopped():
             rows.extend(freehire_search(kw, country=None, limit=per_query))
@@ -227,9 +261,7 @@ def freehire_run(profile: dict, per_query: int = 25, http=None, log=print) -> di
             # FreeHire now often returns an empty url and only a tracking apply_url.
             # Use the same verified employer route as Search before scoring it.
             if not j.get("url") or url.startswith("https://freehire.me/"):
-                recorded = career_discovery._record_job(profile, profile, "", j, "career-freehire", discovery)
-                if recorded and recorded["saved"]:
-                    saved += 1
+                links.append(j)
                 continue
             if is_live(url, http) is False:
                 out["dead"] += 1
@@ -253,6 +285,11 @@ def freehire_run(profile: dict, per_query: int = 25, http=None, log=print) -> di
                                    "location": loc, "posted": str(j.get("posted_at") or "")[:10],
                                    "description": j.get("description") or "", "apply_type": "external", "apply_url": url}):
                 saved += 1
+        warnings: list = []
+        saved += sum(bool(r and r["saved"]) for r in career_discovery._record_jobs(
+            profile, profile, "", links, "career-freehire", discovery, warnings=warnings))
+        for warning in warnings:
+            log(f"[freehire] {warning}")
         out["saved"] += saved
         log(f"[freehire] '{kw}': {saved} new company-site jobs saved")
     return out

@@ -955,6 +955,25 @@ _OWN_IN_SECTION = {  # what an entry of such a block may ask that is a stored fa
     "work": {"company", "title"}, "education": {"university", "degree", "degree_level", "branch", "gpa", "grad_year"}}
 _LOOSE_TOPICS = {"name", "first", "last", "email", "phone", "city", "state", "country", "postal_code", "portfolio", "start", "last_day", "company", "title", "university", "degree", "branch", "gpa", "grad_year", "reason_for_change", "skills"}
 _COUNTERS = re.compile(r"(?:section|step|page|part|question|form)$")
+_PROGRESS_WORD = (
+    r"(?:step|page|part|section|question|item|stage|screen|phase|"
+    r"schritt|seite|teil|frage|abschnitt|etappe|étape|etape|section|écran|"
+    r"paso|etapa|página|pagina|sección|pregunta|passo|sezione|domanda|"
+    r"stap|vraag|pagina|steg|sida|krok|strona|pytanie|lépés|oldal|"
+    r"adım|sayfa|soru|pas|pagină|шаг|страница|вопрос|крок|сторінка|"
+    r"ステップ|ページ|質問|단계|페이지|질문|चरण|पृष्ठ|प्रश्न|خطوة|صفحة|سؤال)"
+)
+_PROGRESS_SEP = r"(?:\s*/\s*|\s+(?:of|out of|von|sur|de|de la|di|van|av|af|z|ze|из|з|dari|su|w|in|จาก|của)\s+)"
+_PROGRESS_HEADING_RX = re.compile(
+    rf"^(?:{_PROGRESS_WORD}\s*[#:.]?\s*)?\d{{1,3}}{_PROGRESS_SEP}\d{{1,3}}$"
+    r"|^第\s*\d{1,3}\s*[步页頁項项題题]\s*[，,/]\s*(?:共|총)?\s*\d{1,3}\s*[步页頁項项題题]?$",
+    re.I,
+)
+
+
+def _is_progress_heading(text: str) -> bool:
+    s = clean(text).strip(" ()[]{}-–—:|")
+    return bool(s and _PROGRESS_HEADING_RX.fullmatch(s))
 _AUTOCOMPLETE = {"name": "Full name", "given-name": "First name", "family-name": "Last name", "email": "Email", "tel": "Phone number", "tel-national": "Phone number", "tel-country-code": "Phone country code",
                  "postal-code": "Postal code", "country-name": "Country", "address-level1": "State", "address-level2": "City", "organization": "Current company", "organization-title": "Current job title"}
 
@@ -1265,7 +1284,11 @@ def understand(d: dict, job: dict | None = None) -> Asked:
     """Read one field. Everything that is not understood is in .rest."""
     job = job or {}
     at = split_label(d.get("label") or "")
-    section, entry = str(d.get("section") or at["section"]), int(d.get("entry") or at["entry"] or 0)
+    raw_section = str(d.get("section") or at["section"])
+    if _is_progress_heading(raw_section):
+        section, entry = "", 0
+    else:
+        section, entry = raw_section, int(d.get("entry") or at["entry"] or 0)
     if not entry and (m := re.search(r"(?:^|\D)([1-9]|1\d)$", clean(section))) and not _COUNTERS.search(clean(section)[:m.start(1)].strip(" .:#").casefold()):
         entry = int(m[1])  # "Employer 2"
     question, _, extra = at["question"].partition("|")
@@ -2963,6 +2986,8 @@ def split_label(label: str) -> dict:
     if not sign or re.match(r"[\d$\u20ac\u00a3\u20b9]", rest):  # "Is your GPA > 3?" compares
         section, rest = "", text
     question, _, hint = rest.partition(" | ")
+    if _is_progress_heading(section):
+        return {"section": "", "entry": 0, "question": question.strip(), "hint": hint.strip(), "now": now}
     m = re.search(r"(?:^|\s)(\d{1,2})$", section)
     entry = int(m[1]) if m else 0
     if m and section[:m.start()].casefold() in ("", "entry"):

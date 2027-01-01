@@ -1028,7 +1028,7 @@ def _from_profile(d: dict, a, F: dict, job: dict) -> tuple | None:
     if _bare_start(d, a):
         return None
     views = [] if has_calling_code_autocomplete(d) else [(d, a, None, job)]
-    for label, only in _same_question_as(d, F, job):
+    for label, only in _same_question_as(d, F, job, a):
         view = dict(d, label=label, autocomplete="", asked=d.get("label"))
         views.append((view, qm.understand(view, job), only, job))
     if a.topic == "prev_employee" and (named := _named_company(d, a)):
@@ -1225,17 +1225,18 @@ _PHONE_WORDS_RX = re.compile(r"(?:電話番号|電話|手机(?:号码?)?|手機(
 _WITH_CODE_RX = re.compile(r"\b(?:with|including|includes?|incl|included|first|con|mit|avec|com)\b", re.I)
 
 
-def _same_question_as(d: dict, F: dict, job: dict) -> list[tuple[str, bool | None]]:
+def _same_question_as(d: dict, F: dict, job: dict, a=None) -> list[tuple[str, bool | None]]:
     """The question in words question_meaning knows: [(label, the only answer that holds for both, or None for any)].
     Only what does not change the question is taken away: a greeting, the kind of contract, the name of the asker."""
     import master_profile_qa
-    label = str(d.get("label") or "").split("|")[0].strip()
+    raw_label = str(d.get("label") or "").split("|")[0].strip()
+    label = str(a.english).split("|")[0].strip() if a is not None and getattr(a, "english", "") and getattr(a, "negated", None) is not None else raw_label
     if not label and not has_calling_code_autocomplete(d):
         return []
     out: list[tuple[str, bool | None]] = []
-    if (phone := _phone_wording(d, label)):
+    if (phone := _phone_wording(d, raw_label)):
         out.append((phone, None))
-    if label.strip(" *:\u2731") in _COUNTRY_WORDS or re.fullmatch(r"(?:work|job) country", norm(label).strip(" *:\u2731")) \
+    if raw_label.strip(" *:\u2731") in _COUNTRY_WORDS or re.fullmatch(r"(?:work|job) country", norm(label).strip(" *:\u2731")) \
             and qm._iso(str(F.get("country") or "")) and qm._job_country(job) == qm._iso(str(F["country"])):
         out.append(("Country", None))
     if _POSTAL_RX.fullmatch(norm(label).strip(" *:\u2731")):
@@ -1692,7 +1693,28 @@ def _group_box(d: dict, a, it, F: dict, job: dict) -> tuple:
             return ("check", None, "skill of his profile")
         if need_of(d) != "yes" or grp in (F.get("_group_tools") or ()):
             return ("skip", None, "not among the skills of his profile")
+    elif (speaks := _language_he_speaks(grp, opt_text, F)) is not None:
+        return ("check", None, "language of his profile") if speaks else ("skip", None, "language not listed in his profile")
     return ("unresolved", None, "checkbox group requires owner choice") if need_of(d) == "yes" else ("skip", None, "optional checkbox")
+
+
+_LANG_GROUP_RX = re.compile(r"(?:which|what)(?: of (?:the|these|the following))? languages(?: do| can)? you speak")
+_KNOWN_LANGUAGES = frozenset((
+    "arabic", "bengali", "catalan", "chinese", "dutch", "english", "french", "german", "greek", "gujarati",
+    "hebrew", "hindi", "indonesian", "italian", "japanese", "kannada", "kikuyu", "korean", "malay",
+    "malayalam", "mandarin", "marathi", "norwegian", "polish", "portuguese", "punjabi", "russian",
+    "spanish", "swahili", "swedish", "tamil", "telugu", "thai", "turkish", "ukrainian", "urdu", "vietnamese",
+))
+
+
+def _language_he_speaks(group: str, option: str, F: dict) -> bool | None:
+    if not F.get("languages") or not _LANG_GROUP_RX.fullmatch(qm._plain(group)):
+        return None
+    opt = qm._fold(option)
+    if opt not in _KNOWN_LANGUAGES:
+        return None
+    known = {qm._fold(re.split(r"\s*(?:[-:\u2013]|\()\s*", str(x), maxsplit=1)[0]) for x in F["languages"]}
+    return opt in known
 
 
 _TOOLS_USED_RX = re.compile(r"(?:please )?(?:(?:select|tick|check|choose|mark|indicate) )?(?:all )?(?:(?:which|what) )?(?:of )?(?:(?:the|these|those|following|any|all) )*(?:of )?(?:(?:the|these|following) )*"

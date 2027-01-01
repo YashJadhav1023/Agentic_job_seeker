@@ -529,7 +529,10 @@ def intent(d: dict) -> str | None:
         return "relocate_and_shifts"
     # These specific questions must beat generic demographic, date and location
     # rules, but not reinterpret unrelated compound legal/consent questions.
-    if ADULT_RX.search(label) and re.search(r"^(?:are you|i am|i confirm|you are|do you confirm)\b", label) and adult_only(label):
+    if ADULT_RX.search(label) and (
+        re.search(r"^(?:are you|i am|i confirm|you are|do you confirm)\b", label)
+        or re.search(r"[.?!]\s*(?:are you|do you confirm)\b", label)
+    ) and adult_only(label):
         return "adult"  # "18 years of age" is not a question about the exact age
     if re.search(r"\b(?:require|need)\b.{0,40}\bsponsor\w* to work in\b", label):
         return "sponsorship"

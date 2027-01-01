@@ -107,7 +107,7 @@ def _offsets(text: str) -> set[int]:
     return {(1 if m[1] == "+" else -1) * (int(m[2]) * 60 + int(m[3] or 0)) for m in _OFFSET.finditer(text)}
 
 
-_AMBIGUOUS_ZONES = frozenset(("IST", "BST", "CST", "GST"))
+_AMBIGUOUS_ZONES = frozenset(("BST", "CST", "GST"))
 
 
 def _time_zone(m, d, a, F, job):
@@ -121,7 +121,8 @@ def _time_zone(m, d, a, F, job):
     fits = {i: t for i, t in texts.items() if _offsets(t) <= right and not (zone.short == ("IST",) and _OTHER_IST.search(t))}
     land = locale_options._NAMES.get(qm._iso(qm.clean(F.get("country"))), [])[:1] if zone in _COUNTRY_ZONES.values() else []
     names = {qm._fold(x) for x in (*land, "Indian Standard Time" if zone.minutes == 330 else zone.name, zone.name, zone.name.replace(" Time", " Standard Time"), *zone.places)}
-    shorts = tuple(s for s in (*zone.short, zone.short[0][0] + "T" if zone.minutes < -240 else zone.short[0]) if s not in _AMBIGUOUS_ZONES)
+    ist_ambig = zone.short == ("IST",) and any(_OTHER_IST.search(t) or re.search(r"\bBST\b", t) for t in texts.values())
+    shorts = tuple(s for s in (*zone.short, zone.short[0][0] + "T" if zone.minutes < -240 else zone.short[0]) if s not in _AMBIGUOUS_ZONES and not (s == "IST" and ist_ambig))
     tests = (lambda t: any(f" {n} " in f" {qm._fold(t)} " for n in names),
              lambda t: any(re.search(rf"(?<![A-Za-z]){s}(?![A-Za-z])", t) for s in shorts) if shorts else False,
              lambda t: not zone.summer and _offsets(t) == right)
@@ -270,6 +271,217 @@ def _still_these_roles(m, d, a, F, job):
 _NOT_APPLICABLE = {"n a", "na", "not applicable", "does not apply", "not applicable to me"}
 _IF_YES = re.compile(r"if (?:you (?:have )?answered )?(?:yes|so)(?: (?:to (?:the )?(?:question )?above|above|to the (?:previous|above) question))? , (?!or\b|and\b|no\b)\S.*|if (?:yes|so) (?:please |kindly )?(?:provide|give|specify|state|explain|mention|list|describe|share|name|tell|enter|when|which|what|who|where)\b.*")
 
+_EU_NATIONALITIES = frozenset((
+    "austrian", "belgian", "bulgarian", "croatian", "cypriot", "czech", "danish", "dutch", "estonian",
+    "finnish", "french", "german", "greek", "hungarian", "irish", "italian", "latvian", "lithuanian",
+    "luxembourgish", "maltese", "polish", "portuguese", "romanian", "slovak", "slovenian", "spanish", "swedish",
+))
+_LANG_RANKS = {
+    "none": 0, "no": 0,
+    "a1": 1, "a2": 1, "basic": 1, "elementary": 1, "beginner": 1, "novice": 1,
+    "b1": 2, "intermediate": 2, "conversational": 2,
+    "b2": 3, "upper intermediate": 3, "limited working": 3,
+    "c1": 4, "c2": 4, "fluent": 4, "advanced": 4, "proficient": 4, "professional": 4, "business fluent": 4, "full professional": 4,
+    "native": 5, "mother tongue": 5, "bilingual": 5,
+}
+_NOT_IN_US_RX = re.compile(r"^(?:i )?(?:do not|don'?t) (?:live|reside) in (?:the )?u\.?s\.?(?:a\.?)?\.?$", re.I)
+
+
+def _city_and_state(m, d, a, F, job):
+    city, state = qm.clean(F.get("city")), qm.clean(F.get("state"))
+    return _text(d, f"{city}, {state}") if city and state else None
+
+
+def _postal_residence(m, d, a, F, job):
+    return _text(d, qm.clean(F.get("postal_code")))
+
+
+def _auth_named_no_sponsor(m, d, a, F, job):
+    countries = qm._countries_in(m["country"])
+    if not countries:
+        return None
+    allowed, needs = qm._permission(F, countries)
+    if allowed is None or needs is None:
+        return None
+    return _yes_no(bool(allowed and not needs))
+
+
+def _adult_confirmation(m, d, a, F, job):
+    adult = qm._yes(F.get("adult"))
+    if adult is None or not d.get("options"):
+        return None
+    texts = {i: qm._fold(o.get("text")) for i, o in enumerate(d["options"]) if not qm._is_placeholder(o)}
+    if adult:
+        hits = [i for i, t in texts.items() if re.search(r"\b18\b.*\b(?:older|over|above)\b|\b(?:older|over|above)\b.*\b18\b", t) and not re.search(r"\b(?:not|under|younger|17)\b", t)]
+    else:
+        hits = [i for i, t in texts.items() if re.search(r"\b(?:under 18|17\b.*younger|not 18|younger than 18)\b", t)]
+    return hits[0] if len(hits) == 1 else None
+
+
+def _not_in_us(m, d, a, F, job):
+    iso = qm._iso(qm.clean(F.get("country")))
+    if not iso or iso == "US" or not d.get("options"):
+        return None
+    hits = [i for i, o in enumerate(d["options"]) if not qm._is_placeholder(o) and _NOT_IN_US_RX.fullmatch(qm.clean(o.get("text")))]
+    return hits[0] if len(hits) == 1 else None
+
+
+def _eu_citizen(m, d, a, F, job):
+    nat = qm._fold(F.get("nationality"))
+    # Single EU nationality proves EU citizenship; non-EU alone stays None (dual citizenship possible).
+    return _yes_no(True) if nat in _EU_NATIONALITIES else None
+
+
+def _currently_employed(m, d, a, F, job):
+    if isinstance(F.get("currently_employed"), bool):
+        return _yes_no(F["currently_employed"])
+    if qm._fold(F.get("company")) and F.get("currently_employed") is not False:
+        return _yes_no(True)
+    return None
+
+
+def _last_school(m, d, a, F, job):
+    return _text(d, qm.clean(F.get("university")))
+
+
+def _preferred_cities(m, d, a, F, job):
+    places = [qm.clean(x) for x in F.get("preferred_locations") or [] if qm.clean(x) and not qm._mode(x)]
+    return _text(d, ", ".join(places)) if places else None
+
+
+def _languages_text(m, d, a, F, job):
+    langs = [qm.clean(x) for x in F.get("languages") or [] if qm.clean(x)]
+    return _text(d, ", ".join(langs)) if langs else None
+
+
+def _language_threshold(m, d, a, F, job):
+    lang, need_word = qm._fold(m["lang"]), qm._fold(m["level"])
+    need = 4 if need_word in ("professional", "proficient", "fluent", "fluently", "advanced", "business", "business fluent") else 5 if need_word in ("native", "bilingual") else 2 if need_word in ("conversational", "intermediate") else None
+    if need is None:
+        return None
+    for raw in F.get("languages") or []:
+        parts = re.split(r"\s*(?:[-:\u2013]|\()\s*", str(raw), maxsplit=1)
+        if qm._fold(parts[0]) == lang and len(parts) > 1:
+            lvl = qm._fold(parts[1].rstrip(") "))
+            # Extract CEFR or rank word
+            have = next((_LANG_RANKS[tok] for tok in re.findall(r"\b(?:a1|a2|b1|b2|c1|c2|native|bilingual|fluent|advanced|proficient|professional|intermediate|conversational|basic|elementary|beginner|novice|none)\b", lvl) if tok in _LANG_RANKS), None)
+            if have is None:
+                return None
+            if have >= need:
+                return _yes_no(True)
+            if need == 4 and have == 3:  # B2 vs professional/fluent sits on the borderline: ask
+                return None
+            return _yes_no(False)
+    return None
+
+
+def _live_or_relocate(m, d, a, F, job):
+    opts = d.get("options") or []
+    if not opts:
+        return None
+    his_city = qm._city(F.get("city"))
+    job_places = question_standing._places(job) or set()
+    here = bool(his_city and job_places and {his_city} <= job_places and qm._job_countries(job) <= qm._countries_in(F.get("country")))
+    reloc = qm._yes(F.get("relocate"))
+    texts = {i: qm._fold(o.get("text")) for i, o in enumerate(opts) if not qm._is_placeholder(o)}
+    if here:
+        hits = [i for i, t in texts.items() if re.search(r"\b(?:currently live|live in|reside in|located in)\b", t) and "relocat" not in t and "not" not in t]
+        return hits[0] if len(hits) == 1 else None
+    if reloc is True:
+        hits = [i for i, t in texts.items() if "relocat" in t and "not" not in t]
+        return hits[0] if len(hits) == 1 else None
+    if reloc is False:
+        hits = [i for i, t in texts.items() if "not willing to relocate" in t or ("relocat" in t and "not" in t)]
+        return hits[0] if len(hits) == 1 else None
+    return None
+
+
+def _prev_employer(m, d, a, F, job):
+    cur = qm._fold(F.get("company"))
+    past = [qm.clean(x) for x in F.get("past_employers") or [] if qm.clean(x) and qm._same_company(x, cur) is not True]
+    # Only answer when there is unambiguously one previous employer (or dated work history gives Job 2 immediately prior to Job 1).
+    hist = master_profile_facts.work_history(str(F.get("master_prompt") or ""))
+    if len(hist) >= 2 and qm._fold(hist[0].get("end")) in ("present", "now", "today") and qm.clean(hist[1].get("employer")):
+        return _text(d, qm.clean(hist[1]["employer"]))
+    if len(dict.fromkeys(qm._fold(x) for x in past)) == 1:
+        return _text(d, past[0])
+    return None
+
+
+def _years_at_least(m, d, a, F, job):
+    years = qm.number(F.get("years"), 60)
+    need = float(m["years"])
+    return _yes_no(years >= need) if years is not None else None
+
+
+def _notice_shortened(m, d, a, F, job):
+    return _yes_no(qm._yes(F.get("notice_negotiable")))
+
+
+def _travel_requirement(m, d, a, F, job):
+    share = qm.number(F.get("willing_to_travel_percent"), 100)
+    if share is None:
+        return None
+    need = float(m["pct"])
+    return _yes_no(share >= need)
+
+
+def _office_schedule(m, d, a, F, job):
+    if F.get("answer_rules", {}).get("office_days_in_my_cities") is not True:
+        return None
+    city = qm._city(m["city"])
+    his = {qm._city(x) for x in [F.get("city"), *(F.get("preferred_locations") or [])] if qm._fold(x)}
+    if city and city in his and qm._job_countries(job) <= {qm.CITY_COUNTRY.get(city) or next(iter(qm._countries_in(F.get("country"))), None)}:
+        return _yes_no(True)
+    return None
+
+
+def _auth_three_way(m, d, a, F, job):
+    opts = d.get("options") or []
+    if len(opts) < 3:
+        return None
+    allowed, needs = qm._permission(F, qm._job_countries(job))
+    if allowed is None:
+        return None
+    texts = {i: qm._fold(o.get("text")) for i, o in enumerate(opts) if not qm._is_placeholder(o)}
+    if allowed and needs is False:
+        hits = [i for i, t in texts.items() if re.search(r"\byes\b", t) and re.search(r"\bno restriction|without (?:any )?sponsor", t)]
+        return hits[0] if len(hits) == 1 else None
+    if allowed and needs is True:
+        hits = [i for i, t in texts.items() if re.search(r"\byes\b", t) and "sponsor" in t and "without" not in t]
+        return hits[0] if len(hits) == 1 else None
+    if allowed is False:
+        hits = [i for i, t in texts.items() if re.fullmatch(r"no\b.*", t) and "restriction" not in t]
+        return hits[0] if len(hits) == 1 else None
+    return None
+
+
+def _start_with_company(m, d, a, F, job):
+    if not question_standing.names(job):
+        return None
+    day, days = qm._date(F.get("earliest_start_date")), qm._notice(F)
+    if F.get("start_unclear") and not day:
+        return None
+    if day and day > date.today():
+        return _text(d, day.isoformat())
+    if days is not None:
+        return _text(d, "Immediately" if days == 0 else f"In {int(days)} days")
+    return None
+
+
+def _country_from_live(m, d, a, F, job):
+    opts = d.get("options") or []
+    if len(opts) < 3:
+        return None
+    country = qm.clean(F.get("country"))
+    if not country:
+        return None
+    real = [o for o in opts if not qm._is_placeholder(o)]
+    if sum(bool(qm._iso(o.get("text"))) for o in real) < max(3, int(len(real) * 0.7)):
+        return None
+    handled, idx = locale_options.match_locale_option(opts, country)
+    return idx if handled and idx is not None else None
+
 
 def after_no(d: dict, a) -> int | str | None:
     """What a follow-up takes when the question it hangs on was answered No: the entry "N/A", or the same in a box for words."""
@@ -301,6 +513,29 @@ _RULES = tuple((re.compile(form), rule) for form, rule in (
     (r"(?:end|ending|completion) (?:date )?year|(?:end|completion) date \(? ?year ?\)?|year of completion", _end_year),
     (r"if you (?:have )?answered yes(?: to (?:either|any|both|one)(?: of (?:the|these))?(?: (?:above|previous))? questions?| above| to the (?:above|previous)(?: questions?)?)? , (?:will|would|do) you (?:(?:plan|intend|want|like|wish) to )?continue (?:with |in )?"
      r"(?:these|this|those|that|such|your) (?:other |outside |additional )?(?:roles?|positions?|jobs?|employment|directorships?|business(?:es)?|engagements?)(?: (?:if|when|once|after) .+)?", _still_these_roles),
+    (r"(?:what|which) city and state (?:are you (?:located|based|living|residing)(?: in)?|do you live in)", _city_and_state),
+    (r"(?:please )?(?:provide|enter|share) (?:the )?(?:zip|postal|pin) ?code of your (?:primary |current )?residence", _postal_residence),
+    (r"where do you currently (?:live|reside)", _country_from_live),
+    (r"(?:what|which) u\.?s\.?(?: ?\.)? state do you currently (?:reside|live) in", _not_in_us),
+    (r"are you an? (?:eu|european union) citizen(?: a citizen of (?:an? )?european union member state)?", _eu_citizen),
+    (r"(?:right to work )?do you currently have the legal right to work in (?P<country>[a-z ]+?) ,? ?without requiring (?:visa |immigration )?sponsorship", _auth_named_no_sponsor),
+    (r"(?:all employees must be 18 years of age or older \. )?are you (?:at least )?18 years of age or older", _adult_confirmation),
+    (r"are you (?:currently|presently) employed", _currently_employed),
+    (r"(?:education )?(?:last|most recent) (?:university|school|college)(?: attended)?", _last_school),
+    (r"(?:in )?(?:which|what) cities would you like to work", _preferred_cities),
+    (r"(?:what|which) languages do you speak and how proficient are you", _languages_text),
+    (r"(?:do|can) you speak (?P<lang>[a-z]+) at a (?P<level>professional|proficient|fluent|native|bilingual|conversational|intermediate) level", _language_threshold),
+    (r"(?:do|can) you speak (?P<lang>[a-z]+) (?P<level>fluently)", _language_threshold),
+    (r"do you currently live or are you willing to relocate to (?:the |this )?job 's location", _live_or_relocate),
+    (r"previous employer the one before your current job", _prev_employer),
+    (r"do you have (?P<years>\d{1,2}) or more years of (?:work |professional )?experience", _years_at_least),
+    (r"(?:can|could) your notice period be (?:shortened|reduced|negotiated)(?: if (?:needed|necessary|required))?", _notice_shortened),
+    (r"this (?:role|position|job) requires (?:up to |about |around |at least )?(?P<pct>\d{1,3}) ?% travel \. (?:can|are) you (?:commit to this travel requirement|willing to travel)", _travel_requirement),
+    (r"are you (?:able|willing) to travel (?:up to |about |around |at least )?(?P<pct>\d{1,3}) ?% of (?:your|the) (?:working |work )?time", _travel_requirement),
+    (r"this (?:role|position|job) requires a hybrid (?:work )?schedule of [1-5] days in the office in (?P<city>[a-z ]+?) per week \. are you able to meet this requirement", _office_schedule),
+    (r"are you able to reliably commute to our (?P<city>[a-z ]+?) office [1-5] ?x ?/ ?week", _office_schedule),
+    (r"are you legally authori[sz]ed to work(?: full time)? in the country where this job is (?:based|located)", _auth_three_way),
+    (r"when are you available to start with .+", _start_with_company),
 ))
 # A number of employers is about his past; the year in an education entry is read by the name of its section alone. Every other rule needs a question about him.
 _ALSO = {_employers: "me_past", _end_year: "unknown"}

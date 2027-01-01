@@ -144,6 +144,10 @@ def _other_facts(line: str, key: str, value: str) -> list[tuple] | None:
     if match := _SPONSOR_COUNTRY.fullmatch(line):
         country = _iso(match[1])
         return [(("sponsorship_in", country), match[2].lower() == "yes")] if country else []
+    if key == "education 2 degree" and re.search(r"\b(?:not finished|in progress|expected|ongoing|current|pursuing)\b", value, re.I):
+        return [(("currently_studying",), True)]
+    if key == "education 2 year" and re.fullmatch(r"(?:19|20)\d\d", value):
+        return [(("expected_grad_year",), value)]
     if key in STANDING:
         said = {"yes": True, "no": False}.get(value.lower())
         return [(("standing", STANDING[key]), said)] if said is not None else []
@@ -323,7 +327,7 @@ def effective_stored_rules(profile: dict) -> dict:
     if not isinstance(stored, dict):
         return {}
     explicit = set((profile or {}).get("answer_rules_asked") or ())
-    template_keys = set(answer_rule_names())
+    template_keys = set(answer_rule_names()) | {"follow_company"}
     if set(stored) == template_keys and all(v is None for v in stored.values()) and not explicit:
         return {}
     return stored

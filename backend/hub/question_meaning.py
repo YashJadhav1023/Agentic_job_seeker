@@ -226,7 +226,7 @@ _FOREIGN_MONEY = (r"usd|eur|gbp|cad|aud|sgd|aed|jpy|chf|nzd|hkd|sek|nok|dkk|pln|
 _MONEY_WORD = (rf"(?:(?:per|a|/) (?:annum|year|month)|annually|annual|yearly|monthly|pa|pm|inr|rs|(?:indian )?rupees?|\u20b9|lpa|lakhs?|lacs?|thousands?|k|crores?|"
                rf"figures|numbers|{_FOREIGN_MONEY})")
 _PAY = rf"(?:(?:annual|yearly|monthly|total|inr|{_FOREIGN_MONEY}) )*(?:ctc|salary|compensation|pay|package|remuneration|salary package)"
-_MONEY_TAIL = rf"(?: (?:(?:and|,|/) )?(?:in )?{_MONEY_WORD})*(?: only)?(?: for {_THIS_JOB})?"
+_MONEY_TAIL = rf"(?: (?:(?:and|,|/) )?(?:in )?{_MONEY_WORD})*(?: only)?(?: for (?:{_THIS_JOB}|(?:your|this|the) next (?:role|position|job)))?"
 _AUTH = r"(?:(?:legally|currently|fully) )*(?:authori[sz]ed|eligible|permitted|allowed|entitled)"
 _FUTURE = r"(?:(?: ,)? (?:now|currently|at present|either now))?(?:(?: ,)? (?:or|and|/|and / or))?(?: at any time)?(?: in (?:the )?future)?(?: ,)?"
 _AFTER_OFFER = r"(?: (?:of|from|after) (?:(?:receiving|getting|accepting) )?(?:(?:the|an|our|your|a) )?(?:job )?(?:offer|selection)(?: letter| date)?)?"
@@ -333,9 +333,9 @@ _RULES: dict[str, _Rule] = {
                             ("noun", rf"reason (?:for|of|behind) (?:(?:a|the|your) )?(?:(?:job|career) )?change|reason for (?:leaving|changing)(?: (?:(?:your|the) )?(?:current|present) (?:job|role|{_ORG}))?"),
                             ("sentence", rf"why (?:are you|do you want to) (?:looking for a|seeking a|looking to|leaving|changing|leave|change)(?: (?:job )?change)?(?: (?:(?:your|the) )?(?:current|present) (?:job|role|{_ORG})|(?: your)? jobs?)?")),
     # ---- experience in general (one skill: _skill_reading)
-    "years": _r("number", "years", ("noun", rf"(?:(?:(?:total|overall) )?number of |total |overall )?years of (?:(?:total|overall|work|working|professional) )*experience(?: (?:in total|overall|till date|to date|so far))?|"
+    "years": _r("number", "years", ("noun", rf"(?:(?:(?:total|overall) )?number of |total |overall )?years of (?:(?:total|overall|work|working|professional|full time) )*experience(?: (?:in total|overall|till date|to date|so far))?|"
                                             rf"(?P<span>{_EXP})(?: (?:in )?(?P<unit>years?(?: and months)?|months?))?(?: (?:till date|to date|so far))?"),
-                ("sentence", rf"how (?:many (?:total )?(?P<unit>years|months)(?: of)?|much) {_EXP} do you have(?: (?:in total|overall|till date|to date|so far))?|how (?:many (?P<unit>years|months)|long) have you been working(?: professionally)?(?: in total)?|how many (?P<unit>years|months) in total have you worked|how many (?P<unit>years|months) have you worked in total"), unit="years", slots=("limit",)),
+                ("sentence", rf"how (?:many (?:total |full time )?(?P<unit>years|months)(?: of)?|much) (?:full time )?{_EXP} do you have(?: (?:in total|overall|till date|to date|so far))?|how (?:many (?P<unit>years|months)|long) have you been working(?: professionally)?(?: in total)?|how many (?P<unit>years|months) in total have you worked|how many (?P<unit>years|months) have you worked in total"), unit="years", slots=("limit",)),
     "relevant_years": _r("number", "years", ("noun", r"(?:(?:number of )?years of )?(?:(?:total|work|professional) )*relevant (?:(?:work|professional) )*experience(?: (?:in )?(?P<unit>years?|months?))?"),
                          ("sentence", rf"how (?:many (?P<unit>years|months) of|much) (?:(?:work|professional) )*(?:relevant (?:(?:work|professional) )*experience|experience relevant to {_THIS_JOB}) do you have"), unit="years", slots=("limit",)),
     # ---- notice and start
@@ -2085,11 +2085,12 @@ def _same_topic(a: Asked, b: Asked) -> str:
 
 # ------------------------------------------------------------------------------------------------ stored facts
 _LEVELS = (("doctorate", r"doctorate|doctor|doctoral|ph ?d"), ("master", r"masters?|master s|post ?graduate|post ?graduation|pg"), ("bachelor", r"bachelors?|bachelor s|under ?graduate degree"),
-           ("diploma", r"diploma"), ("associate", r"associates?|associate s"), ("high school", r"high school|higher secondary|12th|hsc|intermediate"))
-_RANK = {"high school": 1, "associate": 2, "diploma": 2, "bachelor": 3, "master": 4, "doctorate": 5}
+           ("diploma", r"diploma"), ("associate", r"associates?|associate s"), ("vocational", r"vocational(?: training)?|apprenticeship|trade school|iti|berufsausbildung|ausbildung|grado medio"),
+           ("high school", r"high school|higher secondary|12th|hsc|intermediate"))
+_RANK = {"high school": 1, "vocational": 1.5, "associate": 2, "diploma": 2, "bachelor": 3, "master": 4, "doctorate": 5}
 
 
-_LEVEL_NAMES = {"high school": "High school", "associate": "Associate degree", "diploma": "Diploma", "bachelor": "Bachelor's degree", "master": "Master's degree", "doctorate": "Doctorate"}
+_LEVEL_NAMES = {"high school": "High school", "vocational": "Vocational training", "associate": "Associate degree", "diploma": "Diploma", "bachelor": "Bachelor's degree", "master": "Master's degree", "doctorate": "Doctorate"}
 _LEVEL_OF_DEGREE = {**dict.fromkeys(("btech", "be", "bsc", "bca", "bcom", "ba"), "bachelor"), **dict.fromkeys(("mtech", "me", "msc", "mca", "mba"), "master"), "diploma": "diploma"}
 
 
@@ -2438,6 +2439,8 @@ def fact_for(a: Asked, F: dict, job: dict) -> Fact | None:
         return fact("yesno", _RANK[own] >= _RANK[asked] if s.limit.endswith(("higher", "above")) or _RANK[own] <= _RANK[asked] else None if own != asked else True)
     if a.topic == "university" and s.limit == "bachelor" and _level(F.get("degree_level")) != "bachelor":
         return None  # the stored school is the one of his highest degree
+    if a.topic == "grad_year" and F.get("currently_studying") and F.get("expected_grad_year") and str(F.get("expected_grad_year")) != str(F.get(key) or ""):
+        return None  # finished school year vs expected degree year: ask instead of picking the wrong one
     if a.topic == "graduated":
         year = number(F.get(key), 2200)
         return None if year is None or year == date.today().year else fact("yesno", year < date.today().year)
@@ -2707,7 +2710,51 @@ def _match_text(options, texts: dict, wanted: str, topic: str, fact: Fact | None
         return one(lambda t: _branch(t) == _branch(wanted))
     if topic == "work_mode":
         return one(lambda t: _mode(t) == wanted)
+    if topic == "language_level":
+        return _match_language_level(texts, wanted)
     return None
+
+
+_LANG_BANDS = (
+    ("none", r"\b(?:none|no knowledge|not applicable|n/?a)\b|^(?:aucun|aucune|keine|ninguno|ninguna|nenhum|nenhuma|なし)$"),
+    ("basic", r"\b(?:basic|elementary|beginner|novice|fundamental|grundlegende|grundkenntnisse|debutant|basico)\b|初級"),
+    ("intermediate", r"\b(?:intermediate|conversational|limited working|intermediaire|intermedio|intermediario)\b|中級"),
+    ("fluent", r"\b(?:fluent|advanced|proficient|professional|business fluent|full professional|verhandlungssicher|fliessend|courant|avanzado|avancado|fortgeschritten\w*)\b|上級"),
+    ("native", r"\b(?:native|mother tongue|bilingual|first language|muttersprach\w*|langue maternelle|nativo)\b|ネイティブ"),
+)
+_CEFR_TO_BAND = {"a1": "basic", "a2": "basic", "b1": "intermediate", "b2": "intermediate", "c1": "fluent", "c2": "fluent"}
+_CEFR_RX = re.compile(r"\b([abc][12])\b")
+
+
+def _lang_bands(text: str) -> tuple[set[str], set[str]]:
+    low = _fold(text)
+    cefr = set(_CEFR_RX.findall(low))
+    bands = {band for band, rx in _LANG_BANDS if re.search(rx, low)}
+    return cefr, bands
+
+
+def _match_language_level(texts: dict, wanted: str) -> int | None:
+    w_cefr, w_bands = _lang_bands(wanted)
+    w_band = next(iter({_CEFR_TO_BAND[c] for c in w_cefr})) if len({_CEFR_TO_BAND[c] for c in w_cefr}) == 1 else (next(iter(w_bands)) if len(w_bands) == 1 else "")
+    if not w_band:
+        return None
+    if w_cefr:
+        by_cefr = [i for i, t in texts.items() if w_cefr <= _lang_bands(t)[0]]
+        if by_cefr:
+            return by_cefr[0] if len(by_cefr) == 1 else None
+    hits = []
+    for i, t in texts.items():
+        t_cefr, t_bands = _lang_bands(t)
+        if t_cefr and w_cefr and not (w_cefr <= t_cefr):
+            continue
+        if t_cefr and not w_cefr:
+            if { _CEFR_TO_BAND[c] for c in t_cefr } != {w_band}:
+                continue
+            hits.append(i)
+            continue
+        if t_bands == {w_band} or (w_cefr and w_cefr <= t_cefr):
+            hits.append(i)
+    return hits[0] if len(hits) == 1 else None
 
 
 def _match_yes_no(texts: dict, value: bool, a: Asked | None, fact: Fact | None, options: list) -> int | None:

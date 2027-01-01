@@ -19,9 +19,9 @@ _READY = (r"(?:(?:are|would|will) you" + _NOW + r"(?: be)? (?:willing|able|open|
 _ORG = r"(?:compan(?:y|ies)|organi[sz]ations?|employers?|entit(?:y|ies)|business(?:es)?|firms?)"
 _MORE = re.compile(r"^(?:if (?:yes|so)\b|(?:please|kindly) (?:provide|share|give|mention|specify|state|explain|describe|list|name|add)\b|(?:provide|give|mention|specify) (?:the )?details?\b)")
 _INTERNAL = re.compile(r"^(?:current|existing|present) (?:@co )?(?:employees?|staff) (?:of @co )?(?:should|must|please|can|are asked to|need to) (?:apply|use|go)\b(?! not)")
-_AFFILIATES = r"(?:(?:any|one) of )?(?:(?:its|our|their|the|any) )?(?:subsidiar(?:y|ies)|affiliates?|affiliated companies|group companies|sister companies)(?: (?:or|and) (?:subsidiar(?:y|ies)|affiliates?))?"
-_KIN = (r"(?:(?:(?:first degree|blood|close|immediate|near|direct) (?:(?:/|or|and|,) )?)*(?:relatives?|family members?|members? of (?:your |my )?(?:immediate |close )?family|(?:anyone|anybody|someone) (?:in|from|of) your (?:immediate |close )?family|family)|"
-        r"(?:spouse|partner|parents?|siblings?|child(?:ren)?|brothers?|sisters?)(?:(?: ,| or| and| /)+ (?:(?:any |other |close |blood |near )*relatives?|spouse|partner|parents?|siblings?|child(?:ren)?|brothers?|sisters?|relatives?))*)")
+_AFFILIATES = r"(?:(?:any|one) of )?(?:(?:its|our|their|the|any) )?(?:subsidiar(?:y|ies)|affiliates?|affiliated companies|group companies|sister companies|business units?)(?: (?:,|or|and) (?:subsidiar(?:y|ies)|affiliates?|business units?))*(?: of @co)?"
+_KIN = (r"(?:(?:(?:first degree|blood|close|immediate|near|direct|domestic) (?:(?:/|or|and|,) )?)*(?:relatives?|family members?|partners?|members? of (?:your |my )?(?:immediate |close )?family|(?:anyone|anybody|someone) (?:in|from|of) your (?:immediate |close )?family|family)|"
+        r"(?:spouse|domestic partners?|partner|parents?|siblings?|child(?:ren)?|brothers?|sisters?)(?:(?: ,| or| and| /)+ (?:(?:any |other |close |blood |near |domestic )*relatives?|spouse|domestic partners?|partner|parents?|siblings?|child(?:ren)?|brothers?|sisters?|relatives?))*)")
 _JOINED = rf"(?:who |that )?(?:is |are )?(?:currently |presently |already )?(?:work(?:s|ing)?|employed|(?:an? )?(?:current )?(?:employees?|staff)(?= (?:of|at) ))(?: (?:here|(?:at|for|with|by|in|of) (?:this )?@co))(?: (?:or|and|/) {_AFFILIATES})?"
 _DAYS = r"(?:[1-7] days?|once|twice)"
 _TERM = r"(?:\d+ )?(?:months?|years?)"
@@ -41,16 +41,17 @@ _MATTERS: dict[str, _Matter] = {
         rf"(?:do|does|are|is|have) |any |{_KIN} ", (rf"(?:{_KIN})(?: (?:or|and|/) (?:{_KIN}))? (?:of yours )?{_JOINED}", rf"(?:{_KIN}) (?:currently )?in @co", rf"you (?:in any way )?related (?:by (?:blood|marriage)(?: or (?:blood|marriage))? )?to (?:anyone|anybody|someone|any (?:current )?employees?|(?:a |any )?current employees?|an employee|any staff)(?: (?:who |that )?(?:is |are )?(?:currently )?(?:work(?:s|ing)?|employed))?(?: (?:here|(?:at|for|with|by|in|of) @co))"),
         "a an any your you of do does have is are or and , / currently other"),
     "other_paid_work": _Matter(
-        rf"(?:do|have|are) you{_NOW} |any ", (
+        rf"(?:do|have|are) you{_NOW} |any |besides |in addition to |apart from ", (
             r"(?:serve|serving|act|acting|sit|sitting) (?:as|on) (?:(?:a|an|the|any) )?(?:board(?: member| of directors)?|(?:company )?director|board member (?:or|/) (?:company )?director|member of (?:the |any |a )?board)(?: (?:or|/) (?:company )?director)?",
             r"(?:(?:an?|the) )?(?:board member|trustee|(?:company |managing )?director)(?: (?:or|/) (?:board member|trustee|(?:company )?director))? (?:of|at|in|on|for) (?:any other|another|any|other) (?:company|companies|organi[sz]ations?|business(?:es)?|firms?)",
             r"(?:employed|working|engaged) (?:(?:anywhere|somewhere|elsewhere|by anyone|for anyone)(?: else)? )?(?:besides|alongside|outside(?: of)?|apart from|in addition to|other than) (?:your )?(?:(?:primary|main|current|regular) )+(?:role|job|employment|position|employer)",
             r"(?:(?:paid|external|outside|other|current|any) )*(?:directorships?|board (?:positions?|seats?|memberships?|roles?))(?: (?:or|and) (?:directorships?|board (?:positions?|seats?|memberships?)))?",
             r"(?:employed|engaged|involved|working)(?: in (?:any |a )?(?:(?:paid|other|business) )*(?:work|activity|activities|employment|business|job))? outside (?:of )?(?:your )?(?:(?:primary|main|current|regular) )+(?:role|job|employment|position)",
-            r"(?:(?:other|outside|external|secondary|second|additional|side) (?:or additional )?)(?:(?:paid|gainful|part time) )*(?:work|jobs?|employment|business(?:es)?(?: interests?)?|activit(?:y|ies))(?: (?:or|and) (?:(?:business|outside|other|paid) )*(?:interests?|employment|activit(?:y|ies)|business(?:es)?|work|jobs?|directorships?|board (?:positions?|seats?|memberships?)))?(?: (?:besides|alongside|outside(?: of)?|apart from|in addition to) (?:your )?(?:(?:primary|main|current|regular) )+(?:role|job|employment|position))?",
+            r"(?:(?:other|outside|external|secondary|second|additional|side) (?:or additional )?)(?:(?:paid|gainful|part time) )*(?:work|jobs?|employment|business(?:es)?(?: interests?)?|activit(?:y|ies))(?: (?:,|or|and) (?:(?:business|outside|other|paid|side|advisory|consulting) )*(?:interests?|employment|activit(?:y|ies)|business(?:es)?|work|jobs?|directorships?|board (?:positions?|seats?|memberships?|roles?)))*(?: (?:besides|alongside|outside(?: of)?|apart from|in addition to) (?:your )?(?:(?:primary|main|current|regular) )+(?:role|job|employment|position))?",
+            r"(?:besides|alongside|outside(?: of)?|apart from|in addition to) (?:your )?(?:(?:primary|main|current|regular) )+(?:role|job|employment|position) , (?:do|have|are) you (?:do(?:ing)?|have|hold|engage in) (?:any )?(?:(?:other|outside|additional|secondary|second|side|paid) )+(?:work|jobs?|employment|business(?:es)?|activit(?:y|ies))",
             r"(?:own|operate|run|provide services to|work for)(?:(?: ,| or| and| /)+ (?:own|operate|run|manage|provide services to|work for))+ any (?:other|outside) (?:business(?:es)?|company|companies|organi[sz]ations?)(?: (?:or|and|/) (?:business(?:es)?|company|companies|organi[sz]ations?))?",
             r"(?:freelance|consulting|part time|paid) (?:work|jobs?|activit(?:y|ies)) (?:besides|alongside|outside(?: of)?|apart from|in addition to) (?:your )?(?:(?:primary|main|current|regular) )+(?:role|job|employment|position)"),
-        _LITTLE + " do have hold run did company companies organization organisation organizations organisations other else engaged involved"),
+        _LITTLE + " do have hold run did company companies organization organisation organizations organisations other else engaged involved engaging continue would that you second job at the moment right"),
     "other_job_offers": _Matter(
         rf"(?:do you|are you|have you){_NOW} |any ", (r"(?:(?:other|pending|active|existing|competing|current|any|job|employment) )*offers?(?: letters?)?(?: in (?:your )?hand)?",),
         "a an any other another have hold holding from or and company companies employer employers organization organisation at the moment right now currently presently you do are in hand holding received receive got been given made extended already"),
@@ -62,14 +63,17 @@ _MATTERS: dict[str, _Matter] = {
             r"(?:job|position|role|contract|employment) (?:(?:that|which) )?(?:has|have|with|comes with) (?:an? )?(?:(?:fixed|set|agreed|defined|specified|planned) )?(?:end|ending|expiry|expiration|termination) date"),
         _LITTLE + " do would will can could willing able open ready prepared happy comfortable ok okay fine available interested accept accepting take taking work working on consider considering exploring explore this opportunity role position job based located @city as it full time"),
     "night_or_overseas_shift": _Matter(
-        rf"{_READY} ", (r"(?:(?:fixed|permanent|regular) )?night (?:based )?shifts?(?: (?:timings?|hours|work))?", rf"{_ZONE}(?: {_ZONE})?(?: (?:time|business|working|zone|shift))*(?: (?:hours|shifts?|timings?|zones?|time zone))"),
-        _LITTLE + " would will can could willing able open ready prepared happy comfortable ok okay fine available work working do doing during on as per this role position job overlap overlapping am pm ist"),
+        rf"{_READY} ", (r"(?:(?:fixed|permanent|regular|occasional) )?night (?:based )?shifts?(?: (?:timings?|hours|work))?", rf"{_ZONE}(?: {_ZONE})?(?: (?:time|business|working|zone|shift))*(?: (?:hours|shifts?|timings?|zones?|time zone))"),
+        _LITTLE + " would will can could willing able open ready prepared happy comfortable ok okay fine available work working do doing during on as per required this role position job overlap overlapping occasional am pm ist"),
     "restrictive_agreement": _Matter(
         rf"(?:are you|do you|is there|have you){_NOW} ", (
-            r"non ?(?:compete|competition|solicit(?:ation)?)(?: (?:agreements?|clauses?|covenants?|obligations?))?", r"restrictive (?:covenants?|agreements?)",
-            r"(?:agreements?|contracts?|obligations?|covenants?|clauses?) (?:that|which) (?:would |could |might |may |will )?(?:restricts?|prevents?|limits?|prohibits?) (?:you from|your ability to) (?:work(?:ing)?|join(?:ing)?|accept(?:ing)?)"),
+            r"non ?(?:compete|competition|solicit(?:ation)?)(?: (?:agreements?|clauses?|covenants?|obligations?))?",
+            r"restrictive (?:covenants?|agreements?)",
+            r"(?:employment )?agreements? and / or post employment restrictions?",
+            r"post employment restrictions?",
+            r"(?:agreements?|contracts?|obligations?|covenants?|clauses?) (?:that|which) (?:would |could |might |may |will )?(?:restricts?|prevents?|limits?|prohibits?|impacts?) (?:you from|your ability to) (?:work(?:ing)?|join(?:ing)?|accept(?:ing)?)"),
         _LITTLE + " do bound by subject under party have legally there contractually pending existing similar non ? compete competition solicit solicitation confidentiality disclosure nda agreement agreements clause clauses covenant covenants obligation obligations contract contracts"
-                  " previous former current another other employer employers entity entities company third party that would could restrict prevent limit from @co this role position job us have signed entered into agreed still valid active effective applicable force applies apply"),
+                  " previous former current past another other employer employers entity entities company third party that would could impact restrict prevent limit ability work working join joining from @co this role position job us have signed entered into agreed still valid active effective applicable force applies apply"),
     "interview_on_working_days": _Matter(
         rf"{_READY} ", (r"interviews?(?: (?:process|rounds?|discussion|call))?",),
         _LITTLE + " would will can could willing able open ready prepared happy comfortable ok okay fine available free attend join take give virtual online video telephonic telephone phone remote during on take part part round rounds @workdays from"),
@@ -141,8 +145,8 @@ _FAMILY = (r"(?:relatives?|relations?|kin|family|spouse|husband|wife|partner|par
 _CLOCK = r"\b\d{1,2}(?: ?[:.] ?\d\d)? ?(?:am|pm|a m|p m|h|hrs|hours|uhr)\b"
 _TOUCHES = {rule: re.compile(rx) for rule, rx in {
     "relatives_at_company": rf"\b(?:{_FAMILY}|related)\b.*(?:@co|\b(?:here|staff|compan(?:y|ies)|employ\w*|work\w*|payroll|team)\b)",
-    "worked_at_company_before": r"\breturning\b|\bre ?hire\w*|\balumn\w*|\bon (?:our|@co|the) payroll\b|\b(?:work|employ|intern)\w*\b.*(?:@co|\bhere\b)|\b(?:former|ex|previous|past)\b.*(?:@co|\bours\b|\bemployees?\b)",
-    "other_paid_work": r"\b(?:side|second|secondary|another|other|additional|outside|external|extra) (?:[\w-]+ )?(?:jobs?|work|business(?:es)?|employment|activit\w*|income|gigs?|hustles?|projects?|occupations?|engagements?|positions?)\b|"
+    "worked_at_company_before": r"\breturning\b|\bre ?hire\w*|\balumn\w*|\bon (?:our|@co|the) payroll\b|\b(?:ever|previously|formerly|before|prior|past) (?:been )?(?:work\w*|employ\w*|intern\w*)\b.*(?:@co|\bhere\b)|\b(?:work(?:ed|ing)?|employ(?:ed)?|intern(?:ed)?)\b (?:at|for|by|with) (?:@co|\bhere\b).*\b(?:before|previously|formerly|past|prior)\b|\b(?:former|ex|previous|past)\b.*(?:@co|\bours\b|\bemployees?\b)",
+    "other_paid_work": r"\b(?:side|second|secondary|another|other|additional|outside|external|extra) (?:[\w-]+ )?(?:jobs?|work|business(?:es)?|employment|activit\w*|income|gigs?|hustles?|projects?|occupations?|engagements?|positions?)(?! offers?\b)\b|"
                        r"\b(?:business|company|firm) of (?:your|my) own\b|\bown (?:a |an |any )?(?:business|company|firm|start ?up)\b|\bfreelanc\w*|\bmoonlight\w*|\bself employed\b|\bdirectorships?\b|\bboard\b|\b(?:besides|alongside|in addition to) (?:your|this|the)\b",
     "fixed_term_contract": rf"\b(?:fixed|limited)[ -]?(?:term|duration|period|time)\b|\btemporary\b|\btemp\b|\binterim\b|\bmaternity (?:cover|leave)\b|\b(?:contract|role|position|job|employment)\b.*\b(?:ends?|ending|expires?|limited|until|{_TERM}|(?:one|two|three|four|five|six|nine|twelve|eighteen) (?:month|year)s?)\b|"
                            r"\b(?:\d+|one|two|three|four|five|six|nine|twelve|eighteen) ?(?:month|year)s? (?:long )?(?:contract|role|position|job|employment|assignment)\b",
@@ -187,6 +191,7 @@ def read(d: dict, job: dict | None = None) -> Ruled | None:
         said = re.sub(r"(?i)\b(?:post|after|following) (?:the |your )?(?:probation|confirmation)(?: period)?\b", "then", note[1].strip(" ."))
         english = f"{said}. {english[:note.start()].strip()}"
     marked, cities = _with_marks(qm._plain(english), job)
+    marked = re.sub(r"\bwhether on a full time or part time basis\b", " ", marked)
     parts = [p.strip(" ,") for p in re.split(r"(?: |^)\.(?: |$)| , (?=(?:are|can|could|would|will|do) you )", marked) if p.strip(" ,")]
     more = [p for p in parts if _MORE.match(p)]
     parts = [p for p in parts if p not in more and not _INTERNAL.match(p) and not re.match(r"if no\b", p)]

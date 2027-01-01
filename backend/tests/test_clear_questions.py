@@ -383,3 +383,134 @@ def test_a_model_that_lies_is_not_asked_where_a_rule_settles_it(monkeypatch):
     for label, options in (("What time zone are you in?", []), ("How many companies have you worked for?", []), ("Have you resigned from your current employer?", ["Yes", "No"]), ("Are you willing to undergo a background check?", ["Yes", "No"])):
         d = {"kind": "radio" if options else "text", "label": label, "options": [{"text": o} for o in options], "required": True, "need": "yes"}
         assert cad.decide(d, facts, PUNE, lie)[0] in ("fill", "choose", "select")
+
+
+# ------------------------------------------------------------------------------------------------ school and level
+def at_school(who, label, options=()):
+    return put(who, label, options, job=PUNE)
+
+
+def _scholar(level: str, degree: str, school: str, city: str = "Barcelona") -> dict:
+    return {"applicant": {"name": "Noor Example", "location": {"city": city, "country": "Spain"}, "education": {"highest_level": level, "degree": degree, "university": school}}}
+
+
+def test_a_high_school_is_no_university():
+    pupil = _scholar("High school", "", "Kanagawa Example High School")
+    for label in ("Education: Last University Attended", "University name", "Which university did you attend?", "Name of your college"):
+        assert at_school(pupil, label) is ASK, label
+    assert at_school(_scholar("High school", "", "Sample Junior College"), "Education: Last University Attended") is ASK
+    assert at_school(pupil, "Last school attended") == "Kanagawa Example High School"
+    assert at_school(_scholar("High school", "", "Keihin Example University"), "Education: Last University Attended") == "Keihin Example University"
+
+
+def test_the_school_keeps_its_town_name():
+    def at(school, city="Barcelona"):
+        return at_school(_scholar("Diploma", "Grado Medio", school, city), "Education: Last University Attended")
+    # Preserve the town so multi-campus or non-English names never lose which campus was attended.
+    for school, city in (
+        ("Escola Example d'Hostaleria, Barcelona", "Barcelona"),
+        ("Technische Universität, München", "München"),
+        ("University of Quillmark, Barcelona", "Barcelona"),
+        ("Quillmark Institute of Technology, Delhi", "Delhi"),
+        ("Quillmark State University, Austin", "Austin"),
+        ("Escola Example d'Hostaleria, Girona", "Barcelona"),
+    ):
+        assert at(school, city) == school, school
+
+
+def test_a_trade_certificate_called_a_diploma_takes_the_vocational_entry():
+    levels = ("High school", "Vocational training", "Diploma", "Bachelor's degree")
+    ask = "What is the highest level of education you have completed?"
+    assert at_school(_scholar("Diploma", "ITI Electrician", "Gomti Example ITI"), ask, levels) == "Vocational training"
+    assert at_school(_scholar("Diploma", "ITI Electrician", "Gomti Example ITI"), ask, ("High school", "Diploma", "Bachelor's degree")) == "Diploma"
+    assert at_school(_scholar("Diploma", "Diploma in Electrical Engineering", "Gomti Example Polytechnic"), ask, levels) == "Diploma"
+    assert at_school(_scholar("Bachelor's", "ITI Electrician", "Gomti Example ITI"), ask, levels) == "Bachelor's degree"
+
+
+# ------------------------------------------------------------------------------------------------ wordings a new person meets on every form
+def _nils(extra: str = "", rules: dict | None = None) -> dict:
+    return person(f"""Full name: Nils Example
+Country: Germany
+Nationality: Polish
+Current role: Truck Driver
+Current company: Nordwind Example
+Total experience: 12 years
+Work mode: on-site
+Open to night shifts: Yes
+Authorized to work in Germany: Yes
+Needs visa sponsorship in Germany: No
+Reason for change: I want to be at home at the weekend
+Job 1 employer: Nordwind Example
+Job 1 start: {month(5)}
+Job 1 end: present
+Job 2 employer: Falkenweg Example
+Job 2 start: {month(12)}
+Job 2 end: {month(5)}
+{extra}""", rules if rules is not None else {"worked_at_company_before": False, "other_paid_work": False})
+
+
+KASSEL = {"title": "Truck Driver", "company": "Quillmark Example Works", "location": "Kassel, Germany", "url": "https://jobs.example.com/9"}
+
+
+def nils(label, options=(), who=None, **field):
+    return put(who or _nils(), label, options, job=KASSEL, **field)
+
+
+def test_sponsorship_and_permit_for_the_hiring_company_in_a_named_country():
+    long = "Do you now, or will you in the future, require immigration sponsorship to work for {} in {}?"
+    assert nils(long.format("Quillmark Example Works", "Germany"), YN) == "No"
+    assert nils(long.format("Quillmark Example Works", "Japan"), YN) is ASK
+    assert nils(long.format("Bluepeak Example", "Germany"), YN) is ASK
+    assert nils("Do you have a valid work permit for Germany?", YN) == "Yes"
+    assert nils("Do you have a valid work permit for Japan?", YN) is ASK
+    assert nils("Do you have a valid work permit for your dog in Germany?", YN) is ASK
+
+
+def test_night_shifts_announced_in_a_lead_sentence():
+    ask = "This position will require occasional night shifts. Are you willing and able to work night shifts as required?"
+    assert nils(ask, YN) == "Yes"
+    assert nils(ask, YN, _nils(rules={"night_or_overseas_shift": False})) is ASK
+    assert nils("This position will require occasional night shifts abroad. Are you willing and able to work night shifts as required?", YN) is ASK
+
+
+def test_paid_work_besides_the_main_job():
+    ask = "Besides your main job, do you do any other paid work?"
+    assert nils(ask, YN) == "No"
+    assert nils(ask, YN, _nils(rules={})) is ASK
+    assert nils("Besides your main job, do you do any unpaid work?", YN) is ASK
+
+
+def test_worked_for_the_employer_or_any_of_a_list_of_its_parts():
+    co = "Quillmark Example Works"
+    assert nils(f"Have you been employed by {co}, or any subsidiary, affiliate, or business unit of {co}?", YN) == "No"
+    assert nils(f"Have you been employed by {co}, or any client, affiliate, or business unit of {co}?", YN) is ASK
+
+
+def test_the_employer_before_this_one_and_the_fully_on_site_entry():
+    assert nils("Previous employer (the one before your current job)") == "Falkenweg Example"
+    assert nils("Which working model do you prefer?", ("Fully remote", "Hybrid", "Fully on-site")) == "Fully on-site"
+
+
+def test_his_own_story_lines_fill_the_open_questions():
+    who = _nils("About me: I am a truck driver from Kassel with twelve years on the road.\nWhy I want this kind of role: I want to sleep at home on every weekend.")
+    box = {"kind": "textarea"}
+    assert nils("Please introduce yourself in a few sentences.", who=who, **box) == "I am a truck driver from Kassel with twelve years on the road."
+    assert nils("What kind of role are you looking for next and why?", who=who, **box) == "I want to sleep at home on every weekend."
+    assert nils("Why are you looking for a new job?", who=who, **box) == "I want to be at home at the weekend"
+    for label in ("Please introduce your manager in a few sentences.", "Why are you looking for a new car?", "Why do you want to work at Quillmark Example Works?"):
+        assert nils(label, who=who, **box) is ASK, label
+    assert nils("Please introduce yourself in a few sentences.", **box) is ASK  # he wrote no such line
+    assert nils("Please introduce yourself in a few sentences.", who=who, maxlength=20, **box) is ASK
+
+
+def test_no_previous_employer_is_named_without_a_present_job():
+    ask = "Previous employer (the one before your current job)"
+    assert nils(ask) == "Falkenweg Example"
+
+    def varied(old: str, new: str):
+        prompt = _nils()["applicant"]["master_prompt"]
+        assert old in prompt
+        return nils(ask, who=person(prompt.replace(old, new)))
+    assert varied("Job 1 end: present", f"Job 1 end: {month(1)}") is ASK  # between two jobs
+    assert varied("Job 2 employer: Falkenweg Example", "Job 2 employer: Nordwind Example") is ASK  # two roles at one employer
+    assert varied(f"Job 2 end: {month(5)}", "Job 2 end: present") is ASK  # two jobs at once

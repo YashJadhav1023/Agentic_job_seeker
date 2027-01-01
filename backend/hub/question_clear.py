@@ -341,7 +341,7 @@ def _currently_employed(m, d, a, F, job):
 
 
 def _last_school(m, d, a, F, job):
-    return _text(d, qm.clean(F.get("university")))
+    return _text(d, qm.clean(F.get("university"))) if qm.school_fits(F, a.english) else None
 
 
 def _preferred_cities(m, d, a, F, job):
@@ -397,16 +397,26 @@ def _live_or_relocate(m, d, a, F, job):
 
 
 def _prev_employer(m, d, a, F, job):
+    """The employer before the present one. Without a present job there is no such question to answer."""
+    if F.get("currently_employed") is False:
+        return None
+    hist = master_profile_facts.work_history(str(F.get("master_prompt") or ""))
+    if hist:  # newest first: confirm exactly one present job and that hist[1] has the latest end date among ended jobs
+        ended = [j for j in hist[1:] if qm._fold(j.get("end")) not in ("present", "now", "today")]
+        if qm._fold(hist[0].get("end")) not in ("present", "now", "today") or len(ended) != len(hist) - 1 or not ended:
+            return None
+        ends = [re.sub(r"\D", "", str(j.get("end") or "")) for j in ended]
+        if any(len(e) not in (4, 6, 8) for e in ends):
+            return None
+        pad = [e.ljust(8, "0") for e in ends]
+        top = max(pad)
+        winners = [ended[i] for i, e in enumerate(pad) if e == top]
+        before = qm.clean(winners[0].get("employer")) if len(winners) == 1 else ""
+        return _text(d, before) if before and qm._same_company(before, hist[0].get("employer")) is False else None
     cur = qm._fold(F.get("company"))
     past = [qm.clean(x) for x in F.get("past_employers") or [] if qm.clean(x) and qm._same_company(x, cur) is not True]
-    # Only answer when there is unambiguously one previous employer (or dated work history gives Job 2 immediately prior to Job 1).
-    hist = master_profile_facts.work_history(str(F.get("master_prompt") or ""))
-    if len(hist) >= 2 and qm._fold(hist[0].get("end")) in ("present", "now", "today") and qm.clean(hist[1].get("employer")):
-        return _text(d, qm.clean(hist[1]["employer"]))
-    if len(dict.fromkeys(qm._fold(x) for x in past)) == 1:
-        return _text(d, past[0])
-    return None
-
+    one = F.get("currently_employed") is True and cur and len(dict.fromkeys(qm._fold(x) for x in past)) == 1
+    return _text(d, past[0]) if one else None
 
 def _years_at_least(m, d, a, F, job):
     years = qm.number(F.get("years"), 60)
@@ -483,6 +493,43 @@ def _country_from_live(m, d, a, F, job):
     return idx if handled and idx is not None else None
 
 
+def _named_country(words: str) -> set[str]:
+    iso = qm._iso(words.strip())
+    return {iso} if iso else set()
+
+
+def _sponsorship_for_employer(m, d, a, F, job):
+    countries = _named_country(m["country"])
+    if not countries or qm._same_company(m["company"], job.get("company")) is not True:
+        return None
+    return _yes_no(qm._permission(F, countries)[1])
+
+
+def _work_permit(m, d, a, F, job):
+    countries = _named_country(m["country"])
+    return _yes_no(qm._permission(F, countries)[0]) if countries else None
+
+
+def _night_shifts(m, d, a, F, job):
+    """His wish about night shifts, unless he also said no to them or wants to be asked."""
+    wish = F.get("night_shift_ok")
+    if not isinstance(wish, bool) or "night_or_overseas_shift" in (F.get("asked_each_time") or ()):
+        return None
+    return _yes_no(None if wish and question_standing._decided(F, "night_or_overseas_shift") is False else wish)
+
+
+def _paid_work_besides(m, d, a, F, job):
+    return _yes_no(question_standing._decided(F, "other_paid_work"))
+
+
+def _story(heading: str):
+    """The paragraph he wrote under this heading, word for word."""
+    def rule(m, d, a, F, job):
+        found = re.findall(rf"(?m)^[-*\s]*\**{heading}\**\s*:\**\s*(.+?)\s*$", str(F.get("master_prompt") or ""))
+        return _text(d, found[0]) if len(set(found)) == 1 and len(found[0].split()) >= 5 else None
+    return rule
+
+
 def after_no(d: dict, a) -> int | str | None:
     """What a follow-up takes when the question it hangs on was answered No: the entry "N/A", or the same in a box for words."""
     plain = qm._plain(a.english)
@@ -527,7 +574,14 @@ _RULES = tuple((re.compile(form), rule) for form, rule in (
     (r"(?:do|can) you speak (?P<lang>[a-z]+) at a (?P<level>professional|proficient|fluent|native|bilingual|conversational|intermediate) level", _language_threshold),
     (r"(?:do|can) you speak (?P<lang>[a-z]+) (?P<level>fluently)", _language_threshold),
     (r"do you currently live or are you willing to relocate to (?:the |this )?job 's location", _live_or_relocate),
-    (r"previous employer the one before your current job", _prev_employer),
+    (r"previous employer \(? ?the one before your (?:current|present) (?:job|one) ?\)?", _prev_employer),
+    (r"(?:do you now ,? or will you in the future ,? |will you now or in the future |do you |will you )require (?:immigration |visa )?sponsorship to work (?:for|at|with) (?P<company>.+?) in (?:the )?(?P<country>[a-z ]+)", _sponsorship_for_employer),
+    (r"do you (?:have|hold) (?:a )?valid work (?:permit|authori[sz]ation) for (?:the )?(?P<country>[a-z ]+)", _work_permit),
+    (r"(?:this (?:position|role|job) (?:will )?(?:requires?|involves?) (?:(?:occasional|some|regular) )?night (?:shifts?|work) \. )?are you (?:willing and able|willing|able) to work night shifts(?: as (?:required|needed))?", _night_shifts),
+    (r"(?:besides|apart from|aside from|outside of|other than) your (?:main|current|day|present) (?:job|employment|role) , (?:do you (?:do|have|hold) (?:any )?|are you (?:doing|engaged in) any )(?:other )?paid (?:work|employment|jobs?)", _paid_work_besides),
+    (r"(?:please )?(?:introduce yourself|describe yourself|tell (?:us|me) about yourself)(?: briefly)?(?: in (?:a few|a couple of|two or three) (?:sentences|lines|words))?", _story("About me")),
+    (r"what kind of (?:role|job|position) are you looking for(?: next)? and why", _story("Why I want this kind of role")),
+    (r"why are you (?:looking for a (?:new job|new role|job change)|leaving your (?:current|present) (?:job|role|company|position))", _story("Reason for change")),
     (r"do you have (?P<years>\d{1,2}) or more years of (?:work |professional )?experience", _years_at_least),
     (r"(?:can|could) your notice period be (?:shortened|reduced|negotiated)(?: if (?:needed|necessary|required))?", _notice_shortened),
     (r"this (?:role|position|job) requires (?:up to |about |around |at least )?(?P<pct>\d{1,3}) ?% travel \. (?:can|are) you (?:commit to this travel requirement|willing to travel)", _travel_requirement),
@@ -538,4 +592,4 @@ _RULES = tuple((re.compile(form), rule) for form, rule in (
     (r"when are you available to start with .+", _start_with_company),
 ))
 # A number of employers is about his past; the year in an education entry is read by the name of its section alone. Every other rule needs a question about him.
-_ALSO = {_employers: "me_past", _end_year: "unknown"}
+_ALSO = {_employers: "me_past", _prev_employer: "me_past", _end_year: "unknown"}

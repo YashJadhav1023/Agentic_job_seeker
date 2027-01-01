@@ -2112,9 +2112,22 @@ def _own_education(F: dict) -> tuple:
     """His level and then his degree, each only as far as they agree: a B.Tech of a Master is not his highest level."""
     level, degree = (str(F.get(k) or "").strip() for k in ("degree_level", "degree"))
     named, own = _level_of(level), _level_of(degree)
+    # A trade certificate (ITI) he calls a diploma: a list that has "Vocational training" means that one.
+    if named == "diploma" and re.match(r"(?:iti|industrial training institute)\b", _fold(degree)):
+        return ("Vocational training", level)
     if named and own and named != own:
         return (level,)
     return tuple(x for x in (level or _LEVEL_NAMES.get(own, ""), degree) if x)
+
+
+def school_fits(F: dict, asked: str) -> bool:
+    """A high school is no answer to a question about a university or college."""
+    if not re.search(r"\b(?:universit\w+|college)\b", asked, re.I) or re.search(r"\bschools?\b", asked, re.I):
+        return True
+    school = _fold(F.get("university"))
+    if re.search(r"\b(?:high|secondary) school\b|\b(?:junior college|sixth form|higher secondary|pre[- ]?university|pu college)\b", school):
+        return False
+    return _level_of(F.get("degree_level")) != "high school" or bool(re.search(r"\b(?:universit|college|institut)", school))
 
 
 def _yes(value) -> bool | None:
@@ -2251,7 +2264,7 @@ def _notice(F: dict) -> float | None:
 
 
 _MODES = {"remote": ("remote", "remotely", "from home", "work from home", "wfh", "fully remote", "100 remote"), "hybrid": ("hybrid",),
-          "onsite": ("onsite", "on site", "from office", "from the office", "work from office", "in office", "office", "wfo"),
+          "onsite": ("onsite", "on site", "fully on site", "fully onsite", "from office", "from the office", "work from office", "in office", "office", "wfo"),
           "any": ("any", "flexible", "i am flexible", "im flexible", "no preference", "open to any", "open to all", "all", "any of the above", "all of the above", "remote hybrid or onsite", "remote hybrid or on site")}
 
 
@@ -2437,6 +2450,8 @@ def fact_for(a: Asked, F: dict, job: dict) -> Fact | None:
         if s.period == "completed" and own == asked and (number(F.get("grad_year"), 2200) or 9999) >= date.today().year:
             return None  # the level may be the one he is still studying for
         return fact("yesno", _RANK[own] >= _RANK[asked] if s.limit.endswith(("higher", "above")) or _RANK[own] <= _RANK[asked] else None if own != asked else True)
+    if a.topic == "university" and not school_fits(F, a.english):
+        return None
     if a.topic == "university" and s.limit == "bachelor" and _level(F.get("degree_level")) != "bachelor":
         return None  # the stored school is the one of his highest degree
     if a.topic == "grad_year" and F.get("currently_studying") and F.get("expected_grad_year") and str(F.get("expected_grad_year")) != str(F.get(key) or ""):

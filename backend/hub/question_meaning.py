@@ -2931,7 +2931,7 @@ def _text(d: dict, a: Asked, fact: Fact) -> str | None:
         return _write_date(d, date.fromisoformat(value))
     if kind == "start":
         day, days = value
-        when = re.search(r"\bwhen\b", a.english, re.I) and d.get("type") != "date" and not _form(d)
+        when = re.search(r"\bwhen\b", a.english, re.I) and d.get("type") not in ("date", *NATIVE_FORMS) and not _form(d)
         if when and not day:
             return None if numeric else "Immediately" if not days else f"In {_amount(days)} days"
         return _write_date(d, date.fromisoformat(day) if day else date.today() + timedelta(days=int(days)))
@@ -2956,7 +2956,19 @@ def _text(d: dict, a: Asked, fact: Fact) -> str | None:
     return str(value)
 
 
+# What an <input> of these types takes; anything else is refused or cleared by the browser.
+NATIVE_FORMS = {"month": r"\d{4}-(?:0[1-9]|1[0-2])", "week": r"\d{4}-W(?:0[1-9]|[1-4]\d|5[0-3])",
+                "datetime-local": r"\d{4}-\d\d-\d\d[T ](?:[01]\d|2[0-3]):[0-5]\d"}
+
+
 def _write_date(d: dict, day: date) -> str | None:
+    kind = d.get("type")
+    if kind == "month":
+        return day.isoformat()[:7]
+    if kind == "week":
+        return "{}-W{:02d}".format(*day.isocalendar()[:2])
+    if kind == "datetime-local":
+        return None  # the hour is not known: ask
     form = _form(d)
     if not form or d.get("type") == "date":
         return day.isoformat()
@@ -3030,6 +3042,8 @@ def same_value(d: dict, act: str, value) -> bool:
     if act in ("check", "uncheck"):
         return bool(d.get("checked")) == (act == "check")
     options = d.get("options") or []
+    if act == "select" and d.get("multi"):
+        return "selected" in d and sorted(d["selected"]) == sorted(value if isinstance(value, list) else [value])
     if act in ("choose", "select"):
         if not isinstance(value, int) or not 0 <= value < len(options):
             return False

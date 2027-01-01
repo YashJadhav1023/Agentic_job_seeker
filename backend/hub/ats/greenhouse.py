@@ -51,12 +51,10 @@ COMBO_READY_JS = r"""e => {
     || e.getAttribute('aria-expanded') === 'true'
     || e.hasAttribute('aria-controls') || e.hasAttribute('aria-owns') || e.hasAttribute('aria-autocomplete'));
   if (!hasKnownCtrl) return false;
-  const ctrlId = e.getAttribute('aria-controls') || e.getAttribute('aria-owns');
-  if (ctrlId) {
-    const lb = document.getElementById(ctrlId);
-    if (lb) return vis(lb) && !![...lb.querySelectorAll('[role=option]')].some(vis);
-  }
-  return !![...document.querySelectorAll('[role=listbox]')].find(lb => vis(lb) && [...lb.querySelectorAll('[role=option]')].some(vis));
+  const ids = ((e.getAttribute('aria-controls') || '') + ' ' + (e.getAttribute('aria-owns') || '')).split(/\s+/).filter(Boolean);
+  // A box that names its lists is answered by those alone, never by another list that happens to be open.
+  const lists = ids.length ? ids.map(id => document.getElementById(id)).filter(Boolean) : [...document.querySelectorAll('[role=listbox]')];
+  return lists.some(lb => vis(lb) && [...lb.querySelectorAll('[role=option]')].some(vis));
 }"""
 
 ACTIVE_OPTION_JS = r"""e => {
@@ -64,13 +62,15 @@ ACTIVE_OPTION_JS = r"""e => {
   const vis = n => !!n && !!(n.offsetWidth || n.offsetHeight || n.getClientRects().length)
     && !n.closest('[hidden],[aria-hidden=true],[inert]') && getComputedStyle(n).visibility !== 'hidden';
   const txt = n => ((n && (n.innerText || n.textContent)) || '').replace(/\s+/g, ' ').trim();
+  const ids = ((e.getAttribute('aria-controls') || '') + ' ' + (e.getAttribute('aria-owns') || '')).split(/\s+/).filter(Boolean);
+  const lists = ids.length ? ids.map(id => document.getElementById(id)).filter(Boolean) : [...document.querySelectorAll('[role=listbox]')];
   const aid = e.getAttribute('aria-activedescendant');
   if (aid) {
     const el = document.getElementById(aid);
     const opt = el && (el.getAttribute('role') === 'option' ? el : el.closest('[role=option]'));
-    if (opt && vis(opt)) return txt(opt);
+    if (opt && vis(opt) && (!ids.length || lists.some(l => l.contains(opt)))) return txt(opt);
   }
-  const focused = [...document.querySelectorAll('[role=listbox] [role=option][aria-selected=true], [role=listbox] [role=option][class*=focused i]')].filter(vis);
+  const focused = [...new Set(lists.flatMap(l => [...l.querySelectorAll('[role=option][aria-selected=true], [role=option][class*=focused i]')]))].filter(vis);
   return focused.length === 1 ? txt(focused[0]) : '';
 }"""
 
@@ -99,11 +99,12 @@ CODE_INPUTS_JS = r"""() => {
   const vis = e => !!(e.offsetWidth || e.offsetHeight || e.getClientRects().length);
   document.querySelectorAll('[data-ajs-code]').forEach(e => e.removeAttribute('data-ajs-code'));
   // Only Greenhouse's own "Security code" step: the page says so, and zip / postal / promo style fields never count.
-  if (!/security code/i.test(document.body ? document.body.innerText : '')) return [];
+  const asks = /security code|verification code|code de (?:sécurité|vérification)|código de (?:seguridad|segurança|verificación|verificação)|sicherheitscode|bestätigungscode|codice di (?:sicurezza|verifica)|(?:beveiligings|verificatie)code|セキュリティコード|認証コード|验证码|安全码|보안 코드|인증 코드/i;
+  if (!asks.test(document.body ? document.body.innerText : '')) return [];
   const other = /zip|postal|post code|promo|coupon|referr|invite|country|area|phone/i;
   const attrs = e => e.id + ' ' + (e.name || '') + ' ' + (e.getAttribute('aria-label') || '');
   const ins = [...document.querySelectorAll('input')].filter(e => vis(e) && !['hidden', 'checkbox', 'radio', 'file', 'submit'].includes(e.type)
-    && !other.test(attrs(e)) && (/security|code/i.test(attrs(e)) || e.maxLength === 1));
+    && !other.test(attrs(e)) && (/security|code|código|codice/i.test(attrs(e)) || asks.test(attrs(e)) || e.maxLength === 1));
   ins.forEach((e, i) => e.setAttribute('data-ajs-code', String(i)));
   return ins.map(e => e.maxLength);
 }"""
@@ -136,46 +137,76 @@ def _matches_selected(loc, pick: str) -> bool:
     sel = _selected_value(loc)
     if not sel:
         return False
-    if sel == pick or _fold_alnum(sel) == _fold_alnum(pick):
+    if sel == pick or _same_folded(sel, pick):
         return True
     handled, idx = match_locale_option([{"text": sel, "placeholder": False}], pick)
     return handled and idx == 0
 
 
 def _fold_alnum(s: str) -> str:
-    s = unicodedata.normalize("NFKD", str(s or ""))
-    s = "".join(c for c in s if not unicodedata.combining(c)).casefold()
-    s = re.sub(r"['’]", "", s)
-    return re.sub(r"[^a-z0-9]+", " ", s).strip()
+    """Letters and digits of every script, and the signs that tell choices apart: "C++", "C#", "B2/C1"."""
+    out, base = [], ""
+    for c in unicodedata.normalize("NFKD", str(s or "")).casefold():
+        kind = unicodedata.category(c)[0]
+        if kind == "M":
+            if not base.isascii():  # an accent on a Latin letter is ignored; in other scripts the mark is part of the letter
+                out.append(c)
+            continue
+        base = c
+        if c not in "'’":
+            out.append("-" if c in "–—" else c if kind in "LN" or c in "+#/-" else " ")
+    text = re.sub(r"(?<![^\W_])[-/]|[-/](?![^\W_])", " ", "".join(out))  # a dash or slash counts only inside a word
+    return unicodedata.normalize("NFC", " ".join(text.split()))
+
+
+def _same_folded(a: str, b: str) -> bool:
+    folded = _fold_alnum(a)
+    return bool(folded) and folded == _fold_alnum(b)
 
 
 def _equiv_key(s: str) -> str:
-    return " ".join(w for w in _fold_alnum(s).split() if w not in _EQUIV_STOP_WORDS)
+    words = re.sub(r"(?<=[^\W\d_]{3})[-/](?=[^\W\d_]{3})", " ", _fold_alnum(s)).split()
+    return " ".join(w for w in words if w not in _EQUIV_STOP_WORDS)
 
 
 def _country_matches(opt_country: str, profile_country: str) -> bool:
     a, b = _locale_country(opt_country), _locale_country(profile_country)
     if a and b:
         return a == b
-    return _fold_alnum(opt_country) == _fold_alnum(profile_country)
+    return _same_folded(opt_country, profile_country)
 
 
-def _state_matches(opt_state: str, profile_state: str) -> bool:
+_AU_STATES = {"nsw": "new south wales", "vic": "victoria", "qld": "queensland", "wa": "western australia", "sa": "south australia",
+              "tas": "tasmania", "act": "australian capital territory", "nt": "northern territory"}
+_CA_PROVINCES = {"ab": "alberta", "bc": "british columbia", "mb": "manitoba", "nb": "new brunswick", "nl": "newfoundland and labrador",
+                 "ns": "nova scotia", "nt": "northwest territories", "nu": "nunavut", "on": "ontario", "pe": "prince edward island",
+                 "qc": "quebec", "sk": "saskatchewan", "yt": "yukon"}
+
+
+def _region_tables(country: str) -> list[dict]:
+    """The code tables that may read a region of this country; all of them when the country is not known."""
+    from career_resolve import _US_STATES
+    from posting_identity import _STATE_ABBR
+    tables = {"US": _US_STATES, "IN": _STATE_ABBR, "AU": _AU_STATES, "CA": _CA_PROVINCES}
+    iso = _locale_country(country) if country else None
+    return list(tables.values()) if not iso else [tables[iso]] if iso in tables else []
+
+
+def _state_matches(opt_state: str, profile_state: str, country: str = "") -> bool:
     a, b = _fold_alnum(opt_state), _fold_alnum(profile_state)
     if not a or not b:
         return False
     if a == b:
         return True
-    # Do not treat a 2-letter state abbreviation as resolving or contradicting a full state name.
-    return (len(a) == 2) != (len(b) == 2)
+    tables = _region_tables(country)
+    names = [{t[x] for t in tables if x in t} or {x} for x in (a, b)]  # "ME" is Maine and nothing else
+    return bool(names[0] & names[1])
 
 
 def _state_code_name(code: str, country: str) -> str:
-    """The state a two-letter code names in the profile's country ('CA' in the US is California), or ''."""
-    from career_resolve import _US_STATES
-    from posting_identity import _STATE_ABBR
-    table = {"US": _US_STATES, "IN": _STATE_ABBR}.get(_locale_country(country) or "", {})
-    return table.get(code.lower(), "") if len(code) == 2 else ""
+    """The state a two- or three-letter code names in the profile's country ('CA' in the US is California), or ''."""
+    tables = _region_tables(country) if country and _locale_country(country) else []
+    return tables[0].get(code.lower(), "") if tables else ""
 
 
 def _city_matches_components(raw: str, region: str, country: str) -> bool:
@@ -186,7 +217,7 @@ def _city_matches_components(raw: str, region: str, country: str) -> bool:
     if len(rest) >= 2:
         if country and not _country_matches(rest[-1], country):
             return False
-        if region and not any(_state_matches(st, region) for st in rest[:-1]):
+        if region and not any(_state_matches(st, region, country or rest[-1]) for st in rest[:-1]):
             return False
         return True
     p1 = rest[0]
@@ -194,9 +225,9 @@ def _city_matches_components(raw: str, region: str, country: str) -> bool:
     if state_name:
         # 'Los Angeles, CA' or 'Pune, MH': a state code of the profile's own country, not a country code. With no
         # profile state the code cannot be told from a country (CA is also Canada), so the rules below apply.
-        return _fold_alnum(region) in (_fold_alnum(state_name), p1.lower())
+        return _state_matches(p1, region, country)
     p1_iso = _locale_country(p1)
-    state_ok = bool(region and _state_matches(p1, region))
+    state_ok = bool(region and _state_matches(p1, region, country))
     country_ok = bool(country and _country_matches(p1, country))
     if country:
         if p1_iso and p1.lower() != "georgia" and (len(p1) > 2 or _fold_alnum(region) != p1.lower()):
@@ -498,7 +529,10 @@ def _press_combo_enter(scope, loc) -> None:
       const onSubmit = e => { e.preventDefault(); e.stopImmediatePropagation(); };
       window.addEventListener('keydown', onKey, false);
       window.addEventListener('submit', onSubmit, true);
+      const send = HTMLFormElement.prototype.submit;
+      HTMLFormElement.prototype.submit = function () {};
       window.__ajsEnterGuard = () => {
+        HTMLFormElement.prototype.submit = send;
         window.removeEventListener('keydown', onKey, false);
         window.removeEventListener('submit', onSubmit, true);
         delete window.__ajsEnterGuard;
@@ -702,7 +736,7 @@ def _validate_preselected_combo(scope, loc, w: dict, field_kind: str | None, cur
     if opts:
         idx = _answer_desc(w, opts, F, job, ask, alt_labels)
         if idx is not None:
-            if _fold_alnum(opts[idx]) == _fold_alnum(cur_val):
+            if _same_folded(opts[idx], cur_val):
                 kit.escape(scope)
                 return True, True
             ok = _select_combo_option(scope, loc, opts[idx], opts)
@@ -723,7 +757,7 @@ def _select_native_option(loc, idx: int, expected_text: str, *, expect_placehold
         if expect_placeholder:
             return not after.get("hasValue")
         return bool(after.get("hasValue")) and (
-            after.get("selectedIndex") == idx or _fold_alnum(after.get("selectedText")) == _fold_alnum(expected_text)
+            after.get("selectedIndex") == idx or _same_folded(after.get("selectedText"), expected_text)
         )
     except Exception:  # noqa: BLE001
         return False
@@ -793,7 +827,7 @@ def prepare(kind, scope, F: dict, job: dict, ask=None) -> list:
             idx = _match_profile_option(field_kind, opts, own) if use_profile_matcher else _answer_desc(w, opts, F, job, ask)
             if idx is None:
                 idx = _match_school_other(field_kind, opts, own, w["required"], w["saved"])
-            if idx is not None and (idx == sel_idx or _fold_alnum(opts[idx]["text"]) == _fold_alnum(sel_text)):
+            if idx is not None and (idx == sel_idx or _same_folded(opts[idx]["text"], sel_text)):
                 kit.mark(loc)
                 continue
             ok = False

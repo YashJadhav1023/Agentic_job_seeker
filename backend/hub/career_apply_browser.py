@@ -3075,6 +3075,9 @@ def _fill_chip_list(scope, loc, d: dict, val, why: dict | None = None) -> bool:
                     const r = t.getBoundingClientRect();
                     const cs = getComputedStyle(t);
                     if (!(r.width || r.height) || cs.display === 'none' || cs.visibility === 'hidden') continue;
+                    // Never a control that sends the form or leaves the page.
+                    if (t.tagName === 'BUTTON' && t.type === 'submit' && t.form) continue;
+                    if (t.tagName === 'A' && !/^(?:#|javascript:|$)/i.test(t.getAttribute('href') || '')) continue;
                     const text = (t.textContent || '').replace(/\\s+/g, ' ').trim();
                     const aria = (t.getAttribute('aria-label') || '').trim();
                     const isSkillTrigger = t.id === 'skillCheck' || /addNewSkill/i.test(t.getAttribute('onclick') || '') || /add skill|add tag/i.test(aria);
@@ -3088,7 +3091,8 @@ def _fill_chip_list(scope, loc, d: dict, val, why: dict | None = None) -> bool:
                 if clicked:
                     break
             if not clicked:
-                loc.press("Enter", timeout=1500)
+                from ats.greenhouse import _press_combo_enter
+                _press_combo_enter(scope, loc)  # the widget gets its Enter; no form is sent with it
             loc.page.wait_for_timeout(180)
             after = int(loc.evaluate(_count_js, item, timeout=2000) or 0)
             if after > before:
@@ -3667,6 +3671,11 @@ def _apply_control(scope, d, act, val, F=None, why: dict | None = None) -> bool:
                     return False
                 _mouse_away(loc.page)
                 return norm(want) in norm(loc.evaluate(_TRIGGER_TEXT_JS, timeout=2000))
+            if d.get("multi") and d.get("tag") == "select":
+                wanted = sorted(val if isinstance(val, list) else [val])
+                loc.select_option(index=wanted, timeout=6000)
+                loc.evaluate("(e, name) => { if (e.nextElementSibling) e.dispatchEvent(new Event(name, {bubbles: true})); }", CHOSEN_EVENT, timeout=2000)
+                return sorted(loc.evaluate("e => [...e.selectedOptions].map(o => o.index)", timeout=2000)) == wanted
             if d.get("role") == "listbox" and loc.evaluate("e => e.tagName") != "SELECT":
                 return _pick_listbox(loc, d["options"][val]["text"])
             loc.select_option(index=val, timeout=6000)

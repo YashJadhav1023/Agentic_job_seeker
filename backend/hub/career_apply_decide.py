@@ -414,6 +414,8 @@ def decide(d: dict, F: dict, job: dict, ask=None) -> tuple:
             return ("skip", None, "captcha answered by owner")
         return ("unresolved", None, "captcha requires owner input")
     F = _with_saved_skills(F)
+    if d.get("multi") and d.get("kind") == "select" and d.get("options"):
+        return _decide_several(d, F, job, ask)
     d = _country_of_the_phone(d, F)
     if (pair := _years_and_months(d)) is not None:
         return reconcile(d, _one_of_two_boxes(d, *pair, F, job), F, job)
@@ -426,6 +428,23 @@ def decide(d: dict, F: dict, job: dict, ask=None) -> tuple:
         return reconcile(d, _decide(empty, F, job, ask), F, job)
     out = _behind_the_printed_start(d, _decide_text(d, empty, F, job, ask))
     return reconcile(d, (out[0], _dated(d.get("label", ""), out[1]), out[2]) if out[0] == "fill" else out, F, job)
+
+
+def _decide_several(d: dict, F: dict, job: dict, ask) -> tuple:
+    """A list that takes several entries: his saved list of them, every one found, else the one entry the rules name."""
+    raw = str(_typed_here(d, F) or form_qa_saved(F, d, job) or "").strip()
+    if raw.startswith("["):
+        try:
+            items = json.loads(raw)
+        except ValueError:
+            items = []
+        hits = [match_option(d["options"], str(x)) for x in items] if isinstance(items, list) else []
+        out = ("select", sorted(set(hits)), "saved answer") if hits and None not in hits else _open(d, "your saved answer does not fit this field")
+    else:
+        out = decide(dict(_emptied(d), multi=False), F, job, ask)
+        if out[0] == "select":
+            out = ("select", [out[1]], out[2])
+    return reconcile(d, out, F, job)
 
 
 _WHICH_JOB_RX = re.compile(r"^(?:job |position )?(?:position|role|job|vacancy|opening)(?: title)?$|\b(?:position|role|job|vacancy|opening)\b.{0,30}\b(?:apply|applying|applied|application)\b|\b(?:apply|applying) (?:for|as)\b(?!.*\b(?:office|location|city|visa)\b)", re.I)
@@ -1012,7 +1031,12 @@ def _said(d: dict, a, answer, note: str, F: dict | None = None) -> tuple | None:
         if amount is None:
             return None
         answer = format(amount, "g")
-    if d.get("type") in ("date", "month") and (day := qm._date(answer)):
+    if (native := qm.NATIVE_FORMS.get(d.get("type"))) and re.fullmatch(native, answer):
+        answer = answer.replace(" ", "T")
+    elif d.get("type") in ("week", "datetime-local"):  # a date alone names a week, never an hour
+        day = qm._date(answer)
+        answer = qm._write_date(d, day) or "" if day else ""
+    elif d.get("type") in ("date", "month") and (day := qm._date(answer)):
         answer = qm._write_date(d, day) or ""
     limit = _maxlength(d)
     return ("fill", answer, note) if answer and (not limit or len(answer) <= limit) else None
@@ -2130,12 +2154,15 @@ def _ask_missing(descs: list, F: dict, job: dict, ask_user, budget: dict, ask=No
         # The request keeps the real question and expected answer, so a late answer from the phone is checked and
         # saved against them, not against the display prompt.
         is_chip_list = d.get("widget") == "chip_list"
+        several = bool(d.get("multi") and d["kind"] == "select")
+        if d.get("type") == "datetime-local":
+            shown += " (YYYY-MM-DD HH:MM)"
         meta = ({"key": f"Skill experience years: {skill}", "max_value": 50} if skill else
                 {"key": asked, "choices": opts,
-                 "multi": is_chip_list,
-                 "qtype": "chip_list" if is_chip_list else ("radio" if d["kind"] == "radio" else "")})
+                 "multi": is_chip_list or several,
+                 "qtype": "chip_list" if is_chip_list else "checkbox_group" if several else ("radio" if d["kind"] == "radio" else "")})
 
-        def keep(raw_reply, d=d, label=label, group=group, opts=opts, skill=skill, is_chip_list=is_chip_list, context=context, twin=twin, box=box, whole=whole) -> int:
+        def keep(raw_reply, d=d, label=label, group=group, opts=opts, skill=skill, is_chip_list=is_chip_list, context=context, twin=twin, box=box, whole=whole, several=several) -> int:
             def settled() -> int:
                 if decide(dict(d, value="", checked=False), F, job)[0] == "unresolved":
                     misfits[box] = misfits.get(box, 0) + 1
@@ -2143,7 +2170,10 @@ def _ask_missing(descs: list, F: dict, job: dict, ask_user, budget: dict, ask=No
                 return 1
             reply = str(raw_reply if raw_reply is not None else "").strip()
             option_match = _device_option if _device_type_choice(d) else match_option
-            if not reply or (skill and number(reply, 50) is None) or (not skill and not whole and d.get("options") and option_match(d["options"], reply) is None):
+            if several:
+                chosen = attention.parse_multi_choices(raw_reply if raw_reply is not None else "", opts)
+                reply = json.dumps(chosen) if chosen else ""
+            if not reply or (skill and number(reply, 50) is None) or (not skill and not whole and not several and d.get("options") and option_match(d["options"], reply) is None):
                 return 0
             if d["kind"] == "checkbox" and explicit_bool(reply) is None:
                 return 0
@@ -2157,7 +2187,7 @@ def _ask_missing(descs: list, F: dict, job: dict, ask_user, budget: dict, ask=No
                 return 1
             form_qa.remember(label, reply, job.get("company", ""), location=job.get("location", ""), group=group, context=context,
                              job_url=job.get("url", ""), job_id=job.get("id"), job_title=job.get("title", ""),
-                             multi=is_chip_list, options=opts if d.get("options") and not whole else None)
+                             multi=is_chip_list or several, options=opts if d.get("options") and not whole else None)
             form_qa.keep(F, dict(d, label=label), reply, job)
             return settled()
         asks.append(({"shown": shown, "options": opts, "meta": meta, "label": asked, "kind": d["kind"], "group": group,

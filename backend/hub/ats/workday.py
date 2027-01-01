@@ -16,7 +16,7 @@ import time
 from datetime import date, timedelta
 from pathlib import Path
 
-from career_apply_fields import DECLINE_RX, intent, norm
+from career_apply_fields import DECLINE_RX, DEMOGRAPHIC_RX, intent, norm
 
 from ats import kit
 
@@ -46,7 +46,7 @@ DECLINE_GROUPS_JS = r"""() => {
     if (boxes.length < 2 || boxes.some(c => c.checked)) continue;
     const k = 'g' + Math.random().toString(36).slice(2, 10);
     g.setAttribute('data-ajs-g', k);
-    out.push({k, options: boxes.map((c, i) => { c.setAttribute('data-ajs-gi', k + '_' + i);
+    out.push({k, text: txt(g.querySelector('legend')) + ' ' + (g.getAttribute('aria-label') || ''), options: boxes.map((c, i) => { c.setAttribute('data-ajs-gi', k + '_' + i);
       return txt(c.labels && c.labels[0]) || c.getAttribute('aria-label') || c.value || ''; })});
   }
   return out;
@@ -365,9 +365,22 @@ def _date_part(w: dict) -> str:
 
 
 def _is_signature_date(w: dict) -> bool:
+    """Today goes only into a date that says it is the day of signing, or is called just "Date"."""
     b = w["id"] + " " + w["label"]
-    return bool(re.search(r"dateSignedOn|signature date|today.?s date|^date\b", b, re.I)
-                and not re.search(r"birth|start|end|attended", b, re.I))
+    signed = re.search(r"dateSignedOn|signature.{0,10}date|date.{0,10}signature|date signed|signed on|today.?s date|(?:signing|application) date|date of (?:signing|application)", b, re.I) \
+        or re.fullmatch(r"\W*date\W*(?:required\W*)?", w["label"], re.I)
+    return bool(signed and not re.search(r"birth|start|end|attended|certif|issu|expir|credential|licen[cs]|award|valid", b, re.I))
+
+
+def _first_school(w: dict) -> bool:
+    """The profile's graduation year belongs to the first school of the list only."""
+    if "first_education" in w:
+        return w["first_education"]
+    entry = (w.get("where") or {}).get("entry") or w.get("entry")
+    if entry:
+        return int(entry) <= 1
+    number = re.search(r"\beducation-(\d+)", w["id"])
+    return not number or int(number[1]) == 1
 
 
 def _same_date_part(actual: str, expected: str) -> bool:
@@ -390,7 +403,7 @@ def _date_value(w: dict, F: dict, job: dict | None = None) -> str:
     today = date.today()
     if _is_signature_date(w):
         return {"Month": f"{today.month:02d}", "Day": f"{today.day:02d}", "Year": str(today.year)}.get(part, "")
-    if re.search(r"lastYearAttended|graduat", b, re.I) and part == "Year":
+    if re.search(r"lastYearAttended|graduat", b, re.I) and part == "Year" and _first_school(w):
         return str(F.get("grad_year") or "")
     return _saved_date(form_qa.saved(F, kit.text_field(w), job)).get(part, "")
 
@@ -479,7 +492,7 @@ def _decline_self_identify(scope) -> None:
         return
     for g in groups:
         hits = [i for i, o in enumerate(g["options"]) if DECLINE_RX.search(o)]
-        if len(hits) != 1:
+        if len(hits) != 1 or not DEMOGRAPHIC_RX.search(" ".join([g.get("text", ""), *g["options"]])):
             continue
         box = scope.locator(f'[data-ajs-gi="{g["k"]}_{hits[0]}"]').first
         try:
@@ -570,7 +583,14 @@ def prepare(kind, scope, F: dict, job: dict, ask=None) -> list:
                 sig_groups.setdefault(norm(w["label"] or "date"), {})[part] = str(w["value"]).strip()
         ready_dates.append((w, loc))
     today = date.today()
+    try:  # Workday's numbers are not 1, 2, 3: the first school is the one that stands first on the page
+        first_school = scope.evaluate("() => [...document.querySelectorAll('[id^=\"education-\"]')].map(e => /^education-\\d+/.exec(e.id)?.[0]).find(Boolean) || ''")
+    except Exception:  # noqa: BLE001
+        first_school = ""
     for w, loc in ready_dates:
+        school = re.match(r"education-\d+", w["id"])
+        if school and first_school:
+            w["first_education"] = school[0] == first_school
         value = _date_value(w, F, job)
         if w["value"]:
             if _is_signature_date(w):

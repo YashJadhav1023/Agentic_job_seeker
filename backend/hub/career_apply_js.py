@@ -305,8 +305,23 @@ SURFACE_JS = r"""() => {
 }
 """
 
+# Does one tick answer for the boxes around this one? Only when they share a name or their group says "at least one".
+# Boxes that merely stand in one fieldset (terms, privacy) are each required on their own.
+ONE_OF_JS = r"""
+  const oneOfMany = box => {
+    if (box.name && [...(box.form || document).querySelectorAll('input[type=checkbox]')].filter(x => x.name === box.name).length > 1) return true;
+    const g = box.closest('fieldset,[role=group]');
+    if (!g || g.querySelectorAll('input[type=checkbox]').length < 2) return false;
+    const by = (g.getAttribute('aria-labelledby') || '').split(/\s+/).map(i => document.getElementById(i)?.textContent || '');
+    const notes = [...g.querySelectorAll('legend,p,small,h3,h4,[class*=hint i],[class*=help i],[class*=description i]')]
+      .filter(x => !x.querySelector('input') && !x.closest('label')).map(x => x.textContent);
+    return /at least one|one or more|all that appl|any that appl|select any|choose any|mindestens|au moins|al menos|pelo menos|almeno|minstens/i
+      .test([g.getAttribute('aria-label') || '', ...by, ...notes].join(' '));
+  };
+"""
+
 FIELD_ERRORS_JS = r"""() => {
-""" + _SURFACE_HELPERS + r"""
+""" + _SURFACE_HELPERS + ONE_OF_JS + r"""
   const cbGroup = e => {
     if (e.type !== 'checkbox') return null;
     const g = e.closest('fieldset,[role=group]');
@@ -338,7 +353,7 @@ FIELD_ERRORS_JS = r"""() => {
     .map(e => {
       // Required checkbox group ("at least one"): once any box in the group is checked, unchecked siblings'
       // valueMissing is satisfied; when none is checked, report the group once instead of each box's message.
-      const grp = e.validity?.valueMissing && e.getAttribute('aria-invalid') !== 'true' ? cbGroup(e) : null;
+      const grp = e.validity?.valueMissing && e.getAttribute('aria-invalid') !== 'true' && e.type === 'checkbox' && oneOfMany(e) ? cbGroup(e) : null;
       if (grp) {
         if (grp.boxes.some(x => x.checked)) return '';
         return ('select at least one option for ' + grp.q).slice(0,180);
@@ -456,7 +471,7 @@ LINKEDIN_ALERTS_JS = r"""() => {
 # Defense-in-depth pre-submit audit: catch any visible required radio group or required checkbox
 # still unanswered on the active form (even if a custom wrapper hid it from COLLECT_JS or an adapter).
 UNANSWERED_REQUIRED_JS = r"""() => {
-""" + _SURFACE_HELPERS + r"""
+""" + _SURFACE_HELPERS + ONE_OF_JS + r"""
   const missing = [];
   const seen = new Set();
   const add = (label) => {
@@ -529,12 +544,13 @@ UNANSWERED_REQUIRED_JS = r"""() => {
     const g = c.closest('fieldset,[role=group]');
     const siblings = g ? [...g.querySelectorAll('input[type=checkbox]')].filter(x => !x.disabled) : [];
     const sameName = c.name ? [...root.querySelectorAll('input[type=checkbox]')].filter(x => x.name === c.name && !x.disabled) : [];
-    if (siblings.length > 1 && siblings.some(x => x.checked)) continue;
+    const shared = oneOfMany(c);
+    if (shared && siblings.length > 1 && siblings.some(x => x.checked)) continue;
     if (sameName.length > 1 && sameName.some(x => x.checked)) continue;
-    const key = (siblings.length > 1 ? g : sameName.length > 1 ? c.name : c);
+    const key = !shared ? c : siblings.length > 1 ? g : sameName.length > 1 ? c.name : c;
     if (seen.has(key)) continue;
     seen.add(key);
-    add((siblings.length > 1 || sameName.length > 1) ? labelForGroup(g, c)
+    add(shared && (siblings.length > 1 || sameName.length > 1) ? labelForGroup(g, c)
         : (c.labels?.[0]?.innerText || c.getAttribute('aria-label') || c.name || 'required checkbox'));
   }
   return missing.slice(0, 6);

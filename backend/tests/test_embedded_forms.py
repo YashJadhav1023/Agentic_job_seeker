@@ -256,6 +256,8 @@ def test_is_the_posting_rejects_dropped_query_and_arbitrary_subpath():
     import form_embeds
     job = {"company": "Acme", "url": "https://www.acme.com/careers?gh_jid=5550199"}
     assert form_embeds._is_the_posting("https://www.acme.com/careers", job) is False
+    assert form_embeds._is_the_posting("https://www.acme.com/careers?gh_jid=5550199&gh_jid=9999999", job) is False
+    assert form_embeds._is_the_posting("https://www.acme.com/careers?gh_jid=5550199&gh_jid=5550199", job) is True
     assert form_embeds._is_the_posting("https://www.acme.com/careers/other-role", {"company": "Acme", "url": "https://www.acme.com/careers/role"}) is False
     assert form_embeds._is_the_posting("https://www.acme.com/careers/role/apply", {"company": "Acme", "url": "https://www.acme.com/careers/role"}) is True
 

@@ -108,6 +108,14 @@ def _is_the_posting(url: str, job: dict) -> bool:
         u = urlsplit(cb._strip_tracking(address))
         return u.path.rstrip("/").lower(), sorted((k.lower(), v) for k, v in parse_qsl(u.query, keep_blank_values=True))
     path, asked = parts(url)
+    norm_id_keys = {re.sub(r"[\W_]+", "", x) for x in _JOB_ID_KEYS}
+    seen_ids: dict[str, set[str]] = {}
+    for k, v in asked:
+        nk = re.sub(r"[\W_]+", "", k)
+        if nk in norm_id_keys:
+            seen_ids.setdefault(nk, set()).add(v.strip().lower())
+    if any(len(vs) > 1 for vs in seen_ids.values()):
+        return False
     for source in (job.get("_verified_origin"), job.get("url")):
         if not source or not cb._same_brand_subdomain(source, url, str(job.get("company") or "")):
             continue

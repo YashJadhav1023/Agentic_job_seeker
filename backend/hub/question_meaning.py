@@ -179,8 +179,28 @@ def _plain(text: str) -> str:
         out = rx.sub(to, out)
     out = out.strip(" .,-")
     out = re.sub(rf"^(?:(?:hi|hello|hey|greetings)(?: there)? (?:[,.] )?|for {_THIS_JOB} , )+", "", out)
-    return re.sub(r"^if (?:you are |i am )?(?:selected|hired|offered|shortlisted|successful|given an offer|extended an offer)"
-                  r"(?: (?:the|this) (?:job|role|position))? , ", "", out)
+    out = re.sub(r"^if (?:you are |i am )?(?:selected|hired|offered|shortlisted|successful|given an offer|extended an offer)"
+                 r"(?: (?:the|this) (?:job|role|position))? , ", "", out)
+    said = out
+    for rx, to in _NORMAL:
+        said = rx.sub(to, said)
+    return said if said != out and _normal_ok(out, said) else out
+
+
+# Words a form puts around a question without changing it.
+_NORMAL = tuple((re.compile(p), r) for p, r in (
+    (r"^(?:(?:and|also) , )?(?:we (?:would (?:like|love)|are (?:keen|curious|interested)) to (?:know|understand)|may (?:we|i) (?:know|ask)|"
+     r"(?:could|can|would) you (?:please |kindly )?(?:let (?:us|me) know|tell (?:us|me)))(?: ,)? (?=(?:are|do|does|have|has|is|what|which|where|how|when)\b)", ""),
+    (r"\b(?:presently|at present|at the moment|at this point in time)\b", "currently"),
+    (r"\bcurrently currently\b", "currently"),
+    (r" \. (?:thank you|thanks)(?: in advance)?$", ""),
+))
+
+
+def _normal_ok(before: str, after: str) -> bool:
+    """A shorter wording counts only when nothing that carries meaning went with the dropped words."""
+    return bool(after) and qc.positive(before)[1] == qc.positive(after)[1] and qc._numbers(before) == qc._numbers(after) \
+        and qc._countries(before) == qc._countries(after) and not qc.conflicts(before, after, "en")
 
 
 # ------------------------------------------------------------------------------------------------ polarity
@@ -2934,6 +2954,8 @@ def render(d: dict, a: Asked, fact: Fact) -> object | None:
     if d.get("kind") == "checkbox":
         return fact.value != bool(a.negated) if fact.type == "yesno" else None
     if fact.type == "parts":
+        if d.get("kind") == "textarea" or d.get("type") == "textarea":
+            return None  # a box for prose: bare values joined by commas do not say which one answers what was asked
         texts = [render({**d, "maxlength": 0}, p, f) for p, f in zip(a.parts, fact.value)]
         if any(not isinstance(t, str) for t in texts):
             return None

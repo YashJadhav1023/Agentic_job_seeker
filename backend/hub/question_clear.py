@@ -593,3 +593,116 @@ _RULES = tuple((re.compile(form), rule) for form, rule in (
 ))
 # A number of employers is about his past; the year in an education entry is read by the name of its section alone. Every other rule needs a question about him.
 _ALSO = {_employers: "me_past", _prev_employer: "me_past", _end_year: "unknown"}
+
+
+# ------------------------------------------------------------------------------------------------ topic guess
+# A model may only name the topic of a question that no rule read. What is answered comes from the rule of that topic, and only
+# when the question holds no word that the topic does not know: "employed or studying", "a check and a drug test" stay questions.
+class _Topic(NamedTuple):
+    template: str      # the plainest wording; the rule of the topic must read it
+    rule: object       # a clear rule of _RULES, or the name of a standing matter
+    holds: tuple       # each group: one of these words must stand in the question
+    words: str         # the other words that may stand in it
+    never: str = ""    # words of _LITTLE that change this topic
+
+
+def _topic(template, rule, *holds, words="", never=""):
+    return _Topic(template, rule, tuple(frozenset(h.split()) for h in holds), words, never)
+
+
+_LITTLE_WORDS = frozenset(question_standing._LITTLE.split())
+_EMPLOYER = "@co here us company organisation organization"
+_BESIDE = "current main primary role position job employment"
+TEMPLATES: dict[str, _Topic] = {
+    "time_zone": _topic("what is your time zone", _time_zone, "zone timezone", words="what which time are do you based located living current local live"),
+    "job_board": _topic("which job board did you use", _which_board, "board", words="which what job did you use find us this on see"),
+    "coding_languages": _topic("which programming languages do you know", _coding_languages, "programming coding", "languages language",
+                               words="what which do you know use code work with write have used worked proficient experienced fluent familiar list your"),
+    "relevant_skills": _topic("what are your relevant skills", _relevant_skills, "relevant related", "skills skill",
+                              words="what which are your set sets to for this job role position list"),
+    "resigned": _topic("have you resigned from your current job", _resigned, "resigned resignation",
+                       words="have you already from your current present job role employer company submitted handed given tendered put formally officially yet"),
+    "background_check": _topic("are you willing to undergo a background check", _background, "background",
+                               words="check checks verification screening pre employment willing able ok okay comfortable happy open prepared undergo undergoing submit complete completing go going through take pass would will do are you to our before"),
+    "currently_employed": _topic("are you currently employed", _currently_employed, "employed working job", words="are you do have working employed at moment in a job"),
+    "last_school": _topic("most recent university attended", _last_school, "university college school", words="which what was your name of most recent last latest attended did you attend"),
+    "preferred_cities": _topic("in which cities would you like to work", _preferred_cities, "city cities", "work working prefer preferred",
+                               words="which what cities city would like want do you prefer preferred to work working location locations"),
+    "spoken_languages": _topic("which languages do you speak and how proficient are you", _languages_text, "languages", "speak spoken proficient fluent proficiency",
+                               words="what which do you speak spoken how proficient fluent proficiency level each list"),
+    "previous_employer": _topic("previous employer the one before your current job", _prev_employer, "previous prior", "employer company",
+                                words="what which is was who your the name of one before current present job"),
+    "notice_negotiable": _topic("can your notice period be shortened", _notice_shortened, "notice", "shortened reduced negotiated negotiable shorten reduce negotiate",
+                                words="can could will would your notice period be is are you able to if needed necessary required"),
+    "city_and_state": _topic("which city and state do you live in", _city_and_state, "city", "state",
+                             words="what which are do you located based living residing live reside current currently of residence"),
+    "postal_code": _topic("please provide the postal code of your residence", _postal_residence, "postal zip pin",
+                          words="provide enter share what your code of residence home address current primary"),
+    "years_at_least": _topic("do you have {n} or more years of experience", _years_at_least, "experience", "years",
+                             words="do you have at least minimum more work professional total overall"),
+    "travel_percent": _topic("are you willing to travel {n} % of your working time", _travel_requirement, "travel",
+                             words="willing able open ready comfortable happy to of your working work time this role position job requires require up about around travelling traveling % percent can are you commit"),
+    "relatives_at_company": _topic("do you have any relatives who work at {company}", "relatives_at_company", "relative relatives family related", _EMPLOYER,
+                                   words="do does have you any is are relative relatives family member members related to anyone someone who work works working employed employee employees"),
+    "worked_at_company_before": _topic("have you worked for {company} before", "worked_at_company_before", "worked employed employee", "previously before ever formerly former past previous", _EMPLOYER,
+                                       words="have you did do are ever previously before formerly former been worked work employed employee employment past", never="currently presently now"),
+    "other_paid_work": _topic("do you have any other paid work", "other_paid_work", "paid business directorship directorships freelance employment job work", "other outside additional besides alongside side second secondary",
+                              words=f"do have are you any other outside additional side second secondary paid work job jobs employment business besides alongside apart from addition your engaged hold {_BESIDE}"),
+    "other_job_offers": _topic("do you have any other job offers", "other_job_offers", "offers offer", "other pending competing another active",
+                               words="do have you any other another pending competing active job offers offer holding hand moment right received"),
+    "fixed_term_contract": _topic("are you willing to accept a fixed term contract", "fixed_term_contract", "fixed temporary", "contract term position role",
+                                  words="willing would will can open accept take work on fixed term temporary contract position role basis employment this"),
+    "night_shifts": _topic("are you willing to work night shifts", "night_or_overseas_shift", "night nights", words="willing able open ready comfortable happy okay ok fine available would will can could work working do night nights shift shifts as required needed during on"),
+    "interview_on_working_days": _topic("are you available for an interview on a working day", "interview_on_working_days", "interview interviews", "weekday weekdays working business work",
+                                        words="willing able available would can attend join take interview interviews on working business work week weekday weekdays day days during"),
+}
+
+
+def _words_of(plain: str) -> list[str]:
+    return [w for w in (x.strip(".,?!:;") for x in plain.split()) if w]
+
+
+def topic_question(key: str, english: str, slots: dict, job: dict) -> dict | None:
+    """The field that stands for this question when the guessed topic passes every check, else None. Returns
+    {"label": the filled template, "match": the rule's match or None}."""
+    topic = TEMPLATES.get(key)
+    if topic is None:
+        return None
+    plain = qm._plain(english)
+    company = qm.clean(job.get("company"))
+    n = str(slots.get("n") or "")
+    # every value the model gave stands in the question itself
+    if n and n not in qm.qc._numbers(english) or "{n}" in topic.template and not n.isdigit():
+        return None
+    if slots.get("country") and qm._countries_in(str(slots["country"])) != qm._countries_in(english):
+        return None
+    if slots.get("company") and (qm._same_company(str(slots["company"]), company) is not True or qm._fold(company) not in qm._fold(english)):
+        return None
+    if "{company}" in topic.template and not company:
+        return None
+    filled = topic.template.format(n=n, company=company)
+    # the filled template is read by the rule of this topic
+    match = None
+    if callable(topic.rule):
+        said = qm._plain(filled)
+        match = next((m for form, rule in _RULES if rule is topic.rule and (m := form.fullmatch(said))), None)
+        if match is None:
+            return None
+    else:
+        read = question_standing.read({"label": filled, "kind": "radio", "options": [{"text": "Yes"}, {"text": "No"}]}, job)
+        if read is None or read.rule != topic.rule:
+            return None
+    if qm.negated(english) is None or qm.negated(english) != qm.negated(filled) or qm.qc.conflicts(english, filled, "en"):
+        return None
+    # no word of the question is left over
+    said = plain
+    for name in sorted({s for x in question_standing.names(job) for s in question_standing._short(x)}, key=len, reverse=True):
+        said = re.sub(rf"(?<!\S){re.escape(name)}(?!\S)", "@co", said)
+    words = _words_of(said)
+    known = set(_words_of(topic.template)) | set(topic.words.split()) | (_LITTLE_WORDS - set(topic.never.split())) | {w for h in topic.holds for w in h}
+    known -= set(topic.never.split())
+    if n:
+        known.add(n)
+    if not all(w in known for w in words) or not all(h & set(words) for h in topic.holds):
+        return None
+    return {"label": filled, "match": match}

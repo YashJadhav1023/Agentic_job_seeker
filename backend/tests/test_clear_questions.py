@@ -4,12 +4,14 @@ look-alikes that must stay a question, asked of people of other professions and 
 from __future__ import annotations
 
 from datetime import date
+from types import SimpleNamespace
 
 import pytest
 
 import career_apply_decide as cad
 import career_apply_fields as caf
 import form_qa
+import question_clear
 
 ASK = None
 YN = ("Yes", "No")
@@ -514,3 +516,92 @@ def test_no_previous_employer_is_named_without_a_present_job():
     assert varied("Job 1 end: present", f"Job 1 end: {month(1)}") is ASK  # between two jobs
     assert varied("Job 2 employer: Falkenweg Example", "Job 2 employer: Nordwind Example") is ASK  # two roles at one employer
     assert varied(f"Job 2 end: {month(5)}", "Job 2 end: present") is ASK  # two jobs at once
+
+
+# ------------------------------------------------------------------------------------------------ open boxes and other headings
+@pytest.mark.parametrize("label", [
+    "Describe the biggest challenge you have faced at work.", "What achievement are you most proud of?", "Why do you want to work for us?",
+    "Why should we hire you?", "Please write a short summary of your profile.", "Tell us about yourself and your biggest challenge.",
+    "Introduce yourself and say why you want to join us.", "What is your current company and what achievement there are you proud of?",
+    "What is your current company and designation?",
+])
+def test_an_open_box_under_another_heading_takes_no_story_and_no_list_of_values(label):
+    who = _nils("About me: I am a truck driver from Kassel with twelve years on the road.\nWhy I want this kind of role: I want to sleep at home on every weekend.")
+    assert nils(label, who=who, kind="textarea") is ASK
+
+
+# ------------------------------------------------------------------------------------------------ a model names the topic, never the answer
+@pytest.fixture
+def model(monkeypatch):
+    """A stand-in for the provider: .reply is what it names as topic, .sent is what it was sent."""
+    import llm
+    box = SimpleNamespace(reply={}, sent=[])
+
+    def chat_json(prompt, *a, **k):
+        if prompt.startswith(cad._TOPIC_PROMPT):
+            box.sent.append(prompt)
+            return box.reply
+        return {}
+    monkeypatch.setattr(llm, "available", lambda c: (True, ""))
+    monkeypatch.setattr(llm, "chat_json", chat_json)
+    cad._TOPIC_GUESSES.clear()
+    return box
+
+
+def guessed(model, label, key, options=(), who=None, **slots):
+    model.reply = {"key": key, **slots}
+    opts = [{"text": o, "value": o} for o in options]
+    d = {"kind": "radio" if opts else "text", "label": label, "options": opts, "required": True, "need": "yes"}
+    act, value, note = cad.decide(d, {**caf.facts(who or _nils()), "qa": {}}, dict(KASSEL), lambda *a: None)
+    got = opts[value]["text"] if act in ("choose", "select") else value if act == "fill" else ASK
+    return (got, note) if got is not ASK else ASK
+
+
+OFFERS = "Other job offers: do you have any?"
+
+
+def test_a_guessed_topic_is_answered_by_its_own_rule(model):
+    who = _nils(rules={"other_job_offers": False})
+    assert put(who, OFFERS, YN, job=KASSEL) is ASK  # no rule reads it
+    assert guessed(model, OFFERS, "other_job_offers", YN, who=who) == ("No", "topic guess")
+    assert guessed(model, "Currently, are you in a job?", "currently_employed", YN) == ("Yes", "topic guess")
+    assert len(model.sent) == 2
+    assert guessed(model, OFFERS, "other_job_offers", YN, who=who) == ("No", "topic guess") and len(model.sent) == 2  # sent once
+
+
+@pytest.mark.parametrize("label,key", [
+    (OFFERS, "currently_employed"),                                       # the wrong topic
+    (OFFERS, "none"), (OFFERS, "no_such_topic"),
+    ("Other job offers: do you have none?", "other_job_offers"),          # turned round
+    ("Currently, are you not in a job?", "currently_employed"),
+    ("Currently, are you in a job or in training?", "currently_employed"),  # more than the topic
+    ("Currently, are you in a job and also studying?", "currently_employed"),
+    ("Currently, were you ever in a job abroad?", "currently_employed"),
+    ("Which languages are you fluent in?", "coding_languages"),           # nothing says it is about code
+])
+def test_a_guess_that_the_words_do_not_bear_out_is_not_used(model, label, key):
+    assert guessed(model, label, key, YN, who=_nils(rules={"other_job_offers": False})) is ASK
+
+
+def test_a_value_the_question_does_not_name_is_refused(model):
+    assert question_clear.topic_question("years_at_least", "Have you at least 5 years of experience?", {"n": "3"}, KASSEL) is None
+    assert question_clear.topic_question("years_at_least", "Have you at least 5 years of experience?", {"n": "5"}, KASSEL)
+    assert question_clear.topic_question("currently_employed", "Currently, are you in a job?", {"country": "Japan"}, KASSEL) is None
+    assert question_clear.topic_question("currently_employed", "Currently, are you in a job?", {"company": "Bluepeak Example"}, KASSEL) is None
+
+
+@pytest.mark.parametrize("label", [
+    "Are you legally authorized to work in Japan?", "I consent to a background check.", "What is your gender?", "Passport number",
+    "What salary do you expect?", "Have you ever been convicted of a criminal offence?", "Do you require visa sponsorship for Japan?",
+])
+def test_a_gated_question_is_never_sent_to_the_model(model, label):
+    assert guessed(model, label, "currently_employed", YN) is ASK
+    assert model.sent == []
+
+
+def test_a_guess_keeps_his_wish_to_be_asked(model):
+    who = _nils(rules={"other_job_offers": False})
+    facts = {**caf.facts(who), "qa": {}, "asked_each_time": ("other_job_offers",)}
+    model.reply = {"key": "other_job_offers"}
+    d = {"kind": "radio", "label": OFFERS, "options": [{"text": o, "value": o} for o in YN], "required": True, "need": "yes"}
+    assert cad.decide(d, facts, dict(KASSEL), lambda *a: None)[0] == "unresolved"

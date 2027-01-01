@@ -396,3 +396,37 @@ def test_experience_in_it_is_the_total_only_of_a_person_who_works_in_it():
     ("Name and total experience in years", (), "Mira Sen, 4"), ("City where you live", (), "Pune"), ("What company do you currently work for?", (), "Northwind Cloud")])
 def test_more_ordinary_wordings(label, options, expected):
     assert answer(label, options) == expected
+
+
+# ------------------------------------------------------------------------------- words around a question
+@pytest.mark.parametrize("said,plain", [
+    ("May we ask what is your notice period?", "what is your notice period"),
+    ("We would like to know, are you presently employed?", "are you currently employed"),
+    ("Could you let us know where are you based at the moment?", "where are you based currently"),
+    ("Are you employed at this point in time? Thank you", "are you employed currently"),
+])
+def test_words_around_a_question_are_taken_off(said, plain):
+    assert qm._plain(said) == plain
+
+
+@pytest.mark.parametrize("one,denied", [
+    ("May we ask are you presently employed?", "May we ask are you not presently employed?"),
+    ("We would like to know, do you require sponsorship?", "We would like to know, do you not require sponsorship?"),
+    ("Could you tell us have you resigned?", "Could you tell us have you never resigned?"),
+])
+def test_a_denied_question_stays_another_question(one, denied):
+    assert qm._plain(one) != qm._plain(denied)
+    assert qm.negated(qm._plain(one)) is False and qm.negated(qm._plain(denied)) is True
+
+
+def test_a_shorter_wording_that_loses_meaning_is_not_used():
+    assert not qm._normal_ok("do you not live in pune", "do you live in pune")
+    assert not qm._normal_ok("do you have 5 years", "do you have years")
+    assert not qm._normal_ok("do you live in germany", "do you live")
+    assert qm._normal_ok("may we ask what is your notice period", "what is your notice period")
+
+
+def test_bare_values_are_not_joined_into_a_box_for_prose():
+    ask = "What is your current company and designation?"
+    assert answer(ask) == "Northwind Cloud, Platform Engineer"
+    assert answer(ask, kind="textarea") is None

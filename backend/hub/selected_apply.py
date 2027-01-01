@@ -28,7 +28,8 @@ import core
 import durable
 import naukri_routes
 import services
-from posting_identity import canonical_posting_url, maybe_same_vacancy, requisition, same_vacancy, site_job, vacancy_parts
+from posting_identity import (canonical_posting_url, job_numbers, maybe_same_vacancy, requisition, same_vacancy, shared_number, site_job,
+                              vacancy_parts)
 
 ACTIVE = ("queued", "running")
 REVIEW_STATES = ("requires_input", "human_check", "login_required", "needs_review", "form_unconfirmed", "failed")
@@ -71,12 +72,13 @@ def _decoded_safe_segments(path: str) -> list[str] | None:
 
 
 def _tenant_label_matches_word(label: str, word: str) -> bool:
-    """Exact match or anchored company-word prefix followed only by known org/geo suffix words."""
+    """Exact match or anchored company-word prefix followed only by known org/geo suffix words (two-letter suffixes
+    like 'us' require a longer stem so 'campus' never matches 'camp')."""
     if label == word:
         return True
     if label.startswith(word):
         rest = label[len(word):]
-        return rest in _TENANT_SUFFIX_WORDS
+        return rest in _TENANT_SUFFIX_WORDS and (len(rest) > 2 or len(word) >= 6)
     return False
 
 
@@ -1479,7 +1481,7 @@ class _Near:
     def __init__(self, db):
         self._tasks: dict = {}    # key -> ids of attempts
         self._own: dict = {}      # job id -> ids of its attempts
-        self._names: dict = {}    # (company, title) -> job ids
+        self._names: dict = {}    # (company, title), and the number of the vacancy -> job ids
         self._history: dict = {}  # key -> urls in applications
         self._keyed: dict = {}    # row -> the values its keys came from
         self.refresh(db)
@@ -1492,12 +1494,14 @@ class _Near:
             task_id, job_id, target, result, url, apply_url, company, title = row
             if self._new(("task", task_id), (job_id, target, hash(result), url, apply_url)):
                 changed.append(task_id)
-            self._name(job_id, company, title)
-        for row in db.execute(f"SELECT t.id,t.job_id,t.target_url,{_LEARNED_SQL} AS learned,j.url,j.apply_url "
+            self._name(job_id, company, title, url, apply_url, target)
+        for row in db.execute(f"SELECT t.id,t.job_id,t.target_url,{_LEARNED_SQL} AS learned,j.url,j.apply_url,j.company,j.title "
                               "FROM application_tasks t LEFT JOIN jobs j ON j.id=t.job_id "
                               "WHERE t.id IN (SELECT value FROM json_each(?))", (json.dumps(changed),)):
+            extra = _learned_list(row["learned"])
             self._task(row["id"], row["job_id"], _task_keys(dict(row)))
-        for row in db.execute("SELECT id,company,title FROM jobs WHERE status IN ('applied','form_unconfirmed','form_submitted')"):
+            self._name(row["job_id"], row["company"], row["title"], row["url"], row["apply_url"], row["target_url"], *extra)
+        for row in db.execute("SELECT id,company,title,url,apply_url FROM jobs WHERE status IN ('applied','form_unconfirmed','form_submitted')"):
             self._name(*row)
         for (url,) in db.execute("SELECT url FROM applications WHERE status IN ('applied','already_applied','unconfirmed')"):
             if self._new(("application", url), True):
@@ -1509,7 +1513,7 @@ class _Near:
     def add(self, task_id: int, job: dict, target: str) -> None:
         """An attempt this selection has just queued; the jobs after it must see it."""
         self._task(task_id, job["id"], _posting_urls(job, target))
-        self._name(job["id"], job.get("company"), job.get("title"))
+        self._name(job["id"], job.get("company"), job.get("title"), job.get("url"), job.get("apply_url"), target)
 
     def _new(self, row: tuple, values) -> bool:
         if self._keyed.get(row) == values:
@@ -1522,9 +1526,16 @@ class _Near:
         for key in keys:
             self._tasks.setdefault(key, set()).add(task_id)
 
-    def _name(self, job_id: int, company, title) -> None:
-        if company and title and self._new(("job", job_id), (company, title)):
-            self._names.setdefault(vacancy_parts({"company": company, "title": title})[:2], set()).add(job_id)
+    def _name(self, job_id: int, company, title, *urls) -> None:
+        numbers = job_numbers({}, *urls)
+        if not ((company and title) or numbers):
+            return
+        if self._new(("job", job_id, urls), (company or "", title or "")):
+            keys = set(numbers)
+            if company and title:
+                keys.add(vacancy_parts({"company": company, "title": title})[:2])
+            for key in keys:
+                self._names.setdefault(key, set()).add(job_id)
 
     def tasks(self, keys: set, job_id: int | None) -> set:
         return set(self._own.get(job_id, ())).union(*(self._tasks.get(key, ()) for key in keys))
@@ -1532,12 +1543,15 @@ class _Near:
     def history(self, keys: set) -> set:
         return set().union(*(self._history.get(key, ()) for key in keys))
 
-    def jobs(self, job: dict) -> set:
-        """Jobs with this company and title that have an attempt or an application."""
-        return self._names.get(vacancy_parts({**job, "description": ""})[:2], set())
+    def jobs(self, job: dict, target: str = "") -> set:
+        """Jobs with this company and title, or this vacancy number, that have an attempt or an application."""
+        keys = set(job_numbers(job, target))
+        if job.get("company") and job.get("title"):
+            keys.add(vacancy_parts({**job, "description": ""})[:2])
+        return set().union(*(self._names.get(key, ()) for key in keys)) if keys else set()
 
-    def vacancy_tasks(self, job: dict, keys: set) -> set:
-        return self.tasks(keys, None).union(*(self._own.get(job_id, ()) for job_id in self.jobs(job)))
+    def vacancy_tasks(self, job: dict, keys: set, target: str = "") -> set:
+        return self.tasks(keys, None).union(*(self._own.get(job_id, ()) for job_id in self.jobs(job, target)))
 
 
 def _within_rows(column: str, values: set | None) -> tuple[str, tuple]:
@@ -1545,13 +1559,34 @@ def _within_rows(column: str, values: set | None) -> tuple[str, tuple]:
     return ("", ()) if values is None else (f" AND {column} IN (SELECT value FROM json_each(?))", (json.dumps(list(values)),))
 
 
+def _learned_list(raw: str | None) -> list[str]:
+    try:
+        items = json.loads(raw) if raw else []
+    except (ValueError, TypeError):
+        return []
+    return [u for u in items if isinstance(u, str) and u]
+
+
+def _with_target_and_learned(db, job: dict, target: str = "") -> dict:
+    extra = list(job.get("_learned_urls") or ())
+    if job.get("id"):
+        for (raw,) in db.execute(f"SELECT {_LEARNED_SQL} FROM application_tasks t WHERE t.job_id=?", (job["id"],)):
+            extra.extend(_learned_list(raw))
+    merged = {**job}
+    if target:
+        merged["target_url"] = target
+    if extra:
+        merged["_learned_urls"] = list(dict.fromkeys(extra))
+    return merged
+
+
 def _matching_history(db, job: dict, target: str, *, near: _Near | None = None) -> list[dict]:
-    """Include legacy ledger URLs and both sides of an employer fallback."""
+    """Include legacy ledger URLs, shared vacancy numbers for the same employer, and both sides of an employer fallback."""
     urls = _job_keys(db, job, target)
-    only, values = _within_rows("url", near and near.history(urls))
+    enriched = _with_target_and_learned(db, job, target)
     return [dict(row) for row in db.execute(
-        "SELECT url,status FROM applications WHERE status IN ('applied','already_applied','unconfirmed')" + only, values)
-        if urls.intersection(_posting_urls({}, row["url"]))]
+        "SELECT url,status,company,title,location FROM applications WHERE status IN ('applied','already_applied','unconfirmed')")
+        if urls.intersection(_posting_urls({}, row["url"])) or shared_number(enriched, dict(row))]
 
 
 def _parse_task_result(raw: str | None) -> dict:
@@ -1562,14 +1597,15 @@ def _parse_task_result(raw: str | None) -> dict:
     return result if isinstance(result, dict) else {}
 
 
-def _same_vacancy_guard(db, job: dict, *, task_id: int = 0, near: _Near | None = None) -> dict | None:
+def _same_vacancy_guard(db, job: dict, *, task_id: int = 0, target: str = "", near: _Near | None = None) -> dict | None:
     """Refuse when another copy of the same vacancy already has an application or uncertain attempt."""
     if not job.get("company") or not job.get("title"):
         return None
     job_id = job.get("id") or 0
-    only, values = _within_rows("j.id", near and near.jobs(job))
+    enriched = _with_target_and_learned(db, job, target)
+    only, values = _within_rows("j.id", near and near.jobs(enriched, target))
     rows = db.execute(
-        "SELECT j.id, j.company, j.title, j.location, j.description, j.status, "
+        f"SELECT j.id, j.url, j.apply_url, t.target_url, {_LEARNED_SQL} AS learned, j.company, j.title, j.location, j.description, j.status, "
         "t.id AS task_id, t.state AS task_state, t.dry_run AS task_dry_run, t.result AS task_result "
         "FROM jobs j "
         "LEFT JOIN application_tasks t ON t.job_id = j.id "
@@ -1585,8 +1621,9 @@ def _same_vacancy_guard(db, job: dict, *, task_id: int = 0, near: _Near | None =
     base = {"submission_attempted": False, "submission_confirmed": False, "filled": 0}
     for row in rows:
         copy = dict(row)
-        surely = same_vacancy(job, copy)
-        if not surely and not maybe_same_vacancy(job, copy):
+        copy["_learned_urls"] = _learned_list(copy.get("learned"))
+        surely = same_vacancy(enriched, copy) or shared_number(enriched, copy)
+        if not surely and not maybe_same_vacancy(enriched, copy):
             continue
         result = _parse_task_result(copy.get("task_result"))
         confirmed = copy["status"] == "applied" or copy["task_state"] in ("applied", "already_applied")
@@ -1614,27 +1651,45 @@ NO_PLACE = ("Job {id} has the same company and title and already has an applicat
             "place, so this may be the same job. Nothing was sent. If it is another job, apply on the site yourself.")
 
 
-def _held(db, job: dict) -> list[int]:
+def _held(db, job: dict, target: str = "") -> list[int]:
     """The jobs whose answer he took back and that are this very vacancy, on whatever board: none of them starts by itself."""
     ids = [int(r[0].rsplit(":", 1)[-1]) for r in db.execute("SELECT key FROM kv WHERE key LIKE 'owner_hold:%'")]
     if not ids or job.get("id") in ids and len(ids) == 1:
         return ids
-    rows = db.execute("SELECT id,company,title,location,description FROM jobs WHERE id IN (SELECT value FROM json_each(?))", (json.dumps(ids),))
-    return [r["id"] for r in rows if r["id"] == job.get("id") or same_vacancy(job, dict(r)) or maybe_same_vacancy(job, dict(r))]
+    enriched = _with_target_and_learned(db, job, target)
+    rows = db.execute("SELECT id,url,apply_url,company,title,location,description FROM jobs WHERE id IN (SELECT value FROM json_each(?))", (json.dumps(ids),))
+    out = []
+    for r in rows:
+        item = dict(r)
+        learned_urls: list[str] = []
+        for trow in db.execute(f"SELECT t.target_url,{_LEARNED_SQL} FROM application_tasks t WHERE t.job_id=?", (item["id"],)):
+            if trow[0]:
+                learned_urls.append(trow[0])
+            learned_urls.extend(_learned_list(trow[1]))
+        item["_learned_urls"] = list(dict.fromkeys(learned_urls))
+        if item["id"] == job.get("id") or same_vacancy(enriched, item) or maybe_same_vacancy(enriched, item) or shared_number(enriched, item):
+            out.append(item["id"])
+    return out
 
 
-def _active_vacancy_copy(db, job: dict, *, task_id: int = 0, earlier_than: int = 0, near: _Near | None = None) -> dict | None:
-    """L2: a live task in progress for another job row of the same vacancy (as _same_vacancy_guard matches it, or the
+def _active_vacancy_copy(db, job: dict, *, task_id: int = 0, earlier_than: int = 0, target: str = "", near: _Near | None = None) -> dict | None:
+    """L2: a live task in progress for another job row of the same vacancy (same_vacancy, maybe_same_vacancy, shared_number, or the
     same employer requisition): any running one, and a queued one created before task `earlier_than` (0: every queued one). The earlier task wins."""
-    keys = {k for k in _job_keys(db, job, "") if isinstance(k, tuple)}
-    only, values = _within_rows("t.id", near and near.vacancy_tasks(job, keys))
+    enriched = _with_target_and_learned(db, job, target)
+    keys = {k for k in _job_keys(db, job, target) if isinstance(k, tuple)}
+    only, values = _within_rows("t.id", near and near.vacancy_tasks(enriched, keys, target))
     rows = db.execute(
         f"SELECT t.id AS task_id, t.run_id, t.state, t.target_url, {_LEARNED_SQL} AS learned, "
         "j.id, j.url, j.apply_url, j.company, j.title, j.location, j.description "
         "FROM application_tasks t JOIN jobs j ON j.id=t.job_id WHERE t.dry_run=0 AND t.id<>? AND t.job_id<>? "
         "AND (t.state='running' OR (t.state='queued' AND (?=0 OR t.id<?)))" + only + " ORDER BY t.id",
         (task_id, job.get("id") or 0, earlier_than, earlier_than, *values))
-    return next((dict(row) for row in rows if same_vacancy(job, dict(row)) or keys & _task_keys(dict(row))), None)
+    for row in rows:
+        item = dict(row)
+        item["_learned_urls"] = _learned_list(item.get("learned"))
+        if same_vacancy(enriched, item) or maybe_same_vacancy(enriched, item) or keys & _task_keys(item) or shared_number(enriched, item):
+            return item
+    return None
 
 
 def _submission_guard(db, job: dict, target: str, *, task_id: int = 0, near: _Near | None = None) -> dict | None:
@@ -1665,9 +1720,9 @@ def _submission_guard(db, job: dict, target: str, *, task_id: int = 0, near: _Ne
                     "reason": f"An earlier attempt for this employer posting has an uncertain outcome. Review job #{row['job_id']} before starting another application."}
     if job.get("status") in ("form_unconfirmed", "form_submitted") or any(row["status"] == "unconfirmed" for row in history):
         return {**base, "status": "unresolved", "reason": "An earlier submission is unconfirmed. Check its outcome before starting another application."}
-    if _held(db, job):  # he took an answer back: only his own Apply or Retry starts this job
+    if _held(db, job, target):  # he took an answer back: only his own Apply or Retry starts this job
         return {**base, "status": "cancelled", "reason_code": "owner_hold", "reason": durable.HOLD_REASON}
-    return _same_vacancy_guard(db, job, task_id=task_id, near=near)
+    return _same_vacancy_guard(db, job, task_id=task_id, target=target, near=near)
 
 
 def _applied_elsewhere(job: dict, observed: list[dict]) -> dict:

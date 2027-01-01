@@ -86,12 +86,13 @@ Have you previously worked for Bluepeak Systems? Current Bluepeak employees shou
     + rows(ASHA, FORMER, YN, "No", """Have you previously worked for Quarry Data (formerly Slate Storage)?
 Have you ever worked for Quarry Data or Slate Storage?""")
     + rows(ASHA, {**FORMER, "company": "Quarry Data"}, YN, "Yes", "Have you previously worked for Quarry Data (formerly Gamma Works)?")
+    # changed on purpose: his rule says No for every employer outside his work history, and no employer in it is related to this one by name
+    + rows(ASHA, PUNE, YN, "No", """Have you ever been employed by Bluepeak Systems or any of its subsidiaries?
+Have you ever worked for Bluepeak Systems or one of its affiliates in any capacity?""")
     + rows(ASHA, GAMMA, YN, "Yes", """Have you previously worked for Gamma Works (including as a contractor or intern)?
 Have you ever worked for Gamma Works or any of its subsidiaries?""")
     + rows(ASHA, PUNE, (), "NA", "Are you an ex-Bluepeak employee? If Yes: Please provide your Bluepeak Employee ID, If No: Mention NA")
     + rows(ASHA, PUNE, YN, ASK, """Have you ever worked for a competitor of Bluepeak Systems?
-Have you ever been employed by Bluepeak Systems or any of its subsidiaries?
-Have you ever worked for Bluepeak Systems or one of its affiliates in any capacity?
 Have you ever worked with a client of Bluepeak Systems?
 Have you previously applied to Bluepeak Systems?
 Have you previously interviewed with Bluepeak Systems?

@@ -9,6 +9,8 @@ import re
 import unicodedata
 from dataclasses import replace
 
+import locale_options
+import question_clear
 import question_meaning as qm
 import question_standing
 from career_apply_fields import (PHONE_CODE_RX, branch_of, has_calling_code_autocomplete,
@@ -267,6 +269,19 @@ def _device_option(options, answer):
     matches = [i for i, opt in enumerate(options) if not opt.get("placeholder")
                and norm(opt.get("text")) == norm(answer)]
     return matches[0] if norm(answer) and len(matches) == 1 else None
+
+
+# Numbers that belong to mobile phones alone. In America, and for most first digits in India (80 is Bengaluru), a number does not tell.
+_MOBILE_NUMBER_RX = re.compile(r"\+(?:919\d{9}|447[1-57-9]\d{8}|491[567]\d{7,10}|436[5-9]\d{6,11}|33[67]\d{8}|34[67]\d{8}|393\d{8,9}|316[1-58]\d{7}|614\d{8}|417[5-9]\d{7}|467[02369]\d{7})")
+_MOBILE_WORDS = {"mobile", "mobile phone", "cell", "cell phone", "cellular", "cellphone", "cellular phone", "mobile cell", "mobile cellular"}
+
+
+def _mobile_choice(options: list, F: dict) -> int | None:
+    """"Mobile" on a list of phone types when his number can be no other kind. "Personal mobile" says more than a number proves."""
+    digits = re.sub(r"[\s().-]", "", str(F.get("phone") or ""))
+    texts = {i: norm(o.get("text")).replace("/", " ") for i, o in enumerate(options) if not o.get("placeholder")}
+    hits = [i for i, t in texts.items() if " ".join(t.split()) in _MOBILE_WORDS]
+    return hits[0] if _MOBILE_NUMBER_RX.fullmatch(digits) and len(hits) == 1 and sum(bool(re.search(r"mobile|cell", t)) for t in texts.values()) == 1 else None
 
 
 def _yes_no_choices(opts: list) -> bool:
@@ -788,6 +803,8 @@ def _answered(d: dict, F: dict, job: dict, ask=None) -> tuple:
         if own and opts:
             i = _device_option(opts, own)
             return _put(d, i, "saved answer") if i is not None else _open(d, "choose the phone device type in the app", a)
+        if not own and opts and (i := _mobile_choice(opts, F)) is not None:
+            return _put(d, i, "profile")
         return ("fill", own, "saved answer") if own else _open(d, "choose the phone device type in the app", a)
     if own is not None and a.topic in _PROFILE_FIRST and F.get(a.topic):
         own = None  # his address is kept in the profile; a copy saved from an older form may be out of date
@@ -805,6 +822,8 @@ def _answered(d: dict, F: dict, job: dict, ask=None) -> tuple:
         said = _said(d, a, own, "saved answer for this employer" if a.wants == "money" else "saved consent" if consent and kind == "checkbox" else "saved answer", F)
         if said and not (consent and said[0] == "uncheck"):
             return said
+        if said is None and opts and a.topic in ("phone_code", "country") and locale_options.says_country(own, F.get("phone"), F.get("country")) and (known := _from_profile(d, a, F, job)) is not None:
+            return known  # "+91" on a list that names countries: the profile says the same thing in the words of this list
         return _open(d, "saved answer declined this required consent" if consent else "your saved answer does not fit this field", a)
     if consent:
         # "Are you subject to a non-compete agreement?" is a question all the same: his answer to it in other words counts.
@@ -815,6 +834,8 @@ def _answered(d: dict, F: dict, job: dict, ask=None) -> tuple:
         return _open(d, "this field can not be read safely", a)
     if (known := _from_profile(d, a, F, job)) is not None:
         return known
+    if (clear := _from_clear_rule(d, a, F, job)) is not None:
+        return clear
     if undecided:
         return _from_other_words(d, a, it, F, job, here=True) or _open(d, "you want to be asked about this every time", a)
     if (same := _from_other_words(d, a, it, F, job, ask)) is not None:
@@ -824,6 +845,26 @@ def _answered(d: dict, F: dict, job: dict, ask=None) -> tuple:
     if (written := _from_model(d, a, it, F, job, ask)) is not None:
         return written
     return _open(d, AI_DOWN if "AI provider" in str(getattr(ask, "why", "")) else _why_open(d, a, it, F), a)
+
+
+def _from_clear_rule(d: dict, a, F: dict, job: dict) -> tuple | None:
+    """A question that question_clear settles from the profile, and the follow-up of a question answered No."""
+    if str(d.get("parent") or "").strip():
+        value = question_clear.after_no(d, a)
+        if value is None:
+            return None
+        yes_no = [{"text": "Yes", "value": "Yes"}, {"text": "No", "value": "No"}]
+        act, chosen, _ = decide({"kind": "radio", "label": str(d["parent"]), "options": yes_no, "required": True, "need": "yes", **{k: d[k] for k in ("section", "entry") if d.get(k)}}, F, job)
+        if act not in ("choose", "select") or chosen != 1:
+            return None
+        note = "the question before was answered No"
+    else:
+        value, note = question_clear.answer(d, a, F, job), "profile"
+        if isinstance(value, qm.Fact):
+            return _shown_as(d, replace(a, topic="", wants=value.type, negated=False, parts=(), rest=(), unit="", scope=qm.Scope()), value, note)
+    if value is None:
+        return None
+    return _put(d, value, note) if type(value) is int else ("fill", value, note) if _fit(value, _maxlength(d)) == value else None
 
 
 AI_DOWN = "the AI provider was not available, so your Master Prompt could not be searched"
@@ -1013,6 +1054,9 @@ def _from_profile(d: dict, a, F: dict, job: dict) -> tuple | None:
         out = _shown_as(view, asked, fact, note) or _source_kind(view, asked, fact, note) or _branch_choice(view, asked, fact, note)
         if out is not None:
             return out
+    if d.get("options") and any(asked.topic == "phone_code" and asked.subject == "me" and not asked.rest for _, asked, _, _ in views) \
+            and (i := locale_options.match_country_of_code(d["options"], F.get("phone"), F.get("country"))) is not None:
+        return _put(d, i, "phone_code")  # a list that names countries and no codes
     if (pay := _pay_he_wrote(d, F, job)) is not None:
         return pay
     if (pay := _pay_with_currency(d, [asked for _, asked, _, _ in views], F, job)) is not None:
@@ -1087,9 +1131,21 @@ _JOB_BOARDS = {"linkedin", "naukri", "naukri com", "indeed", "glassdoor", "monst
 _BOARD_CHOICES = {"job board", "job boards", "online job board", "job portal", "job site", "job website"}
 
 
+_BOARD_ENTRY_RX = re.compile(r"(?:online |internet )?job (?:boards?|portals?|sites?)\s*[-:>/\u2013\u2014|]+\s*(.+)|(.+?)\s*\((?:online )?job (?:board|portal|site)\)", re.I)
+
+
+def _fold_board(name) -> str:
+    return norm(name).replace(".", " ").strip()
+
+
 def _source_kind(d: dict, a, fact, note: str) -> tuple | None:
     """"LinkedIn" on a list that offers only kinds of sources is its one entry for job boards."""
     opts = d.get("options") or []
+    if a.topic == "hear" and opts:  # "Job Board - LinkedIn", "LinkedIn (Job Board)"
+        boards = {_fold_board(x) for x in fact.value} & _JOB_BOARDS
+        named = [i for i, o in enumerate(opts) if (m := _BOARD_ENTRY_RX.fullmatch(qm.clean(o.get("text")))) and _fold_board(m[1] or m[2]) in boards]
+        if named:
+            return _put(d, named[0], note) if len(named) == 1 else None
     if a.topic != "hear" or not opts or not {norm(x).replace(".", " ") for x in fact.value} & _JOB_BOARDS or any("social" in norm(o.get("text")) and "referral" not in norm(o.get("text")) for o in opts):
         return None
     hits = [i for i, o in enumerate(opts) if norm(o.get("text")) in _BOARD_CHOICES]
@@ -1114,6 +1170,7 @@ _LEAD_IN_RX = re.compile(
     r"|if you(?: are|'re) interested in (?:a|this|the)(?: full[- ]time)? (?:position|role|job|opportunity),\s*)", re.I)
 _OWN_COUNTRY_RX = re.compile(r"\b(?:your (?:country of residence|(?:home|current) country)|the country (?:where|in which) you (?:currently )?(?:live|reside))\b", re.I)
 _AFFILIATES_RX = re.compile(r",?\s+(?:or|and|and/or)\s+(?:any of\s+)?(?:its|our|their|the)\s+(?:subsidiar(?:y|ies)|affiliates?|group companies)(?:\s+(?:or|and)\s+(?:subsidiar(?:y|ies)|affiliates?))?\b", re.I)
+_NAMED_SPONSOR_RX = re.compile(r"(?<=\b[Rr]equire )[A-Z][\w&.'-]*(?: (?:&|and|of|[A-Z][\w&.'-]*)){0,4}(?= to sponsor you\b)")
 _PERMIT_RX = re.compile(r"^do you (?:have|hold) a (?:valid )?work permit (?:for|in) ([A-Za-z .]{2,40}?)\s*[?*]*$", re.I)
 _POSTAL_RX = re.compile(r"(?:(?:postal|post|zip|pin|eir) ?code|postcode|zip|pincode|eircode)(?: ?/ ?(?:(?:postal|post|zip|pin|eir) ?code|postcode|zip|pincode|eircode))*")
 _HOME_OR_MOVE_RX = re.compile(r"(?:please )?(?:(?:select|choose|enter|mention) )?(?:the |your )?(?:city|location) (?:where |in which |that )?you (?:are )?(?:currently |presently )?(?:residing|reside|living|live|based|located)(?: in)?,? or (?:are )?(?:willing|open|ready) to relocate(?: to)?")
@@ -1190,6 +1247,7 @@ def _same_question_as(d: dict, F: dict, job: dict) -> list[tuple[str, bool | Non
     plain = _ENGAGED_AS_RX.sub("", _NEEDED_HERE_RX.sub("", plain))
     for name in question_standing.names(job):  # "Will you require Acme to sponsor you?"
         plain = re.sub(rf"(?i)(?<=\brequire )(?:{re.escape(name)}|{re.escape(name.split()[0])})(?= to sponsor\b)", "us", plain)
+    plain = _NAMED_SPONSOR_RX.sub("us", plain)  # only the employer of the form is asked for like this, by whatever name it goes
     for rx, words, holds in _LONG_PERMISSION:
         if (long := rx.match(plain)) and (words.find("\\1") < 0 or qm._iso(re.sub(r"(?i)^the ", "", long[1])) or qm._JOB_PLACE.fullmatch(long[1].lower())):
             plain, only = long.expand(words), holds
@@ -1289,8 +1347,34 @@ def _part_option(options: list, role: str, part: str) -> int | None:
 _MORE_CITIES = {"orleans": "France", "munchen": "Germany", "cork": "Ireland"}
 
 
+_ONLY_REMOTE_RX = re.compile(r"\W*(?:(?:fully|100%|remote|remotely|work from home|wfh|home ?office|telework)\W*)+", re.I)
+_LAND = r"(?:the )?((?:[A-Z][\w.]*)(?: (?:of |and )?[A-Z][\w.]*){0,3})"
+_WHO_MAY_APPLY_RX = re.compile(
+    r"(?:\b(?i:candidates?|applicants?|you) (?i:must|should|need to|have to|will need to|are required to) (?i:currently )?(?i:be )?(?i:physically )?(?i:based|located|resident|residing|living|reside|live) (?i:in|within) " + _LAND +
+    r"|\b(?i:location)\s*:\s*(?i:fully )?(?i:remote)\s*[-,(\u2013\u2014]\s*" + _LAND + r"|(?:^|[.\n;:|]\s*)(?i:this is a )?(?i:(?:100% |fully )?remote)\s*[(]\s*" + _LAND + r"\s*(?i:only)?\s*\)|\b(?i:work) (?i:remotely|from home) (?i:from|within|in) " + _LAND + r")(?P<after>[^.;\n]*)")
+_WIDER_RX = re.compile(r"\b(?:worldwide|world ?wide|anywhere|any country|globally|global remote|multiple countries|several countries|other countries|emea|apac|europe|european union|eu|latam|(?:do|does|need|must|should) ?n[o']t (?:have to |need to )?be)\b", re.I)
+
+
+def _country_in_the_text(job: dict) -> str:
+    """The one country that the text of a posting called just "Remote" says an applicant must live in, else "". Where the team sits
+    or the customers are is not it, and a text that names two countries or a wider region settles nothing."""
+    text = qm.clean(f"{job.get('description') or ''}\n{job.get('page_text') or ''}")
+    if job.get("country") or not _ONLY_REMOTE_RX.fullmatch(str(job.get("location") or "")) or not text or _WIDER_RX.search(text):
+        return ""
+    found: set = set()
+    for m in _WHO_MAY_APPLY_RX.finditer(text):
+        named = next(x for x in m.groups()[:-1] if x)
+        here = qm._countries_in(named)
+        if len(here) != 1:
+            return ""
+        found |= here | qm._countries_in(m["after"])
+    return _NAMES[next(iter(found))][0] if len(found) == 1 else ""
+
+
 def _certain_place(job: dict) -> dict:
     """The posting with the country of a city that only this file knows. question_meaning reads every other place."""
+    if (stated := _country_in_the_text(job)):
+        return dict(job, country=stated)
     parts = [p for p in re.split(r"[,()-]", str(job.get("location") or "")) if p.strip()]
     city = fold(parts[0]) if len(parts) == 1 else ""
     return dict(job, location=_MORE_CITIES[city]) if city in _MORE_CITIES and not job.get("country") else job

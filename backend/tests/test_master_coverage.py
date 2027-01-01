@@ -177,7 +177,7 @@ OWNER = [
     ("Are you bound by any non-compete agreement?", YN), ("Do you hold active SC clearance?", YN),
     ("How many years of experience with COBOL?", []), ("Do you have experience with Salesforce?", YN),
     ("Do you have experience with Terraform and Pulumi?", YN), ("How many years of experience with AWS and Pulumi?", []),
-    ("Are you available for a face to face interview on 19 December?", YN), ("Device type", ["Telephone", "Mobile"]),
+    ("Are you available for a face to face interview on 19 December?", YN), ("Device type", ["Personal mobile", "Work mobile"]),
 ]
 
 

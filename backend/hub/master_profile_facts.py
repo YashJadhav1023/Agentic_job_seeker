@@ -284,6 +284,21 @@ def _lines(prompt: str):
     return (line for _, line in _headed_lines(prompt))
 
 
+_JOB_LINE = re.compile(r"job (\d{1,2}) (employer|title|type|start|end|city|tools)")
+
+
+def work_history(prompt: str) -> list[dict]:
+    """The jobs of the lines "Job 1 employer: ...", "Job 1 start: 2021-10", in their order. Two different lines about one thing leave it empty."""
+    jobs: dict[int, dict] = {}
+    for line in _lines(prompt):
+        label, colon, value = line.partition(":")
+        at = _JOB_LINE.fullmatch(re.sub(r"[-\s]+", " ", label.strip().lower())) if colon else None
+        if at and (value := value.strip()):
+            job = jobs.setdefault(int(at[1]), {})
+            job[at[2]] = value if job.get(at[2], value) == value else ""
+    return [jobs[n] for n in sorted(jobs)]
+
+
 def _may_be_skill(label: str, heading: str) -> bool:
     """A bare length of time is experience with a skill only where skills are listed, or when the name is one we know."""
     from question_meaning import _known_skill

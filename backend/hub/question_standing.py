@@ -48,6 +48,7 @@ _MATTERS: dict[str, _Matter] = {
             r"(?:(?:paid|external|outside|other|current|any) )*(?:directorships?|board (?:positions?|seats?|memberships?|roles?))(?: (?:or|and) (?:directorships?|board (?:positions?|seats?|memberships?)))?",
             r"(?:employed|engaged|involved|working)(?: in (?:any |a )?(?:(?:paid|other|business) )*(?:work|activity|activities|employment|business|job))? outside (?:of )?(?:your )?(?:(?:primary|main|current|regular) )+(?:role|job|employment|position)",
             r"(?:(?:other|outside|external|secondary|second|additional|side) (?:or additional )?)(?:(?:paid|gainful|part time) )*(?:work|jobs?|employment|business(?:es)?(?: interests?)?|activit(?:y|ies))(?: (?:or|and) (?:(?:business|outside|other|paid) )*(?:interests?|employment|activit(?:y|ies)|business(?:es)?|work|jobs?|directorships?|board (?:positions?|seats?|memberships?)))?(?: (?:besides|alongside|outside(?: of)?|apart from|in addition to) (?:your )?(?:(?:primary|main|current|regular) )+(?:role|job|employment|position))?",
+            r"(?:own|operate|run|provide services to|work for)(?:(?: ,| or| and| /)+ (?:own|operate|run|manage|provide services to|work for))+ any (?:other|outside) (?:business(?:es)?|company|companies|organi[sz]ations?)(?: (?:or|and|/) (?:business(?:es)?|company|companies|organi[sz]ations?))?",
             r"(?:freelance|consulting|part time|paid) (?:work|jobs?|activit(?:y|ies)) (?:besides|alongside|outside(?: of)?|apart from|in addition to) (?:your )?(?:(?:primary|main|current|regular) )+(?:role|job|employment|position)"),
         _LITTLE + " do have hold run did company companies organization organisation organizations organisations other else engaged involved"),
     "other_job_offers": _Matter(
@@ -78,9 +79,10 @@ _MATTERS: dict[str, _Matter] = {
             r"(?:work(?:ing)?|be) [1-5] days (?:a|1|per|in a|every|each) week (?:from|in|at) (?:our |the )?(?:@city )?office", r"commut(?:e|ing) (?:to|into) (?:@city|this job 's location|(?:the|this) (?:job|office|work) ?(?:location|site)?)", rf"{_DAYS} (?:(?:(?:a|1|per|in a|every|each) )?week )?(?:in |from |at )(?:the |our )?(?:@city )?office"),
         _LITTLE + " would will can could willing able open ready prepared happy comfortable ok okay fine available work working come coming visit commute commuting on from into our office offices @city onsite hybrid basis mode model set up setup schedule arrangement"
                   " environment team everyone colleagues role position job location site minimum least days day per week weekly every each once twice 1 2 3 4 5 wfh home remaining rest required requires require full time this that based requires require we expect physically regularly daily note visit visiting"
-                  " during probation period shall will hours as"),
+                  " during probation period shall will hours as then"),
 }
 _LEAD = re.compile(r"^(?:this|the|it|we|please note|our)\b")
+_NOTE = re.compile(r"(?<=[?.])\s*\(\s*(please note\b[^()]*)\)?\s*[*\u2731]*\s*$", re.I)
 _THIS = re.compile(rf"^(?:is (?:this|that|it) (?:ok|okay|fine|acceptable|alright|suitable|workable)(?: (?:for|with|to) you)?|(?:are|would|will) you (?:be )?(?:ok|okay|fine|comfortable|happy|open|willing)(?: (?:with|to))? (?:this|that|it|do so)|(?:does|would|will) (?:this|that|it) (?:work|suit)(?: for)? you|can you (?:do|manage|commit to) (?:this|that|it)|are you interested(?: in (?:this|it))?)$")
 _WORKDAYS = re.compile(r"\b(?:(?:business|working|work|week) days?|weekdays?|monday (?:to|through|till|until) friday)\b")
 _WORKED = re.compile(
@@ -181,6 +183,9 @@ def read(d: dict, job: dict | None = None) -> Ruled | None:
     if d.get("kind") not in ("text", "textarea", "radio", "select", None) or d.get("type") in ("number", "date", "month", "tel", "email", "url") or d.get("multi") or d.get("parent"):
         return None
     english = qm.understand({"label": str(d.get("label") or "").split("|")[0]}, job).english
+    if (note := _NOTE.search(english)):  # "... 3 days a week? (Please note that it is hybrid after probation)": the note goes before the question
+        said = re.sub(r"(?i)\b(?:post|after|following) (?:the |your )?(?:probation|confirmation)(?: period)?\b", "then", note[1].strip(" ."))
+        english = f"{said}. {english[:note.start()].strip()}"
     marked, cities = _with_marks(qm._plain(english), job)
     parts = [p.strip(" ,") for p in re.split(r"(?: |^)\.(?: |$)| , (?=(?:are|can|could|would|will|do) you )", marked) if p.strip(" ,")]
     more = [p for p in parts if _MORE.match(p)]
@@ -192,7 +197,7 @@ def read(d: dict, job: dict | None = None) -> Ruled | None:
         return Ruled(rule, qm.Asked(topic=rule, wants="yesno", english=english), more=bool(more) and not options, **kw)
     if len(parts) == 1 and (at := _MEETS.fullmatch(parts[0])):
         return found("work_requirements", note="location" if at["first"] or at["then"] else "")
-    if len(parts) == 1 and (worked := _worked(parts[0], english)):
+    if len(parts) == 1 and (worked := _worked(parts[0], english, job)):
         return found("worked_at_company_before", employers=worked[0], note=worked[1])
     for rule, matter in _MATTERS.items():
         if (at := _holds(matter, parts, rule)) is None:
@@ -231,7 +236,14 @@ def _holds(matter: _Matter, parts: list, rule: str) -> str | None:
     return None
 
 
-def _worked(plain: str, english: str) -> tuple[tuple, str] | None:
+# "a Bluepeak company", "any Bluepeak group company", "a Bluepeak affiliated company": the employer and whoever belongs to it.
+_OF_THE_GROUP = re.compile(r"^(?:an?|any|another|one|the) @co (?:(?:affiliated|associated|group|related|owned) )?(?:compan(?:y|ies)|affiliates?|subsidiar(?:y|ies)|entity|entities|business(?:es)?)(?= |$)")
+
+
+_LONGER_NAME = re.compile(r"^(?:an?|any|the) @co ((?!affiliated|associated|group|related|owned)[a-z]+(?: (?!affiliated|associated|group|related|owned)[a-z]+)?) (?:affiliated|group) (?:compan(?:y|ies)|entity|business(?:es)?)(?= |$)")
+
+
+def _worked(plain: str, english: str, job: dict) -> tuple[tuple, str] | None:
     """(the employers named, how) of "Have you ever worked for ...?": every one is this company or a proper name beside it."""
     plain = re.sub(r"\b(?:(?:worked|interned) or )+(?=worked\b|interned\b)", "", plain)
     m = _WORKED.fullmatch(plain)
@@ -242,6 +254,13 @@ def _worked(plain: str, english: str) -> tuple[tuple, str] | None:
         return None  # where he works now is another question than where he ever worked
     if re.search(r"\b(?:contractor|intern|consultant|contracted|interned)\b", how) and not re.search(r"\b(?:employees?|employed|work(?:ed|ing)?)\b", how):
         kind = "one kind"
+    named, group = [], False
+    if (wider := _OF_THE_GROUP.sub("@co", text)) != text:
+        text, group = wider, True
+    elif long := _LONGER_NAME.match(text):  # the posting says "Larch", the form "a Larch Associates affiliated company"
+        if not re.search(rf"\b{' '.join(w.capitalize() for w in long[1].split())}\b", english):
+            return None
+        named, group, text = [f"{qm._company(job_name)} {long[1]}" for job_name in names(job)[:1]], True, f"@co{text[long.end():]}"
     for _ in range(3):
         text = _SPAN.sub("", f" {text}").strip()
         if any_kind := _ANY_KIND.search(f" {text}"):
@@ -251,11 +270,11 @@ def _worked(plain: str, english: str) -> tuple[tuple, str] | None:
         elif one := _ONE_KIND.search(f" {text}"):
             text, kind = f" {text}"[:one.start()].strip(), "one kind"
     if (wider := re.sub(rf"(?: ,)? (?:or|and|and / or|/) {_AFFILIATES}$", "", f" {text}").strip()) != text:
-        text, kind = wider, f"{kind} affiliates".strip()
+        text, group = wider, True
+    kind = f"{kind} affiliates".strip() if group else kind
     said = [p.strip(" ,") for p in re.split(r" (?:or|and|,|/|formerly|previously|formerly known as|previously known as|now|part of) |^(?:formerly) ", re.sub(r"\bknown as\b", "", text)) if p.strip(" ,")]
     if "@co" not in said:
         return None
-    named = []
     for name in said:
         if name == "@co":
             continue
@@ -359,10 +378,18 @@ def fact(ruled: Ruled, F: dict, job: dict) -> qm.Fact | None:
 def _worked_there(ruled: Ruled, F: dict, job: dict, decided: bool | None) -> bool | None:
     history = [x for x in [F.get("company"), *(F.get("past_employers") or [])] if qm._fold(x)]
     seen = {qm._same_company(a, b) for a in [*names(job), *ruled.employers] for b in history}
+    group = "affiliates" in ruled.note
     if True in seen:
         return True if "one kind" not in ruled.note else None  # he worked there; as what, the profile does not say
     supplied = next((v for k, v in (F.get("employer_answers") or {}).items() if qm._fold(k) == qm._fold(job.get("company"))), None)
-    if isinstance(supplied, dict) and (told := qm._yes(supplied.get("previously_employed"))) is not None:
-        return told if (told or "affiliates" not in ruled.note) and (not told or "one kind" not in ruled.note) else None
-    # Nobody told which companies belong to the group, so "or any of its subsidiaries" has no certain No.
-    return False if (history or F.get("worked_nowhere")) and None not in seen and decided is False and "affiliates" not in ruled.note else None
+    if isinstance(supplied, dict) and (told := qm._yes(supplied.get("previously_employed"))) is not None and (told or not group):
+        return told if not told or "one kind" not in ruled.note else None
+    if group and _posting_names(history, job):
+        return None  # the text of the job speaks of an employer of his: it may belong to the group
+    # His rule says No for every employer that is not in his work history. It covers the group too, as long as no name of his is related to it.
+    return False if (history or F.get("worked_nowhere")) and None not in seen and decided is False else None
+
+
+def _posting_names(history: list, job: dict) -> bool:
+    text = f" {qm._fold(job.get('description'))} {qm._fold(job.get('page_text'))} "
+    return any(f" {x} " in text for name in history for x in {qm._fold(name), qm._company(name)} if len(x) > 2)

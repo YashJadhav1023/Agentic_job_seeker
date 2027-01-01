@@ -221,9 +221,13 @@ def test_a_former_employee(question, right):
 
 
 @pytest.mark.parametrize("question", ["Have you ever worked for Acme or any of its subsidiaries as a contractor?", "Have you ever worked for Acme or any of its subsidiaries?"])
-def test_the_subsidiaries_stay_a_question(question):
+def test_the_subsidiaries_need_his_rule_and_unrelated_employers(question):
+    """Changed on purpose: his rule "No when the company is not in my work history" covers the group. Without the rule, or with an
+    employer whose name is related, he is still asked; "not at Acme" alone says nothing about its subsidiaries."""
     told = {"company": "OtherCo Example", "past_employers": ["Beta Example"], "employer_answers": {"Acme": {"previously_employed": False}}}
-    assert standing(question, told, answer_rules={"worked_at_company_before": False}) is None
+    assert standing(question, told, answer_rules={"worked_at_company_before": False}) == "No"
+    assert standing(question, told) is None
+    assert standing(question, {**told, "past_employers": ["Acme Foods Example"]}, answer_rules={"worked_at_company_before": False}) is None
 
 
 @pytest.mark.parametrize("question", ["Did you have any other employment?", "Do you have any other activities?"])

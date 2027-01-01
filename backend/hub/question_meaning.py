@@ -410,7 +410,7 @@ _RULES: dict[str, _Rule] = {
     "gpa": _r("number", "gpa", ("noun", r"(?:cumulative )?c?gpa(?: score)?(?: (?:/|or) percentage)?(?: (?P<limit>out of 10))?|percentage (?:/|or) c?gpa|(?P<unit>percentage)(?: (?:/|or) marks)?")),
     # ---- languages
     "languages": _r("list", "languages", ("noun", r"language known|languages(?: (?:spoken|known|(?:that )?you (?:can |are able to )?(?:speak|know)))?"), ("sentence", r"(?:which|what) languages? (?:do|can) you (?:speak|know)")),
-    "language_level": _r("level", "languages", ("noun", r"(?:level of )?(?P<skill>[a-z]+) (?:language )?(?:proficiency|fluency|skills?|level)(?: level)?|level of (?P<skill>[a-z]+)|(?:level of )?(?:proficiency|fluency|skill level) (?:in|of) (?P<skill>[a-z]+)(?: language)?|language (?:skills?|proficiency|level)(?: in)? (?P<skill>[a-z]+)"),
+    "language_level": _r("level", "languages", ("noun", r"highest (?:level of )?(?:(?:proficiency|fluency) )?(?:level )?(?:in |of )?(?P<skill>[a-z]+)|(?:level of )?(?P<skill>[a-z]+) (?:language )?(?:proficiency|fluency|skills?|level)(?: level)?|level of (?P<skill>[a-z]+)|(?:level of )?(?:proficiency|fluency|skill level) (?:in|of) (?P<skill>[a-z]+)(?: language)?|language (?:skills?|proficiency|level)(?: in)? (?P<skill>[a-z]+)"),
                          ("sentence", r"(?:please |how (?:would|do) you )?rate your (?:level of )?(?P<skill>[a-z]+) (?:language )?(?:proficiency|skills?)|how (?:fluent|proficient) are you in (?P<skill>[a-z]+)|how (?:well|good|fluently) (?:do|can) you (?:speak|know|use|write|understand) (?P<skill>[a-z]+)|how good is your (?:(?:spoken|written) )?(?P<skill>[a-z]+)"), slots=("skill",)),
     "speaks": _r("yesno", "languages", ("sentence", r"(?:do|can) you speak (?P<skill>[a-z]+)"), slots=("skill",)),
     # ---- the application
@@ -1253,9 +1253,20 @@ def _wants(plain: str, options: list) -> str:
     return next((w for rx, w in ((r"how (?:many|much)\b", "number"), (r"how long\b", "duration"), (r"when\b|(?:what|which) date\b", "date"), (r"rate\b", "rating")) if re.match(rx, plain)), "prose")
 
 
+_ABOUT_THE_OFFICE = re.compile(r"(?:this|the) (?:position|role|job) is (?:based|located) (?:in|at|from) (?:our |the )?([a-z][a-z ]*?)(?: office)?(?: and requires? (?:employees|you|staff|candidates|presence) (?:to )?(?:work|be|working) (?:onsite|in the office|in person)(?: \d days (?:per|a|1|each|every) week)?)? \. (?=are you\b)")
+
+
+def _english_half(question: str) -> str:
+    """A question printed in an alphabet of its own and again in English is read in English. Each half must be one whole question:
+    of "\u6771\u4eac\u3067\u50cd\u3051\u307e\u3059\u304b\uff1f Visa?" the two halves ask different things."""
+    m = re.fullmatch(r"([^?\uff1f]*[^\x00-\u02af\u2000-\u206f?\uff1f][^?\uff1f]*[?\uff1f])\s*([A-Z][\x20-\x7e\u2019]+\?)\s*[*\u2731]*", question.strip())
+    return m[2] if m and not re.search(r"[A-Za-z]{3}.*[A-Za-z]{3}.*[A-Za-z]{3}", m[1]) and len(m[2].split()) >= 5 and re.match(r"(?:Do|Did|Have|Had|Are|Were|Will|Would|Can|Could|What|Which|How|When|Where|Is) ", m[2]) else question
+
+
 @qc.cached_reading(maxsize=8192)
 def _english(question: str, options: tuple, company: str) -> tuple[str, str, bool, str]:
     """(English text, language, may it be used, category)"""
+    question = _english_half(question)
     read = qc.canonical(question, options, {"company": company, "known": ()})
     sure = read.confidence >= qc.AUTO_USE or read.language in ("en", "und") and read.source in ("text", "none")
     return (read.text if read.confidence >= qc.AUTO_USE else question), read.language, sure, read.category
@@ -1310,6 +1321,8 @@ def understand(d: dict, job: dict | None = None) -> Asked:
         plain = first  # the follow-up has a box of its own: "Do you need sponsorship? If yes, which visa?"
     if (told := _BASED_IN.match(plain)) and (moved := _one(_clause(plain[told.end():], english, job))) and moved.topic == "relocate" and not moved.scope.place:
         plain = re.sub(r"(relocat\w+)(?: for .+)?$", lambda m: f"{m[1]} to {told[1]}", plain[told.end():])  # "This role is based in Pune. Are you willing to relocate?"
+    if (lead := _ABOUT_THE_OFFICE.match(plain)) and (home := _one(_clause(plain[lead.end():], english, job))) and home.topic == "based_in" and not home.rest and _city(home.scope.place) == _city(lead[1]):
+        plain = plain[lead.end():]  # "This position is based in our Oslo office and requires ... . Are you located in Oslo?"
     unpaid = _UNPAID.sub(" ", plain)
     if unpaid != plain and (moved := _one(_clause(" ".join(unpaid.split()).strip(" ,."), english, job))) and moved.topic == "relocate":
         return result(topic="relocate", scope=replace(moved.scope, limit="costs not paid"), wants="yesno", subject=_whose("relocate", d, section, entry, job))
@@ -2327,6 +2340,8 @@ def fact_for(a: Asked, F: dict, job: dict) -> Fact | None:
         return None if not day and days is None else fact("start", (day.isoformat() if day else "", days))
     if a.topic == "last_day":
         day = _date(F.get(key))
+        if day and day < date.today() and _yes(F.get("serving_notice")) is False and _fold(F.get("company")) and F.get("currently_employed") is not False:
+            return None  # a day left over from an older job: he works, and has not resigned
         return fact("date", day.isoformat()) if day else None
     if a.wants == "money":
         amount = number(F.get(key), 10**10)

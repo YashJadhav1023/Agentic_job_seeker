@@ -380,7 +380,7 @@ def test_greenhouse_city_chicago_comma_match(browser, tmp_path):
 
 
 def test_greenhouse_several_equal_matches_stay_unanswered(browser, tmp_path):
-    F = make_facts(tmp_path, university="Springfield", city="Springfield")
+    F = make_facts(tmp_path, university="Springfield", city="Springfield", state="")  # no state: nothing tells IL from MA
     html = gh_react_select_page([
         {
             "id": "rs-school",
@@ -453,7 +453,7 @@ def test_greenhouse_native_select_variant(browser, tmp_path):
 
 
 def test_greenhouse_native_select_tie_stays_unanswered(browser, tmp_path):
-    F = make_facts(tmp_path, city="Chicago")
+    F = make_facts(tmp_path, city="Chicago", state="")  # no state: nothing tells IL from IN
     html = gh_native_select_page([
         {"id": "city", "label": "Location (City)", "options": ["Chicago, IL, United States", "Chicago, IN, United States"]},
     ])

@@ -1,0 +1,774 @@
+{
+ "guided": {
+  "status": 200,
+  "body": {
+   "questions": [
+    {
+     "key": "city",
+     "group": "Identity and links",
+     "type": "text",
+     "question": "In which city do you live?",
+     "options": [],
+     "unit": "",
+     "min": null,
+     "max": null,
+     "whole": false,
+     "required": true
+    },
+    {
+     "key": "state",
+     "group": "Identity and links",
+     "type": "text",
+     "question": "In which state or region do you live?",
+     "options": [],
+     "unit": "",
+     "min": null,
+     "max": null,
+     "whole": false,
+     "required": false
+    },
+    {
+     "key": "country",
+     "group": "Identity and links",
+     "type": "text",
+     "question": "In which country do you live?",
+     "options": [],
+     "unit": "",
+     "min": null,
+     "max": null,
+     "whole": false,
+     "required": true
+    },
+    {
+     "key": "postal_code",
+     "group": "Identity and links",
+     "type": "text",
+     "question": "What is your postal code?",
+     "options": [],
+     "unit": "",
+     "min": null,
+     "max": null,
+     "whole": false,
+     "required": false
+    },
+    {
+     "key": "work_mode",
+     "group": "Location and work mode",
+     "type": "choice",
+     "question": "Where do you want to work?",
+     "options": [
+      {
+       "value": "any",
+       "label": "Anywhere"
+      },
+      {
+       "value": "remote",
+       "label": "At home"
+      },
+      {
+       "value": "hybrid",
+       "label": "Partly in the office"
+      },
+      {
+       "value": "onsite",
+       "label": "In the office"
+      }
+     ],
+     "unit": "",
+     "min": null,
+     "max": null,
+     "whole": false,
+     "required": false
+    },
+    {
+     "key": "willing_to_travel_percent",
+     "group": "Location and work mode",
+     "type": "number",
+     "question": "How much of your work time may be travel?",
+     "options": [],
+     "unit": "%",
+     "min": 0,
+     "max": 100,
+     "whole": true,
+     "required": false
+    },
+    {
+     "key": "adult",
+     "group": "Personal facts for forms",
+     "type": "yes_no",
+     "question": "Are you at least 18 years old?",
+     "options": [
+      {
+       "value": "yes",
+       "label": "Yes"
+      },
+      {
+       "value": "no",
+       "label": "No"
+      }
+     ],
+     "unit": "",
+     "min": null,
+     "max": null,
+     "whole": false,
+     "required": true
+    },
+    {
+     "key": "has_valid_passport",
+     "group": "Personal facts for forms",
+     "type": "yes_no",
+     "question": "Do you have a valid passport?",
+     "options": [
+      {
+       "value": "yes",
+       "label": "Yes"
+      },
+      {
+       "value": "no",
+       "label": "No"
+      }
+     ],
+     "unit": "",
+     "min": null,
+     "max": null,
+     "whole": false,
+     "required": false
+    },
+    {
+     "key": "driving_licence",
+     "group": "Personal facts for forms",
+     "type": "yes_no",
+     "question": "Do you have a driving licence?",
+     "options": [
+      {
+       "value": "yes",
+       "label": "Yes"
+      },
+      {
+       "value": "no",
+       "label": "No"
+      }
+     ],
+     "unit": "",
+     "min": null,
+     "max": null,
+     "whole": false,
+     "required": false
+    },
+    {
+     "key": "languages",
+     "group": "Personal facts for forms",
+     "type": "list",
+     "question": "Which languages do you speak, and how well? For example: English - fluent",
+     "options": [],
+     "unit": "",
+     "min": null,
+     "max": null,
+     "whole": false,
+     "required": false
+    }
+   ],
+   "done": false
+  }
+ },
+ "guided_preview": {
+  "status": 200,
+  "body": {
+   "changes": [
+    {
+     "key": "willing_to_travel_percent",
+     "question": "How much of your work time may be travel?",
+     "answer": "3%",
+     "line": "Willing to travel: 3%"
+    }
+   ],
+   "master_prompt": "## Location and work mode\nWilling to travel: 3%",
+   "review": "6b66fe9d72a16b304e4ed49da0af140a",
+   "saved": false
+  }
+ },
+ "guided_answers": {
+  "willing_to_travel_percent": 3
+ },
+ "guided_wrong_review": {
+  "status": 409,
+  "body": {
+   "detail": "Your profile or answers changed. Look at the changes again before saving."
+  }
+ },
+ "guided_bad": {
+  "status": 422,
+  "body": {
+   "detail": "Enter a short text for \"In which city do you live?\""
+  }
+ },
+ "guided_save": {
+  "status": 200,
+  "body": {
+   "saved": true,
+   "questions": [
+    {
+     "key": "city",
+     "group": "Identity and links",
+     "type": "text",
+     "question": "In which city do you live?",
+     "options": [],
+     "unit": "",
+     "min": null,
+     "max": null,
+     "whole": false,
+     "required": true
+    },
+    {
+     "key": "state",
+     "group": "Identity and links",
+     "type": "text",
+     "question": "In which state or region do you live?",
+     "options": [],
+     "unit": "",
+     "min": null,
+     "max": null,
+     "whole": false,
+     "required": false
+    },
+    {
+     "key": "country",
+     "group": "Identity and links",
+     "type": "text",
+     "question": "In which country do you live?",
+     "options": [],
+     "unit": "",
+     "min": null,
+     "max": null,
+     "whole": false,
+     "required": true
+    },
+    {
+     "key": "postal_code",
+     "group": "Identity and links",
+     "type": "text",
+     "question": "What is your postal code?",
+     "options": [],
+     "unit": "",
+     "min": null,
+     "max": null,
+     "whole": false,
+     "required": false
+    },
+    {
+     "key": "work_mode",
+     "group": "Location and work mode",
+     "type": "choice",
+     "question": "Where do you want to work?",
+     "options": [
+      {
+       "value": "any",
+       "label": "Anywhere"
+      },
+      {
+       "value": "remote",
+       "label": "At home"
+      },
+      {
+       "value": "hybrid",
+       "label": "Partly in the office"
+      },
+      {
+       "value": "onsite",
+       "label": "In the office"
+      }
+     ],
+     "unit": "",
+     "min": null,
+     "max": null,
+     "whole": false,
+     "required": false
+    },
+    {
+     "key": "adult",
+     "group": "Personal facts for forms",
+     "type": "yes_no",
+     "question": "Are you at least 18 years old?",
+     "options": [
+      {
+       "value": "yes",
+       "label": "Yes"
+      },
+      {
+       "value": "no",
+       "label": "No"
+      }
+     ],
+     "unit": "",
+     "min": null,
+     "max": null,
+     "whole": false,
+     "required": true
+    },
+    {
+     "key": "has_valid_passport",
+     "group": "Personal facts for forms",
+     "type": "yes_no",
+     "question": "Do you have a valid passport?",
+     "options": [
+      {
+       "value": "yes",
+       "label": "Yes"
+      },
+      {
+       "value": "no",
+       "label": "No"
+      }
+     ],
+     "unit": "",
+     "min": null,
+     "max": null,
+     "whole": false,
+     "required": false
+    },
+    {
+     "key": "driving_licence",
+     "group": "Personal facts for forms",
+     "type": "yes_no",
+     "question": "Do you have a driving licence?",
+     "options": [
+      {
+       "value": "yes",
+       "label": "Yes"
+      },
+      {
+       "value": "no",
+       "label": "No"
+      }
+     ],
+     "unit": "",
+     "min": null,
+     "max": null,
+     "whole": false,
+     "required": false
+    },
+    {
+     "key": "languages",
+     "group": "Personal facts for forms",
+     "type": "list",
+     "question": "Which languages do you speak, and how well? For example: English - fluent",
+     "options": [],
+     "unit": "",
+     "min": null,
+     "max": null,
+     "whole": false,
+     "required": false
+    }
+   ],
+   "done": false
+  }
+ },
+ "patch_rules": {
+  "status": 200,
+  "body": {
+   "saved": "profile.yaml",
+   "version": "875d2dcd92d71499",
+   "missing_profile_fields": [
+    "applicant.resume_path (file not found)"
+   ],
+   "title_filter": {
+    "include": "devops|cloud|sre|site reliability|kubernetes|platform engineer|infrastructure",
+    "exclude": "senior|\\bsr\\b|\\blead\\b|manager|architect|principal|\\bhead\\b|\\bstaff\\b|director|\\bvp\\b|\\bintern\\b",
+    "source": "job titles",
+    "left_out": []
+   }
+  }
+ },
+ "patch_rules_wrong": {
+  "status": 422,
+  "body": {
+   "detail": "answer_rules.other_paid_work must be true, false, or null (null = ask me)"
+  }
+ },
+ "profile": {
+  "status": 200,
+  "body": {
+   "profile": {
+    "answer_rules": {
+     "fixed_term_contract": null,
+     "follow_company": null,
+     "interview_on_working_days": null,
+     "night_or_overseas_shift": null,
+     "notice_takes_next_longer_option": null,
+     "office_days_in_my_cities": null,
+     "other_job_offers": null,
+     "other_paid_work": false,
+     "relatives_at_company": null,
+     "relevant_experience_is_total_in_own_role": null,
+     "relocate_when_costs_are_not_paid": null,
+     "replace_old_resume": null,
+     "restrictive_agreement": null,
+     "salary_without_currency": true,
+     "sponsorship_needed_outside_authorized_countries": null,
+     "worked_at_company_before": null
+    }
+   },
+   "title_filter": {
+    "include": "devops|cloud|sre|site reliability|kubernetes|platform engineer|infrastructure",
+    "exclude": "senior|\\bsr\\b|\\blead\\b|manager|architect|principal|\\bhead\\b|\\bstaff\\b|director|\\bvp\\b|\\bintern\\b",
+    "source": "job titles",
+    "left_out": []
+   },
+   "version": "v1"
+  }
+ },
+ "sources": {
+  "status": 200,
+  "body": {
+   "days": 7,
+   "total": 0,
+   "jobs": 0,
+   "asked_most": [],
+   "sources": [
+    {
+     "source": "profile",
+     "count": 0,
+     "percent": 0.0
+    },
+    {
+     "source": "saved_answer",
+     "count": 0,
+     "percent": 0.0
+    },
+    {
+     "source": "rule",
+     "count": 0,
+     "percent": 0.0
+    },
+    {
+     "source": "master_prompt",
+     "count": 0,
+     "percent": 0.0
+    },
+    {
+     "source": "ai",
+     "count": 0,
+     "percent": 0.0
+    },
+    {
+     "source": "owner",
+     "count": 0,
+     "percent": 0.0
+    }
+   ]
+  }
+ },
+ "sources_bad": {
+  "status": 422,
+  "body": {
+   "detail": [
+    {
+     "type": "less_than_equal",
+     "loc": [
+      "query",
+      "days"
+     ],
+     "msg": "Input should be less than or equal to 30"
+    }
+   ]
+  }
+ },
+ "too_long": {
+  "status": 422,
+  "body": {
+   "detail": "Your answer has 1001 characters; at most 1000 can be used. Nothing was saved. Shorten it and send it again."
+  }
+ },
+ "review": {
+  "status": 200,
+  "body": {
+   "counts": {
+    "answer": 0,
+    "check_sent": 2,
+    "company_site": 0,
+    "human_check": 0,
+    "sign_in": 0,
+    "error": 0
+   },
+   "items": [
+    {
+     "job_id": 1,
+     "task_id": 1,
+     "title": "Data Engineer",
+     "company": "Globex",
+     "location": "",
+     "platform": "career",
+     "url": "https://careers.globex.com/c8dc8555102c443cb77674f6803e4bef",
+     "apply_url": "https://careers.globex.com/c8dc8555102c443cb77674f6803e4bef",
+     "score": 80.0,
+     "fit_band": "strong",
+     "copilot_eligible": false,
+     "need": "check_sent",
+     "maybe_receipt": {
+      "key": "0bf9a67769f13811",
+      "subject": "Thank you for applying",
+      "from": "jobs@globex.com",
+      "at": "2027-01-01T02:48:23+00:00",
+      "also": [
+       {
+        "job_id": 2,
+        "title": "Office Manager",
+        "company": "Globex"
+       }
+      ]
+     },
+     "display": {
+      "state": "check_sent",
+      "label": "Check if sent",
+      "action": "confirm_sent",
+      "url": ""
+     },
+     "reason": "Is this for this job? jobs@globex.com wrote on 2027-01-01: \"Thank you for applying\". If yes, mark it applied. It could also be for \"Office Manager\": say Yes only if you are sure.",
+     "detail": "",
+     "questions": [],
+     "screenshot": null,
+     "updated_at": "2027-01-01T06:18:23+05:30",
+     "experience": {
+      "min_years": null,
+      "max_years": null,
+      "label": "",
+      "owner_years": null,
+      "text": ""
+     }
+    },
+    {
+     "job_id": 2,
+     "task_id": 2,
+     "title": "Office Manager",
+     "company": "Globex",
+     "location": "",
+     "platform": "career",
+     "url": "https://careers.globex.com/731eb35068b840579d93a26a839ffeae",
+     "apply_url": "https://careers.globex.com/731eb35068b840579d93a26a839ffeae",
+     "score": 80.0,
+     "fit_band": "strong",
+     "copilot_eligible": false,
+     "need": "check_sent",
+     "display": {
+      "state": "check_sent",
+      "label": "Check if sent",
+      "action": "confirm_sent",
+      "url": ""
+     },
+     "reason": "The bot pressed Submit but saw no confirmation.",
+     "detail": "",
+     "questions": [],
+     "screenshot": null,
+     "updated_at": "2027-01-01T05:18:23+05:30",
+     "experience": {
+      "min_years": null,
+      "max_years": null,
+      "label": "",
+      "owner_years": null,
+      "text": ""
+     }
+    }
+   ]
+  }
+ },
+ "mark_applied": {
+  "status": 200,
+  "body": {
+   "done": [
+    1
+   ],
+   "skipped": [],
+   "run_id": null
+  }
+ },
+ "job_marked": {
+  "status": 200,
+  "body": {
+   "tool": "list_jobs",
+   "is_error": false,
+   "result": {
+    "counts": {
+     "applied": 1,
+     "form_unconfirmed": 1
+    },
+    "jobs": [
+     {
+      "id": 1,
+      "source": "career",
+      "title": "Data Engineer",
+      "company": "Globex",
+      "location": null,
+      "score": 80.0,
+      "matched": [],
+      "status": "applied",
+      "reason": "career form: Marked applied by owner in review inbox",
+      "contact": null,
+      "url": "https://careers.globex.com/c8dc8555102c443cb77674f6803e4bef",
+      "apply_url": "https://careers.globex.com/c8dc8555102c443cb77674f6803e4bef",
+      "apply_type": null,
+      "resolve_note": null,
+      "found_at": null,
+      "posted": null,
+      "updated_at": "2027-01-01T08:18:24+05:30",
+      "application_method": "career",
+      "application_outcome": {
+       "status": "unconfirmed",
+       "submission_attempted": true,
+       "submission_confirmed": false,
+       "maybe_receipt": {
+        "key": "0bf9a67769f13811",
+        "subject": "Thank you for applying",
+        "from": "jobs@globex.com",
+        "at": "2027-01-01T02:48:23+00:00",
+        "also": [
+         {
+          "job_id": 2,
+          "title": "Office Manager",
+          "company": "Globex"
+         }
+        ]
+       }
+      },
+      "undo": {
+       "action": "applied",
+       "at": "2027-01-01T08:18:24+05:30",
+       "label": "Undo \"applied\""
+      },
+      "application_task_id": 1,
+      "application_state": "applied",
+      "active_run_id": null,
+      "application_dry_run": false,
+      "display": {
+       "state": "applied",
+       "label": "Applied",
+       "action": "view",
+       "url": ""
+      },
+      "experience": {
+       "min_years": null,
+       "max_years": null,
+       "label": "",
+       "owner_years": null,
+       "text": ""
+      }
+     }
+    ],
+    "total": 1,
+    "offset": 0,
+    "limit": 30,
+    "has_more": false,
+    "next_offset": null
+   }
+  }
+ },
+ "undo": {
+  "status": 200,
+  "body": {
+   "done": [
+    1
+   ],
+   "skipped": [],
+   "run_id": null
+  }
+ },
+ "job_undone": {
+  "status": 200,
+  "body": {
+   "tool": "list_jobs",
+   "is_error": false,
+   "result": {
+    "counts": {
+     "form_unconfirmed": 2
+    },
+    "jobs": [
+     {
+      "id": 1,
+      "source": "career",
+      "title": "Data Engineer",
+      "company": "Globex",
+      "location": null,
+      "score": 80.0,
+      "matched": [],
+      "status": "form_unconfirmed",
+      "reason": null,
+      "contact": null,
+      "url": "https://careers.globex.com/c8dc8555102c443cb77674f6803e4bef",
+      "apply_url": "https://careers.globex.com/c8dc8555102c443cb77674f6803e4bef",
+      "apply_type": null,
+      "resolve_note": null,
+      "found_at": null,
+      "posted": null,
+      "updated_at": "2027-01-01T08:18:24+05:30",
+      "application_method": "career",
+      "application_task_id": 1,
+      "application_state": "form_unconfirmed",
+      "active_run_id": null,
+      "application_outcome": {
+       "status": "unconfirmed",
+       "submission_attempted": true,
+       "submission_confirmed": false,
+       "maybe_receipt": {
+        "key": "0bf9a67769f13811",
+        "subject": "Thank you for applying",
+        "from": "jobs@globex.com",
+        "at": "2027-01-01T02:48:23+00:00",
+        "also": [
+         {
+          "job_id": 2,
+          "title": "Office Manager",
+          "company": "Globex"
+         }
+        ]
+       }
+      },
+      "application_dry_run": false,
+      "display": {
+       "state": "check_sent",
+       "label": "Check if sent",
+       "action": "confirm_sent",
+       "url": ""
+      },
+      "experience": {
+       "min_years": null,
+       "max_years": null,
+       "label": "",
+       "owner_years": null,
+       "text": ""
+      }
+     }
+    ],
+    "total": 1,
+    "offset": 0,
+    "limit": 30,
+    "has_more": false,
+    "next_offset": null
+   }
+  }
+ },
+ "undo_again": {
+  "status": 200,
+  "body": {
+   "done": [],
+   "skipped": [
+    {
+     "job_id": 1,
+     "reason": "There is no answer of yours to take back for this job."
+    }
+   ],
+   "run_id": null
+  }
+ },
+ "not_sent_old_try": {
+  "status": 200,
+  "body": {
+   "done": [],
+   "skipped": [
+    {
+     "job_id": 1,
+     "reason": "Refresh review and check the latest attempt first."
+    }
+   ],
+   "run_id": null
+  }
+ }
+}

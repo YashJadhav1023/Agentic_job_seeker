@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:io';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -6,9 +7,11 @@ import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:http/http.dart' as http;
 
 import '../api/client.dart';
+import '../models/answers.dart';
 import '../models/tool_spec.dart';
 import '../notifications/fcm_service.dart';
 import '../ui/theme.dart' show NrPalette;
+import 'last_known_store.dart';
 
 /// Runtime Light / Dark theme mode. Defaults to Light (the NextRole design)
 /// and is persisted with the other app settings so it survives a restart.
@@ -137,7 +140,8 @@ class SecureSettingsStore implements SettingsStore {
       token: values['api_token'] ?? '',
       fcmPermissionPrompted: values['fcm_permission_prompted'] == 'true',
       themeMode: _themeFromName(values['theme_mode']),
-      palette: NrPalette.values.asNameMap()[values['palette']] ?? NrPalette.blue,
+      palette:
+          NrPalette.values.asNameMap()[values['palette']] ?? NrPalette.blue,
       seeThroughBars:
           SeeThroughBars.values.asNameMap()[values['see_through_bars']] ??
           SeeThroughBars.auto,
@@ -165,9 +169,50 @@ final settingsStoreProvider = Provider<SettingsStore>(
   (ref) => SecureSettingsStore(),
 );
 
+/// The last good answers of the server. On Android this folder is the app's own
+/// code cache: private, never in a backup, and emptied by an app update.
+final lastKnownFilesProvider = Provider<LastKnownFiles>(
+  (ref) => LastKnownFiles(
+    Platform.isAndroid || Platform.isIOS
+        ? Directory(
+            '${Directory.systemTemp.path}${Platform.pathSeparator}nextrole_last_known',
+          )
+        : null,
+  ),
+);
+
+/// The part of it that belongs to the connected server. Null without one.
+final lastKnownFolderProvider = Provider<LastKnownFolder?>((ref) {
+  final connection = ref.watch(_connectionProvider);
+  return connection == null
+      ? null
+      : ref.watch(lastKnownFilesProvider).open(connection.$1);
+});
+
+/// The address and the access code. Changing the theme or saving the permission
+/// flag must not close the client and restart all outstanding requests,
+/// including registration.
+final _connectionProvider = Provider<(String, String)?>(
+  (ref) => ref.watch(
+    settingsProvider.select((settings) {
+      final s = settings.value;
+      return s != null && s.configured ? (s.baseUrl, s.token) : null;
+    }),
+  ),
+);
+
 class SettingsNotifier extends AsyncNotifier<ServerSettings> {
   @override
   Future<ServerSettings> build() async {
+    final settings = await _load();
+    // The app can be closed while it disconnects.
+    if (!settings.configured && ref.mounted) {
+      unawaited(ref.read(lastKnownFilesProvider).wipe());
+    }
+    return settings;
+  }
+
+  Future<ServerSettings> _load() async {
     // A cold start right after an upgrade can make the first Keystore read
     // slow or fail once. Retry once silently; a second failure surfaces.
     var disposed = false;
@@ -214,6 +259,13 @@ class SettingsNotifier extends AsyncNotifier<ServerSettings> {
   }
 
   Future<void> save(ServerSettings s) async {
+    final before = state.value;
+    if (before == null ||
+        before.baseUrl != s.baseUrl ||
+        before.token != s.token) {
+      // Another server, another code, or none: nothing of the old one stays.
+      await ref.read(lastKnownFilesProvider).wipe();
+    }
     await ref.read(settingsStoreProvider).save(s);
     state = AsyncData(s);
   }
@@ -224,10 +276,8 @@ class SettingsNotifier extends AsyncNotifier<ServerSettings> {
     await save(current.copyWith(fcmPermissionPrompted: true));
   }
 
-  Future<void> saveThemeMode(ThemeMode mode) => _saveLook(
-    (s) => s.themeMode == mode,
-    (s) => s.copyWith(themeMode: mode),
-  );
+  Future<void> saveThemeMode(ThemeMode mode) =>
+      _saveLook((s) => s.themeMode == mode, (s) => s.copyWith(themeMode: mode));
 
   Future<void> savePalette(NrPalette palette) => _saveLook(
     (s) => s.palette == palette,
@@ -271,17 +321,13 @@ final fcmClientProvider = Provider<FcmClient>((ref) => const NoopFcmClient());
 
 /// Null until the server is configured in Settings.
 final clientProvider = Provider<ApiClient?>((ref) {
-  // Changing the theme or saving the permission flag must not close the
-  // client and restart all outstanding requests, including registration.
-  final connection = ref.watch(settingsProvider.select((settings) {
-    final s = settings.value;
-    return s != null && s.configured ? (s.baseUrl, s.token) : null;
-  }));
+  final connection = ref.watch(_connectionProvider);
   if (connection == null) return null;
   final client = ApiClient(
     baseUrl: connection.$1,
     token: connection.$2,
     httpClient: ref.watch(httpClientProvider),
+    taps: ref.watch(lastKnownFolderProvider)?.taps,
   );
   ref.onDispose(client.close);
   return client;
@@ -335,15 +381,17 @@ final profileProvider = FutureProvider.autoDispose<Map<String, dynamic>>(
   (ref) async => requireClient(ref).profile(),
 );
 
+Future<List<Map<String, dynamic>>> loadOpenQuestions(ApiClient client) async =>
+    (await client.formQuestions())
+        .whereType<Map>()
+        .map((r) => r.cast<String, dynamic>())
+        .toList();
+
 /// Screening questions waiting for a one-time answer (GET /api/v1/form-questions).
 final pendingQuestionsProvider =
-    FutureProvider.autoDispose<List<Map<String, dynamic>>>((ref) async {
-      final rows = await requireClient(ref).formQuestions();
-      return rows
-          .whereType<Map>()
-          .map((r) => r.cast<String, dynamic>())
-          .toList();
-    });
+    FutureProvider.autoDispose<List<Map<String, dynamic>>>(
+      (ref) => loadOpenQuestions(requireClient(ref)),
+    );
 
 /// A started answer to a question of a form.
 class AnswerDraft {
@@ -507,8 +555,16 @@ class JobFilter {
       other.runId == runId &&
       other.sort == sort;
   @override
-  int get hashCode =>
-      Object.hash(status, minScore, offset, needsReview, excludeFailed, activeOnly, runId, sort);
+  int get hashCode => Object.hash(
+    status,
+    minScore,
+    offset,
+    needsReview,
+    excludeFailed,
+    activeOnly,
+    runId,
+    sort,
+  );
 }
 
 /// Jobs Pipeline "To apply" tab: new, scored, previewed, running, and retryable jobs.
@@ -524,7 +580,12 @@ const jobsToApplyStatuses = [
 
 /// Jobs Pipeline "Applied" tab: submitted and emailed applications.
 const jobsAppliedGroup = 'applied_group';
-const jobsAppliedStatuses = ['applied', 'already_applied', 'emailed', 'replied'];
+const jobsAppliedStatuses = [
+  'applied',
+  'already_applied',
+  'emailed',
+  'replied',
+];
 
 /// Jobs Pipeline "Failed" tab: every failed outcome, retryable or not.
 const jobsFailedGroup = 'failed_group';
@@ -534,11 +595,34 @@ const jobsFailedStatuses = ['error', 'failed', 'retryable'];
 const jobsArchivedGroup = 'archived_group';
 const jobsArchivedStatuses = ['skip', 'closed'];
 
-final jobsProvider = FutureProvider.family<Map<String, dynamic>, JobFilter>((
-  ref,
-  f,
-) async {
-  final r = await requireClient(ref).call('list_jobs', {
+/// The list the Jobs page opens with.
+const firstJobsFilter = JobFilter(status: jobsToApplyGroup, sort: 'newest');
+
+final jobsProvider = FutureProvider.family<Map<String, dynamic>, JobFilter>(
+  (ref, filter) => loadJobs(requireClient(ref), filter),
+);
+
+/// The newest facts of one job. Empty when the server does not know it.
+final jobProvider = FutureProvider.autoDispose
+    .family<Map<String, dynamic>, int>(
+      (ref, id) async => await requireClient(ref).job(id) ?? const {},
+    );
+
+/// Where the answers of the last days came from, by number of days. Null with
+/// an older server: then leave the part out.
+final answerSourcesProvider = FutureProvider.autoDispose
+    .family<AnswerSources?, int>(
+      (ref, days) => requireClient(ref).answerSources(days: days),
+    );
+
+/// What the profile does not say yet. Invalidate it after every save. Null with
+/// an older server: then leave the part out.
+final guidedQuestionsProvider = FutureProvider.autoDispose<GuidedQuestions?>(
+  (ref) => requireClient(ref).guidedQuestions(),
+);
+
+Future<Map<String, dynamic>> loadJobs(ApiClient client, JobFilter f) async {
+  final r = await client.call('list_jobs', {
     'limit': 30,
     'offset': f.offset,
     if (f.needsReview) 'needs_review': true,
@@ -562,7 +646,7 @@ final jobsProvider = FutureProvider.family<Map<String, dynamic>, JobFilter>((
   });
   if (r.isError) throw ApiException(r.error ?? 'list_jobs failed');
   return (r.result as Map).cast<String, dynamic>();
-});
+}
 
 final contactsProvider = FutureProvider<List<Map<String, dynamic>>>((
   ref,

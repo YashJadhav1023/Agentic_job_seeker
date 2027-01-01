@@ -7,6 +7,10 @@ import 'dart:typed_data';
 import 'package:http/http.dart' as http;
 import 'package:http/io_client.dart' show IOClient;
 
+import '../models/answers.dart';
+import '../models/job_fields.dart';
+import 'tap_memory.dart';
+
 /// Single frame response from the in-app remote browser bridge.
 class RemoteViewFrame {
   const RemoteViewFrame({
@@ -20,6 +24,8 @@ class RemoteViewFrame {
     this.sessionState = '',
     this.captureError = '',
     this.features,
+    this.signInOptions = const {},
+    this.pageNote = '',
   });
 
   final int statusCode;
@@ -34,6 +40,25 @@ class RemoteViewFrame {
 
   /// Lower-case tokens of `X-Remote-Features`; null when the server did not send it (older server).
   final Set<String>? features;
+
+  /// `X-Sign-In-Options`: what the server offers on this page.
+  final Set<String> signInOptions;
+
+  /// `X-Page-Note`: something to tell him about this page.
+  final String pageNote;
+
+  /// Nothing is known about the page without a picture of it. Keep what the
+  /// last frame said then.
+  bool get saysPage => statusCode != 204;
+
+  /// Show [createAccountLabel] only then.
+  bool get canCreateAccount => signInOptions.contains('create_account');
+
+  bool get googleSignInBlocked => pageNote == 'google_sign_in_blocked';
+
+  static const createAccountLabel = 'I have no account here, create one for me';
+  static const googleSignInBlockedText =
+      'Google sign-in does not work in this window. Go back and use an email and password.';
 }
 
 /// Error returned by the Agentic Job Seeker API (HTTP error or transport failure).
@@ -167,7 +192,9 @@ class ApiClient {
     required String baseUrl,
     required this.token,
     http.Client? httpClient,
-  }) : baseUrl = baseUrl.replaceAll(RegExp(r'/+$'), ''),
+    TapMemory? taps,
+  }) : _tapMemory = taps,
+       baseUrl = baseUrl.replaceAll(RegExp(r'/+$'), ''),
        _http = httpClient ?? IOClient(_newPool(const Duration(seconds: 4))),
        _reads = _ReadClient(httpClient);
 
@@ -356,6 +383,29 @@ class ApiClient {
           );
   }
 
+  /// An error between the phone and the server, or a broken-off request, says
+  /// nothing about what was done. A sentence of the server itself does, except
+  /// that it is still busy with it.
+  static ApiException _maybeAnyway(http.Response r, ApiException error) {
+    if (r.statusCode < 500) return error;
+    dynamic body;
+    try {
+      body = jsonDecode(utf8.decode(r.bodyBytes));
+    } on FormatException {
+      body = null;
+    }
+    final said = _reason(body);
+    final busy = r.statusCode == 503 && error.retryAfter != null;
+    if (said != null && !busy) return error;
+    return ApiException(
+      said ?? 'Your server had a problem, so this may or may not have been done. Check it before you try again.',
+      status: error.status,
+      detail: said == null ? error.message : null,
+      retryAfter: error.retryAfter,
+      maybeDone: true,
+    );
+  }
+
   /// [open]: this address takes no access code, so it says nothing about it.
   Future<dynamic> _send(
     Future<http.Response> Function() req, {
@@ -370,7 +420,9 @@ class ApiClient {
     } on Exception catch (e) {
       throw _noAnswer(e, change: change);
     }
-    if (_failure(r) case final error?) throw error;
+    if (_failure(r) case final error?) {
+      throw change ? _maybeAnyway(r, error) : error;
+    }
     if (!open) _refused = null;
     try {
       return r.body.isEmpty ? null : jsonDecode(utf8.decode(r.bodyBytes));
@@ -386,26 +438,56 @@ class ApiClient {
   }
 
   /// Changes whose result is not known yet, with the id each was sent with.
-  final _taps = <String, (String, DateTime)>{};
+  /// The marks of those that hold a code or a password are never written down.
+  late final Map<String, OpenTap> _taps = {...?_tapMemory?.load()};
+  final TapMemory? _tapMemory;
+  final _unwritten = <String>{};
   static final _random = Random.secure();
 
-  /// Sends a change with an id of its own. When no answer comes the same change
-  /// keeps its id, so a second tap is a repeat for the server and not a second
-  /// answer, alarm or application. Older servers do not read the id.
-  Future<dynamic> _change(
-    String method,
-    String path, {
-    Object? body,
-    Duration timeout = _timeout,
-    Map<String, String> headers = const {},
+  /// Changes that are on their way right now.
+  final _underWay = <String, Future<dynamic>>{};
+
+  static final _private = RegExp(
+    r'/(secrets|accounts|browser|notifications)/|/attention_resolve|/whatsapp_',
+  );
+
+  void _writeTaps() => _tapMemory?.save({
+    for (final e in _taps.entries)
+      if (!_unwritten.contains(e.key)) e.key: e.value,
+  });
+
+  /// One intention of the owner has one id. While it is open the same change is
+  /// not sent a second time: a double tap gets the same answer. When no answer
+  /// comes it keeps its id, also after the app was closed, so the next tap is a
+  /// repeat for the server and not a second answer, alarm or application. After
+  /// a clear answer a new tap gets a new id. Older servers do not read the id,
+  /// so nothing is ever repeated without a tap.
+  Future<dynamic> _once(
+    String change,
+    Future<http.Response> Function(String id) send, {
+    required Duration timeout,
+    bool private = false,
+  }) {
+    final open = _underWay[change];
+    if (open != null) return open;
+    final sent = _sendOnce(change, send, timeout: timeout, private: private);
+    _underWay[change] = sent;
+    return sent.whenComplete(() {
+      _underWay.remove(change);
+    });
+  }
+
+  Future<dynamic> _sendOnce(
+    String change,
+    Future<http.Response> Function(String id) send, {
+    required Duration timeout,
+    required bool private,
   }) async {
-    final text = body == null ? '' : jsonEncode(body);
-    // The text itself can hold a code or a password.
-    final change = '$method $path ${text.length} ${text.hashCode}';
     final now = DateTime.now();
     _taps.removeWhere(
-      (_, tap) => now.difference(tap.$2) > const Duration(minutes: 10),
+      (_, tap) => now.difference(tap.$2).abs() > const Duration(minutes: 10),
     );
+    _unwritten.retainAll(_taps.keys);
     final id =
         _taps[change]?.$1 ??
         [
@@ -413,31 +495,75 @@ class ApiClient {
             _random.nextInt(256).toRadixString(16).padLeft(2, '0'),
         ].join();
     _taps[change] = (id, now);
+    if (private) _unwritten.add(change);
+    _writeTaps(); // Before it is sent: the app can be closed at any moment.
     var known = true;
     try {
-      return await _send(
-        () async {
-          final request = http.Request(method, _u(path))
-            ..headers.addAll({
-              ..._headers,
-              ...headers,
-              if (body != null) 'Content-Type': 'application/json',
-              'Idempotency-Key': id,
-            });
-          if (body != null) request.body = text;
-          return http.Response.fromStream(await _http.send(request));
-        },
-        timeout: timeout,
-        change: true,
-      );
+      return await _send(() => send(id), timeout: timeout, change: true);
     } on ApiException catch (e) {
       // A gateway error says nothing about what the server did.
       known = e.status != null ? e.status! < 500 : !e.maybeDone;
       rethrow;
     } finally {
-      if (known) _taps.remove(change);
+      if (known) {
+        _taps.remove(change);
+        _unwritten.remove(change);
+        _writeTaps();
+      }
     }
   }
+
+  Future<dynamic> _change(
+    String method,
+    String path, {
+    Object? body,
+    Duration timeout = _timeout,
+    Map<String, String> headers = const {},
+  }) {
+    final text = body == null ? '' : jsonEncode(body);
+    return _once(
+      // The text itself can hold a code or a password.
+      digestOf('$method $path $text'),
+      (id) async {
+        final request = http.Request(method, _u(path))
+          ..headers.addAll({
+            ..._headers,
+            ...headers,
+            if (body != null) 'Content-Type': 'application/json',
+            'Idempotency-Key': id,
+          });
+        if (body != null) request.body = text;
+        return http.Response.fromStream(await _http.send(request));
+      },
+      timeout: timeout,
+      private: _private.hasMatch(path),
+    );
+  }
+
+  Future<dynamic> _upload(
+    String path, {
+    Map<String, String>? query,
+    List<int>? bytes,
+    String filename = '',
+    Map<String, String> fields = const {},
+  }) => _once(
+    digestOf(
+      'POST $path $query $filename $fields '
+      '${bytes == null ? '' : digestBytes(bytes)}',
+    ),
+    (id) async => http.Response.fromStream(
+      await _http.send(
+        http.MultipartRequest('POST', _u(path, query))
+          ..headers.addAll({..._headers, 'Idempotency-Key': id})
+          ..fields.addAll(fields)
+          ..files.addAll([
+            if (bytes != null)
+              http.MultipartFile.fromBytes('file', bytes, filename: filename),
+          ]),
+      ),
+    ),
+    timeout: _slowTimeout,
+  );
 
   Future<Map<String, dynamic>> health() async => (await _send(
     () => _reads.get(_u('/health')),
@@ -500,18 +626,19 @@ class ApiClient {
   Future<Map<String, dynamic>> saveProfile(
     String yaml, {
     Object? version,
-  }) async => (await _send(
-    () => _http.put(
+  }) async => (await _once(
+    digestOf('PUT /api/v1/profile yaml $version $yaml'),
+    (id) => _http.put(
       _u('/api/v1/profile'),
       headers: {
         ..._headers,
         'Content-Type': 'application/x-yaml',
+        'Idempotency-Key': id,
         if (version != null) 'If-Match': '$version',
       },
       body: utf8.encode(yaml),
     ),
     timeout: _longTimeout,
-    change: true,
   )) as Map<String, dynamic>;
 
   Future<Map<String, dynamic>> saveProfileJson(
@@ -534,6 +661,77 @@ class ApiClient {
     headers: {if (version != null) 'If-Match': '$version'},
   )) as Map<String, dynamic>;
 
+  /// Where the answers on forms came from in the last [days] (1 to 30). Null
+  /// with a server that does not count them.
+  Future<AnswerSources?> answerSources({int days = 30}) => _ifKnown(
+    () async => AnswerSources.of(
+      await _send(
+        () => _reads.get(
+          _u('/api/v1/answer-sources', {'days': '${days.clamp(1, 30)}'}),
+          headers: _headers,
+        ),
+      ),
+    ),
+  );
+
+  /// A newer question to an older server: null instead of an error.
+  static Future<T?> _ifKnown<T>(Future<T> Function() ask) async {
+    try {
+      return await ask();
+    } on ApiException catch (e) {
+      if (e.status == 404 || e.status == 405) return null;
+      rethrow;
+    }
+  }
+
+  /// What the profile does not say yet, one question each. Load it again after
+  /// every save. Null with a server that does not have these questions.
+  Future<GuidedQuestions?> guidedQuestions() => _ifKnown(
+    () async => GuidedQuestions.of(
+      await _send(
+        () => _reads.get(
+          _u('/api/v1/profile/guided-questions'),
+          headers: _headers,
+        ),
+      ),
+    ),
+  );
+
+  /// Shows what [answers] would change. Nothing is saved. An answer that does
+  /// not fit is refused with a sentence (422).
+  Future<GuidedPreview> previewGuidedAnswers(
+    Map<String, Object> answers,
+  ) async => GuidedPreview.of(
+    await _send(
+      () => _reads.post(
+        _u('/api/v1/profile/guided-questions/preview'),
+        headers: {..._headers, 'Content-Type': 'application/json'},
+        body: jsonEncode({'answers': answers}),
+      ),
+    ),
+    answers,
+  );
+
+  /// Saves exactly what [preview] showed. HTTP 409: the profile changed since,
+  /// so make the preview again and show it. Returns the questions left.
+  Future<GuidedQuestions> saveGuidedAnswers(GuidedPreview preview) async =>
+      GuidedQuestions.of(
+        await _change(
+          'POST',
+          '/api/v1/profile/guided-questions/save',
+          body: {'answers': preview.answers, 'review': preview.review},
+          timeout: _longTimeout,
+        ),
+      );
+
+  /// Saves one standing answer. [StandingValue.ask]: he is asked each time.
+  Future<Map<String, dynamic>> saveStandingAnswer(
+    StandingAnswer rule,
+    StandingValue value,
+  ) => patchProfile({
+    'answer_rules': {rule.id: value.stored},
+  });
+
   Future<List<dynamic>> formQuestions({bool all = false}) async {
     final res = (await _send(
       () => _reads.get(
@@ -555,6 +753,21 @@ class ApiClient {
       body: {'id': id, 'answer': answer, 'country': ?country},
     )) as Map<String, dynamic>;
     return res['saved'] == true;
+  }
+
+  /// The same as [answerFormQuestion]. [declined]: he said no to a suggested
+  /// answer, so the question itself is still open.
+  Future<({bool saved, bool declined})> answerQuestion(
+    int id,
+    String answer, {
+    String? country,
+  }) async {
+    final res = (await _change(
+      'POST',
+      '/api/v1/form-questions/answer',
+      body: {'id': id, 'answer': answer, 'country': ?country},
+    )) as Map<String, dynamic>;
+    return (saved: res['saved'] == true, declined: res['declined'] == true);
   }
 
   /// Today's applications and sent HR emails (GET /api/v1/today).
@@ -608,23 +821,15 @@ class ApiClient {
     bool replaceSearch = false,
     bool syncNaukri = false,
   }) async {
-    final req =
-        http.MultipartRequest(
-            'POST',
-            _u('/api/v1/resume', {
-              'update_profile': '$updateProfile',
-              'replace_search': '$replaceSearch',
-              'sync_naukri': '$syncNaukri',
-            }),
-          )
-          ..headers.addAll(_headers)
-          ..files.add(
-            http.MultipartFile.fromBytes('file', bytes, filename: filename),
-          );
-    return (await _send(
-      () async => http.Response.fromStream(await _http.send(req)),
-      timeout: _slowTimeout,
-      change: true,
+    return (await _upload(
+      '/api/v1/resume',
+      query: {
+        'update_profile': '$updateProfile',
+        'replace_search': '$replaceSearch',
+        'sync_naukri': '$syncNaukri',
+      },
+      bytes: bytes,
+      filename: filename,
     )) as Map<String, dynamic>;
   }
 
@@ -643,15 +848,10 @@ class ApiClient {
     List<int> bytes,
     String filename,
   ) async {
-    final req = http.MultipartRequest('POST', _u('/api/v1/documents/$docType'))
-      ..headers.addAll(_headers)
-      ..files.add(
-        http.MultipartFile.fromBytes('file', bytes, filename: filename),
-      );
-    return (await _send(
-      () async => http.Response.fromStream(await _http.send(req)),
-      timeout: _slowTimeout,
-      change: true,
+    return (await _upload(
+      '/api/v1/documents/$docType',
+      bytes: bytes,
+      filename: filename,
     )) as Map<String, dynamic>;
   }
 
@@ -666,22 +866,11 @@ class ApiClient {
     List<int>? bytes,
     String? filename,
   }) async {
-    final req = http.MultipartRequest('POST', _u('/api/v1/resume/ats'))
-      ..headers.addAll(_headers)
-      ..fields['keywords'] = keywords;
-    if (bytes != null) {
-      req.files.add(
-        http.MultipartFile.fromBytes(
-          'file',
-          bytes,
-          filename: filename ?? 'resume.pdf',
-        ),
-      );
-    }
-    return (await _send(
-      () async => http.Response.fromStream(await _http.send(req)),
-      timeout: _slowTimeout,
-      change: true,
+    return (await _upload(
+      '/api/v1/resume/ats',
+      fields: {'keywords': keywords},
+      bytes: bytes,
+      filename: filename ?? 'resume.pdf',
     )) as Map<String, dynamic>;
   }
 
@@ -771,21 +960,11 @@ class ApiClient {
     String filename, {
     String company = '',
   }) async {
-    final req =
-        http.MultipartRequest(
-            'POST',
-            _u('/api/v1/whatsapp/numbers', {
-              if (company.isNotEmpty) 'company': company,
-            }),
-          )
-          ..headers.addAll(_headers)
-          ..files.add(
-            http.MultipartFile.fromBytes('file', bytes, filename: filename),
-          );
-    return (await _send(
-      () async => http.Response.fromStream(await _http.send(req)),
-      timeout: _slowTimeout,
-      change: true,
+    return (await _upload(
+      '/api/v1/whatsapp/numbers',
+      query: {if (company.isNotEmpty) 'company': company},
+      bytes: bytes,
+      filename: filename,
     )) as Map<String, dynamic>;
   }
 
@@ -881,7 +1060,27 @@ class ApiClient {
       (await _send(() => _reads.get(_u('/api/v1/review'), headers: _headers)))
           as Map<String, dynamic>;
 
-  /// Run a batch or single action on needs-review jobs (`retry`, `skip`, `mark_applied`, `not_applied`).
+  /// Takes back the last "applied" or "not sent" about these jobs. Nothing is
+  /// sent for them after it until he taps Apply or Retry. [ReviewResult.why]
+  /// says why one can no longer be taken back.
+  Future<ReviewResult> undoAnswers(List<int> jobIds) async =>
+      ReviewResult.of(await reviewAction('undo', jobIds));
+
+  /// The newest facts of one job. Null when the server does not know it.
+  Future<Map<String, dynamic>?> job(int id) async {
+    final r = await call('list_jobs', {
+      'job_ids': [id],
+    });
+    if (r.isError) throw ApiException(r.error ?? 'list_jobs failed');
+    final jobs = r.result is Map ? r.result['jobs'] : null;
+    if (jobs is! List) throw ApiException('The server sent no job.');
+    for (final row in jobs.whereType<Map>()) {
+      if ('${row['id']}' == '$id') return row.cast<String, dynamic>();
+    }
+    return null;
+  }
+
+  /// Run a batch or single action on needs-review jobs (`retry`, `skip`, `mark_applied`, `not_applied`, `undo`).
   Future<Map<String, dynamic>> reviewAction(
     String action,
     List<int> jobIds, {
@@ -1107,6 +1306,11 @@ class ApiClient {
         .toSet();
   }
 
+  static Set<String> _signInOptions(Map<String, String> headers) => {
+    for (final option in (headers['x-sign-in-options'] ?? '').split(','))
+      if (option.trim().isNotEmpty) option.trim().toLowerCase(),
+  };
+
   /// Opens a second kept-alive connection so the first tap in the live window does not wait for a TLS handshake
   /// while the frame request occupies the other one. Never throws.
   Future<bool> warmUp() async {
@@ -1179,6 +1383,8 @@ class ApiClient {
     final height = int.tryParse(r.headers['x-page-height'] ?? '') ?? 780;
     final url = _decodeHeaderValue(r.headers['x-page-url']);
     final title = _decodeHeaderValue(r.headers['x-page-title']);
+    final options = _signInOptions(r.headers);
+    final note = (r.headers['x-page-note'] ?? '').trim();
     final nextEtag = r.statusCode == 304
         ? (r.headers['etag'] ?? etag)
         : r.headers['etag'];
@@ -1191,6 +1397,8 @@ class ApiClient {
         title: title,
         etag: nextEtag,
         features: features,
+        signInOptions: options,
+        pageNote: note,
       );
     }
     return RemoteViewFrame(
@@ -1202,8 +1410,20 @@ class ApiClient {
       title: title,
       etag: nextEtag,
       features: features,
+      signInOptions: options,
+      pageNote: note,
     );
   }
+
+  /// "I have no account here, create one for me". Only when the last frame said
+  /// [RemoteViewFrame.canCreateAccount]. The request then ends by itself: do
+  /// not also send Done. 404: it is over already.
+  Future<void> createAccountHere(int id) => _change(
+    'POST',
+    '/api/v1/attention/$id/view/input',
+    body: {'type': 'create_account'},
+    timeout: _remoteViewTimeout,
+  );
 
   /// Queue up to 20 commands in order with one request. Only for servers that advertise `X-Remote-Features`.
   Future<Map<String, dynamic>> attentionViewInputBatch(

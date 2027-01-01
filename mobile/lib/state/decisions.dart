@@ -45,6 +45,15 @@ class UnsureMessage {
     );
   }
 
+  Map<String, dynamic> toJson() => {
+    'kind': kind,
+    'id': id,
+    'to': to,
+    'subject': subject,
+    'check': check,
+    'at': at,
+  };
+
   String get what => switch (kind) {
     'whatsapp' => 'WhatsApp message',
     'reply' => 'Reply by email',
@@ -71,6 +80,15 @@ class OutageJob {
   /// The email may have left before the service went down.
   final bool maybeSent;
 
+  Map<String, dynamic> toJson() => {
+    'job_id': jobId,
+    'title': title,
+    'company': company,
+    'to': to,
+    'at': at,
+    'maybe_sent': maybeSent,
+  };
+
   static OutageJob? of(Object? raw) {
     if (raw is! Map) return null;
     final id = raw['job_id'];
@@ -93,6 +111,12 @@ class WaitingDecisions {
   });
   final List<UnsureMessage> messages;
   final List<OutageJob> outageJobs;
+
+  /// The form [WaitingDecisions.of] reads.
+  Map<String, dynamic> toJson() => {
+    'messages': [for (final message in messages) message.toJson()],
+    'outage_jobs': [for (final job in outageJobs) job.toJson()],
+  };
 
   static WaitingDecisions of(Object? raw) {
     if (raw is! Map) return const WaitingDecisions();

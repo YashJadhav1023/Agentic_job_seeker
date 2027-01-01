@@ -34,6 +34,14 @@ class ToolSpec {
     );
   }
 
+  /// The form [ToolSpec.fromJson] reads.
+  Map<String, dynamic> toJson() => {
+    'name': name,
+    'description': description,
+    'inputSchema': {'properties': properties, 'required': required},
+    'annotations': {'readOnlyHint': readOnly, 'destructiveHint': destructive},
+  };
+
   /// Plain title, e.g. "send_hr_emails" -> "Send HR emails". Unknown tools
   /// fall back to the capitalised name.
   String get title => toolTitle(name);

@@ -179,7 +179,7 @@ def is_safe_career_job(job: dict, *, target_url: str = "", target_kind: str = "p
         return False
     return (career_resolve.tenant_fit(career_resolve.address_tenant(link), company) == "exact"
             or career_resolve.owned_registrable_domain(link, company)
-            or _proven(link, company, str(job.get("title") or "")))
+            or _proven(link, company, str(job.get("title") or ""), allow_near=True))
 
 
 def _proof_key(url: str) -> str:

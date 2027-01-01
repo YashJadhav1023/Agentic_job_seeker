@@ -219,14 +219,25 @@ def test_an_attempt_on_the_job_itself_is_never_undone(lookups):
     (row("Quillmoor", "https://jobs.quillmoor.com/jobs/123456", title=TITLE), row("Brackenfold", "https://jobs.brackenfold.com/jobs/123456", title=TITLE)),
     (row("Blue Tech", "https://bluetech.wd1.myworkdayjobs.com/Ext/job/Pune/Dev_R-11111", title=TITLE),
      row("Blue Systems", "https://bluesystems.wd1.myworkdayjobs.com/Ext/job/Pune/Dev_R-22222", title=TITLE)),
-    (row("Quillmoor", "https://quillmoor.wd1.myworkdayjobs.com/Ext/job/Pune/Dev_R-2025-51382", title=TITLE),
-     row("Quillmoor", "https://quillmoor.wd1.myworkdayjobs.com/Ext/job/Pune/Dev_R-2026-51382", title=TITLE)),
-    (row("Quillmoor", "https://quillmoor.wd1.myworkdayjobs.com/Ext/job/Pune/Dev_ENG-4711", title=TITLE),
-     row("Quillmoor", "https://quillmoor.wd1.myworkdayjobs.com/Ext/job/Pune/Dev_FIN-4711", title=TITLE)),
+    (row("Quillmoor", "https://quillmoor.wd1.myworkdayjobs.com/Ext/job/Pune/Dev_R-2025-51382", title="SRE 2025"),
+     row("Quillmoor", "https://quillmoor.wd1.myworkdayjobs.com/Ext/job/Pune/Dev_R-2026-51382", title="SRE 2026")),
+    (row("Quillmoor", "https://quillmoor.wd1.myworkdayjobs.com/Ext/job/Pune/Dev_ENG-4711", title="Engineering Lead"),
+     row("Quillmoor", "https://quillmoor.wd1.myworkdayjobs.com/Ext/job/Pune/Dev_FIN-4711", title="Finance Lead")),
 ])
 def test_distinct_employers_and_requisitions_never_merge(left, right):
     assert pi.shared_number(left, right) is False
     assert pi.same_opening(left, right) is False
+
+
+def test_distinct_requisition_numbers_never_share_number_even_with_same_title():
+    assert pi.shared_number(
+        row("Quillmoor", "https://quillmoor.wd1.myworkdayjobs.com/Ext/job/Pune/Dev_R-2025-51382", title=TITLE),
+        row("Quillmoor", "https://quillmoor.wd1.myworkdayjobs.com/Ext/job/Pune/Dev_R-2026-51382", title=TITLE),
+    ) is False
+    assert pi.shared_number(
+        row("Quillmoor", "https://quillmoor.wd1.myworkdayjobs.com/Ext/job/Pune/Dev_ENG-4711", title=TITLE),
+        row("Quillmoor", "https://quillmoor.wd1.myworkdayjobs.com/Ext/job/Pune/Dev_FIN-4711", title=TITLE),
+    ) is False
 
 
 def test_campus_and_otherhost_and_agency_code_stay_refused():

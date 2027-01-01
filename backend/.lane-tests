@@ -1,0 +1,4 @@
+tests/test_found_jobs.py tests/test_found_jobs_vacancy.py tests/test_verified_career_links.py
+tests/test_career_resolve.py tests/test_posting_identity.py tests/test_r9_dupes.py tests/test_one_vacancy_many_listings.py
+tests/test_careerops.py tests/test_b48_career_api.py tests/test_career_page_finder.py tests/test_posting_location_match.py
+tests/test_selected_apply.py tests/test_review_inbox.py tests/test_live_career_routes.py tests/test_b48_fix_career.py tests/test_r10h_external_routes.py tests/test_b80_routing_receipts_ats.py

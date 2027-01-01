@@ -255,3 +255,203 @@ def same_vacancy(left: dict, right: dict) -> bool:
         return False
     return bool((ll and rl and ll == rl) or (ld and rd and ld == rd)
                 or _same_place(left.get("location") or "", right.get("location") or ""))
+
+
+# ---------------------------------------------------------------- one opening under several names and addresses
+# A career site glues its own words to the number: "ACME1GLOBALR152099EXTERNALENGLOBAL" is vacancy 152099.
+_GLUED_NUMBER_RX = re.compile(r"(?:^|[^0-9])((?:20\d\d[-_])?\d{4,})(?:external[a-z_-]*|ext)$", re.I)
+_PLAIN_NUMBER_RX = re.compile(r"^(?:(?:r|req|jr|job|j|id)[-_]?)?0*(\d{4,})(?:-\d{1,2})?$", re.I)
+_YEAR_NUMBER_RX = re.compile(r"^(?:(?:r|req|jr|job|j|id)[-_]?)?(20\d\d)[-_]0*(\d{4,})(?:-\d{1,2})?$", re.I)
+_DEPT_NUMBER_RX = re.compile(r"^([a-z]{2,8})[-_]0*(\d{4,})(?:-\d{1,2})?$", re.I)
+_PATH_PREFIX_NUM_RX = re.compile(r"^((?:r|req|jr)[-_]?\d{4,})(?:[-_]|$)", re.I)
+_SEQUENCE_PARAM_RX = re.compile(r"^(?:job_?seq_?(?:no|num|number)|gh_jid|ashby_jid|career_job_req_id|jobreqid)$", re.I)
+
+
+def _strip_repost(digits: str, full: str) -> str:
+    return digits.lstrip("0") or full
+
+
+def _vacancy_number(token: str) -> str:
+    """The normalized identifier that stays the same across addresses of one vacancy while keeping distinct years and
+    department prefixes apart (e.g. R-2025-51382 != R-2026-51382, ENG-4711 != FIN-4711)."""
+    token = str(token or "").strip().casefold()
+    if not token or _UUID_RX.fullmatch(token):
+        return token if len(token) >= 4 and re.search(r"\d", token) else ""
+    if m := _GLUED_NUMBER_RX.search(token):
+        raw = m[1].replace("_", "-")
+        if "-" in raw:
+            yr, num = raw.split("-", 1)
+            return f"{yr}-{num.lstrip('0') or num}"
+        return _strip_repost(raw, raw)
+    if m := _YEAR_NUMBER_RX.match(token):
+        return f"{m[1]}-{m[2].lstrip('0') or m[2]}"
+    if m := _PLAIN_NUMBER_RX.match(token):
+        if re.fullmatch(r"(?:19|20)\d\d", m[1]):
+            return token if len(token) >= 4 else ""
+        return _strip_repost(m[1], m[1])
+    if m := _DEPT_NUMBER_RX.match(token):
+        prefix, num = m[1], m[2].lstrip("0") or m[2]
+        return f"{prefix}-{num}"
+    return token if len(token) >= 4 and re.search(r"\d", token) else ""
+
+
+def _path_number_token(part: str) -> str:
+    if _NUMBER_RX.match(part) or _GLUED_NUMBER_RX.search(part):
+        return part
+    if m := _PATH_PREFIX_NUM_RX.match(part):
+        return m[1]
+    return ""
+
+
+@lru_cache(maxsize=16384)
+def vacancy_numbers(url: str) -> frozenset:
+    """The number of the vacancy an address names, without what a system puts before or behind it; empty when none is clear.
+    A number directly after a job word or inside the job slug counts before unrelated numbers or generic ref parameters."""
+    try:
+        u = urlsplit(str(url or "").strip())
+        query = parse_qsl(u.query)
+    except ValueError:
+        return frozenset()
+    known = requisition(url)
+    if known:
+        number = _vacancy_number(known[2])
+        return frozenset({number} if number else ())
+    named_param_rx = re.compile(r"^(?:job|jobs|job_?id|jobref|job_?req(?:uisition)?_?(?:id)?|jid|req|req_?id|requisition(?:_?id)?|vacancy(?:_?id)?|position(?:_?id)?|posting(?:_?id)?|opening(?:_?id)?)$", re.I)
+    for rx in (_SEQUENCE_PARAM_RX, named_param_rx):
+        asked = {_vacancy_number(v) for k, v in query if rx.match(k) and (_NUMBER_RX.match(v.strip()) or _GLUED_NUMBER_RX.search(v.strip()) or _YEAR_NUMBER_RX.match(v.strip()))} - {""}
+        if len(asked) == 1:
+            return frozenset(asked)
+    behind, after_job, whole = "", "", ""
+    saw_job_word = False
+    parts = [p for p in u.path.split("/") if p]
+    for i, part in enumerate(parts):
+        if _JOB_WORD_RX.match(part):
+            saw_job_word = True
+            after_job = ""
+            continue
+        token = _path_number_token(part)
+        if not token or re.fullmatch(r"(?:19|20)\d\d", token):
+            continue
+        if i and _JOB_WORD_RX.match(parts[i - 1]):
+            behind = token
+        elif saw_job_word:
+            after_job = token
+        else:
+            whole = token
+    if not (behind or after_job):
+        slug_tok = site_number(urlsplit(url)._replace(query="").geturl())
+        if slug_tok and saw_job_word:
+            after_job = slug_tok
+        elif not slug_tok:
+            asked_fb = {_vacancy_number(v) for k, v in query if _JOB_PARAM_RX.match(k) and _NUMBER_RX.match(v.strip())} - {""}
+            if len(asked_fb) == 1:
+                return frozenset(asked_fb)
+    if behind or after_job:
+        number = _vacancy_number(behind or after_job)
+        return frozenset({number} if number else ())
+    number = _vacancy_number(whole or site_number(url))
+    return frozenset({number} if number else ())
+
+
+def job_numbers(job: dict, *more) -> set:
+    learned = job.get("_learned_urls") or ()
+    return set().union(*(vacancy_numbers(u) for u in (job.get("url"), job.get("apply_url"), *learned, *more) if u))
+
+
+def _fold(text: str) -> str:
+    import unicodedata
+    return "".join(c for c in unicodedata.normalize("NFKD", str(text or "")) if not unicodedata.combining(c)).casefold()
+
+
+def _employer_labels(company: str, *urls) -> frozenset:
+    """Every employer name / address label candidate, keeping common qualifiers intact so 'Blue Tech' != 'Blue Systems'."""
+    import career_resolve
+    out = set()
+    if str(company or "").strip():
+        out.add(str(company).strip())
+    for url in urls:
+        label = career_resolve.address_tenant(url) or career_resolve.own_label(url)
+        if label:
+            out.add(label)
+    return frozenset(out)
+
+
+def _same_employer(left: dict, right: dict, *, allow_data_suffix: bool = False) -> bool:
+    """True when both listings point to the same employer without conflating distinct qualifiers ('Blue Tech' vs
+    'Blue Systems', 'Acme' vs 'Acme Health')."""
+    import career_resolve
+    left_urls = [str(u) for u in (left.get("url"), left.get("apply_url"), left.get("target_url"), *(left.get("_learned_urls") or ())) if u]
+    right_urls = [str(u) for u in (right.get("url"), right.get("apply_url"), right.get("target_url"), *(right.get("_learned_urls") or ())) if u]
+    ll = _employer_labels(left.get("company") or "", *left_urls)
+    rl = _employer_labels(right.get("company") or "", *right_urls)
+    if not ll or not rl:
+        return False
+    # Exact/near match using career_resolve's qualifier-aware rules.
+    for a in ll:
+        for b in rl:
+            if career_resolve.name_fit(a, b) or career_resolve.tenant_fit(a, b) or career_resolve.tenant_fit(b, a):
+                return True
+    if allow_data_suffix:
+        # Sharing a vacancy number lets "Quillmoor Data" match "Quillmoor" only when the extra word is a generic
+        # corporate division word, never a distinct vertical like "Health" or competing qualifier like "Tech"/"Systems".
+        for a in ll:
+            for b in rl:
+                ac, bc = career_resolve._company_name_cores(a), career_resolve._company_name_cores(b)
+                if ac and bc and any(career_resolve._division_match(x, y) for x in ac for y in bc):
+                    return True
+    return False
+
+
+@lru_cache(maxsize=16384)
+def _employer_names(company: str, *urls) -> frozenset:
+    """Every short name of the employer: his name, former names, the name in his own host and his name at an applicant system."""
+    import career_resolve
+    names = set(career_resolve.short_names(company))
+    for url in urls:
+        label = career_resolve.address_tenant(url) or career_resolve.own_label(url)
+        names |= set(career_resolve.short_names(label)) if label else set()
+    return frozenset(n for n in names if len(n) >= 3)
+
+
+def _names_of(job: dict, *more) -> frozenset:
+    learned = job.get("_learned_urls") or ()
+    return _employer_names(str(job.get("company") or ""), *(str(u) for u in (job.get("url"), job.get("apply_url"), *learned, *more) if u))
+
+
+def _same_words(left: dict, right: dict) -> bool:
+    lt, rt = _keys.slugify(left.get("title") or ""), _keys.slugify(right.get("title") or "")
+    return bool(lt) and lt == rt
+
+
+def shared_number(left: dict, right: dict) -> bool:
+    """Both name the same vacancy number AND point to the same employer."""
+    shared = job_numbers(left, left.get("target_url")) & job_numbers(right, right.get("target_url"))
+    if not shared:
+        return False
+    return _same_employer(left, right, allow_data_suffix=True)
+
+
+def _towns(location: str) -> set:
+    """The words of a place without its country and without words that name none ("Remote, India" -> nothing)."""
+    from locale_options import _country
+    parts = [p.strip() for p in str(location or "").split(",")]
+    if len(parts[-1]) > 2 and _country(parts[-1]):  # "Austin, CA" ends in a state
+        parts.pop()
+    return {w for w in _place_tokens(_fold(" ".join(parts))) if w not in ("remote", "hybrid", "onsite", "anywhere", "worldwide")}
+
+
+def same_opening(left: dict, right: dict) -> bool:
+    """Would opening both mean one vacancy twice? Wider than same_vacancy: for a job nobody has started yet, when in doubt
+    the answer is yes."""
+    left_urls = {canonical_posting_url(u) for u in (left.get("url"), left.get("apply_url"), left.get("target_url"), *(left.get("_learned_urls") or ())) if u}
+    right_urls = {canonical_posting_url(u) for u in (right.get("url"), right.get("apply_url"), right.get("target_url"), *(right.get("_learned_urls") or ())) if u}
+    left_urls.discard("")
+    right_urls.discard("")
+    if left_urls & right_urls:
+        return True
+    if same_vacancy(left, right) or maybe_same_vacancy(left, right) or shared_number(left, right):
+        return True
+    if not _same_words(left, right) or not _same_employer(left, right, allow_data_suffix=True):
+        return False
+    here, there = _towns(left.get("location")), _towns(right.get("location"))
+    return not here or not there or bool(here & there) and not ((here - there) and (there - here))

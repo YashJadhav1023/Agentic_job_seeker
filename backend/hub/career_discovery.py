@@ -8,8 +8,13 @@ Sources (in order, capped per run, STOP-checked):
 from __future__ import annotations
 
 import copy
+from datetime import datetime, timedelta, timezone
+from email.utils import parsedate_to_datetime
+import json
 import math
 import re
+import threading
+import time
 from urllib.parse import urlparse
 
 import requests
@@ -25,13 +30,26 @@ import core
 import form_qa
 import keys
 import locale_options
-from posting_identity import PostingIndex, canonical_posting_url
+from posting_identity import PostingIndex, canonical_posting_url, same_opening
 import selected_apply
 
 UNSAFE_SKIP_REASON = "Apply on the company site yourself"
+WAITING = "Waiting: the address of this job at the employer is not known yet."  # used in SQL: no apostrophe
+MISFIT = "Does not fit:"
+SAME = "Same vacancy"
+CLOSED = "The employer no longer shows this job. Nothing was sent."
+TOO_LATE = "The employer's page for this job could not be found in time. Open the posting if you still want it."
 
 MAX_FREEHIRE_PER_PAIR = 25
-MAX_FREEHIRE_REDIRECTS = 25  # per run, after title, location and duplicate filters
+# Looking up links of the index: one host, so few at a time and a little space between them. Time is the limit, not a number.
+LOOKUP_SECONDS = 60.0  # per run
+LOOKUP_TIMEOUT = 5
+LOOKUP_WORKERS = 4
+LOOKUP_GAP = 0.25
+PAGE_TRIES = 3  # a page that does not open so often is left to the owner
+LOOK_AGAIN = 20  # jobs put aside before, per run
+LOOK_AGAIN_DAYS = 14
+_PAUSE_KEY, _TRIES_KEY = "freehire_pause_until", "freehire_lookup_tries"
 _FREEHIRE_GO = re.compile(r"https://freehire\.me/api/v1/go/[A-Za-z0-9_-]+(?:\?src=web)?")
 MAX_FIRECRAWL_QUERIES_PER_RUN = 2
 MAX_FIRECRAWL_SCRAPES_PER_RUN = 4
@@ -115,18 +133,9 @@ def is_aggregator_url(url: str) -> bool:
 
 
 def _company_matches_host(company: str, url: str) -> bool:
-    host = (urlparse(str(url or "")).hostname or "").lower().rstrip(".").removeprefix("www.")
-    if not host or not company:
+    if not company or not url:
         return False
-    words = career_resolve._company_words(company) - career_resolve.WORKDAY_GENERIC_COMPANY_WORDS
-    host_tokens = {t for t in re.split(r"[^a-z0-9]+", host.split(".")[0]) if t}
-    if words and words.issubset(host_tokens):
-        return True
-    joined = "".join(re.findall(r"[a-z0-9]+", career_resolve.SUFFIX_RX.sub(" ", company.lower())))
-    if len(joined) >= 3 and re.sub(r"[^a-z0-9]", "", host.split(".")[0]) == joined:
-        return True
-    # Also allow exact label matches like jobs.acme.com or acme.co.in (never prefix lookalikes like acmeevil.com).
-    return len(joined) >= 4 and f".{joined}." in f".{host}."
+    return career_resolve.owned_registrable_domain(url, company)
 
 
 def is_safe_career_job(job: dict, *, target_url: str = "", target_kind: str = "page", target_info: dict | None = None) -> bool:
@@ -153,23 +162,49 @@ def is_safe_career_job(job: dict, *, target_url: str = "", target_kind: str = "p
     job_ats = career_page_finder.detect_ats_board(link)
     if job_ats:
         if not company:
-            return career_resolve.names_one_posting(link)
-        got_slug = str(job_ats[1].get("slug") or job_ats[1].get("tenant") or "").strip().lower()
-        target_words = career_resolve._company_words(company) - career_resolve.WORKDAY_GENERIC_COMPANY_WORDS
-        slug_tokens = {t for t in re.split(r"[^a-z0-9]+", got_slug) if t}
-        joined = "".join(re.findall(r"[a-z0-9]+", career_resolve.SUFFIX_RX.sub(" ", company.lower())))
+            return career_resolve.names_one_posting(link) and not career_resolve.lists_jobs(link)
+        tenant = career_resolve.address_tenant(link)
         owned = (
-            (bool(target_words) and target_words.issubset(slug_tokens))
-            or (len(joined) >= 3 and re.sub(r"[^a-z0-9]", "", got_slug) == joined)
+            career_resolve.tenant_fit(tenant, company) == "exact"
             or selected_apply._ats_tenant_owned(link, company, career_resolve)
+            or _proven(link, company, str(job.get("title") or ""), allow_near=True)
         )
-        return owned and (
+        return owned and not career_resolve.lists_jobs(link) and (
             career_resolve.names_one_posting(link)
             or selected_apply._is_single_no_endpoint_posting(link, career_resolve)
         )
     if company and _company_matches_host(company, link):
-        return True
-    return False
+        return not career_resolve.lists_jobs(link)
+    if not company or not career_resolve.names_one_posting(link) or career_resolve.lists_jobs(link):
+        return False
+    return (career_resolve.tenant_fit(career_resolve.address_tenant(link), company) == "exact"
+            or career_resolve.owned_registrable_domain(link, company)
+            or _proven(link, company, str(job.get("title") or "")))
+
+
+def _proof_key(url: str) -> str:
+    return f"employer_page:{canonical_posting_url(url)}"
+
+
+def _proven(url: str, company: str, title: str = "", *, allow_near: bool = False) -> bool:
+    """The posting itself named this company (or a near tenant when the page did not contradict it) within 30 days."""
+    proof = core.kv_get(_proof_key(url))
+    if not isinstance(proof, dict):
+        return False
+    at = str(proof.get("at") or "")
+    if at:
+        try:
+            stamp = datetime.fromisoformat(at)
+            if (datetime.now(timezone.utc) - (stamp if stamp.tzinfo else stamp.astimezone())).days > 30:
+                return False
+        except ValueError:
+            return False
+    recorded_title = str(proof.get("title") or "")
+    if recorded_title and title and recorded_title.casefold() != title.strip().casefold():
+        return False
+    if allow_near and proof.get("kind") == "near":
+        return career_resolve.tenant_fit(career_resolve.address_tenant(url), company) == "near"
+    return proof.get("kind", "company") == "company" and career_resolve.name_fit(str(proof.get("company") or ""), company) == "exact"
 
 
 def new_state(total_pairs: int = 1) -> dict:
@@ -184,6 +219,9 @@ def new_state(total_pairs: int = 1) -> dict:
         "board_cache": {},
         "seen_urls": set(),
         "freehire_checks": 0,
+        "lookup_seconds": LOOKUP_SECONDS,
+        "lookup_off": False,
+        "lookup_misses": 0,
         "career_urls_done": False,
         "career_url_cache": [],
         "unsafe_urls": set(),
@@ -252,86 +290,431 @@ def _save_unsafe_job(j: dict, reason: str = UNSAFE_SKIP_REASON) -> bool:
         return cur.rowcount > 0
 
 
-def _freehire_destination(job: dict, state: dict) -> str:
-    """Read one Location from the fixed FreeHire endpoint. Never request the redirect target here."""
-    wrapper, company = job["url"], job["company"]
-    if not company or not _FREEHIRE_GO.fullmatch(wrapper):
-        return ""
-    # Repeated searches should not spend the redirect budget on known postings.
-    if job["ext_id"]:
-        with core.db() as db:
-            known = db.execute(
-                """SELECT url FROM jobs WHERE source='career-freehire' AND ext_id=? AND company=?
-                   AND title=? AND location=? AND url=apply_url AND url NOT LIKE 'https://freehire.me/%' LIMIT 2""",
-                (job["ext_id"], company, job["title"], job["location"]),
-            ).fetchall()
-        if len(known) == 1:
-            target = known[0]["url"]
-            if target.startswith("https://") and is_safe_career_job({"company": company, "url": target}):
-                return target
-    if state["freehire_checks"] >= MAX_FREEHIRE_REDIRECTS:
-        return ""
-    state["freehire_checks"] += 1
+# ---------------------------------------------------------------- the employer's address behind a link of the index
+# A lookup that did not work out is no answer: the job waits and is asked again. Only an answer ends it, with its own words.
+_UNTOUCHED = ("status='skip' AND NOT EXISTS (SELECT 1 FROM application_tasks WHERE job_id=jobs.id) "
+              "AND NOT EXISTS (SELECT 1 FROM form_attempts WHERE job_id=jobs.id) "
+              "AND NOT EXISTS (SELECT 1 FROM phone_handoffs WHERE job_id=jobs.id) "
+              "AND NOT EXISTS (SELECT 1 FROM kv WHERE key='owner_hold:'||jobs.id)")
+_TO_LOOK_UP = f"(reason='{UNSAFE_SKIP_REASON}' OR reason LIKE '{WAITING}%' OR reason LIKE '{MISFIT}%')"
+_OUR_WORDS = (UNSAFE_SKIP_REASON, WAITING, MISFIT, SAME, CLOSED, "The link leads to ", "The page names ", "The app could not confirm ",
+              "This job is already in the list", TOO_LATE)
+# What the app itself decided about a listing. Any other reason is the owner's or an attempt's, and both are final.
+_AUTOMATIC_RX = re.compile(r"(?:score -?\d|title filter$|weak skill overlap$|needs \d|asks .+\(below |location outside |remote restricted |"
+                           r"only for people in |not open to people in |company blocklist$|duplicate of job #|seniority: |already emailed )", re.I)
+
+
+def _clock() -> float:
+    return time.monotonic()
+
+
+def _now() -> float:
+    return time.time()
+
+
+def _pause_seconds(header: str) -> float:
+    """Retry-After in seconds: a number or a date, at most one day; a quarter of an hour when it says nothing usable."""
+    text = str(header or "").strip()
+    if text.isdigit():
+        return min(86400.0, max(1.0, float(text[:9])))
     try:
-        r = requests.head(wrapper, allow_redirects=False, timeout=3)
-        if r.status_code not in (301, 302, 303, 307, 308):
-            return ""
-        target = r.headers.get("Location", "")
-        if not target.startswith("https://") or career_page_finder._url_refusal(target)[2]:
-            return ""
-        target = careerops.untrack(target)
-        if not career_resolve.names_one_posting(target) or not selected_apply._is_single_no_endpoint_posting(target, career_resolve):
-            return ""
-        if is_safe_career_job({"company": company, "url": target, "source": "career-freehire"}):
-            return target
+        return min(86400.0, max(1.0, parsedate_to_datetime(text).timestamp() - _now()))
+    except (TypeError, ValueError, IndexError, OverflowError):
+        return 900.0
+
+
+def _no(reason: str) -> dict:
+    return {"state": "no", "reason": reason}
+
+
+def _yours(reason: str, url: str) -> dict:
+    return {"state": "yours", "reason": f"{reason} The app did not apply and nothing was sent. If it is the right job, apply there yourself.", "url": url}
+
+
+def _not_confirmed(job: dict, url: str) -> dict:
+    company = job.get("company") or ""
+    who = "the employer" if not company or career_resolve.host_of_name(company).count(".") > 1 else company
+    return _yours(f"The app could not confirm that {urlparse(url).hostname or 'this site'} is the own page of {who}.", url)
+
+
+def _decided(db) -> list[dict]:
+    """Every job somebody has already dealt with: applied, tried, opened on the phone, on hold or skipped by the owner."""
+    rows = [dict(r) for r in db.execute(
+        "SELECT id,url,apply_url,company,title,location,description,status,reason,"
+        "(SELECT target_url FROM application_tasks t WHERE t.job_id=jobs.id ORDER BY id DESC LIMIT 1) AS target_url,"
+        "EXISTS (SELECT 1 FROM application_tasks t WHERE t.job_id=jobs.id AND (t.dry_run=0 OR t.state='form_unconfirmed')) "
+        "OR EXISTS (SELECT 1 FROM form_attempts WHERE job_id=jobs.id) OR EXISTS (SELECT 1 FROM phone_handoffs WHERE job_id=jobs.id) "
+        "OR EXISTS (SELECT 1 FROM kv WHERE key='owner_hold:'||jobs.id) AS touched FROM jobs")]
+    task_urls: dict[int, list[str]] = {}
+    for trow in db.execute(f"SELECT t.job_id, t.target_url, {selected_apply._LEARNED_SQL} AS learned FROM application_tasks t"):
+        bucket = task_urls.setdefault(trow["job_id"], [])
+        if trow["target_url"]:
+            bucket.append(trow["target_url"])
+        bucket.extend(selected_apply._learned_list(trow["learned"]))
+    out = []
+    for r in rows:
+        if (r["touched"] or r["status"] not in ("new", "scored", "no_contact", "closed", "skip")
+                or r["status"] == "skip" and not (_AUTOMATIC_RX.match(r["reason"] or "") or str(r["reason"] or "").startswith(_OUR_WORDS))):
+            r["_learned_urls"] = list(dict.fromkeys(task_urls.get(r["id"], ())))
+            out.append(r)
+    return out + [{**dict(r), "id": None} for r in db.execute(
+        "SELECT url,title,company,location FROM applications WHERE status IN ('applied','already_applied','unconfirmed')")]
+
+
+def _same_as(job: dict, decided: list[dict]) -> dict | None:
+    """The verdict when this vacancy was dealt with already, under whatever address, number form or employer name."""
+    for other in decided:
+        if other["id"] != (job.get("id") or 0) and same_opening(job, other):
+            which = f"job #{other['id']}" if other["id"] else "an application that is already recorded"
+            return _no(f"{SAME} as {which}. It is not opened again, so the employer never gets two applications.")
+    return None
+
+
+def _ask_index(wrapper: str, state: dict, lock: threading.Lock | None = None) -> tuple[str, str]:
+    """Read one Location from the fixed FreeHire endpoint: ('url', address), ('gone', '') or ('wait', ''). Never requests the target."""
+    def bump(fn):
+        if lock is None:
+            return fn()
+        with lock:
+            return fn()
+
+    def _inc_check():
+        state["freehire_checks"] += 1
+    bump(_inc_check)
+    try:
+        r = requests.head(wrapper, allow_redirects=False, timeout=LOOKUP_TIMEOUT)
     except (requests.RequestException, ValueError):
-        pass
-    return ""
+        def _miss():
+            state["lookup_misses"] += 1
+            state["lookup_off"] |= state["lookup_misses"] >= 3
+        bump(_miss)
+        return "wait", ""
+    code, asked = r.status_code, str(r.headers.get("Retry-After") or "")
+    if code == 429 or code == 503 and asked:
+        def _pause():
+            state["lookup_off"] = True
+            until = _now() + _pause_seconds(asked)
+            core.kv_set(_PAUSE_KEY, max(float(core.kv_get(_PAUSE_KEY) or 0), until))
+        bump(_pause)
+        return "wait", ""
+    if code == 403:  # it refuses us for now: no more questions in this run
+        def _off():
+            state["lookup_off"] = True
+        bump(_off)
+        return "wait", ""
+    if code in (404, 410):
+        def _reset():
+            state["lookup_misses"] = 0
+        bump(_reset)
+        return "gone", ""
+    target = str(r.headers.get("Location") or "") if code in (301, 302, 303, 307, 308) else ""
+
+    def _done():
+        state["lookup_misses"] = 0 if target else state["lookup_misses"] + 1
+        state["lookup_off"] |= state["lookup_misses"] >= 3
+    bump(_done)
+    return ("url", target) if target else ("wait", "")
 
 
-def _save_freehire_destination(wrapper: str, job: dict) -> bool:
-    """Keep the ID of an untouched system skip. Never replace a decision or attempt."""
+def _known_destination(job: dict) -> str:
+    """Repeated searches should not ask again for a posting whose own address is known."""
+    if not job.get("ext_id"):
+        return ""
+    with core.db() as db:
+        known = db.execute(
+            """SELECT url FROM jobs WHERE source='career-freehire' AND ext_id=? AND company=?
+               AND title=? AND location=? AND url=apply_url AND url NOT LIKE 'https://freehire.me/%' LIMIT 2""",
+            (job["ext_id"], job["company"], job["title"], job["location"])).fetchall()
+    target = known[0]["url"] if len(known) == 1 else ""
+    return target if target.startswith("https://") and is_safe_career_job({"company": job["company"], "url": target}) else ""
+
+
+def _employer_address(job: dict, target: str, decided: list[dict], tries: int) -> dict:
+    """What to do with the address a link leads to. Somebody else's page is never taken for the employer's."""
+    company, title = job.get("company") or "", job.get("title") or ""
+    if career_page_finder._url_refusal(target)[2]:
+        return _no("The link leads to an address that is not public. It is not opened.")
+    target = careerops.untrack(target)
+    host = (urlparse(target).hostname or "").lower()
+    if host.endswith("freehire.me") or is_aggregator_url(target) or career_resolve.is_job_site(target, company):
+        return _no(f"The link leads to another job site ({host}), not to the employer.")
+    found = {**job, "url": target, "apply_url": target}
+    if same := _same_as(found, decided):
+        return same
+    ip, err = career_page_finder.validate_public_url(target)
+    if not ip:
+        return {"state": "wait"} if err.startswith("Could not resolve") else _no("The link leads to an address that is not public. It is not opened.")
+    if not target.startswith("https://"):
+        return _yours(f"The link leads to {host} over a connection that is not encrypted.", target)
+    if not career_resolve.names_one_posting(target) or not selected_apply._is_single_no_endpoint_posting(target, career_resolve) \
+            or career_resolve.lists_jobs(target):
+        return _yours(f"The link leads to a general page of {host}, not to this job.", target)
+    as_host = career_resolve.host_of_name(company).count(".") > 1
+    if company and not as_host and is_safe_career_job({"company": company, "url": target, "source": job.get("source")}):
+        return {"state": "ok", "url": target, "company": company, "proven": False}
+    near = not as_host and career_resolve.tenant_fit(career_resolve.address_tenant(target), company) == "near"
+    page = career_resolve.read_employer(job, target) if company and title else {"says": "nothing"}
+    says = page["says"]
+    if says == "gone":
+        return _no(CLOSED)
+    if says == "other":
+        return _yours(f"The page names {page['name']} as the employer, not {company}.", target)
+    if says == "company" or near:
+        name = page["name"] if says == "company" and as_host else company
+        url = careerops.untrack(page["url"]) if says == "company" else target
+        return _same_as({**found, "company": name}, decided) or {
+            "state": "ok", "url": url, "company": name,
+            "proven": "company" if says == "company" else "near",
+        }
+    if says == "unreadable" and tries < PAGE_TRIES - 1:
+        return {"state": "wait", "page_wait": True}
+    return _not_confirmed(job, target)
+
+
+def _own_posting(job: dict, decided: list[dict], tries: int) -> dict:
+    """The verdict for a web search result: a known career system, or a company page whose job number a board proves."""
+    if same := _same_as(job, decided):
+        return same
+    url = job["url"]
+    board = url if is_safe_career_job(job) else career_resolve._greenhouse_of_company_page(job, url)
+    if board:
+        return {"state": "ok", "url": board, "company": job["company"], "proven": False}
+    if "gh_jid=" in url and tries < PAGE_TRIES - 1:  # the board may only not have answered now
+        return {"state": "wait", "page_wait": True}
+    return _not_confirmed(job, url)
+
+
+def _look_up(entries: list[dict], state: dict) -> None:
+    """Give every entry {"job", "tries"} its "verdict". The best fits come first, a few at a time and with a little space between the
+    questions; what time, a pause or STOP leaves over has no verdict and waits."""
+    if not entries:
+        return
+    with core.db() as db:
+        decided = _decided(db)
+    state["lookup_off"] |= float(core.kv_get(_PAUSE_KEY) or 0) > _now()
+    queue, turn = list(entries), threading.Lock()
+    state.setdefault("last_lookup", float("-inf"))
+    started = _clock()
+
+    def _expired() -> bool:
+        return autopilot.stopped() or _clock() - started >= state["lookup_seconds"]
+
+    def work() -> None:
+        while True:
+            with turn:
+                if not queue or _expired():
+                    return
+                entry = queue.pop(0)
+            job = entry["job"]
+            try:
+                if not _FREEHIRE_GO.fullmatch(job["url"]):
+                    entry["verdict"] = _own_posting(job, decided, entry.get("tries", 0))
+                    continue
+                if same := _same_as(job, decided):
+                    entry["verdict"] = same
+                    continue
+                target, answer = _known_destination(job), "url"
+                if not target:
+                    wait_for = 0.0
+                    with turn:
+                        if state["lookup_off"] or _expired():
+                            continue
+                        wait_for = min(LOOKUP_GAP, max(0.0, LOOKUP_GAP - (_clock() - state["last_lookup"])))
+                        state["last_lookup"] = max(state["last_lookup"], _clock()) + wait_for
+                    if wait_for > 0:
+                        time.sleep(wait_for)
+                    with turn:
+                        if state["lookup_off"] or _expired():
+                            continue
+                    entry["asked"] = True
+                    answer, target = _ask_index(job["url"], state, turn)
+                entry["verdict"] = ({"state": "wait"} if answer == "wait" else _no(CLOSED) if answer == "gone"
+                                    else _employer_address(job, target, decided, entry.get("tries", 0)))
+            except Exception as exc:  # noqa: BLE001 - one broken link must not stop the others
+                print(f"[career] lookup of {job.get('title')!r} failed: {keys.redact(str(exc))[:140]}", flush=True)
+                entry["verdict"] = {"state": "wait"}
+    workers = [threading.Thread(target=work, daemon=True) for _ in range(min(LOOKUP_WORKERS, len(entries)))]
+    for worker in workers:
+        worker.start()
+    for worker in workers:
+        worker.join()
+    state["lookup_seconds"] = max(0.0, state["lookup_seconds"] - (_clock() - started))
+
+
+def _score(profile: dict, c: dict, rp: dict, job: dict) -> tuple[float, str]:
+    """(score, why it does not fit at all). A job that cannot be scored is looked up last."""
+    try:
+        score, _, reason = autopilot.score_job(profile, c, rp, job)
+    except Exception:  # noqa: BLE001
+        return -1.0, ""
+    return float(score or 0), "" if reason == "weak skill overlap" else reason
+
+
+def _only_he(db, job_id: int, target: str, reason: str) -> None:
+    """A good job the app may not fill stands in Need you with its link. The job stays skipped, so no run takes it up."""
+    canon = canonical_posting_url(target)
+    if canon:
+        for (existing,) in db.execute("SELECT target_url FROM application_tasks WHERE state='needs_review' AND method='career'"):
+            if existing and canonical_posting_url(existing) == canon:
+                return
+    now = core.now_iso()
+    db.execute("INSERT INTO application_tasks(batch_id,job_id,run_id,method,target_url,dry_run,state,previous_status,created_at,updated_at,result)"
+               " VALUES(?,?,'','career',?,0,'needs_review','skip',?,?,?)",
+               (f"found-{job_id}", job_id, target, now, now, json.dumps({
+                   "status": "manual", "reason_code": "company_site_manual", "reason": reason, "submission_attempted": False,
+                   "submission_confirmed": False, "filled": 0})))
+
+
+def _keep(job: dict, verdict: dict | None, fits: bool, state: dict | None = None) -> bool:
+    """Store what the lookup found. True: the job goes on to scoring. Never replaces a decision or an attempt."""
+    verdict = verdict or {"state": "wait"}
+    reason = f"{WAITING} The next run tries again." if verdict["state"] == "wait" else verdict.get("reason", "")
+    row_id = job.get("id")
+    if verdict["state"] == "ok":
+        direct = {**job, "url": verdict["url"], "apply_url": verdict["url"], "company": verdict["company"], "company_site": ""}
+        target = canonical_posting_url(direct["url"])
+        if state is not None and target:
+            if target in state["seen_urls"]:
+                return False
+            state["seen_urls"].add(target)
+        def _record_proof():
+            kind = verdict.get("proven")
+            if kind in ("company", "near") and not is_safe_career_job(direct):
+                core.kv_set(_proof_key(verdict["url"]), {
+                    "company": verdict["company"], "kind": kind,
+                    "title": str(job.get("title") or "").strip(), "at": core.now_iso(),
+                })
+        if not row_id:
+            _record_proof()
+            return autopilot.save_job(direct)
+        ok, need_proof, blocked = False, False, False
+        with core.db() as db:
+            db.execute("BEGIN IMMEDIATE")
+            old = db.execute(f"SELECT * FROM jobs WHERE id=? AND {_UNTOUCHED} AND {_TO_LOOK_UP}", (row_id,)).fetchone()
+            if not old:
+                return False
+            if selected_apply._matching_history(db, dict(old), direct["url"]):
+                blocked_reason = f"{SAME} as an application that is already recorded. It is not opened again, so the employer never gets two applications."
+                db.execute(f"UPDATE jobs SET reason=?,updated_at=? WHERE id=? AND {_UNTOUCHED} AND {_TO_LOOK_UP}",
+                           (blocked_reason, core.now_iso(), row_id))
+                blocked = True
+            else:
+                twin = next((r["id"] for r in db.execute("SELECT id,url,apply_url FROM jobs WHERE id<>?", (row_id,))
+                             if any(canonical_posting_url(u) == target for u in (r["url"], r["apply_url"]) if u)), None)
+                if twin is None:
+                    ok = db.execute("UPDATE jobs SET url=?,apply_url=?,company=?,status='new',reason='',updated_at=? WHERE id=?",
+                                    (direct["url"], direct["url"], direct["company"], core.now_iso(), row_id)).rowcount == 1
+                    need_proof = ok
+                else:
+                    verdict, reason = {"state": "no"}, f"This job is already in the list (job #{twin})."
+        if blocked:
+            return False
+        if ok:
+            if need_proof:
+                _record_proof()
+            return True
+    if not row_id:
+        if not _save_unsafe_job(job, reason):
+            return False
     with core.db() as db:
         db.execute("BEGIN IMMEDIATE")
-        base = wrapper.split("?")[0]
-        previous = db.execute("SELECT id,url FROM jobs WHERE url IN (?,?)", (base, base + "?src=web")).fetchall()
-        if len(previous) > 1:
+        lookup_guard = f"AND {_TO_LOOK_UP}" if row_id else f"AND (reason=? OR {_TO_LOOK_UP})"
+        params = (row_id or 0, job["url"]) if row_id else (0, job["url"], reason)
+        old = db.execute(f"SELECT id,reason FROM jobs WHERE (id=? OR url=?) AND {_UNTOUCHED} {lookup_guard}", params).fetchone()
+        if old and old["reason"] != reason:
+            db.execute("UPDATE jobs SET reason=?,updated_at=? WHERE id=?", (reason, core.now_iso(), old["id"]))
+        if old and verdict["state"] == "yours" and fits:
+            # Keep the link in the review task only; never overwrite jobs.apply_url with an unverified or HTTP link.
+            _only_he(db, old["id"], verdict["url"], reason)
+    return False
+
+
+def _settle(profile: dict, c: dict, entries: list[dict], state: dict) -> None:
+    """Look up and store these jobs. entry["saved"] and entry["verdict"] say what became of each."""
+    entries.sort(key=lambda e: (e.get("tries", 0), -e["score"]))
+    _look_up(entries, state)
+    for e in entries:
+        verdict = e.get("verdict")
+        if not verdict and e["job"].get("id") and autopilot.stopped():
+            continue
+        if verdict and verdict.get("state") == "ok":
+            direct = canonical_posting_url(verdict["url"])
+            if direct and direct in state["seen_urls"]:
+                e["dup_in_batch"] = True
+                continue
+        try:
+            e["saved"] = _keep(e["job"], verdict, not e["misfit"] and e["score"] >= float(c["min_score"]), state)
+        except Exception as exc:  # noqa: BLE001
+            print(f"[career] {e['job'].get('title')!r} could not be saved: {keys.redact(str(exc))[:140]}", flush=True)
+
+
+def look_again_days(c: dict) -> int:
+    return max(int(c.get("job_age_days") or 0), LOOK_AGAIN_DAYS)
+
+
+def look_again(profile: dict, c: dict, log=print) -> dict:
+    """Jobs put aside only because the employer's address was not known: a small portion in every run, good fits first. Those that
+    then have one go on to score, place, experience and history like new ones."""
+    if autopilot.stopped():
+        return {}
+    oldest = datetime.now(timezone.utc) - timedelta(days=look_again_days(c))
+
+    def recent(job: dict) -> bool:
+        try:
+            at = datetime.fromisoformat(str(job.get("found_at") or ""))
+        except ValueError:
             return False
-        old = previous[0] if previous else None
-        if old:
-            if not job["ext_id"] or selected_apply._matching_history(db, dict(old), job["url"]):
-                return False
-            target = canonical_posting_url(job["url"])
-            for row in db.execute("SELECT url,apply_url FROM jobs WHERE id<>?", (old["id"],)):
-                if any(canonical_posting_url(value) == target for value in row if value):
-                    return False
-            cur = db.execute(
-                """UPDATE jobs SET url=?, apply_url=?, status='new', reason='', updated_at=?
-                   WHERE id=? AND source='career-freehire' AND apply_url=url AND ext_id=? AND company=? AND title=?
-                   AND location=? AND status='skip' AND reason=? AND score IS NULL
-                   AND NOT EXISTS (SELECT 1 FROM application_tasks WHERE job_id=jobs.id)
-                   AND NOT EXISTS (SELECT 1 FROM form_attempts WHERE job_id=jobs.id)
-                   AND NOT EXISTS (SELECT 1 FROM phone_handoffs WHERE job_id=jobs.id)""",
-                (job["url"], job["apply_url"], core.now_iso(), old["id"], job["ext_id"], job["company"],
-                 job["title"], job["location"], UNSAFE_SKIP_REASON),
-            )
-            return cur.rowcount == 1
-    return autopilot.save_job(job)
+        return (at if at.tzinfo else at.astimezone()) >= oldest
+    with core.db() as db:
+        rows = [dict(r) for r in db.execute(
+            f"SELECT * FROM jobs WHERE source IN ('career-freehire','career-web') AND {_UNTOUCHED} AND {_TO_LOOK_UP} ORDER BY id")]
+    notes, entries, active_ids = [], [], set()
+    tries = core.kv_get(_TRIES_KEY) or {}
+    rp = autopilot._safe_resume_profile(profile) if rows else {}
+    for job in rows:
+        if not recent(job):
+            if job["reason"].startswith(WAITING):
+                notes.append((TOO_LATE, job["id"]))
+            continue
+        active_ids.add(str(job["id"]))
+        score, misfit = _score(profile, c, rp, job)
+        if misfit:
+            if job["reason"] != f"{MISFIT} {misfit}":
+                notes.append((f"{MISFIT} {misfit}", job["id"]))
+            continue
+        entries.append({"job": job, "score": score, "misfit": "", "tries": int(tries.get(str(job["id"]), 0))})
+    if notes:
+        with core.db() as db:
+            db.executemany(f"UPDATE jobs SET reason=? WHERE id=? AND {_UNTOUCHED} AND {_TO_LOOK_UP}", notes)
+    entries = sorted(entries, key=lambda e: (e["tries"], -e["score"]))[:LOOK_AGAIN]
+    if not entries:
+        cleaned = {k: v for k, v in tries.items() if k in active_ids}
+        if cleaned != tries:
+            core.kv_set(_TRIES_KEY, cleaned)
+        return {"looked": 0, "opened": 0, "waiting": 0, "yours": 0}
+    _settle(profile, c, entries, new_state())
+    # Only count page-level unreadable waits toward PAGE_TRIES; FreeHire hiccups/429s do not exhaust page retries.
+    waiting = {str(e["job"]["id"]): e["tries"] + 1 for e in entries if (e.get("verdict") or {}).get("page_wait")}
+    left = active_ids - {str(e["job"]["id"]) for e in entries if e.get("verdict") and not (e.get("verdict") or {}).get("page_wait")}
+    core.kv_set(_TRIES_KEY, {**{k: v for k, v in tries.items() if k in left}, **waiting})
+    out = {"looked": sum(bool(e.get("verdict")) for e in entries), "opened": sum(bool(e.get("saved")) for e in entries),
+           "waiting": sum((e.get("verdict") or {"state": "wait"})["state"] == "wait" for e in entries),
+           "yours": sum((e.get("verdict") or {}).get("state") == "yours" for e in entries)}
+    log(f"[career] put aside before: {out['looked']} looked at, {out['opened']} go on, {out['yours']} only the owner can apply to, {out['waiting']} wait")
+    return out
 
 
-def _record_job(
-    profile: dict,
-    eff_profile: dict,
-    role: str,
-    raw_job: dict,
-    source: str,
-    state: dict,
-    *,
-    target_url: str = "",
-    target_kind: str = "page",
-    target_info: dict | None = None,
-    company_site: str = "",
-) -> dict | None:
+def _put_aside_before(wrapper: str) -> tuple[bool, dict | None]:
+    """(may the link be looked up, the row it has). A row with an answer, a decision or an attempt is left alone."""
+    base = wrapper.split("?")[0]
+    with core.db() as db:
+        rows = db.execute("SELECT id FROM jobs WHERE url IN (?,?)", (base, base + "?src=web")).fetchall()
+        open_ = [dict(r) for r in db.execute(f"SELECT * FROM jobs WHERE url IN (?,?) AND {_UNTOUCHED} AND {_TO_LOOK_UP}", (base, base + "?src=web"))]
+    return not rows or len(rows) == len(open_) == 1, open_[0] if len(open_) == 1 else None
+
+
+def _candidate(profile: dict, eff_profile: dict, role: str, raw_job: dict, source: str, state: dict, company_site: str = "") -> dict | None:
+    """A search result as a job row, or None when it does not match the search or was seen in this run."""
     title = str(raw_job.get("title") or "").strip()
     raw_url = str(raw_job.get("apply_url") or raw_job.get("url") or "").strip()
     url = careerops.untrack(raw_url)
@@ -355,7 +738,7 @@ def _record_job(
     if str(raw_job.get("work_mode") or "").strip().lower() == "remote" and not autopilot.is_remote_location(loc):
         loc = f"{loc} (Remote)" if loc else "Remote"
     site = company_site or str(raw_job.get("company_site") or "").strip()
-    job_payload = {
+    return {
         "source": source,
         "ext_id": str(raw_job.get("ext_id") or raw_job.get("external_id") or ""),
         "url": url,
@@ -368,37 +751,72 @@ def _record_job(
         "company_site": site,
         "apply_type": "external",
     }
-    wrapper = ""
-    if source == "career-freehire" and _FREEHIRE_GO.fullmatch(url):
-        destination = _freehire_destination(job_payload, state)
-        safe = bool(destination)
-        if safe:
-            wrapper, url = url, destination
-            direct = canonical_posting_url(url)
-            if direct in state["seen_urls"]:
-                return None
-            state["seen_urls"].add(direct)
-            job_payload.update(url=url, apply_url=url, company_site="")
-    else:
-        safe = is_safe_career_job(job_payload, target_url=target_url, target_kind=target_kind, target_info=target_info)
-    saved = False
-    if not safe:
-        state["unsafe_urls"].add(url)
-        _save_unsafe_job(job_payload, UNSAFE_SKIP_REASON)
-    elif wrapper:
-        saved = _save_freehire_destination(wrapper, job_payload)
-    else:
-        saved = autopilot.save_job(job_payload)
-    return {
-        "url": url,
-        "apply_url": url,
-        "source": source,
-        "title": title,
-        "company": company,
-        "location": loc,
-        "auto_eligible": safe,
-        "saved": saved,
-    }
+
+def _record_jobs(profile: dict, eff_profile: dict, role: str, rows: list, source: str, state: dict, *, warnings: list | None = None, **target) -> list:
+    """Save these search results; one answer per row, None for a row that is no match. Links of the index are looked up together."""
+    out, entries = [None] * len(rows), []
+    for n, raw in enumerate(rows):
+        if autopilot.stopped():
+            break
+        try:
+            job = _candidate(profile, eff_profile, role, raw, source, state, target.get("company_site", ""))
+            if job and source == "career-freehire" and _FREEHIRE_GO.fullmatch(job["url"]):
+                known = _known_destination(job)
+                may, old = _put_aside_before(job["url"])
+                if old and all(old[k] == job[k] for k in ("ext_id", "company", "title", "location")):
+                    job["id"] = old["id"]
+                if may and (not old or job.get("id")) or known:
+                    entries.append({"n": n, "job": job})
+                else:
+                    out[n] = _answer(job, False, False)
+            elif job:
+                out[n] = _record_direct(job, state, **{k: v for k, v in target.items() if k != "company_site"})
+        except Exception as exc:  # noqa: BLE001 - one bad row must not stop the others
+            if warnings is None:
+                raise
+            warnings.append(f"Skipped {source.removeprefix('career-')} job: {keys.redact(str(exc))[:140]}")
+    if entries:
+        c = autopilot.cfg(profile)
+        rp = state.setdefault("resume", None) or autopilot._safe_resume_profile(profile)
+        state["resume"] = rp
+        for e in entries:
+            e["score"], e["misfit"] = _score(profile, c, rp, e["job"])
+        _settle(profile, c, entries, state)
+        for e in entries:
+            job, verdict = e["job"], e.get("verdict") or {}
+            safe = verdict.get("state") == "ok"
+            if safe:
+                if e.get("dup_in_batch"):
+                    continue
+                job = {**job, "url": verdict["url"], "company": verdict["company"]}
+            else:
+                state["unsafe_urls"].add(job["url"])
+            out[e["n"]] = _answer(job, safe, bool(e.get("saved")))
+    return out
+
+
+def _record_direct(job: dict, state: dict, *, target_url: str = "", target_kind: str = "page", target_info: dict | None = None) -> dict:
+    """A job that already has an employer's address."""
+    if is_safe_career_job(job, target_url=target_url, target_kind=target_kind, target_info=target_info):
+        with core.db() as db:
+            same = _same_as(job, _decided(db))
+        if same:
+            state["unsafe_urls"].add(job["url"])
+            _save_unsafe_job(job, same["reason"])
+            return _answer(job, False, False)
+        return _answer(job, True, autopilot.save_job(job))
+    state["unsafe_urls"].add(job["url"])
+    _save_unsafe_job(job, UNSAFE_SKIP_REASON)  # a web result gets its second look, and its exact reason, in look_again
+    return _answer(job, False, False)
+
+
+def _answer(job: dict, safe: bool, saved: bool) -> dict:
+    return {"url": job["url"], "apply_url": job["url"], "source": job["source"], "title": job["title"], "company": job["company"],
+            "location": job["location"], "auto_eligible": safe, "saved": saved}
+
+
+def _record_job(profile: dict, eff_profile: dict, role: str, raw_job: dict, source: str, state: dict, **target) -> dict | None:
+    return _record_jobs(profile, eff_profile, role, [raw_job], source, state, **target)[0]
 
 
 def _read_target_with_b46(
@@ -508,18 +926,8 @@ def discover(
         except Exception as exc:  # noqa: BLE001
             fh_rows = []
             errors.append(f"freehire search failed: {str(exc)[:140]}")
-        for item in fh_rows or []:
-            if autopilot.stopped():
-                break
-            if not isinstance(item, dict) or item.get("closed_at"):
-                continue
-            try:
-                saved = _record_job(profile, eff_profile, role, item, "career-freehire", state)
-            except Exception as exc:  # noqa: BLE001
-                warnings.append(f"Skipped freehire job: {keys.redact(str(exc))[:140]}")
-                continue
-            if saved:
-                found_jobs.append(saved)
+        rows = [item for item in fh_rows or [] if isinstance(item, dict) and not item.get("closed_at")]
+        found_jobs.extend(j for j in _record_jobs(profile, eff_profile, role, rows, "career-freehire", state, warnings=warnings) if j)
 
         # 2. Firecrawl web search -> Build 46 readers in career_page_finder (cached once per run)
         if not autopilot.stopped():

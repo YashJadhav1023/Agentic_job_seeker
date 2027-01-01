@@ -53,3 +53,27 @@ def test_opens_the_application(group):
                                   "Zwischenspeichern", "Später fortsetzen", "Cancel", "Withdraw application", "Save draft", "Back", "Previous", "Zurück"])
 def test_control_these_neither_lead_on_nor_send(text):
     assert kind(text) is None, kind(text)
+
+
+# ---------------------------------------------------------------- headings that only count the steps
+FACTS = {"Full name *": "Nila Verran", "Email *": "nila@example.com", "Phone *": "+919812345670", "City *": "Pune"}
+
+
+@pytest.mark.parametrize("heading", ["Step 1 of 3", "Step 2 of 3", "Step 2/3", "2 of 3", "2/3", "Page 2 of 5", "Question 3 of 12", "Section 2 of 4", "Schritt 2 von 3", "Étape 2 sur 3",
+                                     "Paso 2 de 3", "Etapa 2 de 3", "Passo 2 di 3", "Stap 2 van 3", "ステップ 2/3", "第2步，共3步"])
+def test_a_heading_that_counts_the_steps_does_not_make_the_answer_unknown(heading):
+    """Typed in a browser test as well: on a step with one question the heading above it is read as its section."""
+    import career_apply as ca
+    from career_apply_decide import decide
+    facts = ca.facts({"applicant": {"name": "Nila Verran", "email": "nila@example.com", "phone": "+919812345670", "location": {"city": "Pune", "country": "India"}}}, "")
+    job = {"company": "Quillmoor", "title": "Platform Engineer", "location": "Pune, India", "url": "https://careers.quillmoor.com/jobs/4711"}
+    got = {label: decide({"i": 1, "kind": "text", "type": "text", "name": "x", "label": label, "section": heading, "required": True, "value": ""}, facts, job)[1] for label in FACTS}
+    assert got == FACTS
+
+
+@pytest.mark.parametrize("heading", ["Employer 2", "Reference 1", "Emergency contact"])
+def test_control_a_heading_about_somebody_else_keeps_his_own_answers_out(heading):
+    import career_apply as ca
+    from career_apply_decide import decide
+    facts = ca.facts({"applicant": {"name": "Nila Verran", "email": "nila@example.com", "phone": "+919812345670"}}, "")
+    assert decide({"i": 1, "kind": "text", "type": "text", "name": "x", "label": "Phone *", "section": heading, "required": True, "value": ""}, facts, {})[1] is None

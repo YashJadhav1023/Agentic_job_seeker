@@ -22,16 +22,16 @@ RELOCATE = yes_no("Are you willing to relocate?", "relocate")
 NAME, EMAIL = row("Full name", "name"), row("Email", "email", "type=email")
 
 
-def steps(*parts, go="Next", send="Submit application", save="", after_save="", on_error="", follow="n + 1", ready="", heading=True, lang="en", tail="", title=""):
+def steps(*parts, go="Next", send="Submit application", save="", after_save="", on_error="", follow="n + 1", ready="", heading="Your application", lang="en", tail="", title=""):
     """go: the label of the button that leads on (or one per step). save: an address every step is sent to before the next one
     shows. after_save: script run when the next step is shown. on_error: script when that failed. follow: the next step's number
-    (n = this one, kept = the answers). ready: script run on every shown step (f = its form, b = its button)."""
+    (n = this one, kept = the answers). heading: shown above every step, {n} and {all} become numbers. ready: script run on every shown step (f = its form, b = its button)."""
     labels = [go] * (len(parts) - 1) if isinstance(go, str) else list(go)
     return html(f"""<div id=app></div>{tail}<script>
-const PARTS = {json.dumps(list(parts)).replace("</", "<" + chr(92) + "/")}, LABELS = {json.dumps([*labels, send])}, kept = {{}}, app = document.getElementById('app');
+const HEAD = {json.dumps(heading)}, PARTS = {json.dumps(list(parts)).replace("</", "<" + chr(92) + "/")}, LABELS = {json.dumps([*labels, send])}, kept = {{}}, app = document.getElementById('app');
 function show(n) {{
   const last = n === PARTS.length - 1;
-  app.innerHTML = `<form novalidate>${{{json.dumps(heading)} ? `<h2>Step ${{n + 1}} of ${{PARTS.length}}</h2>` : ''}}${{PARTS[n]}}<p id=say role=alert></p><button type="${{last ? 'submit' : 'button'}}" id=go>${{LABELS[n]}}</button></form>`;
+  app.innerHTML = `<form novalidate>${{HEAD ? '<h2>' + HEAD.replace('{{n}}', n + 1).replace('{{all}}', PARTS.length) + '</h2>' : ''}}${{PARTS[n]}}<p id=say role=alert></p><button type="${{last ? 'submit' : 'button'}}" id=go>${{LABELS[n]}}</button></form>`;
   const f = app.querySelector('form'), b = app.querySelector('#go'), say = t => {{ app.querySelector('#say').textContent = t; }};
   {ready}
   b.onclick = async e => {{

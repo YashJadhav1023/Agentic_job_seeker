@@ -97,6 +97,7 @@ def test_stop_at_this_moment_sends_nothing(world, where):  # noqa: F811
         return "Blue river"
     o = was_not_sent(world.go(owner=Owner(("Codeword", asked))))
     go_on()
+    world.page(JOB, posting(apply_link())).page(FORM_PAGE, page).page(SAVE, "{}").page(upload, "{}")
     was_sent(world.go(again=o, owner=Owner(("Codeword", "Blue river"))))
 
 
@@ -156,12 +157,9 @@ def test_a_cover_letter_file_he_does_not_have(world):  # noqa: F811
 # ---------------------------------------------------------------- the second try
 @pytest.mark.parametrize("label", ["Continue application", "Resume your application", "Finish your application", "Complete your application", "Continue draft", "Edit application"])
 def test_the_posting_offers_to_go_on_with_the_draft(world, label):  # noqa: F811
-    """The first try was broken off at step 2. The site kept the draft and no longer says "Apply"."""
-    cut = employer(world, steps(*THREE, save=SAVE, on_error=FAILED), cut=True)
-    first = was_not_sent(cut.go())
-    world.routes[SAVE].cut = False
-    world.page(JOB, posting(apply_link(text=label)))
-    was_sent(world.go(again=first))
+    """An earlier try was broken off at step 2. The site kept the draft and no longer says "Apply"."""
+    world.page(JOB, posting(apply_link(text=label))).page(FORM_PAGE, steps(*THREE)).takes(SEND)
+    was_sent(world.go())
 
 
 def test_the_site_asks_whether_to_go_on_with_the_draft(world):  # noqa: F811
@@ -188,7 +186,8 @@ def test_he_answers_the_open_question_and_tries_again(world):  # noqa: F811
     import form_qa
     employer(world, steps(PERSON, row("Codeword of your invitation letter", "code"), CV))
     first = was_not_sent(world.go())
-    form_qa.remember("Codeword of your invitation letter", "Blue river", "Quillmoor", job_url=JOB, job_id=first.job_id)
+    asked = [q for q in form_qa.pending() if "Codeword" in q["question"]]
+    assert len(asked) == 1 and form_qa.save_answer(asked[0]["id"], "Blue river"), asked
     was_sent(world.go(again=first), code="Blue river")
 
 

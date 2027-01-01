@@ -21,6 +21,12 @@ def test_one_question_on_every_step(world, n):  # noqa: F811
     was_sent(run(world, steps(*(ONE_EACH[:n - 1] + [CV] if n < 12 else ONE_EACH))), **({"email": None} if n < 3 else {}))
 
 
+@pytest.mark.parametrize("heading", ["Step {n} of {all}", "{n} of {all}", "Question {n} of {all}", "Step {n}/{all}", "Step {n}"])
+def test_the_progress_above_the_question_is_no_part_of_it(world, heading):  # noqa: F811
+    """One question per step under "Step 2 of 4": name, email and phone are still his."""
+    was_sent(run(world, steps(NAME, EMAIL, PHONE, CV, heading=heading)))
+
+
 # ---------------------------------------------------------------- the page before the last one
 @pytest.mark.parametrize("label", ["Review", "Review application", "Review and submit", "Review & Submit", "Save and review", "Preview application", "Review my application"])
 def test_a_button_that_leads_to_the_review_page(world, label):  # noqa: F811
@@ -104,24 +110,25 @@ def test_an_answer_empties_an_earlier_one(world):  # noqa: F811
 def test_two_steps_that_look_the_same(world):  # noqa: F811
     """No heading, the same question for two different things: the second is not the first one again."""
     ask = lambda what, name: f"<p>{what}</p>" + yes_no("Do you agree to be contacted by email about this application?", name)  # noqa: E731
-    o = run(world, steps(PERSON + CV, ask("Our team", "team"), ask("Our partner office", "office"), "<p>All done.</p>", heading=False))
+    o = run(world, steps(PERSON + CV, ask("Our team", "team"), ask("Our partner office", "office"), "<p>All done.</p>", heading=""))
     assert o.state == "sent" or o.can_retry and not o.received, o
 
 
 # ---------------------------------------------------------------- every step is a page of the server
-def test_five_pages_of_the_server(world):  # noqa: F811
+@pytest.mark.parametrize("progress", ["Your application", "Step {n} of 5"])
+def test_five_pages_of_the_server(world, progress):  # noqa: F811
     parts = [NAME, EMAIL, PHONE, CITY]
     kept = {}
     for n, part in enumerate(parts):
         here = f"{SITE}/apply/4711/step{n + 1}"
-        world.page(here, html(f"<h1>Platform Engineer</h1><h2>Step {n + 1} of 5</h2><form method=post action='{here}/save'>{part}<button type=submit>Save and continue</button></form>"))
+        world.page(here, html(f"<h1>Platform Engineer</h1><h2>{progress.replace('{n}', str(n + 1))}</h2><form method=post action='{here}/save'>{part}<button type=submit>Save and continue</button></form>"))
 
         def save(req, n=n):
             from urllib.parse import parse_qsl
             kept.update(parse_qsl(req.body.decode()))
             return 200, f"<script>location.replace('{SITE}/apply/4711/step{n + 2}')</script>"
         world.page(f"{here}/save", save)
-    world.page(f"{SITE}/apply/4711/step5", html(f"<h1>Platform Engineer</h1><h2>Step 5 of 5</h2><form method=post enctype='multipart/form-data' action='{SEND}'>{CV}<button type=submit>Submit application</button></form>"))
+    world.page(f"{SITE}/apply/4711/step5", html(f"<h1>Platform Engineer</h1><h2>{progress.replace('{n}', '5')}</h2><form method=post enctype='multipart/form-data' action='{SEND}'>{CV}<button type=submit>Submit application</button></form>"))
     world.page(JOB, posting(apply_link(f"{SITE}/apply/4711/step1"))).takes(SEND, html(f"<h2>{THANKS}</h2>"))
     was_sent(world.go(), name=None, email=None)
     assert kept["name"] == "Nila Verran" and kept["email"] == "nila.verran@example.com", kept

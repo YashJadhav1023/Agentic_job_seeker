@@ -941,9 +941,15 @@ def signed_in_page(page) -> bool:
             return False
         seen = [sc.evaluate(_SIGN_OUT_JS) for sc in ca._scopes(page) if sc is page or _same_site(page.url, sc.url)]
         # A hidden "Sign out" stands in the header of many pages for everybody: a page that wants an email address first is a sign-in page.
-        return True in seen or "folded" in seen and _email_only_scope(page)[0] is None and not VERIFY_TEXT_RX.search(b.get("body") or "")
+        return True in seen or "folded" in seen and not _asks_email_first(page) and not VERIFY_TEXT_RX.search(b.get("body") or "")
     except Exception:  # noqa: BLE001 - the page moved on: not seen, so not proven
         return False
+
+
+def _asks_email_first(page) -> bool:
+    """A box for an email address alone with a button that goes on with it: nobody is signed in. A newsletter has another button."""
+    sc, fields = _scope(page, "email")
+    return _email_only_scope(page)[0] is not None or len(fields) == 1 and bool(_account_button(sc, EMAIL_LOGIN_BTN_RX, fields[0]["i"]))
 
 
 def _sign_in_offered(page) -> bool:
@@ -1290,6 +1296,8 @@ def _run(page, F: dict, host: str, dry: bool, ask_value=None, wait_mail=None, lo
                 return "ok"
         log(f"  account step: login stopped on {host} (password_still_present)")
         return "failed"
-    if not (acct and acct.get("password")) and signed_in_page(page):  # the sign-up of this run ended signed in
-        site_accounts.prove_password(key, (site_accounts.get(key) or {}).get("password") or "")
+    if signed_in_page(page):  # the sign-up of this run, or the sign-in with its mailed code, ended signed in
+        if acct and acct.get("claim"):
+            site_accounts.confirm(key, proven=True)
+        site_accounts.prove_password(key, (acct or {}).get("password") or (site_accounts.get(key) or {}).get("password") or "")
     return "ok"

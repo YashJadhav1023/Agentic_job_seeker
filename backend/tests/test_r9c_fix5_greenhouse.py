@@ -35,7 +35,7 @@ def test_p3_dry_run_never_submits_when_enter_would_submit_form(browser, tmp_path
     html = """<!doctype html><html><head><title>Platform Engineer at Acme</title></head><body>
 <h1>Platform Engineer</h1><p>Acme</p>
 <div id="app">
-<form id="application" novalidate onsubmit="event.preventDefault(); fetch('/__event/submitted', {{method:'POST'}});">
+<form id="application" novalidate onsubmit="event.preventDefault(); fetch('/__event/submitted', {method:'POST'});">
   <div><label for="first_name">First Name*</label><input id="first_name" required></div>
   <div><label for="last_name">Last Name*</label><input id="last_name" required></div>
   <div><label for="email">Email*</label><input id="email" type="email" required></div>
@@ -85,7 +85,7 @@ def test_p3_dry_run_never_submits_even_with_active_option_and_submit_button(brow
     html = """<!doctype html><html><head><title>Platform Engineer at Acme</title></head><body>
 <h1>Platform Engineer</h1><p>Acme</p>
 <div id="app">
-<form id="application" novalidate onsubmit="event.preventDefault(); fetch('/__event/submitted', {{method:'POST'}});">
+<form id="application" novalidate onsubmit="event.preventDefault(); fetch('/__event/submitted', {method:'POST'});">
   <div><label for="first_name">First Name*</label><input id="first_name" required></div>
   <div><label for="last_name">Last Name*</label><input id="last_name" required></div>
   <div><label for="email">Email*</label><input id="email" type="email" required></div>
@@ -135,7 +135,7 @@ def test_p3_native_select_and_ordinary_input_never_receive_enter(browser, tmp_pa
     html = """<!doctype html><html><head><title>Platform Engineer at Acme</title></head><body>
 <h1>Platform Engineer</h1><p>Acme</p>
 <div id="app">
-<form id="application" novalidate onsubmit="event.preventDefault(); fetch('/__event/submitted', {{method:'POST'}});">
+<form id="application" novalidate onsubmit="event.preventDefault(); fetch('/__event/submitted', {method:'POST'});">
   <div><label for="first_name">First Name*</label><input id="first_name" required></div>
   <div><label for="last_name">Last Name*</label><input id="last_name" required></div>
   <div><label for="email">Email*</label><input id="email" type="email" required></div>

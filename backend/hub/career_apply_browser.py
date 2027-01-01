@@ -1006,6 +1006,20 @@ def _redirected_to_job_index(origin, page):
     return prefix == dst.path.rstrip("/").rsplit("/", 1)[0]
 
 
+def _checked_address(job, res, page, scope, shot_dir=None) -> str:
+    """The address of the page that _route_changed looked at and did not refuse, "" = refused (res says why). A page can move
+    between the look at its address and the look at its content: then it is looked at once more."""
+    for _ in range(4):
+        at = page.url
+        if _route_changed(job, res, page, scope, shot_dir=shot_dir):
+            return ""
+        if page.url == at:
+            return at
+    res.update(status="unconfirmed" if res.get("submission_attempted") else "no_form", reason_code="unverified_redirect",
+               reason="The page keeps moving to other addresses. Nothing more was filled.")
+    return ""
+
+
 def _shows_another_job(job, res, page, scope=None) -> bool:
     """True (res says why) when the open page, or the frame with its form, names another job, employer or place than the
     chosen job: a reused job number, a link that moved on, a single page app that shows its next job."""
@@ -6157,14 +6171,12 @@ def apply_one(ctx, job: dict, F: dict, dry: bool, ask=None, shot_dir: Path = SHO
                 _close_layer(page, scope, descs)  # a window that opened over the form before anything was filled
             plan_again = False
             stuck: list[tuple[dict, list, str]] = []  # required boxes that took no answer: (field, entries of its list, why)
-            if platform == "career" and plan and _route_changed(job, res, page, scope, shot_dir=shot_dir):  # it moved on while it was read
-                return res
-            filling_at = page.url
+            filling_at = ""
             for d, act, val in plan:
-                if platform == "career" and page.url != filling_at:  # the page moved on by itself while it was being filled
-                    if _route_changed(job, res, page, scope, shot_dir=shot_dir):
+                if platform == "career" and page.url != filling_at:  # the page moved on by itself while it was read or filled
+                    filling_at = _checked_address(job, res, page, scope, shot_dir)
+                    if not filling_at:
                         return res
-                    filling_at = page.url
                 if act == "upload" and _stop_requested():  # the switch keeps files off the employer's server too
                     res.update(status="stopped", reason="kill switch requested before submission")
                     return res
@@ -6507,7 +6519,7 @@ def apply_one(ctx, job: dict, F: dict, dry: bool, ask=None, shot_dir: Path = SHO
                         res.update(status="no_form", reason_code="unsupported_control",
                                    reason="The Submit button changed or was disabled just before it could be pressed. Nothing was sent.")
                         return res
-                if _route_changed(job, res, page, scope, shot_dir=shot_dir):
+                if not _checked_address(job, res, page, scope, shot_dir):
                     return res
                 looked = _last_look(page, scope, platform, form_state)  # the page may have changed while the button was awaited
                 if looked is None:

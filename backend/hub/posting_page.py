@@ -270,14 +270,15 @@ _FORM_HEADS_JS = r"""() => {
     const marks = [...f.querySelectorAll('[data-ajs]')];
     const first = [...f.querySelectorAll('input:not([type=hidden]),select,textarea')].find(vis);
     if (!marks.length || !first) return;
+    const mine = h => { let b = h.parentElement; while (b && !b.querySelector('form')) b = b.parentElement; return !b || b.contains(f); };  // not the heading of another form's own box
     let head = [...f.querySelectorAll(H)].filter(h => vis(h) && one(h.innerText) && h.compareDocumentPosition(first) & 4).pop();
     for (let box = f, i = 0; !head && i < 6 && box.parentElement && box !== document.body; i++) {
       box = box.parentElement;
       if ([...box.querySelectorAll('form')].filter(x => x !== f && vis(x) && x.querySelector('input:not([type=hidden])') && x.compareDocumentPosition(f) & 4).length) {
-        head = [...box.querySelectorAll(H)].filter(h => vis(h) && one(h.innerText) && h.compareDocumentPosition(f) & 4).pop();
+        head = [...box.querySelectorAll(H)].filter(h => vis(h) && mine(h) && one(h.innerText) && h.compareDocumentPosition(f) & 4).pop();
         break;
       }
-      head = [...box.querySelectorAll(H)].filter(h => vis(h) && one(h.innerText) && h.compareDocumentPosition(f) & 4 && !h.contains(f)).pop();
+      head = [...box.querySelectorAll(H)].filter(h => vis(h) && mine(h) && one(h.innerText) && h.compareDocumentPosition(f) & 4 && !h.contains(f)).pop();
     }
     out.push({head: head ? one(head.innerText).slice(0, 200) : '', main: !!head && head.tagName === 'H1', button: one([...f.querySelectorAll('button,input[type=submit]')].filter(vis).map(b => b.innerText || b.value).join(' | ')).slice(0, 200),
       ids: marks.map(e => e.getAttribute('data-ajs'))});

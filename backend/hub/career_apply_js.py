@@ -265,9 +265,9 @@ BUTTONS_JS = r"""() => {
       form_key: formOf(el) ? [...document.forms].indexOf(formOf(el)) : -1, form_action: el.getAttribute('formaction') || '',
       form_fields: formOf(el) ? [...formOf(el).querySelectorAll(typed)].filter(vis).length : 0,
       owns_fields: !!formOf(el)?.querySelector('[data-ajs]'), beside: oneOwner && !formOf(el),
-      // The one button of the form with the fields that says of itself that it submits.
-      only_submit: (el.type === 'submit' || el.getAttribute('type') === 'submit') && !!formOf(el)?.querySelector('[data-ajs]')
-        && [...formOf(el).elements].filter(x => (x.type === 'submit' || x.getAttribute('type') === 'submit') && vis(x)).length === 1,
+      // The one explicit type="submit" button of the form holding the fields.
+      only_submit: (el.getAttribute('type') || '').toLowerCase() === 'submit' && !!formOf(el)?.querySelector('[data-ajs]')
+        && [...formOf(el).elements].filter(x => (x.getAttribute('type') || '').toLowerCase() === 'submit' && vis(x)).length === 1,
       rival: !!formOf(el) && held(formOf(el)) < most && [...formOf(el).querySelectorAll(typed)].some(vis),
       data_urls: ['data-company-apply-url', 'data-offsite-apply-url', 'data-apply-url',
                   'data-external-url', 'data-redirect-url', 'data-url', 'data-href']

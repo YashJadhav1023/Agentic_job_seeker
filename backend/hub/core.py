@@ -454,6 +454,10 @@ _REGION_TZ = (
     ({"chicago", "dallas", "houston", "austin", "san antonio", "minneapolis", "st. louis", "new orleans", "nashville",
       "illinois", "il", "texas", "tx", "minnesota", "mn", "missouri", "mo", "louisiana", "la", "wisconsin", "wi",
       "winnipeg", "manitoba", "mb"}, "America/Chicago"),
+    ({"new york", "ny", "boston", "massachusetts", "ma", "maine", "me", "vermont", "vt", "new hampshire", "nh",
+      "atlanta", "georgia", "ga", "miami", "florida", "fl", "charlotte", "north carolina", "nc", "virginia", "va",
+      "philadelphia", "pennsylvania", "pa", "new jersey", "nj", "maryland", "md", "ohio", "oh", "michigan", "mi",
+      "toronto", "ottawa", "ontario", "on", "montreal", "quebec", "qc"}, "America/New_York"),
     ({"perth", "western australia"}, "Australia/Perth"),
     ({"adelaide", "south australia"}, "Australia/Adelaide"),
     ({"brisbane", "queensland"}, "Australia/Brisbane"),
@@ -481,13 +485,19 @@ def owner_timezone(profile: dict | None = None):
         except (ZoneInfoNotFoundError, ValueError):
             pass
     loc = applicant.get("location") if isinstance(applicant.get("location"), dict) else {}
-    places = [str(loc.get(k) or "").strip().casefold() for k in ("city", "state")]
+    state = str(loc.get("state") or "").strip().casefold()
+    city = str(loc.get("city") or "").strip().casefold()
     country = str(loc.get("country") or "").strip().casefold()
     iana = ""
     if country in ("united states", "usa", "us", "canada", "australia", "new zealand", "india", ""):
-        for names, zone in _REGION_TZ:
-            if any(p in names for p in places if p):
-                iana = zone
+        for place in (state, city):
+            if not place:
+                continue
+            for names, zone in _REGION_TZ:
+                if place in names:
+                    iana = zone
+                    break
+            if iana:
                 break
     if not iana:
         iana = _COUNTRY_TZ.get(country, "")

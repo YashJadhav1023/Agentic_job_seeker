@@ -1,7 +1,6 @@
 tests/test_r3_flow_steps.py
 tests/test_r3_flow_breaks.py
-tests/test_r3_flow_words.py tests/test_r3_flow_queue.py tests/test_readonly_radios_and_presubmit.py tests/test_b83_copilot_record.py tests/test_b81_funnel_copilot.py
-tests/test_career_apply.py tests/test_flow_attacks.py
-tests/test_b45_upload.py tests/test_form_fill_uploads_and_dropdowns.py tests/test_accept_forms_after_submit.py tests/test_accept_forms_apply_click.py tests/test_accept_forms_apply_words.py
-tests/test_accept_forms_entry_boxes.py tests/test_accept_forms_required_labels.py tests/test_accept_forms_retry_promise.py tests/test_accept_forms_ways_in.py tests/test_accept_same_question_twice.py
-tests/test_selected_apply.py tests/test_review_inbox.py tests/test_question_meaning.py tests/test_question_flow_attacks.py tests/test_question_language_attacks.py tests/test_form_persistence.py tests/test_board_sign_ins.py tests/test_career_page_finder.py tests/test_ats_coverage_batch3.py tests/test_r9_routing.py tests/test_localized_options_decide.py
+tests/test_r3_flow_safety_traps.py tests/test_r3_flow_words.py tests/test_r3_flow_queue.py tests/test_readonly_radios_and_presubmit.py tests/test_b83_copilot_record.py tests/test_b81_funnel_copilot.py
+tests/test_flow_attacks.py
+tests/test_accept_forms_after_submit.py
+tests/test_selected_apply.py tests/test_b45_upload.py

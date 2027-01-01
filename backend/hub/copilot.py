@@ -750,15 +750,16 @@ def mark_submitted(job_id: int, *, url: str = "", task_id: int | None = None) ->
         now = core.now_iso()
         active_task = next((t for t in live if t["state"] in ("queued", "running")), None)
         if active_task:
+            if active_task["state"] == "running":
+                target = _posting_url(active_task["target_url"], job["apply_url"], job["url"])
+                if not target:
+                    raise ValueError("Job has no valid posting URL")
             import review_inbox
             if not review_inbox._decide(db, job_id, "mark_applied", now):
                 raise ValueError(review_inbox.BEING_SENT)
             if active_task["state"] == "running":
                 # Keep the running task row intact so its worker exits cleanly on owner_decided
                 # without overwriting form_unconfirmed on the job row.
-                target = _posting_url(active_task["target_url"], job["apply_url"], job["url"])
-                if not target:
-                    raise ValueError("Job has no valid posting URL")
                 db.execute("UPDATE jobs SET status='form_unconfirmed' WHERE id=?", (job_id,))
                 career_apply.record(
                     {**dict(job), "board_url": job["url"], "url": target},

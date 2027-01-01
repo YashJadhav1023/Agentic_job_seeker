@@ -217,7 +217,7 @@ def _find_form(page, in_progress: bool = False):
             buttons = _buttons(sc)
             # A disabled Next (waiting for required input) is still a real form.
             # Only recognises the form here; which button is pressed is decided per platform in apply_one.
-            if any(_button_match(b, NEXT_RX) or _button_match(b, SUBMIT_RX) or _nav_kind(b, "linkedin") for b in buttons):
+            if any(_button_match(b, NEXT_RX) or _button_match(b, SUBMIT_RX) or _nav_kind(b, "linkedin") or _nav_kind(b, "career") for b in buttons):
                 return sc, descs  # one screening question or a review page can have no identity controls
             if surface.get("application") and descs:
                 return sc, descs
@@ -302,11 +302,18 @@ def _site_nav_kind(b):
             return None
     if any(rx.match(t) for t in labels for rx in (SUBMIT_RX, LI_SUBMIT_RX, SITE_SUBMIT_RX)):
         return "submit"
-    # Structure-first fallback: the sole submit button of the form holding the fields may be Submit,
-    # regardless of language or wording (safe: every submit safety check runs on it).
-    if b.get("only_submit") and not any(_UNREAD_OTHER_RX.search(t) for t in labels):
+    # Structure-first fallback: an explicit type="submit" sole submit button of the form holding the fields,
+    # excluding obvious non-final actions (every submit safety check still runs on it).
+    if b.get("only_submit") and not any(_NON_SUBMIT_ACTION_RX.search(t) or _UNREAD_OTHER_RX.search(t) for t in labels):
         return "submit"
     return None
+
+
+_NON_SUBMIT_ACTION_RX = re.compile(
+    r"\b(?:add|edit|remove|delete|verify|resend|upload|attach|search|filter|cancel|back|previous|skip|save|close|dismiss|"
+    r"reset|print|download|export|share|copy|show|hide|expand|collapse|toggle|sign|log|register|login|proceed to|go to|step \d+)\b",
+    re.I,
+)
 
 
 _WEAK_SUBMIT_RX = re.compile(r"(?:apply(?: now)?|send|finish|confirm|complete)\W*", re.I)
@@ -338,9 +345,14 @@ def _nav_controls(btns, platform="career", kind=None) -> tuple[list, list]:
         and all(_WEAK_SUBMIT_RX.fullmatch(t) for t in _labels(b)))]
     if not found:
         return [], []
+    if platform == "career" and any(k == "submit" for _, k in found):
+        found = [(b, k) for b, k in found if not (k == "next" and all(_PREVIEW_ONLY_RX.match(t) for t in _labels(b)))]
     best = min(_nav_tier(b) for b, _ in found)
     return (_one_of_copies([b for b, k in found if k == "next" and _nav_tier(b) == best]),
             _one_of_copies([b for b, k in found if k == "submit" and _nav_tier(b) == best]))
+
+
+_PREVIEW_ONLY_RX = re.compile(r"^preview(?: (?:my |your |the )?application)?\W*$", re.I)
 
 
 # What a submit button adds to its form. Two buttons with the same words but another value or handler are two actions.
@@ -4503,6 +4515,9 @@ def _open_form(ctx, page, job: dict, res: dict, check_title, drawer, mark, press
                 cands = _matching_listing(page, job, cands) or _page_apply(page, job, cands) or cands
         holder = None
         if platform == "career" and not cands and not res["submission_attempted"]:
+            if _continue_unfinished_dialog(page):
+                scope, descs = _find_form(page, in_progress=True)
+                continue
             if not layer_closed and _close_page_layer(page):
                 layer_closed = True
                 scope, descs = _find_form(page)
@@ -4899,6 +4914,8 @@ def _open_form(ctx, page, job: dict, res: dict, check_title, drawer, mark, press
                     return page, None, []
                 mark("confirmation")
                 page.wait_for_timeout(250)
+                if platform == "career":
+                    _continue_unfinished_dialog(page)
                 scope, descs = _find_form(page, in_progress=True)
         if _states_match(ALREADY_APPLIED_RX, _body_text(page)) and not res["submission_attempted"]:
             res.update(status="already_applied", reason="the selected job shows a preexisting application", historical_confirmation=True)
@@ -4928,6 +4945,8 @@ def _open_form(ctx, page, job: dict, res: dict, check_title, drawer, mark, press
                                historical_confirmation=True)
                     return page, None, []
                 page.wait_for_timeout(250)
+                if platform == "career":
+                    _continue_unfinished_dialog(page)
                 scope, descs = _find_form(page, in_progress=True)
                 if scope is not None:
                     break
@@ -6307,7 +6326,7 @@ def apply_one(ctx, job: dict, F: dict, dry: bool, ask=None, shot_dir: Path = SHO
                             career_apply_upload.note_resume_on_site(scope, val)
                         if not done and not career_apply_upload.PARSER_SLOT_RX.search(d.get("label") or ""):
                             resume_refused = _resume_not_sent(d, why.get("reason", ""))
-                    elif done:
+                    else:
                         F.pop("_uploaded_doc", None)
                 elif platform == "career" and done:
                     form_state.remember(d, act, val)
@@ -6664,6 +6683,8 @@ def apply_one(ctx, job: dict, F: dict, dry: bool, ask=None, shot_dir: Path = SHO
                     native.stop()
                     res.update(status="stopped", reason="kill switch requested before submission")
                     return res
+                prior_attempt = res["submission_attempted"]
+                submit_sig = _step_signature(scope, buttons=btns)
                 res["submission_attempted"] = True  # a click error can occur after the browser dispatched the event
                 submitted_at = time.time()
                 form_account.pressed()
@@ -6863,8 +6884,6 @@ def apply_one(ctx, job: dict, F: dict, dry: bool, ask=None, shot_dir: Path = SHO
                 return res
             if not dry:
                 form_account.pressed()
-                prior_attempt = res["submission_attempted"]
-                submit_sig = _step_signature(scope, buttons=btns)
                 res["submission_attempted"] = True  # uncertain until a distinct next form is observed
                 mark("apply_click")
             _click_button(scope, again_next or nxt)
@@ -7001,7 +7020,7 @@ def apply_one(ctx, job: dict, F: dict, dry: bool, ask=None, shot_dir: Path = SHO
                 if (time.monotonic() >= deadline and platform == "career" and not _stop_requested()
                         and time.monotonic() < save_deadline
                         and (_submit_in_progress(scope, nxt, platform, kind)
-                             or (traffic is not None and traffic.has_open_write(max_s=SAVE_WAIT_MS / 1000)))):
+                             or (traffic is not None and traffic.has_open_save(max_s=SAVE_WAIT_MS / 1000)))):
                     deadline = min(save_deadline, time.monotonic() + 2.0)
                     page.wait_for_timeout(250)
                     continue

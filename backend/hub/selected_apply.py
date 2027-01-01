@@ -2187,15 +2187,24 @@ def enqueue(profile: dict, ids: list[int], dry: bool, fresh_preview: bool = Fals
                     rc = ("daily_cap" if hit_daily_cap and "daily application limit" in reason
                           else "career_cap" if "career application daily cap" in reason
                           else "run_limit")
-                    now = core.now_iso()
-                    db.execute(
-                        "INSERT INTO application_tasks(batch_id,job_id,method,target_url,dry_run,state,previous_status,"
-                        "created_at,updated_at,by_owner,result) VALUES(?,?,?,?,0,'cancelled',?,?,?,1,?)",
-                        (uuid.uuid4().hex, jid, chosen["application_method"], chosen["target_url"],
-                         job.get("status") or "new", now, now,
-                         json.dumps({"status": "cancelled", "reason_code": rc, "submission_attempted": False,
-                                     "submission_confirmed": False, "continue": True, "reason": reason})),
+                    existing = db.execute(
+                        "SELECT state,by_owner,dry_run,result FROM application_tasks WHERE job_id=? ORDER BY id DESC LIMIT 1",
+                        (jid,),
+                    ).fetchone()
+                    already_waiting = bool(
+                        existing and existing["state"] == "cancelled" and existing["by_owner"] and not existing["dry_run"]
+                        and '"continue": true' in (existing["result"] or "")
                     )
+                    if not already_waiting:
+                        now = core.now_iso()
+                        db.execute(
+                            "INSERT INTO application_tasks(batch_id,job_id,method,target_url,dry_run,state,previous_status,"
+                            "created_at,updated_at,by_owner,result) VALUES(?,?,?,?,0,'cancelled',?,?,?,1,?)",
+                            (uuid.uuid4().hex, jid, chosen["application_method"], chosen["target_url"],
+                             job.get("status") or "new", now, now,
+                             json.dumps({"status": "cancelled", "reason_code": rc, "submission_attempted": False,
+                                         "submission_confirmed": False, "continue": True, "reason": reason})),
+                        )
                 skipped.append({"job_id": jid, "reason": reason, "application_method": chosen["application_method"]})
                 continue
             if chosen["application_method"] == "career":
@@ -2656,11 +2665,14 @@ class BrowserExecutor:
             return False
         try:
             probe = self.context.new_page()
-            if hasattr(probe, "close"):
-                probe.close()
-            return True
         except Exception:  # noqa: BLE001 - dead browser context must be replaced
             return False
+        if hasattr(probe, "close"):
+            try:
+                probe.close()
+            except Exception:  # noqa: BLE001 - closing a probe tab must not discard a live context
+                pass
+        return True
 
     def __call__(self, job: dict, method: str, dry: bool) -> dict:
         import attention

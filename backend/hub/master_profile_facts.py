@@ -144,6 +144,10 @@ def _other_facts(line: str, key: str, value: str) -> list[tuple] | None:
     if match := _SPONSOR_COUNTRY.fullmatch(line):
         country = _iso(match[1])
         return [(("sponsorship_in", country), match[2].lower() == "yes")] if country else []
+    if key == "education 2 degree" and re.search(r"\b(?:not finished|in progress|expected|ongoing|current|pursuing)\b", value, re.I):
+        return [(("currently_studying",), True)]
+    if key == "education 2 year" and re.fullmatch(r"(?:19|20)\d\d", value):
+        return [(("expected_grad_year",), value)]
     if key in STANDING:
         said = {"yes": True, "no": False}.get(value.lower())
         return [(("standing", STANDING[key]), said)] if said is not None else []
@@ -169,6 +173,13 @@ def _duration(amount: str, unit: str):
     if unit.lower().startswith("m"):
         n /= 12
     return number(n, 50)
+
+
+_COMPANY_DATE_NOTE = re.compile(r"\s*\(\s*(?:since|from|as of)\s+(?:[a-z]+\.?\s+)?(?:19|20)\d{2}(?:\s*[-\u2013]\s*(?:present|now|current|(?:19|20)\d{2}))?\s*\)\s*$", re.I)
+
+
+def _strip_company_note(value: str) -> str:
+    return _COMPANY_DATE_NOTE.sub("", value).strip()
 
 
 def _field(key: str, value: str):
@@ -198,6 +209,8 @@ def _field(key: str, value: str):
     if key in ("willing to travel", "willing to travel percent", "travel") and (most := re.fullmatch(r"(?:up to |at most |max(?:imum)? )?(\d{1,3}(?:\.\d+)?)\s*(?:%|percent)", value, re.I)):
         return "willing_to_travel_percent", number(most[1], 100)
     if key in _TEXT and len(value) <= 250:
+        if _TEXT[key] == "company":
+            value = _strip_company_note(value)
         return _TEXT[key], value
     if key in _BOOL and value.lower() in ("yes", "no", "true", "false"):
         return _BOOL[key], value.lower() in ("yes", "true")
@@ -284,6 +297,21 @@ def _lines(prompt: str):
     return (line for _, line in _headed_lines(prompt))
 
 
+_JOB_LINE = re.compile(r"job (\d{1,2}) (employer|title|type|start|end|city|tools)")
+
+
+def work_history(prompt: str) -> list[dict]:
+    """The jobs of the lines "Job 1 employer: ...", "Job 1 start: 2021-10", in their order. Two different lines about one thing leave it empty."""
+    jobs: dict[int, dict] = {}
+    for line in _lines(prompt):
+        label, colon, value = line.partition(":")
+        at = _JOB_LINE.fullmatch(re.sub(r"[-\s]+", " ", label.strip().lower())) if colon else None
+        if at and (value := value.strip()):
+            job = jobs.setdefault(int(at[1]), {})
+            job[at[2]] = value if job.get(at[2], value) == value else ""
+    return [jobs[n] for n in sorted(jobs)]
+
+
 def _may_be_skill(label: str, heading: str) -> bool:
     """A bare length of time is experience with a skill only where skills are listed, or when the name is one we know."""
     from question_meaning import _known_skill
@@ -292,13 +320,25 @@ def _may_be_skill(label: str, heading: str) -> bool:
     return bool(heading and _SKILL_HEADING.search(heading)) or _known_skill(skill_key(label)) or bool(_OPEN_HEADING.match(heading)) and not _NOT_A_SKILL.search(label)
 
 
+def effective_stored_rules(profile: dict) -> dict:
+    """Stored answer_rules with untouched profile.example.yaml null keys ignored so Master Prompt standing answers and
+    guided questions are not suppressed for new users. Explicit nulls (from PATCH or unit tests) still mean 'ask me'."""
+    stored = (profile or {}).get("answer_rules")
+    if not isinstance(stored, dict):
+        return {}
+    explicit = set((profile or {}).get("answer_rules_asked") or ())
+    template_keys = set(answer_rule_names()) | {"follow_company"}
+    if set(stored) == template_keys and all(v is None for v in stored.values()) and not explicit:
+        return {}
+    return stored
+
+
 def answer_rules(profile: dict) -> dict[str, bool]:
     """How the owner wants to be answered where a fact alone does not decide, from profile.yaml `answer_rules` and, for a
     rule that does not stand there at all, from the standing answers of his Master Prompt.
 
     Only what he really decided is in the result: a missing, empty or unreadable value means that he is asked."""
-    stored = (profile or {}).get("answer_rules")
-    stored = stored if isinstance(stored, dict) else {}
+    stored = effective_stored_rules(profile)
     words = {"true": True, "yes": True, "1": True, "on": True, "false": False, "no": False, "0": False, "off": False}
     read = {name: words.get(str(stored.get(name)).strip().casefold()) for name in dict.fromkeys((*answer_rule_names(), *STANDING.values()))}
     applicant = (profile or {}).get("applicant")
@@ -451,7 +491,7 @@ def apply_master_facts(facts: dict) -> None:
     # None: two of his own lines disagree. Then he is asked, also when the profile agrees with one of them.
     new = {key: value for key, value in fields.items() if value is None or _empty(facts.get(key)) or key == "master_skills"}
     facts.update(new)
-    _name_parts(facts, "name" in new)
+    _name_parts(facts, "name" in new, fields.get("name") or "")
     countries = parse_work_authorization(prompt)
     if countries:
         from career_apply_decide import _authorization_countries, explicit_bool
@@ -485,8 +525,8 @@ def apply_master_facts(facts: dict) -> None:
     facts["before_master"] = {key: before.get(key) for key in facts if facts[key] != before.get(key)}
 
 
-def _name_parts(facts: dict, new: bool) -> None:
-    """First, middle and last name. A middle name that stands inside the full name is no part of the last name."""
+def _name_parts(facts: dict, new: bool, master_name: str = "") -> None:
+    """First, middle and last name. A middle name or initial inside the full name is no part of the last name."""
     parts = str(facts.get("name") or "").split()
     if new:
         facts.update(first=parts[0] if parts else "", last=" ".join(parts[1:]))
@@ -496,6 +536,14 @@ def _name_parts(facts: dict, new: bool) -> None:
         return [w.casefold().strip(".") for w in words]
     if middle and len(parts) > len(middle) + 1 and plain(parts[1:1 + len(middle)]) == plain(middle):
         facts.update(first=parts[0], last=" ".join(parts[1 + len(middle):]))
+    elif middle and len(parts) == 3 and len(plain(parts[1:2])[0]) == 1 and middle[0][:1].casefold() == plain(parts[1:2])[0]:
+        facts.update(first=parts[0], last=parts[2])
+    elif master_name and len(parts) >= 3:
+        mp = master_name.split()
+        if len(mp) >= 2 and plain(mp[:1]) == plain(parts[:1]) and plain(mp[-1:]) == plain(parts[-1:]) and len(mp) < len(parts):
+            facts.update(first=mp[0], last=" ".join(mp[1:]))
+            if not facts.get("middle"):
+                facts["middle"] = " ".join(parts[1:len(parts) - (len(mp) - 1)])
 
 
 _PAY_TOPICS = {"current_ctc": "current", "expected_ctc": "expected", "min_ctc": "min"}

@@ -179,8 +179,28 @@ def _plain(text: str) -> str:
         out = rx.sub(to, out)
     out = out.strip(" .,-")
     out = re.sub(rf"^(?:(?:hi|hello|hey|greetings)(?: there)? (?:[,.] )?|for {_THIS_JOB} , )+", "", out)
-    return re.sub(r"^if (?:you are |i am )?(?:selected|hired|offered|shortlisted|successful|given an offer|extended an offer)"
-                  r"(?: (?:the|this) (?:job|role|position))? , ", "", out)
+    out = re.sub(r"^if (?:you are |i am )?(?:selected|hired|offered|shortlisted|successful|given an offer|extended an offer)"
+                 r"(?: (?:the|this) (?:job|role|position))? , ", "", out)
+    said = out
+    for rx, to in _NORMAL:
+        said = rx.sub(to, said)
+    return said if said != out and _normal_ok(out, said) else out
+
+
+# Words a form puts around a question without changing it.
+_NORMAL = tuple((re.compile(p), r) for p, r in (
+    (r"^(?:(?:and|also) , )?(?:we (?:would (?:like|love)|are (?:keen|curious|interested)) to (?:know|understand)|may (?:we|i) (?:know|ask)|"
+     r"(?:could|can|would) you (?:please |kindly )?(?:let (?:us|me) know|tell (?:us|me)))(?: ,)? (?=(?:are|do|does|have|has|is|what|which|where|how|when)\b)", ""),
+    (r"\b(?:presently|at present|at the moment|at this point in time)\b", "currently"),
+    (r"\bcurrently currently\b", "currently"),
+    (r" \. (?:thank you|thanks)(?: in advance)?$", ""),
+))
+
+
+def _normal_ok(before: str, after: str) -> bool:
+    """A shorter wording counts only when nothing that carries meaning went with the dropped words."""
+    return bool(after) and qc.positive(before)[1] == qc.positive(after)[1] and qc._numbers(before) == qc._numbers(after) \
+        and qc._countries(before) == qc._countries(after) and not qc.conflicts(before, after, "en")
 
 
 # ------------------------------------------------------------------------------------------------ polarity
@@ -226,7 +246,7 @@ _FOREIGN_MONEY = (r"usd|eur|gbp|cad|aud|sgd|aed|jpy|chf|nzd|hkd|sek|nok|dkk|pln|
 _MONEY_WORD = (rf"(?:(?:per|a|/) (?:annum|year|month)|annually|annual|yearly|monthly|pa|pm|inr|rs|(?:indian )?rupees?|\u20b9|lpa|lakhs?|lacs?|thousands?|k|crores?|"
                rf"figures|numbers|{_FOREIGN_MONEY})")
 _PAY = rf"(?:(?:annual|yearly|monthly|total|inr|{_FOREIGN_MONEY}) )*(?:ctc|salary|compensation|pay|package|remuneration|salary package)"
-_MONEY_TAIL = rf"(?: (?:(?:and|,|/) )?(?:in )?{_MONEY_WORD})*(?: only)?(?: for {_THIS_JOB})?"
+_MONEY_TAIL = rf"(?: (?:(?:and|,|/) )?(?:in )?{_MONEY_WORD})*(?: only)?(?: for (?:{_THIS_JOB}|(?:your|this|the) next (?:role|position|job)))?"
 _AUTH = r"(?:(?:legally|currently|fully) )*(?:authori[sz]ed|eligible|permitted|allowed|entitled)"
 _FUTURE = r"(?:(?: ,)? (?:now|currently|at present|either now))?(?:(?: ,)? (?:or|and|/|and / or))?(?: at any time)?(?: in (?:the )?future)?(?: ,)?"
 _AFTER_OFFER = r"(?: (?:of|from|after) (?:(?:receiving|getting|accepting) )?(?:(?:the|an|our|your|a) )?(?:job )?(?:offer|selection)(?: letter| date)?)?"
@@ -333,9 +353,9 @@ _RULES: dict[str, _Rule] = {
                             ("noun", rf"reason (?:for|of|behind) (?:(?:a|the|your) )?(?:(?:job|career) )?change|reason for (?:leaving|changing)(?: (?:(?:your|the) )?(?:current|present) (?:job|role|{_ORG}))?"),
                             ("sentence", rf"why (?:are you|do you want to) (?:looking for a|seeking a|looking to|leaving|changing|leave|change)(?: (?:job )?change)?(?: (?:(?:your|the) )?(?:current|present) (?:job|role|{_ORG})|(?: your)? jobs?)?")),
     # ---- experience in general (one skill: _skill_reading)
-    "years": _r("number", "years", ("noun", rf"(?:(?:(?:total|overall) )?number of |total |overall )?years of (?:(?:total|overall|work|working|professional) )*experience(?: (?:in total|overall|till date|to date|so far))?|"
+    "years": _r("number", "years", ("noun", rf"(?:(?:(?:total|overall) )?number of |total |overall )?years of (?:(?:total|overall|work|working|professional|full time) )*experience(?: (?:in total|overall|till date|to date|so far))?|"
                                             rf"(?P<span>{_EXP})(?: (?:in )?(?P<unit>years?(?: and months)?|months?))?(?: (?:till date|to date|so far))?"),
-                ("sentence", rf"how (?:many (?:total )?(?P<unit>years|months)(?: of)?|much) {_EXP} do you have(?: (?:in total|overall|till date|to date|so far))?|how (?:many (?P<unit>years|months)|long) have you been working(?: professionally)?(?: in total)?|how many (?P<unit>years|months) in total have you worked|how many (?P<unit>years|months) have you worked in total"), unit="years", slots=("limit",)),
+                ("sentence", rf"how (?:many (?:total |full time )?(?P<unit>years|months)(?: of)?|much) (?:full time )?{_EXP} do you have(?: (?:in total|overall|till date|to date|so far))?|how (?:many (?P<unit>years|months)|long) have you been working(?: professionally)?(?: in total)?|how many (?P<unit>years|months) in total have you worked|how many (?P<unit>years|months) have you worked in total"), unit="years", slots=("limit",)),
     "relevant_years": _r("number", "years", ("noun", r"(?:(?:number of )?years of )?(?:(?:total|work|professional) )*relevant (?:(?:work|professional) )*experience(?: (?:in )?(?P<unit>years?|months?))?"),
                          ("sentence", rf"how (?:many (?P<unit>years|months) of|much) (?:(?:work|professional) )*(?:relevant (?:(?:work|professional) )*experience|experience relevant to {_THIS_JOB}) do you have"), unit="years", slots=("limit",)),
     # ---- notice and start
@@ -410,7 +430,7 @@ _RULES: dict[str, _Rule] = {
     "gpa": _r("number", "gpa", ("noun", r"(?:cumulative )?c?gpa(?: score)?(?: (?:/|or) percentage)?(?: (?P<limit>out of 10))?|percentage (?:/|or) c?gpa|(?P<unit>percentage)(?: (?:/|or) marks)?")),
     # ---- languages
     "languages": _r("list", "languages", ("noun", r"language known|languages(?: (?:spoken|known|(?:that )?you (?:can |are able to )?(?:speak|know)))?"), ("sentence", r"(?:which|what) languages? (?:do|can) you (?:speak|know)")),
-    "language_level": _r("level", "languages", ("noun", r"(?:level of )?(?P<skill>[a-z]+) (?:language )?(?:proficiency|fluency|skills?|level)(?: level)?|level of (?P<skill>[a-z]+)|(?:level of )?(?:proficiency|fluency|skill level) (?:in|of) (?P<skill>[a-z]+)(?: language)?|language (?:skills?|proficiency|level)(?: in)? (?P<skill>[a-z]+)"),
+    "language_level": _r("level", "languages", ("noun", r"highest (?:level of )?(?:(?:proficiency|fluency) )?(?:level )?(?:in |of )?(?P<skill>[a-z]+)|(?:level of )?(?P<skill>[a-z]+) (?:language )?(?:proficiency|fluency|skills?|level)(?: level)?|level of (?P<skill>[a-z]+)|(?:level of )?(?:proficiency|fluency|skill level) (?:in|of) (?P<skill>[a-z]+)(?: language)?|language (?:skills?|proficiency|level)(?: in)? (?P<skill>[a-z]+)"),
                          ("sentence", r"(?:please |how (?:would|do) you )?rate your (?:level of )?(?P<skill>[a-z]+) (?:language )?(?:proficiency|skills?)|how (?:fluent|proficient) are you in (?P<skill>[a-z]+)|how (?:well|good|fluently) (?:do|can) you (?:speak|know|use|write|understand) (?P<skill>[a-z]+)|how good is your (?:(?:spoken|written) )?(?P<skill>[a-z]+)"), slots=("skill",)),
     "speaks": _r("yesno", "languages", ("sentence", r"(?:do|can) you speak (?P<skill>[a-z]+)"), slots=("skill",)),
     # ---- the application
@@ -1272,9 +1292,20 @@ def _wants(plain: str, options: list) -> str:
     return next((w for rx, w in ((r"how (?:many|much)\b", "number"), (r"how long\b", "duration"), (r"when\b|(?:what|which) date\b", "date"), (r"rate\b", "rating")) if re.match(rx, plain)), "prose")
 
 
+_ABOUT_THE_OFFICE = re.compile(r"(?:this|the) (?:position|role|job) is (?:based|located) (?:in|at|from) (?:our |the )?([a-z][a-z ]*?)(?: office)?(?: and requires? (?:employees|you|staff|candidates|presence) (?:to )?(?:work|be|working) (?:onsite|in the office|in person)(?: \d days (?:per|a|1|each|every) week)?)? \. (?=are you\b)")
+
+
+def _english_half(question: str) -> str:
+    """A question printed in an alphabet of its own and again in English is read in English. Each half must be one whole question:
+    of "\u6771\u4eac\u3067\u50cd\u3051\u307e\u3059\u304b\uff1f Visa?" the two halves ask different things."""
+    m = re.fullmatch(r"([^?\uff1f]*[^\x00-\u02af\u2000-\u206f?\uff1f][^?\uff1f]*[?\uff1f])\s*([A-Z][\x20-\x7e\u2019]+\?)\s*[*\u2731]*", question.strip())
+    return m[2] if m and not re.search(r"[A-Za-z]{3}.*[A-Za-z]{3}.*[A-Za-z]{3}", m[1]) and len(m[2].split()) >= 5 and re.match(r"(?:Do|Did|Have|Had|Are|Were|Will|Would|Can|Could|What|Which|How|When|Where|Is) ", m[2]) else question
+
+
 @qc.cached_reading(maxsize=8192)
 def _english(question: str, options: tuple, company: str) -> tuple[str, str, bool, str]:
     """(English text, language, may it be used, category)"""
+    question = _english_half(question)
     read = qc.canonical(question, options, {"company": company, "known": ()})
     sure = read.confidence >= qc.AUTO_USE or read.language in ("en", "und") and read.source in ("text", "none")
     return (read.text if read.confidence >= qc.AUTO_USE else question), read.language, sure, read.category
@@ -1333,6 +1364,8 @@ def understand(d: dict, job: dict | None = None) -> Asked:
         plain = first  # the follow-up has a box of its own: "Do you need sponsorship? If yes, which visa?"
     if (told := _BASED_IN.match(plain)) and (moved := _one(_clause(plain[told.end():], english, job))) and moved.topic == "relocate" and not moved.scope.place:
         plain = re.sub(r"(relocat\w+)(?: for .+)?$", lambda m: f"{m[1]} to {told[1]}", plain[told.end():])  # "This role is based in Pune. Are you willing to relocate?"
+    if (lead := _ABOUT_THE_OFFICE.match(plain)) and (home := _one(_clause(plain[lead.end():], english, job))) and home.topic == "based_in" and not home.rest and _city(home.scope.place) == _city(lead[1]):
+        plain = plain[lead.end():]  # "This position is based in our Oslo office and requires ... . Are you located in Oslo?"
     unpaid = _UNPAID.sub(" ", plain)
     if unpaid != plain and (moved := _one(_clause(" ".join(unpaid.split()).strip(" ,."), english, job))) and moved.topic == "relocate":
         return result(topic="relocate", scope=replace(moved.scope, limit="costs not paid"), wants="yesno", subject=_whose("relocate", d, section, entry, job))
@@ -2095,11 +2128,12 @@ def _same_topic(a: Asked, b: Asked) -> str:
 
 # ------------------------------------------------------------------------------------------------ stored facts
 _LEVELS = (("doctorate", r"doctorate|doctor|doctoral|ph ?d"), ("master", r"masters?|master s|post ?graduate|post ?graduation|pg"), ("bachelor", r"bachelors?|bachelor s|under ?graduate degree"),
-           ("diploma", r"diploma"), ("associate", r"associates?|associate s"), ("high school", r"high school|higher secondary|12th|hsc|intermediate"))
-_RANK = {"high school": 1, "associate": 2, "diploma": 2, "bachelor": 3, "master": 4, "doctorate": 5}
+           ("diploma", r"diploma"), ("associate", r"associates?|associate s"), ("vocational", r"vocational(?: training)?|apprenticeship|trade school|iti|berufsausbildung|ausbildung|grado medio"),
+           ("high school", r"high school|higher secondary|12th|hsc|intermediate"))
+_RANK = {"high school": 1, "vocational": 1.5, "associate": 2, "diploma": 2, "bachelor": 3, "master": 4, "doctorate": 5}
 
 
-_LEVEL_NAMES = {"high school": "High school", "associate": "Associate degree", "diploma": "Diploma", "bachelor": "Bachelor's degree", "master": "Master's degree", "doctorate": "Doctorate"}
+_LEVEL_NAMES = {"high school": "High school", "vocational": "Vocational training", "associate": "Associate degree", "diploma": "Diploma", "bachelor": "Bachelor's degree", "master": "Master's degree", "doctorate": "Doctorate"}
 _LEVEL_OF_DEGREE = {**dict.fromkeys(("btech", "be", "bsc", "bca", "bcom", "ba"), "bachelor"), **dict.fromkeys(("mtech", "me", "msc", "mca", "mba"), "master"), "diploma": "diploma"}
 
 
@@ -2121,9 +2155,22 @@ def _own_education(F: dict) -> tuple:
     """His level and then his degree, each only as far as they agree: a B.Tech of a Master is not his highest level."""
     level, degree = (str(F.get(k) or "").strip() for k in ("degree_level", "degree"))
     named, own = _level_of(level), _level_of(degree)
+    # A trade certificate (ITI) he calls a diploma: a list that has "Vocational training" means that one.
+    if named == "diploma" and re.match(r"(?:iti|industrial training institute)\b", _fold(degree)):
+        return ("Vocational training", level)
     if named and own and named != own:
         return (level,)
     return tuple(x for x in (level or _LEVEL_NAMES.get(own, ""), degree) if x)
+
+
+def school_fits(F: dict, asked: str) -> bool:
+    """A high school is no answer to a question about a university or college."""
+    if not re.search(r"\b(?:universit\w+|college)\b", asked, re.I) or re.search(r"\bschools?\b", asked, re.I):
+        return True
+    school = _fold(F.get("university"))
+    if re.search(r"\b(?:high|secondary) school\b|\b(?:junior college|sixth form|higher secondary|pre[- ]?university|pu college)\b", school):
+        return False
+    return _level_of(F.get("degree_level")) != "high school" or bool(re.search(r"\b(?:universit|college|institut)", school))
 
 
 def _yes(value) -> bool | None:
@@ -2260,7 +2307,8 @@ def _notice(F: dict) -> float | None:
 
 
 _MODES = {"remote": ("remote", "remotely", "from home", "work from home", "wfh", "fully remote", "100 remote"), "hybrid": ("hybrid",),
-          "onsite": ("onsite", "on site", "from office", "from the office", "work from office", "in office", "office", "wfo"), "any": ("any", "flexible", "no preference", "open to any", "open to all", "all")}
+          "onsite": ("onsite", "on site", "fully on site", "fully onsite", "from office", "from the office", "work from office", "in office", "office", "wfo"),
+          "any": ("any", "flexible", "i am flexible", "im flexible", "no preference", "open to any", "open to all", "all", "any of the above", "all of the above", "remote hybrid or onsite", "remote hybrid or on site")}
 
 
 def _mode(text) -> str:
@@ -2328,13 +2376,20 @@ def fact_for(a: Asked, F: dict, job: dict) -> Fact | None:
     if a.topic in ("notice", "has_notice", "notice_limit"):
         days = number(F.get("notice_days"), 365)
         return None if days is None else fact("yesno", days > 0) if a.topic == "has_notice" else fact("yesno", _meets(days, s.limit, "days")) if a.topic == "notice_limit" else fact("duration", days, "days", limit=longer)
-    if a.topic == "join_in":
-        return fact("duration", _notice(F), "days", limit=longer)
-    if a.topic == "join_within":
-        days = _notice(F)
-        return None if days is None else fact("yesno", _meets(days, s.limit, "days"))
+    if a.topic in ("join_in", "join_within"):
+        days, day = _notice(F), _date(F.get("earliest_start_date"))
+        later = number(F.get("start_after_days"), 730)
+        if F.get("start_unclear") and not day and later is None:
+            return None
+        wait = [d for d in (days, (day - date.today()).days if day and day > date.today() else None, later) if d is not None]
+        if not wait:
+            return None
+        earliest = max(wait)
+        return fact("duration", earliest, "days", limit=longer) if a.topic == "join_in" else fact("yesno", _meets(earliest, s.limit, "days"))
     if a.topic == "join_now":
-        stored, days = _yes(F.get(key)), _notice(F)
+        stored, days, day = _yes(F.get(key)), _notice(F), _date(F.get("earliest_start_date"))
+        if day and day > date.today():
+            return fact("yesno", False)
         return fact("yesno", stored if stored is not None else None if days is None else days == 0)
     if a.topic == "start":
         day, days = _date(F.get(key)), _notice(F)
@@ -2350,6 +2405,8 @@ def fact_for(a: Asked, F: dict, job: dict) -> Fact | None:
         return None if not day and days is None else fact("start", (day.isoformat() if day else "", days))
     if a.topic == "last_day":
         day = _date(F.get(key))
+        if day and day < date.today() and _yes(F.get("serving_notice")) is False and _fold(F.get("company")) and F.get("currently_employed") is not False:
+            return None  # a day left over from an older job: he works, and has not resigned
         return fact("date", day.isoformat()) if day else None
     if a.wants == "money":
         amount = number(F.get(key), 10**10)
@@ -2436,8 +2493,12 @@ def fact_for(a: Asked, F: dict, job: dict) -> Fact | None:
         if s.period == "completed" and own == asked and (number(F.get("grad_year"), 2200) or 9999) >= date.today().year:
             return None  # the level may be the one he is still studying for
         return fact("yesno", _RANK[own] >= _RANK[asked] if s.limit.endswith(("higher", "above")) or _RANK[own] <= _RANK[asked] else None if own != asked else True)
+    if a.topic == "university" and not school_fits(F, a.english):
+        return None
     if a.topic == "university" and s.limit == "bachelor" and _level(F.get("degree_level")) != "bachelor":
         return None  # the stored school is the one of his highest degree
+    if a.topic == "grad_year" and F.get("currently_studying") and F.get("expected_grad_year") and str(F.get("expected_grad_year")) != str(F.get(key) or ""):
+        return None  # finished school year vs expected degree year: ask instead of picking the wrong one
     if a.topic == "graduated":
         year = number(F.get(key), 2200)
         return None if year is None or year == date.today().year else fact("yesno", year < date.today().year)
@@ -2707,7 +2768,51 @@ def _match_text(options, texts: dict, wanted: str, topic: str, fact: Fact | None
         return one(lambda t: _branch(t) == _branch(wanted))
     if topic == "work_mode":
         return one(lambda t: _mode(t) == wanted)
+    if topic == "language_level":
+        return _match_language_level(texts, wanted)
     return None
+
+
+_LANG_BANDS = (
+    ("none", r"\b(?:none|no knowledge|not applicable|n/?a)\b|^(?:aucun|aucune|keine|ninguno|ninguna|nenhum|nenhuma|なし)$"),
+    ("basic", r"\b(?:basic|elementary|beginner|novice|fundamental|grundlegende|grundkenntnisse|debutant|basico)\b|初級"),
+    ("intermediate", r"\b(?:intermediate|conversational|limited working|intermediaire|intermedio|intermediario)\b|中級"),
+    ("fluent", r"\b(?:fluent|advanced|proficient|professional|business fluent|full professional|verhandlungssicher|fliessend|courant|avanzado|avancado|fortgeschritten\w*)\b|上級"),
+    ("native", r"\b(?:native|mother tongue|bilingual|first language|muttersprach\w*|langue maternelle|nativo)\b|ネイティブ"),
+)
+_CEFR_TO_BAND = {"a1": "basic", "a2": "basic", "b1": "intermediate", "b2": "intermediate", "c1": "fluent", "c2": "fluent"}
+_CEFR_RX = re.compile(r"\b([abc][12])\b")
+
+
+def _lang_bands(text: str) -> tuple[set[str], set[str]]:
+    low = _fold(text)
+    cefr = set(_CEFR_RX.findall(low))
+    bands = {band for band, rx in _LANG_BANDS if re.search(rx, low)}
+    return cefr, bands
+
+
+def _match_language_level(texts: dict, wanted: str) -> int | None:
+    w_cefr, w_bands = _lang_bands(wanted)
+    w_band = next(iter({_CEFR_TO_BAND[c] for c in w_cefr})) if len({_CEFR_TO_BAND[c] for c in w_cefr}) == 1 else (next(iter(w_bands)) if len(w_bands) == 1 else "")
+    if not w_band:
+        return None
+    if w_cefr:
+        by_cefr = [i for i, t in texts.items() if w_cefr <= _lang_bands(t)[0]]
+        if by_cefr:
+            return by_cefr[0] if len(by_cefr) == 1 else None
+    hits = []
+    for i, t in texts.items():
+        t_cefr, t_bands = _lang_bands(t)
+        if t_cefr and w_cefr and not (w_cefr <= t_cefr):
+            continue
+        if t_cefr and not w_cefr:
+            if { _CEFR_TO_BAND[c] for c in t_cefr } != {w_band}:
+                continue
+            hits.append(i)
+            continue
+        if t_bands == {w_band} or (w_cefr and w_cefr <= t_cefr):
+            hits.append(i)
+    return hits[0] if len(hits) == 1 else None
 
 
 def _match_yes_no(texts: dict, value: bool, a: Asked | None, fact: Fact | None, options: list) -> int | None:
@@ -2872,6 +2977,8 @@ def render(d: dict, a: Asked, fact: Fact) -> object | None:
     if d.get("kind") == "checkbox":
         return fact.value != bool(a.negated) if fact.type == "yesno" else None
     if fact.type == "parts":
+        if d.get("kind") == "textarea" or d.get("type") == "textarea":
+            return None  # a box for prose: bare values joined by commas do not say which one answers what was asked
         texts = [render({**d, "maxlength": 0}, p, f) for p, f in zip(a.parts, fact.value)]
         if any(not isinstance(t, str) for t in texts):
             return None

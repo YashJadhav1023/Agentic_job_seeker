@@ -30,7 +30,7 @@ _ASKED = (
     ("company", "Current work", "Current company", "experience.current_company", "text", "Which company do you work for now?", {"employed": True}),
     ("years", "Current work", "Total experience", "applicant.experience_years", "number", "How many years have you worked in total?", {"unit": "years", "max": 50, "required": True}),
     ("degree_level", "Education", "Highest qualification", "", "choice", "What is your highest qualification?",
-     {"options": tuple((x, x) for x in ("High school", "Diploma", "Bachelor's degree", "Master's degree", "Doctorate"))}),
+     {"options": tuple((x, x) for x in ("High school", "Vocational training", "Diploma", "Associate degree", "Bachelor's degree", "Master's degree", "Doctorate"))}),
     ("degree", "Education", "Degree", "", "text", "What is your degree called, for example BSc Computer Science?", {}),
     ("university", "Education", "University", "", "text", "Which school or university did you attend?", {}),
     ("grad_year", "Education", "Graduation year", "", "number", "In which year did you finish it?", {"min": 1950, "max": 2050, "whole": True}),
@@ -89,7 +89,8 @@ def _specs(profile: dict) -> list[dict]:
     for name in [n for n in names if known.get(skill_key(n)) is None][:MAX_SKILLS]:
         out.append({"key": f"skill_years.{skill_key(name)}", "heading": "Skill years", "label": name, "path": f"screening.skill_years.{skill_key(name)}", "type": "number", "question": f"How many years have you worked with {name}?",
                     "options": (), "unit": "years", "min": 0, "max": 50, "whole": False, "required": False, "there": False})
-    stored = profile.get("answer_rules") if isinstance(profile.get("answer_rules"), dict) else {}
+    from master_profile_facts import effective_stored_rules
+    stored = effective_stored_rules(profile)
     decided = answer_rules(profile)
     asked_for = _asks_for(str((profile.get("applicant") or {}).get("master_prompt") or ""))
     for name, label, question in _RULES:

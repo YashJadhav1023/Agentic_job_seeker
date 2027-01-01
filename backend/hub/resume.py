@@ -150,7 +150,7 @@ def info(profile: dict) -> dict:
 
 # ---------------------------------------------------------------- resume -> profile
 EMAIL = re.compile(r"[\w.+-]+@[\w-]+(?:\.[\w-]+)+")
-PHONE = re.compile(r"\+?\d[\d\s-]{8,14}\d")
+PHONE = re.compile(r"(?<!\d)(?:\+\d[\d ]{0,3}\d(?:[\d ]|-(?=\d)){6,15}\d|\d(?:[\d ]|-(?=\d)){7,14}\d)(?!\d)")
 
 
 def section_skills(text: str) -> list:

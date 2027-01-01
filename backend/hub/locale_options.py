@@ -329,6 +329,23 @@ for iso, names in {
 _CODES = set(_DIAL.values())
 _CODE_ONLY = re.compile(r"(\+?)\s*([1-9]\d{0,3})$")
 _CODE_SUFFIX = re.compile(r"\s*\(?\+\s*([1-9]\d{0,3})\s*\)?\s*$")
+_CODE_PREFIX = re.compile(r"\(?\+\s*([1-9]\d{0,3})\s*\)?\s*[-:,\u2013\u2014]?\s*(?=[^\W\d_(])")
+_BARE_SUFFIX = re.compile(r"\s*(?:[-:,\u2013\u2014]\s*([1-9]\d{0,3})|\(\s*([1-9]\d{0,3})\s*\))$")
+_TWO_NAMES = re.compile(r"(.+?)\s*(?:\(([^()]+)\)|\s[-/|\u2013\u2014]\s(.+))")
+
+
+def _two_names(value):
+    """"India (IND)", "IN - India", "India (\u092d\u093e\u0930\u0924)": one country said twice. None when the second part could be anything else."""
+    m = _TWO_NAMES.fullmatch(value)
+    if not m:
+        return None
+    one, second = _country(m[1].strip()), (m[2] or m[3]).strip()
+    other = _country(second)
+    if one and other:
+        return one if one == other else None
+    letters = [c for c in second if c.isalpha()]
+    foreign = bool(letters) and not any("LATIN" in unicodedata.name(c, "") for c in letters) and not re.search(r"\d", second)
+    return one if one and foreign else None
 
 
 def _country(value, option=False):
@@ -350,12 +367,19 @@ def _parts(value, option=False):
     code = _CODE_SUFFIX.search(value)
     if code:
         return _country(value[:code.start()], option), code.group(1), True
+    if option and (code := _CODE_PREFIX.match(value)):  # "+91 India"
+        name = value[code.end():].strip(" )")
+        return _country(name) or _two_names(name), code.group(1), True
+    if option and (code := _BARE_SUFFIX.search(value)):  # "India - 91": a number without "+" is the code only when it is the one of that country
+        iso, digits = _country(value[:code.start()]), code.group(1) or code.group(2)
+        if iso and _DIAL.get(iso) == digits:
+            return iso, digits, True
     # An actual international phone number (with or without separators).
     if not option and re.fullmatch(r"\+[\d ()-]{7,25}", value):
         number = re.sub(r"\D", "", value)
         prefix = next((number[:n] for n in (1, 2, 3) if number[:n] in _CODES), None)
         return None, prefix, True
-    return _country(value, option), None, False
+    return _country(value, option) or (_two_names(value) if option else None), None, False
 
 
 def calling_code(phone, country="") -> str | None:
@@ -406,6 +430,24 @@ def match_locale_option(options, answer, repair=str):
             continue
         hits.append(i)
     return True, hits[0] if len(hits) == 1 else None
+
+
+def match_country_of_code(options, phone, country):
+    """The phone code on a list that names a country in every entry: his own, when the number is one of it. America and Canada share a code."""
+    iso = _country(country)
+    if not iso or not calling_code(phone) or calling_code(phone) != _DIAL.get(iso):
+        return None
+    parsed = [(i, _parts(str(o.get("text") or ""), option=True)) for i, o in enumerate(options) if not o.get("placeholder")]
+    if len(parsed) < 2 or not all(name and _compatible(name, dial) for _, (name, dial, _) in parsed):
+        return None
+    hits = [i for i, (name, _, _) in parsed if name == iso]
+    return hits[0] if len(hits) == 1 else None
+
+
+def says_country(answer, phone, country) -> bool:
+    """Is a saved reply ("+91", "India") the country, or the code, that the profile states too?"""
+    iso, code, _ = _parts(answer)
+    return bool(iso or code) and iso in (None, _country(country)) and code in (None, calling_code(phone, country))
 
 
 def search_terms(answer, phone=False):

@@ -221,9 +221,13 @@ def test_a_former_employee(question, right):
 
 
 @pytest.mark.parametrize("question", ["Have you ever worked for Acme or any of its subsidiaries as a contractor?", "Have you ever worked for Acme or any of its subsidiaries?"])
-def test_the_subsidiaries_stay_a_question(question):
+def test_the_subsidiaries_need_his_rule_and_unrelated_employers(question):
+    """Changed on purpose: his rule "No when the company is not in my work history" covers the group. Without the rule, or with an
+    employer whose name is related, he is still asked; "not at Acme" alone says nothing about its subsidiaries."""
     told = {"company": "OtherCo Example", "past_employers": ["Beta Example"], "employer_answers": {"Acme": {"previously_employed": False}}}
-    assert standing(question, told, answer_rules={"worked_at_company_before": False}) is None
+    assert standing(question, told, answer_rules={"worked_at_company_before": False}) == "No"
+    assert standing(question, told) is None
+    assert standing(question, {**told, "past_employers": ["Acme Foods Example"]}, answer_rules={"worked_at_company_before": False}) is None
 
 
 @pytest.mark.parametrize("question", ["Did you have any other employment?", "Do you have any other activities?"])
@@ -267,7 +271,7 @@ def by_ai(monkeypatch, question, answer, prompt, options=(), calls=None, **profi
     ("How many students did you teach?", "15", "I taught 10 to 15 students.", (), None),
     ("How many students did you teach?", "15", "I taught 15 students.", (), "15"),  # control
     ("Are you proficient in Windows or Linux servers?", "Yes", "Windows: 2 years", YES_NO, None),
-    ("Describe your AWS experience.", "I built CI/CD pipelines and managed AWS clusters at NewCo.", "Built CI/CD pipelines at OldCo.\nManaged AWS clusters at NewCo.", (), None),
+    ("Describe your AWS experience.", "I built CI/CD pipelines and managed AWS clusters at NewCo.", "Built CI/CD pipelines at OldCo.\nManaged AWS clusters at NewCo.", (), "I managed AWS clusters at NewCo."),  # only the line that is true and about AWS
 ])
 def test_an_ai_answer_that_is_only_half_proven_is_refused(monkeypatch, question, answer, prompt, options, right):
     assert by_ai(monkeypatch, question, answer, prompt, options) == right

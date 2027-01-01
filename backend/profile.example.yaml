@@ -4,38 +4,38 @@
 # filled from it automatically; set search.auto_from_resume: true to also let it pick the job titles to search.
 
 applicant:
-  name: Your Name
-  email: you@example.com
-  phone: "+91XXXXXXXXXX"
+  name: ""
+  email: ""
+  phone: ""
   current_location: ""
   location: {city: "", state: "", country: "", postal_code: ""}   # any city/state/country/postal code for application forms
-  linkedin: https://linkedin.com/in/your-handle
-  github: https://github.com/your-handle
-  portfolio: https://your-portfolio.com
+  linkedin: ""
+  github: ""
+  portfolio: ""
   resume_path: /app/data/resume.pdf     # uploaded from the app (Settings -> Resume); always the latest upload
-  headline: DevOps & Cloud Engineer
-  experience_years: "1"
-  willing_to_relocate: "Yes"
-  work_authorization: "Yes"             # legally authorized to work in India / target country
-  requires_sponsorship: "No"            # whether visa sponsorship is needed
+  headline: ""
+  experience_years: ""
+  willing_to_relocate: ""
+  work_authorization: ""                # set in Guided Questions / Master Prompt per country
+  requires_sponsorship: ""              # whether visa sponsorship is needed
   gender: ""                            # optional; filled into "Gender" questions. Empty = "prefer not to say" when offered
-  disability: "Prefer not to say"       # standard ATS demographic question
-  veteran: "No"                         # standard ATS veteran question
-  education: {highest_level: "Bachelor's", degree: "B.Tech Computer Science", branch: "Computer Science", university: "Your College", graduation_year: "2025", gpa: "8.0"}
+  disability: ""                        # standard ATS demographic question (empty = ask / prefer not to say)
+  veteran: ""                           # standard ATS veteran question (empty = ask / prefer not to say)
+  education: {highest_level: "", degree: "", branch: "", university: "", graduation_year: "", gpa: ""}
   cover_note: ""                        # optional short note for application forms; empty = built from this profile
 
 experience:
-  current_company: Your Company
-  current_title: DevOps Engineer
-  role_label: DevOps & Cloud Engineer
+  current_company: ""
+  current_title: ""
+  role_label: ""
 
 compensation:
-  expected_ctc_inr: 600000
-  min_ctc_inr: 450000
-  current_ctc_inr: 0
+  expected_ctc_inr: null
+  min_ctc_inr: null
+  current_ctc_inr: null
   current_fixed_ctc_inr: null     # only the fixed part of the current CTC; null = asked when a form wants exactly that
-  notice_period_days: 30
-  serving_notice: "No"
+  notice_period_days: null
+  serving_notice: ""
   last_working_day: ""
 
 # Optional candidate-confirmed application answers. Unknown facts stay null.
@@ -52,7 +52,7 @@ screening:
   night_shift_ok: null
   nationality: null
   is_18_or_older: null
-  previously_employed_here: false # change if applicable; employer-specific answers take precedence
+  previously_employed_here: null    # set in Guided Questions / Master Prompt; employer-specific answers take precedence
   how_did_you_hear: null           # defaults to the application source
   languages: []
   reason_for_change: null

@@ -193,6 +193,7 @@ def test_review_phone_calling_code(label, attrs, expected):
     pytest.param("Have you previously worked for Acme?", "Beta Corp", "Acme", "Yes", id="previous-employer"),
 ])
 def test_review_employment_timeframe(question, current_company, job_company, expected):
+    # A company name alone never says the job is still held (see the next test for what does).
     experience = {"history": [{"company": "Acme"}]}
     if current_company is not None:
         experience["current_company"] = current_company
@@ -202,6 +203,17 @@ def test_review_employment_timeframe(question, current_company, job_company, exp
     if expected is None:
         field = {"kind": "text", "label": question, "required": True}
         assert decide(field, profile_facts, job)[0] == "unresolved"
+
+
+@pytest.mark.parametrize("master_prompt, expected", [
+    ("Job 1 employer: Brindlemoor Example\nJob 1 start: 2022\nJob 1 end: present", "Yes"),
+    ("Currently employed: Yes", "Yes"),
+    ("Currently employed: No", "No"),
+    ("Job 1 employer: Brindlemoor Example\nJob 1 start: 2020\nJob 1 end: 2022", None),
+])
+def test_employment_is_answered_only_when_the_profile_states_it(master_prompt, expected):
+    profile_facts = facts({"applicant": {"master_prompt": master_prompt}})
+    assert decide_question("Are you currently employed?", ["Yes", "No"], profile_facts) == expected
 
 
 @pytest.mark.parametrize("label, action", [

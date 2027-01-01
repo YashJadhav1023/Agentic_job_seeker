@@ -1055,7 +1055,8 @@ def test_source_search_reaches_leaf_and_does_not_overwrite_phone_type(browser, F
           }
           document.onkeydown=e=>{if(e.key==='Escape')choices.innerHTML=''}
           </script>""")
-        facts = {**F, "qa": {}, "how_did_you_hear": "LinkedIn"}
+        # 80 is Bengaluru as well as a mobile series: this number does not say what kind of phone it is
+        facts = {**F, "phone": "+918041234567", "qa": {}, "how_did_you_hear": "LinkedIn"}
         job = {"source": "career-freehire"}
         missing = workday.prepare("workday", page, facts, job)
         assert page.locator("#selection").inner_text() == "LinkedIn"

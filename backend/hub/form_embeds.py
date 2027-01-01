@@ -90,9 +90,13 @@ def _company_fits(name: str, company: str, page_url: str, tied: bool) -> bool:
 
     def flat(text):
         return re.sub(r"[^a-z0-9]", "", str(text).lower())
-    slug = cb._TENANT_EXTRA_RX.sub("", unquote(name).lower())
+    slug_raw = unquote(name).lower()
+    slug = cb._TENANT_EXTRA_RX.sub("", slug_raw)
+    slug_no_legal = cb._TENANT_EXTRA_RX.sub("", career_resolve._LEGAL_WORD_RX.sub(" ", slug_raw))
     own = {flat(company), flat(career_resolve._LEGAL_WORD_RX.sub(" ", company.lower())), flat(career_resolve._registrable_label(urlsplit(page_url).hostname or ""))} - {""}
-    return flat(slug) in own or tied and any(len(x) >= 3 and (x in flat(slug) or flat(slug) in x) for x in own) and len(flat(slug)) >= 3
+    if flat(slug) in own or flat(slug_no_legal) in own:
+        return True
+    return tied and any(len(x) >= 3 and (x in flat(slug) or flat(slug) in x) for x in own) and len(flat(slug)) >= 3
 
 
 def _is_the_posting(url: str, job: dict) -> bool:

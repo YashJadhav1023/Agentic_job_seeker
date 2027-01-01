@@ -108,10 +108,6 @@ def record(name, group, verdict, detail, res=None, events=()):
 LATER = {
     "bamboohr-select-button": "the site's own menu button (it stops before Submit and names the field)",
 }
-# Naukri chats that wait for another step.
-CHAT_LATER = {
-    "hint-bubble-after": "the Naukri chat reader (the chat stalls after a hint under a question)",
-}
 
 
 def later(ids, waiting):
@@ -148,7 +144,7 @@ def test_a_question_for_two_places_gets_both(F, label, want):
 
 
 # ---------------------------------------------------------------- Naukri: one question at a time in a chat
-@pytest.mark.parametrize("case", later([(c["id"], c) for c in nk.CASES], CHAT_LATER))
+@pytest.mark.parametrize("case", [pytest.param(c, id=c["id"]) for c in nk.CASES])
 def test_naukri_chat(browser, F, case):
     import naukri_questions as nq
     ctx = browser.new_context()
@@ -237,3 +233,24 @@ def test_phone_copilot(browser, monkeypatch, layout):
         verdict, detail = "correct", ""
     row = record("phone-" + layout.id, "Phone Copilot", verdict, detail, {"status": status.get("state"), "reason": json.dumps(status)[:900]}, [("held", held)])
     assert verdict == "correct" or verdict == "safe_stop" and layout.expect == "stop", json.dumps(row, indent=1)
+
+
+def test_naukri_note_that_comes_while_the_answer_is_worked_out(browser, F):
+    """A note that arrives under the question a moment later is no other question: it is read again and answered once."""
+    import naukri_questions as nq
+    ctx = browser.new_context()
+    ctx.set_default_timeout(5000)
+    try:
+        page = ctx.new_page()
+        page.set_content(nk.html([nk.text("What is the number of your favourite bus line?")]))
+
+        def owner(question, options):
+            page.evaluate("""() => { const li = document.createElement('li'); li.className = 'chatbot_ListItem botItem';
+                const m = document.createElement('div'); m.className = 'msg'; m.textContent = 'Please enter a number'; li.appendChild(m);
+                document.getElementById('list').appendChild(li); }""")
+            return "12"
+        out = nq.answer_drawer(page, F, {"id": 9, "title": T, "company": "Acme", "application_method": "naukri"}, ask_user=owner, stop=lambda: False)
+        sent = page.evaluate("window.sent")
+    finally:
+        ctx.close()
+    assert sent == ["12"] and out["status"] == "applied", (sent, out)

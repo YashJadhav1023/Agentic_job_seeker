@@ -877,6 +877,8 @@ String formatRunProgressLine(String raw) {
       'navigation' => 'Opening job posting',
       'form_scan' => 'Scanning application form',
       'apply_click' => 'Clicking Apply',
+      'sign_in' => 'Signing in or creating the account',
+      'filling' => 'Filling the form',
       'drawer' => 'Filling application steps',
       'confirmation' => 'Checking submission confirmation',
       _ =>

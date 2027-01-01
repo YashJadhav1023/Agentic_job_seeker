@@ -66,6 +66,8 @@ def _ctx(browser, pages):
     def handle(route):
         base = route.request.url.split("?")[0].split("#")[0]
         body = pages.get(route.request.url) or pages.get(base)
+        if route.request.method == "POST":
+            return route.fulfill(status=200, body="{}")
         route.fulfill(status=200, content_type="text/html", body=body) if body else route.abort()
 
     ctx.route("**/*", handle)
@@ -143,7 +145,7 @@ def _resume_wizard(cards_spec):
         document.getElementById('reviewStep').hidden = false;
       }}
       function submitApp() {{
-        window.submitted++;
+        window.submitted++; fetch('/voyager/applications', {{method: 'POST'}});
         document.getElementById('ea-modal').innerHTML = '<p>Your application has been submitted.</p>';
       }}
     </script></body></html>"""

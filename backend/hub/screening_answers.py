@@ -304,11 +304,11 @@ _RULE_WORDS = {"", "none", "true", "yes", "1", "on", "false", "no", "0", "off"} 
 
 def _validate_rules(profile) -> str | None:
     """A decision nobody can read would silently count as "not decided": the owner is told instead."""
-    from question_meaning import ANSWER_RULES
+    from question_meaning import ANSWER_RULES, STANDING_RULES
     rules = profile.get("answer_rules")
     if rules is not None and not isinstance(rules, dict):
         return "answer_rules must be an object"
-    for name in (*ANSWER_RULES, "replace_old_resume", "follow_company"):
+    for name in (*ANSWER_RULES, "replace_old_resume", "follow_company", *STANDING_RULES):
         if str((rules or {}).get(name)).strip().casefold() not in _RULE_WORDS:
             return f"answer_rules.{name} must be true, false, or null (null = ask me)"
     return None

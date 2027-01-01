@@ -68,7 +68,7 @@ def test_byok_only_uses_selected_providers_key_on_its_own_endpoint(monkeypatch, 
     assert not llm._openai_key(dict(config, base_url="https://other.invalid/v1"))
 
 
-def test_master_provider_error_stays_private_and_no_fallback(tmp_path, monkeypatch):
+def test_master_provider_error_stays_private_and_only_answers_use_the_fallback(tmp_path, monkeypatch):
     import api
     from fastapi.testclient import TestClient
     _tmp_env(tmp_path, monkeypatch)
@@ -85,7 +85,7 @@ def test_master_provider_error_stays_private_and_no_fallback(tmp_path, monkeypat
     assert reply.status_code == 502 and "private provider" not in reply.text
     preview = client.post("/api/v1/qa/preview", json={"question": "Describe a cloud challenge", "kind": "textarea"})
     assert preview.status_code == 200 and "private provider" not in preview.text
-    assert calls == [True, True]
+    assert calls == [True, False]  # the text itself is written by the chosen provider only; an answer may come from the fallback (item 24f)
     for bad in ([123], [{"id": "x"}, {"id": "x"}], [{"options": 1}]):
         assert client.post("/api/v1/copilot/draft-answers", json={"job_id": 1, "questions": bad}).status_code == 422
 
@@ -344,6 +344,9 @@ def test_saved_skill_and_draft_preview_use_worker_facts_without_ai(tmp_path, mon
     q = {"question": "How many years of experience do you have in AWS?", "kind": "textarea"}
     result, = mpq.answer_questions([q], profile=prof)
     assert (result["answer"], result["blocked"], result["source_quote"]) == ("1", False, "AWS: 1 year")
+    result, = mpq.answer_questions([q], profile=prof, master_prompt="AWS: 18 months")
+    assert result["answer"] == "1"  # his setting wins over a line of the Master Prompt
+    prof["screening"] = {"skill_years": {}}
     draft = "- **Amazon Web Services**: 18 months\n- Docker: 0 years\n1 year of experience in Kubernetes"
     questions = [q, {"question": "How much experience do you have in AWS?"},
                  {"question": "AWS experience (in years)", "kind": "select", "options": ["0-1", "1-2", "3+"]},
@@ -352,7 +355,7 @@ def test_saved_skill_and_draft_preview_use_worker_facts_without_ai(tmp_path, mon
     answers = mpq.answer_questions(questions, profile=prof, master_prompt=draft)
     assert [a["answer"] for a in answers] == ["1.5", "1.5", "1-2", "No", "0", "1"]
     assert prof["applicant"]["master_prompt"] == ""
-    assert prof["screening"]["skill_years"] == {"aws": 1}
+    assert prof["screening"]["skill_years"] == {}
     prof["applicant"]["master_prompt"] = draft
     f = mpq.facts(prof)
     for item, answer in zip(questions, answers):
@@ -378,6 +381,10 @@ def test_master_prompt_ordinary_facts_and_saved_answers(tmp_path, monkeypatch):
     prof = _base_profile("Total experience: 1 year\nCurrent Title: Associate DevOps Engineer\n"
                          "Notice period: 45 days\nCan Join Immediately: No\nPreferred Locations: Pune, Remote\n"
                          "Work Mode: Any (Remote, Hybrid, Onsite)\nWilling to Relocate: Yes")
+    f = mpq.facts(prof)
+    assert (f["years"], f["notice_days"], f["title"], f["relocate"]) == (3, 30, "DevOps Engineer", "yes")  # his settings win
+    for part, key in (("applicant", "experience_years"), ("applicant", "willing_to_relocate"), ("compensation", "notice_period_days"), ("experience", "current_title")):
+        del prof[part][key]
     f = mpq.facts(prof)
     assert (f["years"], f["notice_days"], f["can_join_immediately"], f["relocate"]) == (1, 45, False, True)
     assert f["work_mode"] == "Any" and f["preferred_locations"] == ["Pune", "Remote"]
@@ -482,7 +489,8 @@ def test_master_only_answers_match_form_worker(monkeypatch, statement, question,
 
 def test_dont_fill_the_wrong_kind_of_answer(tmp_path, monkeypatch):
     _tmp_env(tmp_path, monkeypatch)
-    prof = _base_profile("Total experience: 2 years\nDocker: 1 year\nKubernetes: 2 years\nPhone: 9999999999")
+    prof = _base_profile("Docker: 1 year\nKubernetes: 2 years\nPhone: 9999999999")
+    prof["applicant"]["experience_years"] = 2
     monkeypatch.setattr(llm, "available", lambda *a: pytest.fail("must not call AI"))
     questions = [{"question": "Phone type"}, {"question": "Device type"},
                  {"question": "Total years of experience", "options": ["3-4", "5+"]},

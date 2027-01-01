@@ -126,7 +126,8 @@ def test_yes_about_an_unknown_skill_is_refused_even_with_a_true_quote():
     assert check("Do you have experience with Rust?", "Yes, I have used it at work.") is None
     k8s = "I use Kubernetes daily."
     assert check("Do you have experience with Kubernetes?", "Yes", k8s, YN) == "Yes" and check("Do you have experience with K8s and Terraform?", "Yes", k8s, YN) == "Yes"
-    assert check("Do you have experience with Kubernetes?", "Yes", options=YN) is None  # a true line about something else
+    # The model points to another true line: the answer is proven from the profile itself ("I use Kubernetes daily."), never from the quote.
+    assert check("Do you have experience with Kubernetes?", "Yes", options=YN) == "Yes" and check("Do you have experience with Helm?", "Yes", options=YN) is None
     assert check("Strong experience with Kubernetes", "Yes", k8s, YN) is None  # how strong is his to say
 
 

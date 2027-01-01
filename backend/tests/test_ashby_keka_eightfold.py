@@ -262,7 +262,7 @@ def test_captcha_events_and_disabled_submit_stays_unconfirmed(browser, tmp_path)
         }
         document.getElementById('sub').onclick = () => {
           document.getElementById('sub').disabled = true;
-          fetch('/__event/submit');
+          fetch('/__event/submit', {method:'POST'});
         };
       </script>
     """

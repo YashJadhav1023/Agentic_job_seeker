@@ -14,7 +14,7 @@ import server_apply
 @pytest.fixture
 def candidate(tmp_path, monkeypatch):
     resume = tmp_path / "resume.pdf"
-    resume.write_bytes(b"fixture document")
+    resume.write_bytes(b"%PDF-1.4 fixture document")
     profile = {
         "applicant": {"name": "Example Applicant", "email": "candidate@example.test", "resume_path": str(resume)},
         "compensation": {"current_ctc_inr": 0, "notice_period_days": 0},

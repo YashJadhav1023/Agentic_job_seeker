@@ -21,6 +21,7 @@ import contextvars
 import hashlib
 import hmac
 import json
+import math
 import os
 import re
 import sqlite3
@@ -429,6 +430,14 @@ def _resume_platform(row) -> None:
 
 
 MAX_ANSWER = 1000  # the page, the API and this module all use the same length: nothing is cut silently
+
+
+def too_long(value: str) -> str:
+    """Why this answer is refused, in words, or "". A text cut in the middle would go to the employer like that."""
+    n = len(str(value or "").strip())
+    return f"Your answer has {n} characters; at most {MAX_ANSWER} can be used. Nothing was saved. Shorten it and send it again." if n > MAX_ANSWER else ""
+
+
 LATE_ANSWER_GRACE_SEC = 24 * 3600  # an answer after the deadline is still remembered, but only for this long, once
 
 
@@ -437,8 +446,8 @@ _ANSWER_LOCKS = [threading.Lock() for _ in range(16)]
 
 def answer(rid: int, value: str) -> bool:
     """The user's answer from the app (an OTP, a form answer). Accepted only while the request is open and not expired."""
-    value = str(value or "").strip()[:MAX_ANSWER]
-    if not value:
+    value = str(value or "").strip()
+    if not value or too_long(value):
         return False
     # Two phones can answer at the same moment: only one answer may be saved and delivered, the other one is told so.
     with _ANSWER_LOCKS[int(rid) % len(_ANSWER_LOCKS)]:
@@ -552,9 +561,11 @@ def _remember_answer(r: dict, question: str, value: str, expect: dict) -> bool:
 def answer_or_remember(rid: int, value: str) -> dict:
     """Deliver a timely answer, or remember an expired form question for future applications."""
     result = {"closed": False, "saved_for_next_time": False}
-    value = str(value or "").strip()[:MAX_ANSWER]
+    value = str(value or "").strip()
     if not value:
         return result
+    if why := too_long(value):
+        return dict(result, invalid=True, message=why)
     if _unfit(rid, value):
         return dict(result, invalid=True)
     if answer(rid, value):
@@ -604,6 +615,7 @@ def answer_or_remember(rid: int, value: str) -> dict:
 def _still_unsent(r: dict) -> bool:
     """True when the application that asked this question has sent nothing yet, so the late answer still reaches it:
     a form being filled reads saved answers again, and a stopped one is opened again now that its answer exists."""
+    import autopilot
     import selected_apply
     run_id, label = str(r.get("run_id") or ""), str(r.get("job") or "").strip()
     if not run_id or not label:
@@ -611,7 +623,7 @@ def _still_unsent(r: dict) -> bool:
     try:
         with core.db() as db:
             rows = db.execute(
-                "SELECT t.state, t.result, j.title, j.company, j.status FROM application_tasks t JOIN jobs j ON j.id=t.job_id "
+                "SELECT t.id AS task_id, t.state, t.result, j.* FROM application_tasks t JOIN jobs j ON j.id=t.job_id "
                 "WHERE t.run_id=? AND t.dry_run=0 AND t.state IN ('running','requires_input','retryable')", (run_id,)).fetchall()
     except Exception:  # noqa: BLE001 - this only words the message; the answer is saved
         return False
@@ -628,8 +640,32 @@ def _still_unsent(r: dict) -> bool:
         except ValueError:
             continue
         if isinstance(result, dict) and result.get("submission_attempted") is False:
-            return True
+            job = dict(row)
+            try:  # "it goes on with your answer" is said only when nothing else keeps the job out of the next run
+                profile = core.load_profile()
+                with core.db() as db:
+                    return not selected_apply.job_ineligible_reason(db, job, selected_apply.route(job), autopilot.cfg(profile), False,
+                                                                    profile=profile, owner_retry=True)[0]
+            except Exception:  # noqa: BLE001 - not known: nothing is promised
+                return False
     return False
+
+
+def _bare_url(url: str) -> str:
+    """The address for the owner without what a form put into it: a sign-up form without a method sends the password there."""
+    from urllib.parse import parse_qsl, quote, urlsplit, urlunsplit
+    try:
+        parts = urlsplit(str(url or ""))
+        query = parse_qsl(parts.query, keep_blank_values=True)
+        import site_accounts
+        secret = set(site_accounts.passwords())
+    except Exception:  # noqa: BLE001 - what can not be read is not kept
+        return str(url or "").partition("?")[0][:500]
+    private = re.compile(r"passwor|^(?:pw|pwd|pass|otp|secret)$|e-?mail|phone", re.I)
+    kept = [(k, v) for k, v in query if v not in secret and not private.search(k)]
+    if len(kept) == len(query):
+        return str(url or "")[:500]
+    return urlunsplit((parts.scheme, parts.netloc, parts.path, "&".join(f"{quote(k)}={quote(v)}" for k, v in kept), ""))[:500]
 
 
 def request(kind: str, site: str, url: str, reason: str, job: str = "", profile: dict | None = None,
@@ -679,7 +715,7 @@ def request(kind: str, site: str, url: str, reason: str, job: str = "", profile:
                 raise _TurnLost
         rid = c.execute("INSERT INTO attention(kind,site,url,job,reason,created,expires,qkey,expect,run_id,location,qtype,ticket) "
                         "VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)",
-                        (kind, site, url[:500], job[:200], reason[:300], now, now + minutes * 60,
+                        (kind, site, _bare_url(url), job[:200], reason[:300], now, now + minutes * 60,
                          asked_key[:300], json.dumps(expect) if expect else "",
                          str(run_id or "")[:100], str(location or "").strip()[:120], effective_qtype, ticket or 0)).lastrowid
         if not notify:
@@ -995,17 +1031,50 @@ def _drop_ticket(c, tid: int) -> int:
     return rid
 
 
+class _Watch:
+    """What this process saw of one queue (one database), in monotonic time."""
+
+    def __init__(self):
+        self.beats: dict[int, tuple[float, float]] = {}  # ticket -> (its last heartbeat, when that one was first seen)
+        self.clock_set = -math.inf  # when the wall clock was last found to have been set
+
+
+_watched: dict[str, _Watch] = {}
+
+
+def _silent_tickets(c, tid: int, mine: float, now: float) -> list[int]:
+    """Tickets whose worker is gone. A stored heartbeat is wall-clock time, and that clock can be set: this ticket is beaten every
+    half second, so a jump in its own heartbeats shows it. For a while after a jump only what this process saw itself counts: no
+    new heartbeat for QUEUE_STALE_SEC on the monotonic clock."""
+    watch, seen_at = _watched.setdefault(str(core.DB_PATH), _Watch()), time.monotonic()
+    if not -5 <= now - mine <= QUEUE_STALE_SEC:
+        watch.clock_set = seen_at
+    out, rows = [], c.execute("SELECT id,heartbeat FROM attention_queue WHERE id<>?", (tid,)).fetchall()
+    for gone in set(watch.beats) - {r[0] for r in rows}:
+        watch.beats.pop(gone, None)
+    for other, beat in rows:
+        if watch.beats.get(other, (None,))[0] != beat:
+            watch.beats[other] = (beat, seen_at)
+        silent = seen_at - watch.beats[other][1] > QUEUE_STALE_SEC
+        old = beat < now - QUEUE_STALE_SEC and seen_at - watch.clock_set > QUEUE_STALE_SEC
+        ahead = beat > now + 5 and now - mine > QUEUE_STALE_SEC  # the clock was set back, and it did not beat since
+        if silent or old or ahead:
+            out.append(other)
+    return out
+
+
 def _poll_turn(tid: int, grace: float) -> str:
     """One short transaction: heartbeat, clear dead tickets, check the head. -> go | wait | lost."""
     dead = []
     with _db() as c:
         c.execute("BEGIN IMMEDIATE")
         now = time.time()
-        if not c.execute("UPDATE attention_queue SET heartbeat=? WHERE id=?", (now, tid)).rowcount:
+        mine = c.execute("SELECT heartbeat FROM attention_queue WHERE id=?", (tid,)).fetchone()
+        if not mine:
             return "lost"
-        for row in c.execute("SELECT id FROM attention_queue WHERE heartbeat<? AND id<>?",
-                             (now - QUEUE_STALE_SEC, tid)).fetchall():
-            dead.append(_drop_ticket(c, row[0]))
+        c.execute("UPDATE attention_queue SET heartbeat=? WHERE id=?", (now, tid))
+        for other in _silent_tickets(c, tid, float(mine[0] or 0), now):
+            dead.append(_drop_ticket(c, other))
         head = c.execute("SELECT MIN(id) FROM attention_queue").fetchone()[0]
         gate = c.execute("SELECT closed FROM attention_gate WHERE id=1").fetchone()
         now = time.time()  # read again: the cleanup above may have just restarted the grace period

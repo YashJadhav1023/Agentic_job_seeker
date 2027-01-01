@@ -397,7 +397,8 @@ def answer_drawer(page, F: dict, job: dict | None = None, ask=None, ask_user=Non
         end = min(end, deadline)
     before = _body(page) if before is None else before
     out = {"status": "absent", "reason": "", "answered": 0, "questions": [], "planned": [], "answer_notes": [], "evidence": ""}
-    asked_user, last = 0, None
+    asked_user, last, by_owner, rereads = 0, None, False, 0
+    import answer_sources
 
     def done(status, reason=""):
         out.update(status=status, reason=reason)
@@ -436,12 +437,12 @@ def answer_drawer(page, F: dict, job: dict | None = None, ask=None, ask_user=Non
             return done("requires_input", f"Naukri did not accept the answer \"{out['planned'][-1][1][:60]}\" to: " + last["label"][:120])
         if out["planned"] and out["planned"][-1][0] == d["label"]:
             return done("stalled", "Naukri asked the same question again (answer rejected?): " + d["label"][:120])
-        decision = _decide(d, F, job, ask)
+        decision, by_owner = _decide(d, F, job, ask), False
         if decision is None and ask_user is not None and not dry and asked_user < MAX_USER_QUESTIONS:
             asked_user += 1
             waited = time.monotonic()
             if _ask_user(d, F, job, ask_user):
-                decision = _decide(d, F, job, ask)
+                decision, by_owner = _decide(d, F, job, ask), True
             if deadline is None:  # an answer given after three minutes is as good as one after ten seconds
                 end += time.monotonic() - waited
         # Never apply an old index after waiting for a person or a model.
@@ -453,6 +454,10 @@ def answer_drawer(page, F: dict, job: dict | None = None, ask=None, ask_user=Non
         if fresh.get("password") or fresh.get("captcha"):
             return done("blocked", "Question needs human verification")
         if _signature(fresh) != _signature(st):
+            if rereads < 3 and fresh.get("open") and fresh.get("users") == st.get("users"):
+                rereads += 1  # a further bubble came, often a note under the question: nothing is typed yet, so it is read again
+                st = fresh
+                continue
             return done("stalled", "The question changed while an answer was pending")
         if decision and decision[0] == "choose":
             idx = decision[1]
@@ -487,6 +492,10 @@ def answer_drawer(page, F: dict, job: dict | None = None, ask=None, ask_user=Non
             return done("stalled", f"Save stayed {sent} for: " + d["label"][:120])
         out["answered"] += 1
         last = d
+        if by_owner:
+            answer_sources.record(d, decision[0], "owner", job, "naukri")
+        else:
+            answer_sources.filled({**d, "said_by": (decision[2], getattr(ask, "source", ""))}, decision[0], F, job, "naukri")
         # Wait for the next question (a new bot message), the drawer to close, or a success message.
         wait_end = min(end, time.monotonic() + QUESTION_WAIT_SEC)
         while True:
@@ -497,7 +506,8 @@ def answer_drawer(page, F: dict, job: dict | None = None, ask=None, ask_user=Non
                 while not _finished(page, before, out["answered"]) and time.monotonic() < close_end:
                     page.wait_for_timeout(250)
                 break
-            if st["bots"] > sig[1] or st["question"] != d["label"] or _evidence(before, _body(page)):
+            nothing_new = st["bots"] == sig[1] and st.get("users") and not st.get("bubbles")  # its last bubble is the note above his own reply
+            if st["bots"] > sig[1] or st["question"] != d["label"] and not nothing_new or _evidence(before, _body(page)):
                 break
             if time.monotonic() >= wait_end:
                 return done("stalled", "no next Naukri question after answering: " + d["label"][:120])

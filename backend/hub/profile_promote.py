@@ -576,8 +576,8 @@ def save_owner_decisions() -> dict[str, bool]:
     in his own role, he relocates without paid costs, he needs a sponsor outside the countries he may work in, the next
     longer notice option is taken, and an older resume on an employer's site is replaced. Run once by hand on his server:
     no other code calls it, so nobody else ever gets these answers. A decision he changed since then is kept."""
-    from master_profile_facts import answer_rule_names
-    return save_answer_rules(dict.fromkeys(answer_rule_names(), True), only_missing=True)
+    from question_meaning import ANSWER_RULES
+    return save_answer_rules(dict.fromkeys((*ANSWER_RULES, "replace_old_resume"), True), only_missing=True)
 
 
 def _read_profile(path) -> dict:

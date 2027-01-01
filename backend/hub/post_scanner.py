@@ -455,7 +455,7 @@ def auto_apply(p: dict, leads: list, dry: bool, log=print) -> dict:
             dest["job_id"] = row["id"]
             ids.append(row["id"])
     if ids:
-        out["jobs"] = server.apply_to_jobs({"job_ids": ids[:10], "dry_run": dry})
+        out["jobs"] = server.apply_to_jobs({"job_ids": ids[:10], "dry_run": dry}, by_owner=False)
         log(f"[auto-apply] {len(ids)} post links -> {out['jobs'].get('run_id') or out['jobs'].get('error')}")
     recipients = list(dict.fromkeys(e.lower() for lead in leads for e in lead.get("emails", []) if EMAIL.fullmatch(e)))
     if recipients:

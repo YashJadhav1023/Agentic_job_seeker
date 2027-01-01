@@ -137,8 +137,8 @@ def test_ashby_title_mismatch_stays_unverified():
 
 def test_ashby_company_mismatch_stays_unverified():
     job = {"company": "Skydropx", "title": "Site Reliability Engineer", "location": "Pune, India"}
-    # Completely different board slug must not even be requested.
-    assert cr.verify_explicit_route(job, f"https://jobs.ashbyhq.com/othercorp/{UUID_1}", http=unexpected) == ""
+    # Completely different board slug: its public page may be read once, and a page that does not name the company proves nothing.
+    assert cr.verify_explicit_route(job, f"https://jobs.ashbyhq.com/othercorp/{UUID_1}", http=lambda *a, **k: Response(200)) == ""
     # Prefix-similar board slug without matching company in JSON must be refused.
     payload = {
         "apiVersion": "1",
@@ -265,4 +265,6 @@ def test_unsupported_hosts_remain_unverified(url):
     assert ats_preflight.endpoint(url) is None
     assert ats_preflight.check(url, unexpected) == {"state": "unknown"}
     job = {"company": "Acme", "title": "Engineer", "location": "Pune, India"}
-    assert cr.verify_explicit_route(job, url, http=unexpected) == ""
+    # A tenant code that is not the company's name may be proven by the page itself; a page that says nothing proves nothing.
+    http = (lambda *a, **k: Response(200)) if "oraclecloud" in url else unexpected
+    assert cr.verify_explicit_route(job, url, http=http) == ""

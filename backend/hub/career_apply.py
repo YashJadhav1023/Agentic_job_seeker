@@ -201,14 +201,15 @@ def run_batch(profile: dict, jobs: list, dry: bool, emit=print, pause=(6, 14), l
     retry = []  # indexes into results
     deferred = {}  # job id -> (job, Obscura result): reserved and not final until Chromium supersedes it
     batch_id = uuid.uuid4().hex
-    task_ids = {}
+    task_ids, began = {}, {}
+
+    import form_qa  # loaded here, so that the first job does not pay for it out of its own time limit
 
     def one(ctx, j, human):
         ctx.set_default_timeout(15000)
         ctx.set_default_navigation_timeout(45000)
         Fj = {**F, "cover_note": tailored_cover(F, j)}
         try:
-            import form_qa
             aliases = form_qa.greenhouse_company_aliases(j)
             Fj["qa"] = form_qa.answers(
                 company=j.get("company", ""), aliases=aliases,
@@ -256,7 +257,7 @@ def run_batch(profile: dict, jobs: list, dry: bool, emit=print, pause=(6, 14), l
             if not selected_apply.career_cap_available(profile, db, dry, exclude_task_id=tid):
                 return False
             if not tid:
-                now = core.now_iso()
+                now, began[j["id"]] = core.now_iso(), time.time()
                 task_ids[j["id"]] = db.execute(
                     "INSERT INTO application_tasks(batch_id,job_id,run_id,method,target_url,dry_run,state,previous_status,created_at,updated_at) "
                     "VALUES(?,?,?,'career',?,?,'running',?,?,?)",
@@ -274,6 +275,9 @@ def run_batch(profile: dict, jobs: list, dry: bool, emit=print, pause=(6, 14), l
             r.update(selected_apply.normalize_outcome(r, dry))
             selected_apply.stamp_answers(j, r, dry, profile)
             r.update(state=selected_apply.result_state(r), application_method="career", dry_run=dry)
+            if not dry:  # a job that stopped although he answered says what happened and what he can do
+                task = {"id": tid, "job_id": j["id"], "run_id": os.environ.get("JOBHUB_RUN_ID", "")}
+                selected_apply._say_what_is_next(r, j, task, r["state"], began.get(j["id"], time.time()), profile, _cfg(profile))
         if on_result is not None:
             on_result(j, r)
         elif tid:
@@ -285,6 +289,9 @@ def run_batch(profile: dict, jobs: list, dry: bool, emit=print, pause=(6, 14), l
                 if not dry:
                     db.execute("UPDATE jobs SET status=(SELECT previous_status FROM application_tasks WHERE id=?),updated_at=? "
                                "WHERE id=? AND status='queued'", (tid, core.now_iso(), j["id"]))
+            if r.get("stopped"):
+                import alerts
+                alerts.send(profile, **selected_apply.stop_alert(tid, j, r))
         emit("RESULT " + json.dumps(r))
 
     def settle_result(j, r):
@@ -368,9 +375,7 @@ def run_batch(profile: dict, jobs: list, dry: bool, emit=print, pause=(6, 14), l
                         r = {"job_id": j["id"], "submission_confirmed": False,
                              **selected_apply.timeout_outcome(j, limit, dry)}
                     except BaseException as exc:  # noqa: BLE001
-                        r = {"job_id": j["id"], "status": "error" if dry else "unconfirmed",
-                             "reason": f"Application interrupted ({type(exc).__name__})",
-                             "submission_confirmed": False}
+                        r = {"job_id": j["id"], "submission_confirmed": False, **selected_apply.broken_off(j, exc, dry)}
                         if not isinstance(exc, Exception):
                             deferred[j["id"]] = (j, r)  # the final sweep records it before the interrupt ends the batch
                             raise

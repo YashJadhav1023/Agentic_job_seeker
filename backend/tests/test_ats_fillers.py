@@ -114,7 +114,7 @@ WD_APP = r"""<title>Acme Careers</title><div id=app></div>
 <script>
 const WALL = __WALL__, SAVED = "__SAVED__";
 let view = 'start', step = 1;
-const hit = p => fetch('/__event/' + p);
+const hit = p => fetch('/__event/' + p, p === 'submitted' ? {method: 'POST'} : {});
 const $ = id => document.getElementById(id);
 const footer = (label, fn) => `<div data-automation-id=pageFooter style="position:relative;display:inline-block;margin:20px">
   <button data-automation-id=pageFooterNextButton>${label}</button>
@@ -312,7 +312,7 @@ def test_workday_account_wall_reuses_saved_account(browser, F, tmp_path, monkeyp
 GH_JOB = "https://job-boards.greenhouse.io/acme/jobs/123"
 COMBO_JS = r"""
 const $ = id => document.getElementById(id);
-const hit = p => fetch('/__event/' + p);
+const hit = p => fetch('/__event/' + p, p === 'submitted' ? {method: 'POST'} : {});
 function closeLists() { document.querySelectorAll('.pop').forEach(e => e.remove()); }
 document.addEventListener('keydown', e => { if (e.key === 'Escape') closeLists(); });
 function openCombo(inp, opts, onPick) {
@@ -405,7 +405,7 @@ LV_PAGE = r"""<title>Acme - DevOps Engineer</title><h2>DevOps Engineer</h2><div 
 </ul><button type=button id=btn-submit onclick="sub()">Submit application</button></form></div>
 <script>
 const $ = id => document.getElementById(id);
-const hit = p => fetch('/__event/' + p);
+const hit = p => fetch('/__event/' + p, p === 'submitted' ? {method: 'POST'} : {});
 function lv(inp) {
   const q = inp.value.toLowerCase();
   $('dr').innerHTML = ['Pune, Maharashtra, India', 'Punjab, India'].filter(c => q && c.toLowerCase().startsWith(q))
@@ -420,6 +420,7 @@ function sub() {
 }
 </script>"""
 
+TAKEN = "<script>fetch('/__event/taken', {method: 'POST'})</script>"  # the page that opens sends his stored application
 AB_JOB = "https://jobs.ashbyhq.com/acme/0f6c-uuid"
 AB_PAGE = r"""<title>DevOps Engineer @ Acme</title><h1>DevOps Engineer</h1><div id=app>
  <div class=_fieldEntry><label for=_systemfield_name>Name*</label><input id=_systemfield_name required></div>
@@ -513,7 +514,7 @@ def test_workday_same_page_manual_chooser_advances_without_reclick(browser, F, t
     pages[WD_JOB] = f"""<h2>DevOps Engineer</h2><p>Acme - Pune</p>
       <button onclick="fetch('/__event/entry');document.getElementById('manual').hidden=false">Apply</button>
       <button id=manual hidden onclick="location.href='{WD_JOB}/apply'">Apply Manually</button>"""
-    pages[WD_JOB + "/apply"] = "<h2>Thank you for applying</h2><p>Your application has been received.</p>"
+    pages[WD_JOB + "/apply"] = TAKEN + "<h2>Thank you for applying</h2><p>Your application has been received.</p>"
     res, events = run(browser, F, tmp_path, WD_JOB, pages, dry=False)
     assert events.count("entry") == 1
     assert res.get("submission_confirmed") is True, res
@@ -642,7 +643,7 @@ def test_workday_full_journey_reply_validation_and_single_submit(browser, F, tmp
     # then a single Submit on step 6.
     app_html = r"""<title>Acme Careers</title><div id=app></div>
 <script>
-const hit = p => fetch('/__event/' + p);
+const hit = p => fetch('/__event/' + p, p === 'submitted' ? {method: 'POST'} : {});
 const $ = id => document.getElementById(id);
 let step = 1, valFailed = false;
 const state = {m: '2', d: '', y: '', auth: 'Select One', sponsor: 'Select One', file: ''};
@@ -892,9 +893,17 @@ def test_workday_apply_that_opens_no_form_is_needs_review_not_unconfirmed(browse
     assert res["submission_attempted"] is False and res["status"] == "no_form", res
 
 
-def test_workday_apply_that_shows_a_confirmation_is_applied(browser, F, tmp_path):
+def test_workday_apply_that_only_shows_a_confirmation_is_not_sure(browser, F, tmp_path):
+    """Reading a page is no application: without a request the site took, its thanks may be about anything."""
     pages = {WD_JOB: WD_JOB_PAGE,
              WD_JOB + "/apply": "<title>Acme Careers</title><h2>Thank you for applying</h2><p>Your application has been received.</p>"}
+    res, _ = run(browser, F, tmp_path, WD_JOB, pages, dry=False)
+    assert res["status"] == "unconfirmed" and not res["submission_confirmed"], res
+
+
+def test_workday_apply_that_sends_and_shows_a_confirmation_is_applied(browser, F, tmp_path):
+    pages = {WD_JOB: WD_JOB_PAGE,
+             WD_JOB + "/apply": TAKEN + "<title>Acme Careers</title><h2>Thank you for applying</h2><p>Your application has been received.</p>"}
     res, events = run(browser, F, tmp_path, WD_JOB, pages, dry=False)
     assert res["status"] == "applied" and res["submission_confirmed"] is True and res["submission_attempted"] is True, res
 

@@ -35,7 +35,7 @@ VERIFY = """<!doctype html><title>Verify</title><h1>Verify your email</h1><p>Ent
 <button onclick="sessionStorage.setItem('code', code.value); location.href='/done.html'">Verify</button>"""
 DONE = "<!doctype html><title>Ready</title><h1>Your account is ready</h1><a href='/apply.html'>Apply now</a>"
 APPLY = """<!doctype html><title>Apply - DevOps Engineer</title><h1>DevOps Engineer</h1>
-<form onsubmit="event.preventDefault(); document.body.innerHTML='<h1>Thank you for applying</h1>';">
+<form onsubmit="event.preventDefault(); fetch('/applications', {method:'POST'}); document.body.innerHTML='<h1>Thank you for applying</h1>';">
  <label for=a1>First name *</label><input id=a1 name=first_name required>
  <label for=a2>Last name *</label><input id=a2 name=last_name required>
  <label for=a3>Email *</label><input id=a3 type=email name=email required>
@@ -110,6 +110,9 @@ def site(tmp_path):
             pass
 
         def do_POST(self):
+            if self.path == "/applications":  # the finished application, not the account
+                self.send_response(200)
+                return self.end_headers()
             posts.append(self.path)
             self.send_response(405)
             self.end_headers()

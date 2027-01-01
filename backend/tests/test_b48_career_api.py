@@ -293,7 +293,7 @@ def test_auto_apply_explains_skipped_search_results(freehire, monkeypatch):
     record()
     monkeypatch.setattr(core, "load_profile", lambda: profile)
     monkeypatch.setattr(autopilot, "score_new", lambda *_: {})
-    monkeypatch.setattr(server, "apply_to_jobs", lambda *_: pytest.fail("no eligible jobs"))
+    monkeypatch.setattr(server, "apply_to_jobs", lambda *_, **k: pytest.fail("no eligible jobs"))
     monkeypatch.setenv("JOBHUB_RUN_ID", "skipped-search")
     monkeypatch.setattr(globalsearch, "collect", lambda *args, **kwargs: [WRAPPER])
     result = globalsearch.run({"auto_apply": True}, search=lambda _: {})
@@ -572,7 +572,7 @@ def test_globalsearch_mixed_never_passes_career_to_jobspy_and_guards_auto_apply(
 
     monkeypatch.setattr(cd, "discover", fake_discover)
     monkeypatch.setattr(autopilot, "score_new", fake_score)
-    monkeypatch.setattr(server, "apply_to_jobs", lambda a: applied_calls.append(a) or {"run_id": "apply-1", "note": "dry"})
+    monkeypatch.setattr(server, "apply_to_jobs", lambda a, **k: applied_calls.append(a) or {"run_id": "apply-1", "note": "dry"})
     monkeypatch.setenv("JOBHUB_RUN_ID", "gs-mixed-auto")
 
     summary = globalsearch.run(
@@ -643,7 +643,7 @@ def test_globalsearch_auto_apply_uses_db_company_site_without_changing_shape(mon
 
     monkeypatch.setattr(cd, "discover", fake_discover)
     monkeypatch.setattr(autopilot, "score_new", fake_score)
-    monkeypatch.setattr(server, "apply_to_jobs", lambda a: applied.append(a) or {"run_id": "apply-2", "note": "dry"})
+    monkeypatch.setattr(server, "apply_to_jobs", lambda a, **k: applied.append(a) or {"run_id": "apply-2", "note": "dry"})
     monkeypatch.setenv("JOBHUB_RUN_ID", "gs-company-site")
 
     globalsearch.run(

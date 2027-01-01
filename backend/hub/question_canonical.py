@@ -16,7 +16,7 @@ import re
 import time
 import unicodedata
 from dataclasses import dataclass, replace
-from functools import lru_cache
+from functools import lru_cache, wraps
 
 import core
 import question_canonical_data as data
@@ -80,6 +80,22 @@ _PLACEHOLDER_RX = re.compile(r"(?:type here|no selection|select(?: an option| on
                              r"add new \w+|your answer|n/?a)[ .…]*", re.I)
 
 
+# "E-MailPflichtfeld", "Prénom (obligatoire)", "Código postal Campo obligatorio": the mark of a box, no part of its question.
+_MARK_FIELD = r"pflichtfeld|pflichtangabe|champ (?:obligatoire|requis)|campo (?:ob[lr]igat[oó]ri[oa]|requerido|obbligatorio|richiesto)|verplicht veld|pole (?:wymagane|obowi[aą]zkowe)"
+_MARK_WORD = r"erforderlich|obligatorisch|freiwillig|obligatoire|requis|facultatif|ob[lr]igat[oó]ri[oa]|requerido|opcional|obbligatorio|facoltativo|verplicht|optioneel|wymagane|opcjonalne"
+_MARK_AFTER_RX = re.compile(rf"(?P<rest>.*?[^\W\d_?.!)]\)?[?]?)(?P<gap>[\s\-\u2013:]*)(?P<open>[(\[]?)(?P<mark>{_MARK_FIELD}|{_MARK_WORD})[)\]]?[\s.:]*", re.I)
+
+
+def _without_mark(text: str) -> str:
+    """The label without the word for "required" in the language of the form. The adjective alone can be what is asked ("Visum
+    erforderlich"), so beside it the label must be one the tables know, or the word must be glued on or stand in brackets."""
+    m = _MARK_AFTER_RX.fullmatch(text)
+    if not m:
+        return text
+    sure = re.fullmatch(_MARK_FIELD, m["mark"], re.I) or m["open"] or not m["gap"] and m["mark"][0].isupper()
+    return m["rest"].rstrip() if sure or local_english(m["rest"]) and detect_language(m["rest"]) != "en" else text
+
+
 def _clean(text) -> str:
     text = html.unescape(str(text or ""))
     text = unicodedata.normalize("NFKC", _repair_encoding(text))
@@ -88,7 +104,7 @@ def _clean(text) -> str:
     text = re.sub(r"([!?.,;:])\1{1,}", r"\1", text.replace("…", " "))
     text = re.sub(r"[*✱•]+", " ", text)
     text = re.sub(r"([?!;:)])(?=[^\W\d_])", r"\1 ", text)
-    return re.sub(r"\s+", " ", re.sub(r"\s+([?!,;:])", r"\1", text)).strip(" :,;-–")
+    return _without_mark(re.sub(r"\s+", " ", re.sub(r"\s+([?!,;:])", r"\1", text)).strip(" :,;-–"))
 
 
 @lru_cache(maxsize=8192)
@@ -132,14 +148,16 @@ def _load_countries():
 
 
 _LANGUAGE_WORDS = {n.casefold() for n in data.LANGUAGE_NAMES} | set(
-    "tamil telugu kannada malayalam bengali punjabi urdu gujarati arabic chinese mandarin japanese korean russian turkish".split())
+    "tamil telugu kannada malayalam bengali punjabi urdu gujarati arabic chinese mandarin japanese korean russian turkish assamese odia nepali sinhala persian farsi hebrew "
+    "yoruba igbo hausa swahili amharic zulu afrikaans somali tagalog filipino cebuano indonesian malay vietnamese thai burmese khmer cantonese greek czech slovak hungarian "
+    "romanian bulgarian croatian serbian bosnian slovenian ukrainian belarusian lithuanian latvian estonian finnish swedish norwegian danish icelandic irish welsh catalan basque albanian macedonian georgian armenian".split())
 _PLACE_WORDS = set("bangalore bengaluru mumbai pune delhi hyderabad chennai kolkata noida gurgaon gurugram ahmedabad kochi london "
                    "berlin paris dublin amsterdam dubai singapore toronto".split())
 _KEYS = {c: set(n) for c, n in {
     "q": "wa", "w": "qeas", "e": "wrsd", "r": "etdf", "t": "ryfg", "y": "tugh", "u": "yihj", "i": "uojk", "o": "ipkl", "p": "ol",
     "a": "qwsz", "s": "awedxz", "d": "serfcx", "f": "drtgvc", "g": "ftyhbv", "h": "gyujnb", "j": "huikmn", "k": "jiolm", "l": "kop",
     "z": "asx", "x": "zsdc", "c": "xdfv", "v": "cfgb", "b": "vghn", "n": "bhjm", "m": "njk"}.items()}
-_SOUNDS = {frozenset(p) for p in ("ck", "cs", "sz", "iy", "vw", "td", "gj", "kq")}
+_SOUNDS = {frozenset(p) for p in ("ck", "cs", "sz", "iy", "vw", "td", "gj", "kq", "pb")}
 
 
 def _swap_ok(a: str, b: str) -> bool:
@@ -330,6 +348,13 @@ def _spelled_acronym(label: str) -> str:
     return f"{m[1]}{m[3]}{m[4]}" if m and len(words) > 1 and "".join(w[0] for w in words).upper() == m[2] and m[2].casefold() not in data.SKILLS and m[2].casefold() not in ALIASES else label
 
 
+def _short_form_dropped(label: str) -> str:
+    """'a chartered professional accountant (CPA)' -> without the letters in brackets, which only repeat the words before them."""
+    m = re.fullmatch(r"(.*\w)\s*\(([A-Z]{2,6})\)(\W*)", label)
+    words = _words(m[1])[-len(m[2]):] if m else []
+    return m[1] + m[3] if m and len(words) == len(m[2]) and "".join(w[0] for w in words).upper() == m[2] else label
+
+
 def _case_like(word: str, source: str) -> str:
     if len(source) > 1 and source.isupper() and word.isalpha():
         return word.upper()
@@ -485,6 +510,8 @@ def _polarity_kept(source: str, english: str, language: str) -> bool | None:
         said = negated(source, language)
         return None if said is None else said == negated(english)
     rx, folded = _marker(foreign[language]), _fold(source)
+    if language in data.NON_NOUN:
+        folded = _marker(data.NON_NOUN[language]).sub(" ", folded)
     there = bool(negated(rx.sub(" ", folded), language)), bool(rx.search(folded))
     turned = negated(english_rx.sub(" ", english))
     if turned is None:
@@ -560,7 +587,8 @@ def _apart(text: str) -> str:
 
 def _named_skills(text: str, language: str = "en") -> set:
     if language != "en":
-        words = [_uninflected(w.strip(".'\""), language) for w in re.split(r"[\s,;:()?!/]+", _fold(_apart(text)))]
+        small = data.FUNCTION_WORDS.get(language, "").split()  # Hinglish "paas" is "with" and no kind of cloud
+        words = [_uninflected(w.strip(".'\""), language) for w in re.split(r"[\s,;:()?!/]+", _fold(_apart(text))) if w not in small]
         return _named_skills(" ".join(words))
     return {ALIASES.get(w, w) for w in re.split(r"[\s,;:()?!/]+", _fold(text)) for w in [w.strip(".'\"")] if w in data.SKILLS and w not in _COMMON_SKILLS and w not in data.WORDS}
 
@@ -595,11 +623,13 @@ def conflicts(source: str, english: str, language: str, company: str = "") -> li
         out.append("currency differs")
     folded, low = _fold(source), english.casefold()
     if language in data.UNITS:
-        units = {data.UNITS[language][w] for w in _words(folded) if w in data.UNITS[language]}
-        if units != {m[1].lower() for m in _EN_UNIT_RX.finditer(english)}:
-            out.append("time units differ")
         def without(table, said):  # a hyphen joins the words of one expression too: "accepteriez-vous"
             return _marker(table[language].replace(" ", "[ -]")).sub(" ", said) if language in table else said
+        weekday = r"\b(?:week|working|business) ?days?\b"
+        timed, english_timed = (without(data.WEEKDAY, folded), re.sub(weekday, " ", low)) if re.search(weekday, low) else (folded, low)
+        units = {data.UNITS[language][w] for w in _words(timed) if w in data.UNITS[language]}
+        if units != {m[1].lower() for m in _EN_UNIT_RX.finditer(english_timed)}:
+            out.append("time units differ")
         plain = without(data.FIXED, folded)
         for name, (en, foreign) in data.FACTS.items():
             said = folded if name == "notice" else plain  # FIXED holds "aviso previo"
@@ -607,7 +637,14 @@ def conflicts(source: str, english: str, language: str, company: str = "") -> li
                 said = without(data.ALREADY, said)
             if name == "at most" and re.search(r"\bhighest\b", low):  # "hochster Abschluss" is a degree and no limit
                 said = re.sub(r"\b(?:hochst|maxim|massim|najwyz)\w*", " ", said)
+            if name == "expected" and re.search(r"\bwant to\b", low):
+                said = without(data.WANTING, said)
             if name == "consent":
+                low = re.sub(r"\bnon-?compete (?:agreement|clause)\b", "non-compete", low)
+                if re.search(taking := r"\b((?:would|could|do|will) you) accept (?=an? (?:[\w-]+ ){0,3}(?:contract|position|job|role|shift|salary)\b)", low):
+                    low, said = re.sub(taking, r"\1 take ", low), without(data.ACCEPTING, without(data.WILLING, said))
+                if re.search(willing := r"\b((?:willing|open|ready|prepared|able) to) accept\b", low):
+                    low, said = re.sub(willing, r"\1", low), without(data.ACCEPTING, said)
                 if re.search(r"\bauthori[sz](?:ed|ation)\b", low):
                     said = without(data.AUTHORIZED, said)
                 if re.search(r"\b(?:willing|open|ready|prepared) to\b", low):
@@ -624,7 +661,12 @@ def conflicts(source: str, english: str, language: str, company: str = "") -> li
             if re.search(rf"(?:{wrong})\b" if wrong[0] == "^" else rf"\b(?:{wrong})\b", low) and _marker(foreign_word).search(folded):
                 out.append(f"false friend: {foreign_word}")
     party = {w for w in _words(_fold(company)) if len(w) > 2}
-    if party & set(_words(folded)) != party & set(_words(_fold(english))):
+    apart = (party & set(_words(folded))) ^ (party & set(_words(_fold(english))))
+    # "en paie" asked by "Chartreuse Paie": an ordinary word written small, whose meaning the translation shows.
+    there = {_root(w) for w in re.findall(r"[a-z]+", low)}
+    small = {_fold(t) for t in re.findall(r"[^\W\d_]+", source) if t[:1].islower()}
+    apart -= {w for w in apart & small if language in data.LANGUAGES and (_glosses(language).get(w) or set()) & there}
+    if apart:
         out.append("company differs")
     known = _vocabulary().known
     for w in re.findall(r"(?<=[a-z,] )[A-Z][\w-]+", english):  # a name that is not in the source was invented
@@ -634,11 +676,12 @@ def conflicts(source: str, english: str, language: str, company: str = "") -> li
 
 
 _CATEGORIES = (
-    ("consent", re.compile(r"\b(?:agree\w*|consent\w*|acknowledg\w*|privacy|gdpr|data protection|terms (?:and conditions|of (?:use|service))|newsletter|talent (?:pool|community)|"
+    ("consent", re.compile(r"\b(?:(?<!compete )(?<!solicitation )(?<!disclosure )(?<!confidentiality )(?<!employment )agree\w*|consent\w*|acknowledg\w*|privacy|gdpr|data protection|terms (?:and conditions|of (?:use|service))|newsletter|talent (?:pool|community)|"
                            r"marketing (?:e-?mails?|communications?|messages?|purposes?)|(?:i|we) (?:hereby )?(?:accept|confirm|declare|certify|authori[sz]e|understand)|"
                            r"do you (?:accept|authori[sz]e)|process(?:ing)? (?:of )?my (?:personal )?data)\b", re.I)),
     ("legal", re.compile(r"\b(?:authori[sz]ed to work|(?:right|eligible|permitted|allowed) to work|work(?:ing)? (?:permit|visa|authori[sz]ation)|visas?|sponsor\w*|citizen\w*|"
-                         r"security clearance|non-?compete|export (?:control|rule))\b", re.I)),
+                         r"security clearance|export (?:control|rule))\b", re.I)),
+    ("agreement", re.compile(r"\bnon-?compete\b", re.I)),  # his own decision; the translation is checked word by word like every other
     ("protected", re.compile(r"\b(?:gender|sex|sexual|race|ethnic\w*|religio\w*|caste|marital|disab\w*|veteran|pronouns?|date of birth|birth ?date|how old|nationality|pregnan\w*|"
                              r"health|medical|criminal|convict\w*|trade union)\b", re.I)),
 )
@@ -1082,6 +1125,8 @@ def detect_language(text: str) -> str:
     folded = [_fold(w) for w in _words(text) if not w.isdigit()]
     if not folded:
         return "und"
+    if re.search(r"\w-(?:vous|tu|t-(?:il|elle|on))\b", text, re.I):  # "Maîtrisez-vous Excel ?": only French turns verb and person around so
+        return "fr"
     share = _english_share(text, vocabulary)
     scores = {}
     for language, words in data.FUNCTION_WORDS.items():
@@ -1194,6 +1239,19 @@ _READY: set[str] = set()
 
 
 TRANSLATED = [0]  # how many translations this process has added: a reading made before may be better now
+
+
+def cached_reading(maxsize: int):
+    """lru_cache for a function that reads questions: what was read before a new translation came is not used after it."""
+    def around(read):
+        held = lru_cache(maxsize=maxsize)(lambda _translated, *a, **k: read(*a, **k))
+
+        @wraps(read)
+        def reader(*a, **k):
+            return held(TRANSLATED[0], *a, **k)
+        reader.cache_clear, reader.cache_info = held.cache_clear, held.cache_info
+        return reader
+    return around
 
 
 def _store():
@@ -1462,7 +1520,7 @@ def canonical(question: str, options=(), context: dict | None = None) -> Canonic
     if kind == "consent" and (first.language != "en" or respelled) and confidence >= AUTO_USE:
         confidence = 0.5  # consent is given to a text; another text, also a translation of it, needs its own answer
         reasons.append("consent is never carried over from a different text")
-    if kind and any(r.source == "translation" for r in results) and confidence >= AUTO_USE:
+    if kind and kind != "agreement" and any(r.source == "translation" for r in results) and confidence >= AUTO_USE:
         confidence = 0.6
         reasons.append(f"a machine translation of a {kind} question is not used for an answer")
     language = first.language
@@ -1473,7 +1531,7 @@ def canonical(question: str, options=(), context: dict | None = None) -> Canonic
 @lru_cache(maxsize=8192)
 def _segment(text: str, hint: str, company: str, vocabulary: _Vocabulary) -> Canonical:
     """One label or question from local rules only."""
-    label = _spelled_acronym(_clean(text))
+    label = _short_form_dropped(_spelled_acronym(_clean(text)))
     base = Canonical(label, text, "en")
     if not re.search(r"[^\W\d_]", label):
         return base

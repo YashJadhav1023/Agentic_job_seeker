@@ -7,7 +7,7 @@ import math
 import re
 
 from master_profile_facts import (
-    GENERATED_HEADINGS, _DRAFT_SENTENCE, _lines, parse_master_facts, parse_work_authorization,
+    GENERATED_HEADINGS, _DRAFT_SENTENCE, _LISTS, _headed_lines, _join, parse_master_facts, parse_work_authorization,
 )
 from screening_answers import month_skill, number, skill_key, skill_question
 
@@ -143,6 +143,51 @@ def manual_part(text):
     rebuilt = {*GENERATED_HEADINGS, RESUME_HEADING, SAVED_HEADING, RULES_HEADING}
     parts = [("\n".join([h, *lines]) if h else "\n".join(lines)) for h, lines in _sections(text) if h not in rebuilt]
     return "\n".join(p for p in parts if p.strip()).strip()
+
+
+def _plain(line):
+    return re.sub(r"\W+", " ", str(line).casefold()).strip()
+
+
+def _own_in_rebuilt(text, heading, rebuilt):
+    """Lines he wrote under a heading this module rebuilds: everything the rebuilt lines do not replace."""
+    labels = {_plain(line.split(":")[0]) for line in rebuilt}
+    out = []
+    for line in _section(text, heading):
+        fields, years = parse_master_facts(f"{heading}\n{line}")
+        if not (years or fields.keys() & (_LABELS.keys() | _PROTECTED_CONTACT_FIELDS) or _plain(line.split(":")[0]) in labels or _DRAFT_SENTENCE.fullmatch(line)):
+            out.append(line)
+    return out
+
+
+def _with_own_sections(result, existing, base):
+    """The draft with every section and line of his own text that it lost. A model may add to it, never take away from it."""
+    sections = [(h, [x for x in lines]) for h, lines in _sections(result)]
+    there = {_plain(line) for _, lines in sections for line in lines}
+    words, numbers = set(_words(result)), _numbers(result)
+    for heading, lines in _sections(manual_part(existing)):
+        if not heading:
+            continue  # loose lines: _uncovered_details
+        lost = []
+        for raw in lines:
+            line = raw.strip()
+            fields, years = parse_master_facts(f"{heading}\n{line}")
+            stale = any(base.get(k) not in (None, "") for k in fields.keys() & _PROTECTED_CONTACT_FIELDS)
+            if not line or _plain(line) in there or years or stale or fields.keys() & _LABELS.keys():
+                continue  # there already, or shown with the verified facts
+            if not re.match(r"[-*\s]*[^:.]{2,60}:\s", line) and _covered(line, words, numbers):
+                continue  # the same said in other words
+            lost.append(line)
+        if not lost:
+            continue
+        home = next((body for h, body in sections if h.casefold() == heading.casefold()), None)
+        if home is None:
+            sections.append((heading, lost))
+        else:
+            while home and not home[-1].strip():
+                home.pop()
+            home += lost
+    return "\n".join("\n".join([h, *lines] if h else lines) for h, lines in sections).strip()
 
 
 def reusable_answers(limit=60):
@@ -286,12 +331,13 @@ def reconcile(draft, profile, existing, brief, resume, additions, saved=()):
     # Generated lines in the old prompt are a snapshot: they fill gaps but never conflict with a newer profile value.
     notes, snapshot = [], []
     for heading, lines in _sections(existing):
+        (snapshot if heading in GENERATED_HEADINGS else notes).append(heading)
         for line in lines:
             (snapshot if heading in GENERATED_HEADINGS or _DRAFT_SENTENCE.fullmatch(line) else notes).append(line)
     for text, is_resume, is_snapshot in (("\n".join(notes), False, False), (brief, False, False),
                                          (resume, True, False), ("\n".join(snapshot), False, True)):
-        for line in _lines(text):
-            fields, years = parse_master_facts(line)
+        for heading, line in _headed_lines(text):
+            fields, years = parse_master_facts(f"{heading}\n{line}")
             for name, duration in years.items():
                 if not (is_snapshot and name in recorded):
                     record(name, duration)
@@ -301,7 +347,7 @@ def reconcile(draft, profile, existing, brief, resume, additions, saved=()):
                 if is_snapshot:
                     explicit.setdefault(key, value)
                 elif not is_resume:
-                    explicit[key] = value
+                    explicit[key] = _join(key, explicit.get(key), value) if key in _LISTS else value
                 elif key in {"degree", "university", "grad_year", "degree_level", "branch",
                              "name", "linkedin", "github", "portfolio"}:
                     historical[key] = value if historical.get(key, value) == value else None
@@ -325,15 +371,17 @@ def reconcile(draft, profile, existing, brief, resume, additions, saved=()):
     source_numbers = _numbers(sources) | {_NUMBER_WORDS[w] for w in source_words & _NUMBER_WORDS.keys()}
     removed = 0
     prose = []
+    heading = ""
     for raw in manual_part(draft["master_prompt"]).splitlines():
         line = raw.strip()
+        heading = line if line.startswith("#") else heading
         if re.match(r"^(?:[-*] )?\[missing\b|^## (?:Verified profile facts|Verified skill durations)$", line, re.I):
             continue
         if re.match(r"^(?:[-*] )?(?:(?:phone |telephone )?device type|phone type|referral source|"
                     r"how did you (?:hear|find)[^:]*|previously employed here|which application source[^:]*)"
                     r"\s*[:?]", line.replace("**", ""), re.I):
             continue
-        fields, years = parse_master_facts(line)
+        fields, years = parse_master_facts(f"{heading}\n{line}")
         segments = [seg.strip() for seg in re.split(r"[;|]", line) if seg.strip()]
         if (len(segments) >= 2
                 and any(parse_master_facts(seg)[0].keys() & _PROTECTED_CONTACT_FIELDS for seg in segments)):
@@ -381,10 +429,13 @@ def reconcile(draft, profile, existing, brief, resume, additions, saved=()):
                 countries[f"{label} {str(country).strip()}"] = answer
 
     lines = []
-    if countries:
-        lines += [WORK_HEADING, *(f"- {k}: {v}" for k, v in countries.items())]
-    if verified:
-        lines += ["## Verified profile facts", *("- " + v for v in verified.values())]
+
+    def section(heading, rebuilt):
+        body = [*(f"- {x}" for x in rebuilt), *_own_in_rebuilt(existing, heading, rebuilt)]
+        if body:
+            lines.extend([heading, *body])
+    section(WORK_HEADING, [f"{k}: {v}" for k, v in countries.items()])
+    section("## Verified profile facts", list(verified.values()))
     durations = []
     for skill, values in sorted(recorded.items()):
         if len(values) != 1:
@@ -396,14 +447,15 @@ def reconcile(draft, profile, existing, brief, resume, additions, saved=()):
         line = f"{skill}: {_duration(n)}"
         _, parsed = parse_master_facts(line)
         if parsed.get(skill) == n:
-            durations.append("- " + line)
+            durations.append(line)
         else:
             missing.append(f"Review the experience duration for {skill}.")
-    if durations:
-        lines += ["## Verified skill durations", *durations]
-    result = "\n".join(prose).strip()
+    section("## Verified skill durations", durations)
+    result = _with_own_sections("\n".join(prose).strip(), existing, base)
     rules = _section(existing, RULES_HEADING) or ["- " + rule for rule in ANSWER_RULES]
     tail = "\n".join([*lines, RULES_HEADING, *rules])
+    if len(result) + len(tail) + 10 > MAX_DRAFT_CHARS:  # his own text comes before what a model added to it
+        result = _with_own_sections("", existing, base)
     extra = _uncovered_details(result, profile, existing, brief, resume, additions, saved,
                                MAX_DRAFT_CHARS - len(result) - len(tail) - 10)
     result = "\n\n".join(p for p in (result, extra, tail) if p)

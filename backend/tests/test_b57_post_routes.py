@@ -61,7 +61,7 @@ def test_post_results_follow_each_accepted_lane_and_preserve_skips(monkeypatch):
     with core.db() as db:
         db.execute("INSERT INTO jobs(url,status,reason) VALUES(?,'skip','owner skip')", (links[-1],))
 
-    def enqueue(args):
+    def enqueue(args, **kwargs):
         ids = args["job_ids"]
         assert len(ids) == 4
         return {"run_id": "one", "run_ids": ["one", "two", "three"],

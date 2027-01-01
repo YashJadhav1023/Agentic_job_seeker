@@ -5,10 +5,46 @@ import page_reader_js
 
 _SURFACE_HELPERS = page_reader_js.SEEN + page_reader_js.SURFACE   # one meaning of "visible" and one root for every script
 
+# A password box that shows its text ("New password", type=text) is turned into a password box, as its own eye button would do.
+# From then on every reader takes it for what it is: filled from the account store, covered in pictures, never put to the owner.
+HIDE_PASSWORDS_JS = r"""
+  for (const e of document.querySelectorAll('input:not([type]),input[type=text]')) {
+    const by = (e.getAttribute('aria-labelledby') || '').split(/\s+/).map(i => (i && document.getElementById(i)?.innerText) || '').join(' ').trim();
+    const says = [e.labels?.[0]?.innerText, by, e.getAttribute('aria-label'), e.placeholder].map(s => (s || '').replace(/[*\u2731:]|\(?\brequired\b\)?/gi, ' ').replace(/\s+/g, ' ').trim()).find(Boolean) || '';
+    if (/^(?:new|current)-password$/.test(e.autocomplete || '')
+        || /^(?:(?:your|my|a|the|new|old|current|create|choose|set|enter|confirm|re-?enter|re-?type|repeat|verify|neues|ihr|nouveau|votre|confirmer|nueva|confirmar|nova|nuova|conferma|nieuw|bevestig|nowe|nytt|bekr[\u00e4e]fta) )*(?:pass ?word|passwort|kennwort|mot de passe|contrase[\u00f1n]a|senha|wachtwoord|has[\u0142l]o|l[\u00f6o]senord|adgangskode|passord|parola)(?: (?:again|confirmation|best[\u00e4a]tigen|wiederholen|herhalen))?$/i.test(says))
+      e.type = 'password';
+  }
+"""
+
+
+def _hiding(script: str) -> str:
+    head, body = script.split("{", 1)
+    return head + "{" + HIDE_PASSWORDS_JS + body
+
+
 # ---------------------------------------------------------------- page-side scripts
 # The fields of the page as the filler takes them: what page_reader_js.READER_JS returns, without the controls nobody
 # can answer yet (unknown, waiting, read-only, traps).
-COLLECT_JS = page_reader_js.script(False, "offered.map(c => c.d)")
+# A list drawn over the page's own <select> without any role (Chosen, nice-select and the like): nobody can read or operate
+# the drawing, but the select behind it is what the form sends. It is shown, so that it is read and answered like any other;
+# "chosen:updated" (CHOSEN_EVENT) makes the drawing show the choice. A select hidden without a drawing stays hidden.
+CHOSEN_EVENT = "chosen:updated"
+UNFOLD_JS = r"""(doc => {
+  const view = doc.defaultView, css = e => view.getComputedStyle(e), box = e => e.getBoundingClientRect();
+  const seen = e => e.getClientRects().length > 0 && css(e).visibility !== 'hidden' && box(e).width > 4 && box(e).height > 4;
+  const say = e => (e.innerText || '').replace(/\s+/g, ' ').trim();
+  for (const s of doc.querySelectorAll('select')) {
+    const n = s.nextElementSibling;
+    if (!n || s.disabled || s.options.length < 2 || seen(s) || !/^(?:DIV|SPAN)$/.test(n.tagName) || !seen(n) || s.parentElement.closest('[hidden],[aria-hidden=true],[inert]')) continue;
+    if (n.matches('[role],[aria-haspopup]') || n.querySelector('[role],[aria-haspopup],[aria-expanded],button,select,textarea') || [...n.querySelectorAll('input')].some(seen)) continue;
+    const cls = typeof n.className === 'string' ? n.className : '', now = s.selectedOptions[0];
+    if (!/chosen|select|dropdown|combo/i.test(cls) || !(/chosen/i.test(cls) || now && say(n).startsWith(now.text.replace(/\s+/g, ' ').trim()))) continue;
+    s.removeAttribute('hidden'); s.removeAttribute('aria-hidden'); if (s.tabIndex < 0) s.tabIndex = 0;
+    for (const [k, v] of Object.entries({display: 'inline-block', visibility: 'visible', position: 'static', width: 'auto', height: 'auto', clip: 'auto', 'clip-path': 'none', opacity: '1'})) s.style.setProperty(k, v, 'important');
+  }
+})"""
+COLLECT_JS = "() => { try { " + UNFOLD_JS + "(document); } catch (_) {}\n return (" + _hiding(page_reader_js.script(False, "offered.map(c => c.d)")) + ")(); }"
 
 # Visible prose for salary currency checks: walks live visible text nodes, skips <select>/<option>/listbox/
 # script/style/noscript/hidden subtrees, and appends only the SELECTED option of visible currency selects.
@@ -56,6 +92,7 @@ SALARY_CONTEXT_JS = r"""() => {
 # cookie dialog. Field-level validation uses the shared root in FIELD_ERRORS_JS.
 BLOCKERS_JS = r"""
 () => {
+""" + HIDE_PASSWORDS_JS + r"""
   const vis = el => !!(el.offsetWidth || el.offsetHeight || el.getClientRects().length)
       && !el.closest('[hidden],[aria-hidden=true],[inert]') && getComputedStyle(el).visibility !== 'hidden';
   const big = el => { const r = el.getBoundingClientRect(); return r.width > 60 && r.height > 40; };
@@ -128,7 +165,7 @@ BUTTONS_JS = r"""() => {
   }
   // Tier 2b: clickable div/span/anchor controls without button semantics. Only short action wording counts, and
   // never a wrapper around a real control.
-  const action = /\b(?:apply|submit|send|next|continue|proceed|finish|complete)\b|bewerb|absenden|einreichen|weiter|postul|envoyer|soumettre|suivant|enviar|solicit|candidat|aplic|siguiente|seguinte|próximo|invia|avanti|sollicit|verstu|verzend|volgende|ansök|skicka|ansøg|søk|aplikuj|wyślij|応募|送信|次へ|申请|提交|지원|제출/i;
+  const action = /\b(?:apply|submit|send|next|continue|proceed|finish|complete)\b|bewerb|bewirb|absenden|einreichen|weiter|postul|postúl|inscr[ií]b|inscreva|envoyer|soumettre|suivant|enviar|solicit|candidat|aplic|siguiente|seguinte|próximo|invia|avanti|sollicit|verstu|verzend|volgende|ansök|skicka|ansøg|søk|søg|\bhae\b|aplikuj|wyślij|başvur|jelentkez|přihlásit|odpovědět|आवेदन|応募|送信|次へ|申请|提交|지원|제출/i;
   const softEls = new Set();
   for (const el of queryDeep(root, '[onclick],[tabindex],[class*=btn i],[class*=button i],a:not([href])')) {
     if (seenEls.has(el) || !/^(?:DIV|SPAN|A|LI)$/.test(el.tagName) || el.closest(btnSel) || el.querySelector(btnSel + ',input,select,textarea')) continue;
@@ -177,7 +214,7 @@ BUTTONS_JS = r"""() => {
   for (const el of candidates) {
     // Phenom renders steps (including Review) as clickable carousel items.
     // They jump between steps and are not the form's Next/Submit action.
-    if (el.matches('li.slick-slide[role=button], [role=progressbar] [role=button]') || inChat(el)) continue;
+    if (el.matches('li.slick-slide[role=button], [role=progressbar] [role=button]') || inChat(el) || inNews(el)) continue;
     const cookie = el.matches(cookieNamed) || inCookie(el);
     const inPageChrome = siteChrome(el);
     const inFormChrome = !!(inPageChrome && inPageChrome.closest('form'));
@@ -199,7 +236,7 @@ BUTTONS_JS = r"""() => {
       .map(id => txt(document.getElementById(id))).join(' ') || el.getAttribute('title') || shadowCtrl?.getAttribute('aria-label')
       || el.getAttribute('alt') || el.querySelector('img[alt]')?.getAttribute('alt') || el.querySelector('svg title')?.textContent || '').trim().slice(0,250);
     // The browser itself labels a submit input that has no value attribute.
-    const t = ((el.innerText || (el.type === 'image' ? '' : el.value) || (isShadow ? el.textContent : '') || aria
+    const t = ((el.innerText || (el.type === 'image' ? '' : el.value) || (isShadow ? el.textContent.trim() || txt(shadowCtrl) : '') || aria
       || (el.tagName === 'INPUT' && el.type === 'submit' ? 'Submit' : '')) + '').replace(/\s+/g, ' ').trim();
     if (!t || t.length > 250) continue;
     el.setAttribute('data-ajsb', 'b' + (++n));
@@ -228,6 +265,9 @@ BUTTONS_JS = r"""() => {
       form_key: formOf(el) ? [...document.forms].indexOf(formOf(el)) : -1, form_action: el.getAttribute('formaction') || '',
       form_fields: formOf(el) ? [...formOf(el).querySelectorAll(typed)].filter(vis).length : 0,
       owns_fields: !!formOf(el)?.querySelector('[data-ajs]'), beside: oneOwner && !formOf(el),
+      // The one button of the form with the fields that says of itself that it submits.
+      only_submit: el.getAttribute('type') === 'submit' && !!formOf(el)?.querySelector('[data-ajs]')
+        && [...formOf(el).elements].filter(x => x.getAttribute('type') === 'submit' && vis(x)).length === 1,
       rival: !!formOf(el) && held(formOf(el)) < most && [...formOf(el).querySelectorAll(typed)].some(vis),
       data_urls: ['data-company-apply-url', 'data-offsite-apply-url', 'data-apply-url',
                   'data-external-url', 'data-redirect-url', 'data-url', 'data-href']
@@ -243,6 +283,10 @@ BUTTONS_JS = r"""() => {
         : el.matches('[data-easy-apply-review-button],[data-live-test-easy-apply-review-button]') ? 'review'
         : el.matches('[data-easy-apply-submit-button],[data-live-test-easy-apply-submit-button]') ? 'submit' : '',
       cookie,
+      // A control that opens a menu (its real entries are inside), and an entry of the menu that was just opened.
+      menu: /^(?:true|menu)$/i.test(el.getAttribute('aria-haspopup') || '') || /^dropdown$/i.test(el.getAttribute('data-toggle') || el.getAttribute('data-bs-toggle') || '')
+        || el.hasAttribute('aria-expanded') && el.hasAttribute('aria-controls') && !el.getAttribute('href'),
+      in_menu: !!el.closest('[data-ajs-menu=open]'),
       disabled: !!el.disabled || el.hasAttribute('disabled') || el.getAttribute('aria-disabled') === 'true' || !!(shadowCtrl && shadowCtrl.disabled)});
   }
   return out;

@@ -19,6 +19,7 @@ import requests
 
 import core
 from locale_options import CITY_ALIAS, CITY_COUNTRY, _NAMES
+from question_canonical import cached_reading
 from screening_answers import NEGATION_RX, experience_skills, skill_presence, skill_question, number
 
 _TABLE = """CREATE TABLE IF NOT EXISTS form_qa(
@@ -53,7 +54,7 @@ _SENSITIVE = re.compile(r"\b(?:visa\w*|sponsor\w*|work (?:permit|authori[sz]atio
                         r"gdpr|privacy|policy|terms|certif\w*|decl\w*|background|criminal|disclos\w*|"
                         r"conflict|non.?compete|salary|salaries|ctc|compensation|pay|wage\w*|remuneration|"
                         r"hispanic|latin[oax]|lgbt\w*|pregnan\w*|green card|h-?1b|permanent resident|signature|permission|i understand|"
-                        r"(?:can|may) we|subscribe|(?:keep|store) your|previous\w* employ\w*|former employ\w*|(?:previously|ever|formerly) (?:been )?(?:employed|worked)|"
+                        r"(?:can|may) we|subscribe|(?:keep|store) your|previous\w* employ\w*|former employ\w*|(?:previously|ever|formerly) (?:been )?(?:employed|worked)(?! (?:as|in|on|inside|within) (?!.*\b(?:our|us|here|this|company|group|(?:the|your) (?:organi[sz]ation|firm|institution|agency|business|employer))\b))|"
                         r"current(?:ly)? (?:an? )?(?:employ\w*|working)|legal age|at least 18|over 18|"
                         r"\bf2f\b|face[\s-]to[\s-]face|in[\s-]person.{0,30}interview)\b", re.I)
 
@@ -146,6 +147,7 @@ def is_location_dependent(question: str) -> bool:
 def is_sensitive(question: str, intent_name: str = "") -> bool:
     from career_apply_fields import CONSENT_RX, DECLINE_RX, DEMOGRAPHIC_RX, GENDER_RX, intent, is_captcha_text
     inferred = intent({"kind": "text", "label": question})
+    question = re.sub(r"\b(?:currently|presently) (?:employed|working|in (?:employment|work))(?=\W*$)", "in work", str(question or ""), flags=re.I)  # no employer is meant
     return bool(intent_name in _SENSITIVE_INTENTS or inferred in _SENSITIVE_INTENTS or
                 is_captcha_text(question) or inferred == "captcha" or
                 _SENSITIVE.search(question) or CONSENT_RX.search(question) or GENDER_RX.search(question) or
@@ -214,6 +216,9 @@ _POSTING_RX = re.compile(r"\b(?:this|these|those|here|team|offer|offered|opportu
                          r"above|below|following|previous question|if yes|if no|acknowledge|submit\w*|apply\w*|"
                          r"date|datum|today|race|gender|religio\w*|age|birth|nationality|marital|caste|pronouns?|"
                          r"clearance|relatives?|related to|\w*solicit\w*|bound by|contact you|whatsapp|sms|alerts?|hourly|earn\w*|"
+                         r"ours|the (?:organi[sz]ation|firm|institution|agency)|returning|re ?hire\w*|alumn\w*|"
+                         r"(?:employee|staff|personn?el|candidate|applicant|application|reference|requisition|badge|customer|client|member(?:ship)?|referral|vacancy|payroll|user|account) (?:id|ids|number|no|nr|code|reference)|"
+                         r"you (?:already |currently |now |also |been )*(?:an? )?(?:existing |current |regular |registered )?(?:customer|user|subscriber|shareholder|stockholder|investor|supplier|vendor)|"
                          r"accommodations?|protected|password|pin|otp|aadhaar|pan|ssn|passport|health|medical|disabilit\w*|military|veteran|convict\w*|felon\w*|misdemeanou?rs?|arrest\w*)\b")
 _MONEY_RX = re.compile(r"[$€£₹]|\b(?:usd|inr|eur|gbp|lpa|lakhs?|rate|budget|package|bonus|equity)\b|\d,\d{2,3}", re.I)
 _ADULT_RX = re.compile(r"(?:have you attained the age of 18(?: years)?|"
@@ -270,7 +275,7 @@ def _topic_form(question: str) -> str:
 
 _DATE_HINT_RX = re.compile(r"\(?\b(?:dd|tt|gg|jj|mm)[./-](?:mm|dd)[./-](?:yy|yyyy|jjjj|aaaa|rrrr)\b\)?", re.I)
 _LANGUAGE_LEVEL_RX = re.compile(
-    r"(?:what is |how would you rate |rate )?(?:your )?(?:level of )?([a-z]+) (?:language )?(?:skills?|proficiency|level|skill level|proficiency level|language level)|(?:what is )?(?:your )?level of ([a-z]+)")
+    r"(?:what is |how would you rate |rate )?(?:your )?(?:level of )?([a-z]+) (?:language )?(?:skills?|proficiency|level|skill level|proficiency level|language level)|(?:what is )?(?:your )?level of ([a-z]+)|how (?:well|fluently) (?:do|can) you (?:speak|know) ([a-z]+)")
 # One side has such a word and the other does not: never the same question, whatever a model says. See also _model_may_not.
 _TELLING = [re.compile(rf"\b(?:{words})\b") for words in (
     r"birth|born", r"maiden", r"need", r"like|love|prefer\w*|favou?rite", r"expert\w*|advanced|senior|strong|extensive|deep", r"latest", r"earliest|soonest",
@@ -359,8 +364,10 @@ def _plain_question(question: str) -> str:
     question = re.sub(r"\((?:[dmyjtgar]{2,4}[./-]){2}[dmyjtgar]{2,4}\)", " ", str(question or ""), flags=re.I)  # "(DD/MM/YYYY)"
     question = re.sub(r"\bat ?least\b", "at least", re.sub(r"\bwhat'?s\b", "what is", question, flags=re.I), flags=re.I)
     question = re.sub(r"^(please )?tell us about\b", "describe", question.strip(), flags=re.I)
+    question = re.sub(r"^(?:the |total )*number of (.+?) (?:(?:that|which|whom) )?you have (?=\w+)", r"How many \1 have you ", question, flags=re.I)
+    question = re.sub(r"\bphysically (?=(?:able to|capable of) (?:lift|carry|stand|sit|climb|move|push|pull|bend|kneel|drive)\w*\b)", "", re.sub(r"\bbeen (?:directly )?responsible for managing\b", "managed", question, flags=re.I), flags=re.I)
     return re.sub(r"^(?:please )?(?:confirm (?:that |if )?|state (?:if |whether |the |your )?)?", "",
-                  fold(_signs_as_words(_asked_part(question))).replace("18+", "18 or older")).strip()
+                  fold(_signs_as_words(_asked_part(question))).replace("18+", "18 or older").replace("mother tongue", "native language")).strip()
 
 
 def _asking_text(question: str) -> str:
@@ -378,6 +385,7 @@ def based_in_place(question: str) -> str:
     return _CITY_NAMES.get(place, place)
 
 
+_SCALE_RX = re.compile(r"\b(?:rat(?:e|ing)|scale|score|level|grade|proficien\w*|how (?:good|well|confident|satisfied|happy|likely))\b.*?\b(\d{1,3})(?: (?:best|worst|low|lowest|high|highest|poor|excellent|basic|expert|beginner))? (?:to |and |out of |of )?(\d{1,3})\b")
 _PAST_RX = re.compile(r"\b(?:was|were)\b")
 # What is over for good is asked for in both tenses: "What was your major?".
 _DONE_RX = re.compile(r"\b(?:major|minor|degree|gpa|cgpa|grades?|percentage|marks?|score|school|college|university|graduat\w*|specializ\w*|specialis\w*|"
@@ -394,6 +402,8 @@ def _text_form(question: str, near: bool = False) -> tuple:
         words = list(dict.fromkeys(words))
     if _PAST_RX.search(plain) and not _DONE_RX.search(plain):
         words.append("(past)")  # "What was your job title?" does not ask for the present one
+    if scale := _SCALE_RX.search(_plain_question(question)):
+        words.append(f"({scale[1]} to {scale[2]})")  # a 4 of 5 is no 4 of 10
     you = [i for i, w in enumerate(plain.split()) if w == "you"]
     # A closing "you" is the object of the question ("... manage you"), not filler.
     tail = ("you",) if you and you[-1] == len(plain.split()) - 1 else ()
@@ -435,10 +445,10 @@ def canonical_question(question: str) -> tuple | None:
     for name, rx in _OTHER_FORMS:
         if rx.fullmatch(plain):
             return (name,)
-    level = _LANGUAGE_LEVEL_RX.fullmatch(plain)
+    level = _LANGUAGE_LEVEL_RX.fullmatch(re.sub(r" cefr(?: (?:level|scale))?$", "", plain))
     if level:
         from profile_promote import language_names
-        if len(named := language_names(level[1] or level[2])) == 1:
+        if len(named := language_names(level[1] or level[2] or level[3])) == 1:
             return ("language_level", next(iter(named)))
     if place := based_in_place(text):
         return ("based_in", place)
@@ -462,16 +472,25 @@ _HIS_OWN_RX = re.compile(
     rf"travel(?:l?ing)? for (?:work|business)\b(?! (?:to|with|at)\b)|(?:who is your|name of(?: your)?) (?:current|present|previous) (?:employer|company|organi[sz]ation)\b|"
     r"(?:company|organi[sz]ation) (?:do you currently work|you (?:currently )?work for at present)\b|"
     r"(?:why (?:are you looking for|do you (?:want|wish) to)|reason for(?: your)?) (?:a )?(?:job change|change (?:of |your )?job|leaving your (?:current|present) job)\b|"
-    r"(?:lead|leading|led|managed|managing) an? team\b|team lead(?:er)?\b|"
+    r"(?:lead|leading|led|managed|managing) an? team\b|team lead(?:er)?\b|(?:worked|working|experience) (?:in|on|with) an? [\w-]+ team\b|"
+    r"resign(?:ed)? from your (?:current|present) (?:employer|company|job|role|position|organi[sz]ation)\b|"
     r"manag(?:e|ed|ing) (?:a |the |any |your )?budgets?\b|earned (?=(?:a|an|any|your) [\w' ]{0,30}degree))", re.I)
 _CREDENTIAL_RX = re.compile(r"\b(?:certified|certifications?|certificates?)\b", re.I)
 _CREDENTIAL_ASKED_RX = re.compile(r"^(?:are you|(?:do|did) you (?:have|hold|possess|earn|obtain)|have you (?:earned|obtained|completed)|what|which|please (?:list|name)|list|name|(?:your )?(?:professional )?certifications?\b)"
                                   r"(?!.*\b(?:that|to work|we|us|our|this|these|required|true|correct|accurate|complete)\b)", re.I)
 
 
+# What stands behind a complete question and does not change it: the follow-up to a Yes, and why the form asks.
+_BEHIND_RX = re.compile(r"(?<=[?.!]) *(?:if (?:yes|so)\b,? *(?:which|what|how|please|kindly|where|when)\b[^?.!]*[?.!]*|we (?:need|ask(?: for)?|require|collect|use) (?:this|it)\b[^?.!]*[?.!]*)", re.I)
+
+
 def _without_own_matters(question: str) -> str:
-    text = _HIS_OWN_RX.sub(" own ", str(question or ""))
+    text = _HIS_OWN_RX.sub(" own ", _BEHIND_RX.sub(" ", str(question or "")))
     return _CREDENTIAL_RX.sub("credential", text) if _CREDENTIAL_ASKED_RX.search(text.strip()) else text
+
+
+# Beside a name of its own, such a word names no employer: "Linux systems" is not a question about "Acorn Systems".
+_TRADE_WORDS = set("systems system software labs lab data cloud digital global international networks network consulting health bank banking media research analytics engineering design studio studios energy education security computing partners ventures industries retail".split())
 
 
 @lru_cache(maxsize=8192)
@@ -483,6 +502,7 @@ def is_portable(question: str, company: str = "", answer: str = "") -> bool:
             or _MONEY_RX.search(rest)):
         return False
     names = {w for w in _COMPANY_NOISE_RX.sub(" ", fold(company)).split() if len(w) > 2}
+    names = names - _TRADE_WORDS or names
     return not names & set(plain.split()) and not names & set(fold(answer).split())
 
 
@@ -805,7 +825,7 @@ def _own_employer_answer(question: str, company: str, location: str, opts: list,
         # Asked for a job in another country? Only some wordings store the country, so each is compared with itself.
         there = row["scope"] or ""
         if ("@" in there and there != scope_for(row["question"], company, location)
-                or "@" in here and here != scope_for(question, company, row["location"] or "")):
+                or "@" in here and here != scope_for(question, company, row["location"] or "") or _other_office(row, location)):
             continue
         answer = str(_said_in_english(row)["answer"]).strip()
         if form[0] == "salary":
@@ -816,7 +836,7 @@ def _own_employer_answer(question: str, company: str, location: str, opts: list,
     return None
 
 
-@lru_cache(maxsize=65536)
+@cached_reading(maxsize=65536)
 def _same(new: str, saved: str, options: tuple = (), saved_options: tuple = (), kind: str = "text", company: str = "", saved_company: str = "",
           location: str = "", saved_location: str = "") -> str:
     """question_meaning.same_question for two questions with the choices they offer: same, different or unknown."""
@@ -833,29 +853,44 @@ def _same_as_row(question: str, row, opts: list, kind: str, company: str, locati
     return _same(question, row["question"], tuple(str(o.get("text") or "") for o in opts), offered, kind, company, row["company"] or "", location, row["location"] or "")
 
 
+_AMOUNT_OF_TIME_RX = re.compile(r"(\d+(?:\.\d+)?) ?(day|week|month)s?\.?", re.I)
+
+
+def _unit_in_question(row) -> dict:
+    """A notice period of "3 months" as the 3 of "Notice period (in months)": the unit he wrote belongs to the question."""
+    from question_meaning import understand
+    said = _AMOUNT_OF_TIME_RX.fullmatch(str(row["answer"]).strip())
+    if said and (asked := understand({"label": row["question"]})).topic in ("notice", "join_in") and not asked.scope.period:
+        return {**dict(row), "question": f"{str(row['question']).rstrip(' :*?')} (in {said[2].lower()}s)", "answer": said[1]}
+    return dict(row)
+
+
 def _understood_answer(question: str, company: str, location: str, opts: list, kind: str) -> tuple[str, str] | None:
     """The answer to a saved question whose every part was read and is equal to this one's."""
     import question_guard
+    from question_meaning import understand
     here = scope_for(question, company, location)
     if "__unknown_location__" in here:
         return None
     portable = "@" not in here and _reads_portable(question, company)
+    in_units = (asked := understand({"label": question})).topic in ("notice", "join_in") and bool(asked.scope.period)
     own, other = [], []
     for row in _saved_rows():  # newest first
         mine = key(row["company"]) == key(company) and not _hidden_employer(company)
-        if row["context"] or row["multi"] or str(row["answer"]).startswith("[") or not (mine or portable):
+        if row["context"] or row["multi"] or str(row["answer"]).startswith("[") or not (mine or portable) or _other_office(row, location):
             continue
         if "@" in here or "@" in (row["scope"] or ""):
             if here != row["scope"]:
                 continue  # permission to work and the like: one employer and one country
         elif not mine and not is_portable(row["question"], row["company"], row["answer"]):
             continue
+        row = _unit_in_question(row) if in_units else row
         if _same_as_row(question, row, opts, kind, company, location) != "same":
             continue
-        answer = _fits_question(canonical_question(question) or ("text",), row["answer"], opts, kind)
-        if answer is not None and kind != "checkbox":  # in the words and the language of this form, or not at all
+        answer = row["answer"]
+        if kind != "checkbox":  # in the words and the language of this form, or not at all
             answer = question_guard._written(answer, row["question"], row["company"] or "", question, company, [str(o.get("text") or "") for o in opts])
-        if answer is None:
+        if answer is None or (answer := _fits_question(canonical_question(question) or ("text",), answer, opts, kind)) is None:
             continue
         (own if mine else other).append((answer, row["question"]))
     return own[0] if own else _agree(other)
@@ -886,7 +921,9 @@ def equivalent_answer(question: str, company: str = "", options: list | None = N
     if own_answer:
         return own_answer
     canon = canonical_question(question)
-    found = _canonical_answer(canon, question, company, opts, kind)
+    found = _canonical_answer(canon, question, company, opts, kind, location)
+    if not found and (canon is None or canon[0] in ("text", "skill_has")):
+        found = _word_for_word(question, company, location, opts, kind)
     if found or (canonical_question(_english(question, company)) or canon or ("text",))[0] != "text":
         return found  # a dedicated form is compared completely, the kind of answer included
     try:
@@ -899,7 +936,21 @@ def equivalent_answer(question: str, company: str = "", options: list | None = N
         return None
 
 
-def _canonical_answer(canon: tuple | None, question: str, company: str, opts: list, kind: str) -> tuple[str, str] | None:
+def _word_for_word(question: str, company: str, location: str, opts: list, kind: str) -> tuple[str, str] | None:
+    """The same words at another employer, for a question about himself whose sentence no rule can take apart ("Do you smoke?")."""
+    if kind == "checkbox" or "@" in scope_for(question, company, location) or not _reads_portable(question, company):
+        return None
+    found = []
+    for row in _saved_rows():
+        if key(row["question"]) != key(question) or row["context"] or row["multi"] or _other_office(row, location) or not is_portable(row["question"], row["company"], row["answer"]):
+            continue
+        answer = _fits_question(("text",), row["answer"], opts, kind)
+        if answer is not None:
+            found.append((answer, row["question"]))
+    return _agree(found)
+
+
+def _canonical_answer(canon: tuple | None, question: str, company: str, opts: list, kind: str, location: str = "") -> tuple[str, str] | None:
     """equivalent_answer for questions with one of the known canonical forms."""
     if canon is None or (canon[0] == "text" and not _reads_portable(question, company)):
         return None
@@ -929,7 +980,7 @@ def _canonical_answer(canon: tuple | None, question: str, company: str, opts: li
         return _saved_presence(canon, rows, opts, kind)
     own, other = [], []
     for row in rows:
-        if canonical_question(row["question"]) != canon or "@" in (row["scope"] or "") or row["context"]:
+        if canonical_question(row["question"]) != canon or "@" in (row["scope"] or "") or row["context"] or _other_office(row, location):
             continue
         same = key(row["company"]) == company_key and not _hidden_employer(company)
         if canon[0] == "worked_at" and not same:
@@ -937,6 +988,8 @@ def _canonical_answer(canon: tuple | None, question: str, company: str, opts: li
         if canon[0] == "text" and not is_portable(row["question"], row["company"], row["answer"]):
             continue
         answer = _fits_question(canon, row["answer"], opts, kind)
+        if canon[0] == "language_level" and re.search(r"\bcefr\b", question, re.I) and not re.search(r"\b[ABC][12]\b", str(answer)):
+            continue  # "Fluent" is no level of that scale
         if answer is not None:
             (own if same else other).append((answer, row["asked"]))
     if own:
@@ -1102,19 +1155,24 @@ def semantic_match(question: str, company: str = "", options: list | None = None
             return None
         opts = [o if isinstance(o, dict) else {"text": str(o)} for o in (options or [])]
         # The index is optional and may be stale. SQLite is the authority for answer, scope and deletion.
-        rows = {}
+        rows, english = {}, {}  # english: the saved question as it is compared, for one that was asked in another language
         for r in _saved_rows():
+            as_read = _english(r["question"], r["company"] or "")
+            if _other_office(r, location):
+                continue
             if r["scope"] == scope and scope != "__unknown_company__":
                 row_scope = scope
             elif (portable and "@" not in (r["scope"] or "") and not r["context"]
-                  and is_portable(r["question"], r["company"], r["answer"])):
+                  and is_portable(r["question"], r["company"], r["answer"]) and (as_read == r["question"] or is_portable(as_read, r["company"], r["answer"]))):
                 row_scope = scope  # a fact about the candidate, whoever asked for it
             else:
                 continue
-            if not guards_pass(question, r["question"], row_scope if row_scope != "__unknown_company__" else "",
+            if not guards_pass(question, as_read, row_scope if row_scope != "__unknown_company__" else "",
                                row_scope if row_scope != "__unknown_company__" else ""):
                 continue
             answer = r["answer"]
+            if as_read != r["question"] and (answer := question_guard._written(answer, r["question"], r["company"] or "", question, company, [str(o.get("text") or "") for o in opts])) is None:
+                continue  # his words of another language are not put into this form
             if _DATE_HINT_RX.search(question) and not _parse_date(answer):
                 continue  # the field wants a date
             if (str(answer).startswith("[") or (skill_question(question) and number(answer, 50) is None)
@@ -1123,7 +1181,7 @@ def semantic_match(question: str, company: str = "", options: list | None = None
                 continue
             if question_guard.rejected(question, r["question"], company):
                 continue  # the owner said that this saved answer does not belong here
-            rows[r["qkey"]] = r
+            rows[r["qkey"]], english[r["qkey"]] = {**dict(r), "answer": answer}, as_read
         if not rows:
             return None
         import smart_memory
@@ -1133,15 +1191,15 @@ def semantic_match(question: str, company: str = "", options: list | None = None
                                            min_score=min(score, .6) if allow_model else score, limit=20, profile=profile)
         named = lambda text: (canonical_question(text) or ("text",))[0] != "text"
         if named(question):  # two known forms were compared before; an answer that did not fit must not return by likeness
-            rows = {q: r for q, r in rows.items() if not named(r["question"])}
+            rows = {q: r for q, r in rows.items() if not named(english[q])}
         ranked = [(h.get("score", 0), rows[q]) for h in hits if (q := (h.get("metadata") or {}).get("qkey")) in rows]
         for value, row in ranked:
-            if value >= score and _text_form(question, near=True) == _text_form(row["question"], near=True):
+            if value >= score and _text_form(question, near=True) == _text_form(english[row["qkey"]], near=True):
                 return row["answer"], row["question"]
         if allow_model:
             words = set(_text_form(question, near=True)[1])
             if not ranked:  # no index on this server: the closest wording is enough to propose candidates
-                ranked = sorted(((len(words & (w := set(_text_form(r["question"], near=True)[1]))) / max(1, len(words | w)), r)
+                ranked = sorted(((len(words & (w := set(_text_form(english[r["qkey"]], near=True)[1]))) / max(1, len(words | w)), r)
                                  for r in rows.values()), key=lambda item: -item[0])
                 ranked = [item for item in ranked if item[0] >= .25]
             # A Yes to "Do you ...?" is never the answer to "Which ...?".
@@ -1153,11 +1211,11 @@ def semantic_match(question: str, company: str = "", options: list | None = None
             if any(ch.isalpha() and not ch.isascii() for ch in question):
                 return None  # decide() asks again with the English reading, whose words can be checked
             ranked = [item for item in ranked if _same_as_row(question, item[1], opts, kind, company, location) != "different"]
-            shortlist = [row for _, row in ranked if _text_form(row["question"])[0] == polar
-                         and exact(plain) == exact(_plain_question(row["question"])) and row["question"].isascii() and not any(
-                bool(rx.search(plain)) != bool(rx.search(_plain_question(row["question"]))) for rx in question_guard._DECISIVE)
+            shortlist = [row for _, row in ranked if (asked := english[row["qkey"]]).isascii() and _text_form(asked)[0] == polar
+                         and exact(plain) == exact(_plain_question(asked)) and not any(
+                bool(rx.search(plain)) != bool(rx.search(_plain_question(asked))) for rx in question_guard._DECISIVE)
                 and (_same_as_row(said, row, opts, kind, company, location) == "same"
-                     or not _model_may_not(plain, _plain_question(row["question"]), said, row["question"]))][:8]
+                     or not _model_may_not(plain, _plain_question(asked), said, asked))][:8]
             pick = _model_picks(question, [r["question"] for r in shortlist]) if shortlist else None
             if pick is not None:
                 return shortlist[pick]["answer"], shortlist[pick]["question"]
@@ -1244,7 +1302,7 @@ _ONE_THING_RX = re.compile(r"(?:(?:what|which) (?:is|are)|(?:please )?(?:tell us
                            r"(?:hobby|hobbies|strengths?|weakness(?:es)?|strong points?|weak points?|interests|pastimes)")
 
 
-@lru_cache(maxsize=16384)
+@cached_reading(maxsize=16384)
 def _read_place(label: str, section: str = "", entry: int = 0, parent: str = "", kind: str = "", options: tuple = ()) -> tuple[str, str, bool]:
     """(question alone, its context, does the question say by itself what is asked) of one field."""
     from question_meaning import split_label, stands_alone, understand
@@ -1600,10 +1658,10 @@ def answers(company: str = "", aliases: tuple[str, ...] = (), location: str = ""
     with _db() as c:
         if scopes:
             placeholders = ",".join("?" for _ in scopes)
-            rows = c.execute("SELECT id,qkey,question,answer,scope,answered_at,context,multi FROM form_qa WHERE answer IS NOT NULL AND answer<>'' "
+            rows = c.execute("SELECT id,qkey,question,answer,scope,answered_at,context,multi,location FROM form_qa WHERE answer IS NOT NULL AND answer<>'' "
                              f"AND (scope='' OR scope IN ({placeholders})) ORDER BY scope", scopes)
         else:
-            rows = c.execute("SELECT id,qkey,question,answer,scope,answered_at,context,multi FROM form_qa WHERE answer IS NOT NULL AND answer<>'' "
+            rows = c.execute("SELECT id,qkey,question,answer,scope,answered_at,context,multi,location FROM form_qa WHERE answer IS NOT NULL AND answer<>'' "
                              "AND scope='' ORDER BY scope")
         # Two rows can hold one question when an older version stored it under another key: the owner's newest answer wins.
         rows = sorted(rows, key=lambda r: (rank.get(r["scope"] or "", 0), r["answered_at"] or "", r["id"]))
@@ -1613,8 +1671,21 @@ def answers(company: str = "", aliases: tuple[str, ...] = (), location: str = ""
                 if (_in_context(r) or r["context"] or r["multi"] or _read_place(r["question"])[2])
                 and (r["scope"] or intent({"kind": "text", "label": r["question"]}) not in SALARY_INTENTS)
                 and not (r["scope"] and "@" not in r["scope"] and is_location_dependent(r["question"]))
+                and not _other_office(r, location)
                 and (not skill_question(r["question"]) or number(r["answer"], 50) is not None)
                 and not owner_only(r["question"], r["answer"], r["context"])}
+
+
+_OFFICE_RX = re.compile(r"\b(?:offices?|on.?site|hybrid|commut\w*|in.person)\b", re.I)
+
+
+def _other_office(row, location: str) -> bool:
+    """He said that he comes to the office in Pune; the same employer's job is in Bangalore now, and the question names no city."""
+    if not _OFFICE_RX.search(row["question"]):
+        return False
+    from question_standing import _places
+    there, here = _places({"location": row["location"]}), _places({"location": location})
+    return bool(there and here) and there != here
 
 
 def answer_contexts(company: str = "", aliases: tuple[str, ...] = (), location: str = "") -> dict:
@@ -1800,13 +1871,18 @@ def _ignored(row) -> bool:
     return bool(str(row["answer"] or "").strip()) and owner_only(row["question"], row["answer"], row["context"])
 
 
-def _row_given_once(row) -> str:
-    """given_once() for a row of the owner's list."""
-    asked = str(row["qkey"] or "").partition("\x1f")[0]
+def _rows_given_once(rows) -> set:
+    """The ids of the rows of the owner's list whose answer was given once (given_once), read in one query for the whole list."""
+    if not rows:
+        return set()
     with _once_db() as c:
-        found = c.execute("SELECT id FROM form_once WHERE asked=? AND expires>=? AND (employer<>'' AND employer=? OR form<>'' AND form=?)",
-                          (asked, time.time(), key(row["company"]), _form_of(row["source_job_url"]) if row["source_job_url"] else "")).fetchone()
-    return f"given once {found[0]}" if found else ""
+        held = c.execute("SELECT asked,employer,form FROM form_once WHERE expires>=?", (time.time(),)).fetchall()
+    out = set()
+    for row in rows if held else ():
+        asked, form = str(row["qkey"] or "").partition("\x1f")[0], _form_of(row["source_job_url"]) if row["source_job_url"] else ""
+        if any(h["asked"] == asked and (h["employer"] and h["employer"] == key(row["company"]) or h["form"] and h["form"] == form) for h in held):
+            out.add(row["id"])
+    return out
 
 
 def _public_question(row, waiting: dict | None = None) -> dict:
@@ -1827,7 +1903,8 @@ def pending() -> list:
     with _db() as c:
         rows = c.execute("SELECT * FROM form_qa WHERE answer IS NULL OR answer='' OR asked_at>answered_at ORDER BY seen DESC, id").fetchall()
         waiting = _waiters(c)
-    rows = [r for r in rows if (not r["answer"] or _ignored(r)) and not _row_given_once(r)]
+    once = _rows_given_once(rows)
+    rows = [r for r in rows if (not r["answer"] or _ignored(r)) and r["id"] not in once]
     return [_public_question(r, waiting) for r in rows]
 
 
@@ -1879,8 +1956,9 @@ def all_questions_for_display() -> list:
     """Render English alongside saved/pending prompts for UI display only."""
     import question_guard
     rows = all_questions()
+    once = _rows_given_once(rows)
     for row in rows:
-        if not row.get("answer") and _row_given_once(row):
+        if not row.get("answer") and row["id"] in once:
             row["answer"] = GIVEN_ONCE
     return question_guard.for_display(_attach_english(rows))
 
@@ -1891,7 +1969,8 @@ def verified_additions(company: str = "", location: str = "", *, global_only: bo
 
     SQLite remains the single authority for edits and deletions. Company- and country-scoped rows
     are returned ONLY when they match `company` (and `location` country when location-scoped),
-    never across employers or countries.
+    never across employers or countries. What he told any employer about himself alone (is_portable) is a fact for
+    all of them and is returned as global, unless he told two employers different things.
     """
     from career_apply_fields import is_captcha_text
 
@@ -1903,19 +1982,23 @@ def verified_additions(company: str = "", location: str = "", *, global_only: bo
         allowed_scopes.add(comp_key)
         if country_key and country_key != "__unknown_location__":
             allowed_scopes.add(f"{comp_key}@{country_key}")
-    placeholders = ",".join("?" for _ in allowed_scopes)
     with _db() as c:
         rows = c.execute(
-            f"SELECT id, qkey, question, answer, scope, company, location, answered_at, context "
-            f"FROM form_qa WHERE answer IS NOT NULL AND TRIM(answer)<>'' AND scope IN ({placeholders}) "
-            f"ORDER BY CASE WHEN scope='' THEN 1 ELSE 0 END, answered_at DESC, id DESC LIMIT ?",
-            (*sorted(allowed_scopes), cap),
-        ).fetchall()
+            "SELECT id, qkey, question, answer, scope, company, location, answered_at, context, multi "
+            "FROM form_qa WHERE answer IS NOT NULL AND TRIM(answer)<>'' ORDER BY answered_at DESC, id DESC").fetchall()
+    known = [r for r in rows if (r["scope"] or "") in allowed_scopes]
+    answered, told = {key(r["question"]) for r in known}, {}
+    for r in rows:  # about himself, told to another employer
+        if (r["scope"] or "") not in allowed_scopes and "@" not in r["scope"] and not r["context"] and not r["multi"] and key(r["question"]) not in answered \
+                and is_portable(r["question"], r["company"], r["answer"]) and _reads_portable(r["question"], r["company"]):
+            told.setdefault(key(r["question"]), []).append(r)
+    shared = {same[0]["id"]: same[0] for same in told.values() if len({key(r["answer"]) or r["answer"] for r in same}) == 1}
+    known = sorted((*known, *shared.values()), key=lambda r: not r["scope"] or r["id"] in shared)[:cap]
     out: list[dict] = []
-    for row in rows:
+    for row in known:
         q = str(row["question"] or "").strip()
         a = str(row["answer"] or "").strip()
-        scope = str(row["scope"] or "")
+        scope = "" if row["id"] in shared else str(row["scope"] or "")
         if not q or not a or is_captcha_text(q) or _in_context(row) or not _read_place(q)[2] or owner_only(q, a, row["context"]):
             continue  # "Please specify: Kafka" says nothing about the owner without its place
         if global_only and is_sensitive(q):
@@ -1955,9 +2038,12 @@ def delete_question(qid: int) -> bool:
 
 def save_answer(qid: int, answer: str, *, country: str = "") -> bool:
     from career_apply_fields import is_captcha_text
-    answer = str(answer or "").strip()[:1000]
+    answer = str(answer or "").strip()
     if not answer:
         raise ValueError("answer is empty")
+    import attention
+    if long := attention.too_long(answer):
+        raise ValueError(long)
     if answer == GIVEN_ONCE:
         raise ValueError("Type the number itself. It is used for one application and not saved.")
     with _db() as c:
@@ -2080,8 +2166,8 @@ def remember(question: str, answer: str, company: str = "", location: str = "", 
     if not skill and (group or multi) and context.startswith(_ONCE):
         context = ""  # an option of a named group is told apart by its group
     k, scope = _storage_key(asked, company, location, context)
-    answer = str(answer or "").strip()[:1000]
-    if len(key(asked)) < 3 or not answer:
+    answer = str(answer or "").strip()
+    if len(key(asked)) < 3 or not answer or len(answer) > 1000:  # a text cut in the middle is no answer
         return
     choices = json.dumps([str(o)[:120] for o in (options or [])][:30] if not skill else [])
     import question_guard

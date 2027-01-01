@@ -23,6 +23,7 @@ import contacts
 import core
 import durable
 import mail_reader
+import profile_settings
 import services
 from posting_identity import PostingIndex
 
@@ -52,10 +53,11 @@ FORM_TIMEOUT_SEC = 25 * 60  # well below RUN_TIMEOUT_SEC: leave time for the ema
 def cfg(profile: dict) -> dict:
     """Autopilot settings with defaults. A limit saved as null means no limit and is returned as core.UNLIMITED."""
     c = dict(DEFAULTS)
-    c.update(profile.get("autopilot") or {})
-    for key in ("max_discover", "career_apply_max_per_run", "career_apply_max_per_day"):
-        if c[key] is None:
-            c[key] = core.UNLIMITED
+    c.update(profile_settings.section(profile, "autopilot"))
+    for key in ("max_discover", "career_apply_max_per_run"):
+        c[key] = core.run_limit(c[key], DEFAULTS[key])
+    if c["career_apply_max_per_day"] is None:
+        c["career_apply_max_per_day"] = core.UNLIMITED
     saved = c["apply_limits"] if isinstance(c["apply_limits"], dict) else {}
     c["apply_limits"] = {k: core.run_limit(v) for k, v in {**DEFAULTS["apply_limits"], **saved}.items()}
     return c
@@ -246,8 +248,8 @@ def _bun(args: list, timeout: int = 75) -> str:
 
 
 def title_ok(profile: dict, title: str) -> bool:
-    s = profile["search"]
-    return bool(re.search(s["title_include"], title, re.I)) and not re.search(s["title_exclude"], title, re.I)
+    f = profile_settings.title_filter(profile)
+    return bool(re.search(f["include"], title or "", re.I)) and not (f["exclude"] and re.search(f["exclude"], title or "", re.I))
 
 
 def search_pairs(profile: dict, c: dict, name: str) -> list:
@@ -380,7 +382,7 @@ def discover_naukri(profile: dict, c: dict, budget: int) -> int:
         log(hold)
         return 0
     _NETWORK_ISSUES.pop("naukri_search", None)
-    s = profile["search"]
+    wanted = profile_settings.title_filter(profile)
     queries = [[kw, loc or preferred_country(profile).lower()] for kw, loc in search_pairs(profile, c, "naukri_pairs")]
     resume_txt = ""
     raw_yrs = (profile.get("applicant") or {}).get("experience_years")
@@ -399,7 +401,7 @@ def discover_naukri(profile: dict, c: dict, budget: int) -> int:
     else:
         exp_int = int(owner_yrs)
     params = {"queries": queries, "per_query": c["per_query"], "max_total": budget,
-              "include": s["title_include"], "exclude": s["title_exclude"], "age": int(c["job_age_days"]),
+              "include": wanted["include"], "exclude": wanted["exclude"], "age": int(c["job_age_days"]),
               "experience": exp_int}
     import browser_runtime
     try:
@@ -718,7 +720,7 @@ def score_job(profile: dict, c: dict, rp: dict, job: dict) -> tuple:
     overlap = sum(composer.SKILL_WEIGHT.get(k, 1) for k in matched) / total
     kws = [k for k in profile["search"].get("keywords") or [] if k]
     score = 60 * overlap + (20 if any(k.lower() in title.lower() for k in kws) else 12)
-    if any(l.lower() in (job.get("location") or "").lower() for l in profile["search"]["locations"]):
+    if any(l.lower() in (job.get("location") or "").lower() for l in profile_settings.section(profile, "search")["locations"]):
         score += 10
     if len(jd) > 200:
         score += 10
@@ -1292,7 +1294,8 @@ def pick_contact(profile: dict, c: dict, job: dict, restricted: bool, why: dict 
     """Best recipient for a job or {} - provenance is limited to JD text, the company site, or a verified role inbox.
     When nothing qualifies, `why` gets {"reason": <comma-joined rejection reasons>, "candidates": n} (no addresses)."""
     why = {} if why is None else why
-    minrank = core.CONF_RANK[profile["hr_outreach"]["min_confidence"]]
+    hr = profile_settings.section(profile, "hr_outreach")
+    minrank = core.CONF_RANK[hr["min_confidence"]]
     needs_lookup = restricted or job["apply_type"] in ("external", "login", "unknown")
     if not needs_contact_lookup(job, restricted):
         why.update(reason="no_lookup_for_route", candidates=0)
@@ -1301,7 +1304,7 @@ def pick_contact(profile: dict, c: dict, job: dict, restricted: bool, why: dict 
     saved = [e for e in json.loads(job.get("jd_emails") or "[]") if e.lower() not in jd_text.lower()]
     contacts.last_lookup.clear()
     found = contacts.find_contacts(job["company"], "\n".join([jd_text, *saved]), contacts.site_hint(job),
-                                   profile["hr_outreach"]["gmail_user"], probe=needs_lookup)
+                                   hr["gmail_user"], probe=needs_lookup)
     gap = contacts.lookup_gap()
     rejected = set()
     for ct in found:
@@ -1378,7 +1381,7 @@ def note_lookup_miss(job: dict, gap: str = "") -> None:
 
 def saved_contacts_by_company(profile: dict) -> dict:
     """Usable hr_contacts rows per employer, so HR discovery results serve matching jobs without a new lookup."""
-    minrank, out = core.CONF_RANK[profile["hr_outreach"].get("min_confidence", "medium")], {}
+    minrank, out = core.CONF_RANK[profile_settings.section(profile, "hr_outreach")["min_confidence"]], {}
     with core.db() as db:
         rows = db.execute("SELECT email, company, confidence, kind, note FROM hr_contacts WHERE COALESCE(company,'')<>''"
                           " AND email IS NOT NULL ORDER BY id DESC").fetchall()
@@ -1475,13 +1478,15 @@ def _plain_contact_reason(reason: str, route_kept: bool) -> str:
 
 def mail_service_text(exc: BaseException) -> str:
     """Why no mail can be sent now, in words for the owner."""
+    if "saved resume" in str(exc):
+        return str(exc)
     if type(exc).__name__ == "SMTPAuthenticationError" or "password" in str(exc).lower():
         return "Google refused the saved app password. Link Gmail again in the app's settings."
     return f"Gmail did not take mail ({type(exc).__name__})."
 
 
 def email_phase(profile: dict, c: dict, dry: bool, job_ids: list | None = None) -> dict:
-    h = profile["hr_outreach"]
+    h = profile_settings.section(profile, "hr_outreach")
     out = {"emailed": 0, "dry_drafts": [], "no_contact": 0, "deferred": 0, "skipped_dupe": 0, "lookups": 0,
            "reasons": {}, "jobs": [], "sent_emails": []}
 
@@ -1823,13 +1828,13 @@ def cleanup_and_retry_phase(profile: dict, c: dict, dry: bool, *, max_check: int
                 continue
             resume = row["state"] == "requires_input" and row["method"] == "linkedin" and code == "resume_not_selected"
             if row["state"] == "requires_input" and not resume and code not in (
-                    "ats_unanswered", "answer_pending", "step_stuck", "unsupported_control"):
+                    "ats_unanswered", "answer_pending", "step_stuck", "unsupported_control", "site_refused"):
                 # Other information holds already know if the owner has since answered a question.
                 continue
             queue["deferred_ids"].append(row["id"])
             if (not safe or row["dry_run"] or len(queue["retry_ids"]) >= max_retry
                     or not (row["state"] == "retryable" or resume)
-                    or code in ("access_denied", "rate_limited", "human_verification", "restricted", "step_stuck",
+                    or code in ("access_denied", "rate_limited", "human_verification", "restricted", "step_stuck", "site_refused",
                                 "ats_unanswered", "answer_pending") or code in selected_apply.EXTERNAL_ROUTES):
                 continue
             job = dict(row)

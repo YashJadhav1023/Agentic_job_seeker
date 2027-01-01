@@ -362,14 +362,14 @@ def _dicts(options) -> list[dict]:
 
 def _as_option(options, answer: str) -> str | None:
     """`answer` as this form writes it: the option it means, or the text itself without options."""
-    from career_apply_decide import match_option
+    from career_apply_decide import _signs_differ, match_option
     opts = _dicts(options)
     if not opts:
         return answer
     i = match_option(opts, answer)
     if i is None:
         i = _option_meaning(opts, answer)
-    return None if i is None else str(opts[i].get("text") or "")
+    return None if i is None or _signs_differ(str(answer or ""), str(opts[i].get("text") or "")) else str(opts[i].get("text") or "")
 
 
 def _option_meaning(opts: list[dict], answer: str) -> int | None:
@@ -389,6 +389,13 @@ def _language(question: str, company: str) -> str:
     return "en" if reading.language == "hi-Latn" else reading.language
 
 
+def _language_named(text: str) -> str:
+    """'French' for "Français", "Französisch" or "French", else ''."""
+    from question_canonical_data import LANGUAGE_NAMES
+    folded = norm("".join(c for c in unicodedata.normalize("NFKD", str(text)) if not unicodedata.combining(c)))
+    return next((en for en, names in LANGUAGE_NAMES.items() if folded in names.split()), "")
+
+
 def _yes_or_no(answer: str, language: str) -> str:
     from career_apply_decide import explicit_bool
     said = explicit_bool(answer)
@@ -406,8 +413,17 @@ def _written(answer: str, saved_question: str, saved_company: str, question: str
     """The saved `answer` as the form that asks `question` needs it, or None when only the owner can write it: one of its
     options, Yes / No in its language, or the text itself. Prose in another language is never put into a form."""
     answer = str(answer or "").strip()
+    if named := _language_named(answer):  # his mother tongue "Français" is "French" on the next form
+        if options:
+            hits = [str(o) for o in options if _language_named(str(o)) == named]
+            if len(hits) == 1:
+                return hits[0]
+        elif _language(question, company) == "en":
+            return named
     if options or norm(question) == norm(saved_question):
-        return _as_option(options, answer)
+        fits = _as_option(options, answer)
+        said = _yes_or_no(answer, _language(saved_question, saved_company)) if fits is None else ""
+        return _as_option(options, said) if said else fits  # "Sí" on a form that offers Yes and No
     here, there = _language(question, company), _language(saved_question, saved_company)
     if here == there != "?":
         return answer

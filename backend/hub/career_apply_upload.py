@@ -64,6 +64,10 @@ def file_problem(path: str, accept: str = "", text: str = "") -> str:
     if limit and size > limit:
         shown = f"{limit / 1048576:g} MB" if limit >= 1048576 else f"{limit / 1024:g} KB"
         return f"the saved file is {size / 1024:.0f} KB and the form allows at most {shown}"
+    if p.suffix.lower() == ".pdf":
+        import resume
+        if why := resume.problem(p):
+            return f"the saved file {why}"
     return type_problem(accept, p.suffix)
 
 
@@ -594,6 +598,7 @@ class FormState:
         self.last_upload = 0.0
         self.last_answer = 0.0
         self.old_resume: dict = {}   # what replace_old_resume() did in this step
+        self.still_here = None   # set while a step is filled: may the page that is open now be filled?
 
     def wait_after_answer(self, page) -> None:
         """A question that depends on the last answer may need a moment to appear: Submit is not pressed sooner."""
@@ -629,6 +634,10 @@ class FormState:
             return same == 3 or same == 2 and old.get("i") == d.get("i")
         self.answers = [x for x in self.answers if not replaced(x[0])] + [(d, act, val, shown)]
 
+    def forget(self, d) -> None:
+        """Another answer has to be found for this box: the one it did not take is not tried again."""
+        self.answers = [x for x in self.answers if x[0] is not d and _same_control(x[0], d) != 3]
+
     def uploaded(self, d, path, ok: bool) -> None:
         slot = self.uploads.setdefault(_slot(d), {"ok": 0, "failed": 0, "at": 0.0})
         slot["ok" if ok else "failed"] += 1
@@ -663,7 +672,8 @@ class FormState:
 
 def recheck(scope, state: FormState, F=None) -> dict:
     """Read every verified answer again and restore what the page cleared or changed. {} = the form holds them; else the
-    control that cannot be kept: {field, resume, kept}. kept = the site puts a value of its own there: never sent."""
+    control that cannot be kept: {field, resume, kept}. kept = the site puts a value of its own there: never sent.
+    {moved} = the page went to an address where nothing may be filled."""
     import career_apply_browser as cb
 
     def missing(fresh):
@@ -699,6 +709,8 @@ def recheck(scope, state: FormState, F=None) -> dict:
         page = getattr(scope, "page", scope)
         _settle(page, scope, most_ms=3000)
         for d, act, val, _ in missing(cb._collect(scope)):
+            if state.still_here and not state.still_here():
+                return {"moved": True}  # the empty boxes are those of another page
             print(f"FIELD_REFILL kind={d.get('kind')} act={act} round={state.refills}", flush=True)  # never the answer
             ok = cb._apply_action(scope, d, act, val, F)
             if act == "upload":

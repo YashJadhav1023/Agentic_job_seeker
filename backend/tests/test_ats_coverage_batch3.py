@@ -346,12 +346,18 @@ def test_zoho_tenant_matching_company_is_allowed(routed):
     job, res, stopped = _zoho_route(routed, ZOHO, "Acme Pvt Ltd")
     assert stopped is False, res
     assert res["ats"] == "zohorecruit" and job["_verified_origin"] == ZOHO
-    # Another company's tenant, and the other helper portals, stay rejected.
+    # Changed on purpose (item 1): the other hosted portals are accepted by the same proof, tenant + one job number + title.
+    for url in ("https://careers-acme.icims.com/jobs/4321/devops/job", "https://acme.bamboohr.com/careers/28",
+                "https://career5.successfactors.eu/career?company=acme&career_job_req_id=38"):
+        _job, res, stopped = _zoho_route(routed, url, "Acme")
+        assert stopped is False, (url, res)
+    # Another company's tenant, or an address without a job number, stays rejected on every one of them.
     for url, company in [(ZOHO.replace("acme.", "other."), "Acme"),
-                         ("https://acme.zohorecruit.in/jobs/Careers/DevOps", "Acme"),  # no posting id
-                         ("https://careers-acme.icims.com/jobs/4321/devops/job", "Acme"),
-                         ("https://acme.bamboohr.com/careers/28", "Acme"),
-                         ("https://career5.successfactors.eu/career?company=acme&career_job_req_id=38", "Acme")]:
+                         ("https://acme.zohorecruit.in/jobs/Careers/DevOps", "Acme"),
+                         ("https://careers-acme.icims.com/jobs/4321/devops/job", "Beta"),
+                         ("https://acme.bamboohr.com/careers", "Acme"),
+                         ("https://acmeworks.bamboohr.com/careers/28", "Acme"),
+                         ("https://career5.successfactors.eu/career?company=other&career_job_req_id=38", "Acme")]:
         _job, res, stopped = _zoho_route(routed, url, company)
         assert stopped is True and res["reason_code"] == "unverified_redirect", url
 

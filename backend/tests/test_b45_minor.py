@@ -17,7 +17,7 @@ PASS = [sys.executable, "-c", "pass"]
 @pytest.fixture
 def ready_env(tmp_path, monkeypatch):
     resume = tmp_path / "resume.pdf"
-    resume.write_bytes(b"fixture")
+    resume.write_bytes(b"%PDF-1.4 fixture")
     profile = {
         "applicant": {"name": "Example Applicant", "email": "candidate@example.test", "resume_path": str(resume)},
         "compensation": {"current_ctc_inr": 0, "notice_period_days": 0},

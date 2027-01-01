@@ -24,8 +24,8 @@ import session_check
 import site_accounts
 
 EMAIL = "synthetic@example.invalid"
-NEXT, NTT, LBG = "nextracker.wd5.myworkdayjobs.com", "nttlimited.wd3.myworkdayjobs.com", "lbg.wd3.myworkdayjobs.com"
-KOCH, NEW = "koch.avature.net", "acme.avature.net"
+NEXT, NTT, LBG = "nextwave.wd5.myworkdayjobs.com", "nttlimited.wd3.myworkdayjobs.com", "lbg.wd3.myworkdayjobs.com"
+TAPPED, NEW = "northgate.avature.net", "acme.avature.net"
 WALL = "<h1>Sign in</h1><form><input type=email><input type=password><button type=submit>Sign In</button></form>"
 APPLICATION = "<h1>My application</h1><button>Sign out</button>"
 TRACKERS = [f"tracker{i}.example" for i in range(36)] + ["stripe.com", "doubleclick.net", "beta.wd5.myworkdayjobs.com", "shop.avature.net"]
@@ -105,9 +105,9 @@ def live_like_data(root):
             acct["owner"] = "1:1"  # the process that started the sign-up is long gone
     f.write_text(json.dumps(data))
     os.chmod(f, 0o600)
-    finished_request(f"https://{NEXT}/en-US/x/job/1", ago(hours=30), "Engineer @ Nextracker")
-    finished_request(f"https://{NTT}/en-US/x/job/1", ago(hours=5), "Engineer @ NTT DATA")
-    finished_request(f"https://{KOCH}/careers/Login?jobId=1", ago(days=2), "Engineer @ Koch")
+    finished_request(f"https://{NEXT}/en-US/x/job/1", ago(hours=30), "Engineer @ Nextwave")
+    finished_request(f"https://{NTT}/en-US/x/job/1", ago(hours=5), "Engineer @ Tandem Data")
+    finished_request(f"https://{TAPPED}/careers/Login?jobId=1", ago(days=2), "Engineer @ Northgate")
     finished_request("https://skipped.avature.net/careers/Login", ago(days=2), "Engineer @ Skipped", status="skipped")
     with core.db() as c:
         c.execute("INSERT INTO application_tasks(batch_id,job_id,method,target_url,dry_run,state,previous_status,created_at,updated_at,"
@@ -154,17 +154,17 @@ def test_finished_sign_ins_appear_after_a_restart_and_nothing_else_does(volumes,
         "naukri.com": ("board", "confirmed", "signed_in_by_you", "saved"),
         "indeed.com": ("board", "pending", "signed_in_by_you", "needs_sign_in"),
         NEW: ("employer", "confirmed", "signed_in_by_you", "signed_in"),
-        KOCH: ("employer", "confirmed", "signed_in_by_you", "saved"),
+        TAPPED: ("employer", "pending", "signed_in_by_you", "unfinished"),
         NEXT: ("employer", "confirmed", "created_by_app", "saved"),
         NTT: ("employer", "confirmed", "created_by_app", "saved"),
         LBG: ("employer", "confirmed", "created_by_app", "saved"),
         "dice.com": ("employer", "pending", "created_by_app", "unfinished"),
     }
-    assert rows[NEW]["last_signed_in"] and rows[NEXT]["last_signed_in"] and not rows[KOCH]["last_signed_in"]
-    assert [rows[h]["label"] for h in (NEXT, NTT, KOCH, NEW)] == [
-        "Nextracker (Workday)", "NTT DATA (Workday)", "Koch (Avature)", "Acme Robotics (Avature)"]
+    assert rows[NEW]["last_signed_in"] and rows[NEXT]["last_signed_in"] and not rows[TAPPED]["last_signed_in"]
+    assert [rows[h]["label"] for h in (NEXT, NTT, TAPPED, NEW)] == [
+        "Nextwave (Workday)", "Tandem Data (Workday)", "Northgate (Avature)", "Acme Robotics (Avature)"]
     assert "went through" in rows[NEXT]["detail"] and "went through" not in rows[NTT]["detail"]
-    assert all("saved login once" in rows[h]["detail"] for h in (NEXT, NTT)) and "only you" in rows[KOCH]["detail"]
+    assert all("saved login once" in rows[h]["detail"] for h in (NEXT, NTT)) and "never saw" in rows[TAPPED]["detail"]
     assert seen["restored"] == [NEW]  # the hand sign-in survives the restart; no neighbour tenant and no board cookie
     for secret in (*passwords, EMAIL, "secret-", "li_at", "nauk_rt", "CTK", "_ga", "sibling", "password", "example.invalid"):
         assert secret not in json.dumps(seen["accounts"]) and (secret == "password" or secret not in text)
@@ -266,15 +266,15 @@ def test_a_password_is_never_typed_at_another_employer_of_a_shared_portal(volume
 def test_a_slow_page_after_done_is_recorded_when_the_application_goes_through():
     """The owner tapped Done, but the page was still loading when the program looked: the confirmed application proves it."""
     site_accounts.backfill_once()  # nothing to add yet; it never runs again
-    url = f"https://{KOCH}/careers/ApplicationForm?jobId=9"
+    url = f"https://{TAPPED}/careers/ApplicationForm?jobId=9"
     assert site_accounts.note_application(url) is False
-    finished_request(f"https://{KOCH}/careers/Login?jobId=9", ago(days=3), "Engineer @ Koch")
+    finished_request(f"https://{TAPPED}/careers/Login?jobId=9", ago(days=3), "Engineer @ Northgate")
     assert site_accounts.note_application(url) is False  # another day, another job: not this sign-in
-    finished_request(f"https://{KOCH}/careers/Login?jobId=9", ago(minutes=20), "Engineer @ Koch")
+    finished_request(f"https://{TAPPED}/careers/Login?jobId=9", ago(minutes=20), "Engineer @ Northgate")
     assert site_accounts.note_application("https://shop.avature.net/careers/ApplicationForm") is False
     assert site_accounts.note_application(url) is True
     (row,) = site_accounts.employer_overview()
-    assert (row["host"], row["state"], row["source"], row["label"]) == (KOCH, "signed_in", "signed_in_by_you", "Koch (Avature)")
+    assert (row["host"], row["state"], row["source"], row["label"]) == (TAPPED, "signed_in", "signed_in_by_you", "Northgate (Avature)")
     assert row["last_signed_in"] and row["last_checked"]
 
 

@@ -28,7 +28,8 @@ window.check = () => [];
 const send = e => { if (e && e.preventDefault) e.preventDefault(); const s = state();
   const bad = REQ.filter(n => !String(s[n] == null ? '' : s[n]).trim().length).concat(check(s));
   if (bad.length) { nr('rejected', bad); $('err').textContent = 'Please check the highlighted answers.'; return; }
-  nr('sent', s); document.body.innerHTML = '<h2>Thank you! Your application has been submitted.</h2>'; };
+  nr('sent', s); fetch('/apply', {method: 'POST', body: JSON.stringify(s)}).catch(() => 0);  // an application is a request the site takes
+  document.body.innerHTML = '<h2>Thank you! Your application has been submitted.</h2>'; };
 // a custom list: click the control, then an option
 const list = (ctl, menu, name, after) => { let v = ''; G[name] = () => v;
   $(ctl).addEventListener('click', () => { const open = $(menu).hidden; $(menu).hidden = !open; $(ctl).setAttribute('aria-expanded', String(open)); });

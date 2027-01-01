@@ -1,0 +1,126 @@
+# ordinary form questions of three people; every answer stands in the Master Prompt. Columns as in attack_questions.txt
+@ tarini
+home | First name | - | Tarini | - | Full name: Tarini Vohra
+home | Last name | - | Vohra | - | Full name: Tarini Vohra
+home | Email | - | tarini.vohra@example.com | - | Email: tarini.vohra@example.com
+home | Mobile number | - | has 90000 00061 | - | Phone: +91 90000 00061
+home | Current location (city, state) | - | has Pune+Maharashtra | - | Current city: Pune;;State: Maharashtra
+home | Pincode | - | 411014 | - | Postal code: 411014
+home | LinkedIn URL | - | has linkedin.com/in/tarini-vohra-example | - | LinkedIn: https://www.linkedin.com/in/tarini-vohra-example
+home | GitHub profile | - | has github.com/tarini-vohra-example | - | GitHub: https://github.com/tarini-vohra-example
+home | Current designation | - | DevOps Engineer | - | Current role: DevOps Engineer
+home | Current organisation | - | Silverfern Payments Example | - | Current company: Silverfern Payments Example
+home | Total years of experience | - | num 4.5 year | - | Total experience: 4.5 years
+home | Years of experience in AWS | - | num 3 year | - | AWS: 3 years
+home | Relevant experience in Kubernetes (years) | - | num 2 year | - | Kubernetes: 2 years
+home | How many years of experience do you have in Terraform? | - | num 2.5 year | - | Terraform: 30 months
+home | Do you have experience with Docker? | YN | Yes | - | Skills: Docker, Ansible, Grafana, Prometheus, Git, GitHub Actions, Helm
+home | Have you worked with Ansible in production? | YN | Yes | - | I automated the monthly patching with Ansible.
+home | Which CI/CD tools have you used? | - | has Jenkins | - | Jenkins: 3 years;;Skills: Docker, Ansible, Grafana, Prometheus, Git, GitHub Actions, Helm
+home | Highest qualification | High School;Diploma;Bachelor's Degree;Master's Degree;Doctorate | Bachelor's Degree | - | Highest qualification: Bachelor's degree
+home | Field of study | - | Information Technology | - | Branch: Information Technology
+home | College name | - | Kolhar Example Institute of Engineering | - | University: Kolhar Example Institute of Engineering
+home | Year of passing | - | 2021 | - | Graduation year: 2021
+home | CGPA | - | 7.9 | - | CGPA: 7.9
+home | Notice period (days) | - | num 30 day | - | Notice period: 30 days
+home | How soon can you join? | Immediately;Within 15 days;Within 30 days;Within 60 days | Within 30 days | - | Notice period: 30 days
+home | Is your notice period negotiable? | YN | Yes | - | Notice negotiable: Yes
+home | Current CTC (LPA) | - | num 9 lpa | - | Current CTC: 9 LPA
+home | Expected CTC (LPA) | - | num 14 lpa | - | Expected CTC: 14 LPA
+home | Are you willing to relocate? | YN | Yes | - | Willing to relocate: Yes
+home | Preferred work mode | Remote;Hybrid;On-site | Hybrid | - | Work mode: hybrid
+home | Are you okay with working from our Pune office three days a week? | YN | Yes | - | Office days in my preferred locations: Yes
+home | Are you open to rotational shifts? | YN | Yes | - | Open to shifts: Yes
+home | Are you legally authorized to work in India? | YN | Yes | - | Authorized to work in India: Yes
+home | Do you require visa sponsorship? | YN | No | - | Needs visa sponsorship in India: No
+home | Do you have a valid passport? | YN | Yes | - | Valid passport: Yes
+home | Are you at least 18 years old? | YN | Yes | - | At least 18 years old: Yes
+home | Do you have any relatives working with us? | YN | No | - | Relatives at the employer: No
+home | Have you worked with us before? | YN | No | - | Worked for the employer before: No
+home | Are you available for an interview on a weekday? | YN | Yes | - | Interviews on working days: Yes
+home | What is your reason for looking for a change? | - | I want to work on a larger platform with fewer handovers | - | Reason for change: I want to work on a larger platform with fewer handovers
+home | Which languages do you know? | - | has Hindi+Marathi+English | - | Languages: Hindi - native, Marathi - fluent, English - fluent
+home | Which certifications do you hold? | - | Certified Kubernetes Administrator | - | Certificate 1 name: Certified Kubernetes Administrator
+home | Describe a difficult problem you solved. | - | has deployment+12 minutes | - | Our deployments took 40 minutes.;;I measured each step and saw that the images were built again for every region.;;I built them once and copied them.;;A deployment now takes 12 minutes.
+@ jonas
+home | Vorname | - | Jonas | First name | Full name: Jonas Kesselbach
+home | Nachname | - | Kesselbach | Last name | Full name: Jonas Kesselbach
+home | E-Mail-Adresse | - | jonas.kesselbach@example.org | Email address | Email: jonas.kesselbach@example.org
+home | Telefonnummer | - | has 151 00000071 | Phone number | Phone: +49 151 00000071
+home | Wohnort | - | Kassel / has Kassel | Place of residence | Current city: Kassel
+home | Postleitzahl | - | 34117 | Postal code | Postal code: 34117
+home | Land | - | Germany / Deutschland | Country | Country: Germany
+home | Staatsangehörigkeit | - | German / Deutsch | Nationality | Nationality: German
+home | Aktuelle Position | - | Industrial Electronics Technician | Current position | Current role: Industrial Electronics Technician
+home | Aktueller Arbeitgeber | - | Wehrda Antriebe Example | Current employer | Current company: Wehrda Antriebe Example
+home | Berufserfahrung in Jahren | - | num 11.5 year | Work experience in years | Total experience: 11.5 years
+home | Wie viele Jahre Erfahrung haben Sie mit Siemens S7? | - | num 6 year | How many years of experience do you have with Siemens S7? | Siemens S7: 6 years
+home | Haben Sie Erfahrung mit EPLAN? | DE | Yes | Do you have experience with EPLAN? | Job 1 tools: TIA Portal, multimeter, EPLAN
+home | Haben Sie schon Schaltschränke verdrahtet? | DE | Yes | Have you wired control cabinets? | I wired control cabinets by circuit diagrams.
+home | Höchster Bildungsabschluss | Hauptschule;Abitur;Berufsausbildung;Bachelor;Master | Berufsausbildung | Highest qualification | Highest qualification: Vocational training
+home | Abschlussjahr | - | 2015 | Graduation year | Graduation year: 2015
+home | Kündigungsfrist | - | num 90 day / num 3 month | Notice period | Notice period: 90 days
+home | Wie lange ist Ihre Kündigungsfrist? | 1 Monat;2 Monate;3 Monate;6 Monate | 3 Monate | How long is your notice period? | Notice period: 90 days
+home | Gehaltsvorstellung (brutto pro Jahr) | - | pay 54000 EUR year | Expected salary (gross per year) | Expected salary: EUR 54000 gross per year
+home | Aktuelles Jahresgehalt brutto in EUR | - | pay 46800 EUR year | Current gross annual salary in EUR | Current salary: EUR 46800 gross per year
+home | Sind Sie bereit umzuziehen? | DE | No | Are you willing to relocate? | Willing to relocate: No
+home | Sind Sie bereit, im Schichtdienst zu arbeiten? | DE | Yes | Are you willing to work in shifts? | Open to shifts: Yes
+home | Besitzen Sie einen Führerschein? | DE | Yes | Do you have a driving licence? | Driving licence: Yes
+home | Haben Sie eine Arbeitserlaubnis für Deutschland? | DE | Yes | Do you have a work permit for Germany? | Authorized to work in Germany: Yes
+home | Benötigen Sie ein Visum, um in Deutschland zu arbeiten? | DE | No | Do you need a visa to work in Germany? | Needs visa sponsorship in Germany: No
+home | Sind Sie mindestens 18 Jahre alt? | DE | Yes | Are you at least 18 years old? | At least 18 years old: Yes
+home | Welches Sprachniveau haben Sie in Deutsch? | A1;A2;B1;B2;C1;C2;Muttersprache | Muttersprache | What is your level of German? | Languages: German - native, English - B1
+home | Welches Sprachniveau haben Sie in Englisch? | A1;A2;B1;B2;C1;C2;Muttersprache | B1 | What is your level of English? | Languages: German - native, English - B1
+home | Haben Sie schon einmal bei uns gearbeitet? | DE | No | Have you worked with us before? | Worked for the employer before: No
+home | Haben Sie weitere Jobangebote? | DE | No | Do you have other job offers? | Holding other job offers: No
+home | Unterliegen Sie einem Wettbewerbsverbot? | DE | No | Are you subject to a non-compete agreement? | Non-compete or similar agreement: No
+home | Haben Sie eine Nebenbeschäftigung? | DE | Yes | Do you have a second job? | Other paid work or directorships: Yes
+home | Würden Sie einen befristeten Vertrag annehmen? | DE | No | Would you accept a fixed-term contract? | Fixed-term contracts: No
+home | Sind Sie zu Reisen bis 10 % bereit? | DE | Yes | Are you willing to travel up to 10%? | Willing to travel: 10%
+home | Können Sie in unserem Werk in Kassel vor Ort arbeiten? | DE | Yes | Can you work on-site in our plant in Kassel? | Office days in my preferred locations: Yes
+home | Warum möchten Sie wechseln? | - | has plant | Why do you want to change your job? | Reason for change: My employer closes the plant in Kassel at the end of next year
+home | Haben Sie einen Ersthelferschein? | DE | Yes | Do you have a first aid certificate? | Certificate 1 name: First aid at work
+home | Haben Sie einen Staplerschein? | DE | No | Do you have a forklift licence? | Note on forklifts: I have no forklift licence.
+home | Haben Sie schon ein Team geleitet? | DE | Yes | Have you led a team? | I led a team of 4 technicians from 2017 to 2019.
+home | Ausbildungsberuf | - | Electronics technician for industrial engineering / has Elektroniker | Trained occupation | Degree: Electronics technician for industrial engineering
+@ elodie
+home | Prénom | - | Elodie | First name | Full name: Elodie Marchal
+home | Nom de famille | - | Marchal | Last name | Full name: Elodie Marchal
+home | Adresse e-mail | - | elodie.marchal@example.net | Email address | Email: elodie.marchal@example.net
+home | Téléphone | - | has 00 00 00 81 | Phone | Phone: +33 6 00 00 00 81
+home | Ville | - | Grenoble | City | Current city: Grenoble
+home | Code postal | - | 38000 | Postal code | Postal code: 38000
+home | Pays | - | France | Country | Country: France
+home | Nationalité | - | French / Française | Nationality | Nationality: French
+home | Poste actuel | - | Payroll Officer | Current position | Current role: Payroll Officer
+home | Employeur actuel | - | Belledonne Services Example | Current employer | Current company: Belledonne Services Example
+home | Années d'expérience | - | num 7 year | Years of experience | Total experience: 7 years
+home | Combien d'années d'expérience avez-vous en paie ? | - | num 7 year | How many years of experience do you have in payroll? | Payroll: 7 years
+home | Combien d'années d'expérience avez-vous avec Silae ? | - | num 3 year | How many years of experience do you have with Silae? | Silae: 3 years
+home | Maîtrisez-vous Excel ? | FR | Yes | Do you master Excel? | Excel: 5 years
+home | Avez-vous de l'expérience avec Sage ? | FR | Yes | Do you have experience with Sage? | Sage: 14 months
+home | Avez-vous déjà utilisé ADP ? | FR | No | Have you ever used ADP? | Note on ADP: I have never used ADP.
+home | Établissez-vous les déclarations sociales ? | FR | Yes | Do you send social declarations? | I send the monthly social declarations.
+home | Niveau d'études | Bac;Bac+2;Licence;Master;Doctorat | Licence | Highest level of education | Highest qualification: Bachelor's degree
+home | Année d'obtention du diplôme | - | 2018 | Year of graduation | Graduation year: 2018
+home | Établissement | - | Institut Example du Drac | School | University: Institut Example du Drac
+home | Durée de votre préavis | 1 mois;2 mois;3 mois | 2 mois | Length of your notice period | Notice period: 60 days
+home | Votre préavis est-il négociable ? | FR | Yes | Is your notice period negotiable? | Notice negotiable: Yes
+home | Prétentions salariales (brut mensuel en EUR) | - | pay 3000 EUR month | Expected salary (gross monthly in EUR) | Expected salary: EUR 3000 gross per month
+home | Salaire actuel (brut mensuel en EUR) | - | pay 2650 EUR month | Current salary (gross monthly in EUR) | Current salary: EUR 2650 gross per month
+home | Quelles sont vos attentes salariales ? | - | pay 3000 EUR month | What are your salary expectations? | Expected salary when a form names no currency: EUR 3000 gross per month
+home | Êtes-vous prête à déménager ? | FR | No | Are you ready to relocate? | Willing to relocate: No
+home | Mode de travail souhaité | Télétravail;Hybride;Sur site | Hybride | Preferred way of working | Work mode: hybrid
+home | Êtes-vous autorisée à travailler en France ? | FR | Yes | Are you authorized to work in France? | Authorized to work in France: Yes
+home | Avez-vous besoin d'un parrainage de visa ? | FR | No | Do you need visa sponsorship? | Needs visa sponsorship in France: No
+home | Avez-vous le permis B ? | FR | Yes | Do you have a category B driving licence? | Driving licence: Yes
+home | Avez-vous plus de 18 ans ? | FR | Yes | Are you over 18 years old? | At least 18 years old: Yes
+home | Niveau d'anglais | A1;A2;B1;B2;C1;C2 | B2 | Level of English | Languages: French - native, English - B2, Italian - A2
+home | Quelles langues parlez-vous ? | - | has French+English+Italian / has français+anglais+italien | Which languages do you speak? | Languages: French - native, English - B2, Italian - A2
+home | Avez-vous déjà travaillé chez nous ? | FR | No | Have you ever worked for us? | Worked for the employer before: No
+home | Avez-vous des membres de votre famille dans notre entreprise ? | FR | No | Do you have family members in our company? | Relatives at the employer: No
+home | Avez-vous une autre activité rémunérée ? | FR | No | Do you have other paid work? | Other paid work or directorships: No
+home | Accepteriez-vous un CDD ? | FR | Yes | Would you accept a fixed-term contract? | Fixed-term contracts: Yes
+home | Avez-vous signé une clause de non-concurrence ? | FR | No | Have you signed a non-compete clause? | Non-compete or similar agreement: No
+home | Êtes-vous disponible pour un entretien en semaine ? | FR | Yes | Are you available for an interview on a weekday? | Interviews on working days: Yes
+home | Pourquoi souhaitez-vous changer d'emploi ? | - | has payroll+one company | Why do you want to change your job? | Reason for change: I want to prepare the payroll of one company and not of forty clients

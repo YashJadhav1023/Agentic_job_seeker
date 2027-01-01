@@ -103,6 +103,8 @@ def test_n16_enqueue_counts_a_promotion_between_its_reads_once(candidate, monkey
 
     monkeypatch.setattr(selected_apply, "_uncertain_today", read_then_promote)
     other = _add_job("https://careers.example.com/jobs/4102")
+    with core.db() as db:  # clearly another job: two with the same name and no place are asked about, never applied to both
+        db.execute("UPDATE jobs SET title='Office Manager' WHERE id=?", (other,))
     res = selected_apply.enqueue(candidate, [other], False)
     assert res.get("jobs") == 1, res  # one application today, cap two: one slot is left
 

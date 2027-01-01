@@ -27,6 +27,7 @@ SESSIONS_FILE = "site_sessions.json"  # when each site last accepted a sign-in; 
 RECENT_DAYS = 7  # a sign-in proven longer ago is shown as "saved", not "signed_in"
 SYMBOLS = "!@#$%"
 PENDING_MINUTES = 30  # another lane's sign-up on the same host is left alone this long
+MAX_SIGN_UPS = 2  # a sign-up form is sent at most this often per site; after that only the owner can say what is there
 
 
 class SignUpInProgress(RuntimeError):
@@ -109,11 +110,38 @@ def _read_private(f: Path) -> dict:
         return {}
     if sys.platform != "win32" and f.stat().st_mode & 0o077:
         raise PermissionError(f"{f} must be private (chmod 600)")
+    text = f.read_text(errors="replace")
     try:
-        data = json.loads(f.read_text() or "{}")
+        data = json.loads(text)
+        if isinstance(data, dict):
+            return data
     except ValueError:
-        return {}
-    return data if isinstance(data, dict) else {}
+        pass
+    return _rescued(f, text)
+
+
+def _rescued(f: Path, text: str) -> dict:
+    """A damaged file holds the only copy of passwords: it is kept beside the store, and every complete entry of it is used on
+    top of the last whole version."""
+    kept = f.with_name(f.name + ".damaged")
+    if text.strip() and (not kept.exists() or kept.read_text(errors="replace") != text):
+        _write_text(kept, text)
+        logging.getLogger(__name__).error("%s was damaged; it is kept as %s", f.name, kept.name)
+    found: dict = {}
+    try:
+        whole = json.loads(f.with_name(f.name + ".bak").read_text())
+        found.update(whole if isinstance(whole, dict) else {})
+    except (OSError, ValueError):
+        pass
+    at, decoder = text.find("{") + 1, json.JSONDecoder()
+    while at and (m := re.compile(r'\s*,?\s*("(?:[^"\\]|\\.)*")\s*:\s*').match(text, at)):
+        try:
+            value, at = decoder.raw_decode(text, m.end())
+        except ValueError:
+            break
+        if isinstance(value, dict):
+            found[json.loads(m[1])] = value
+    return found
 
 
 def _save(data: dict) -> None:
@@ -121,43 +149,125 @@ def _save(data: dict) -> None:
 
 
 def _write_private(f: Path, data: dict) -> None:
+    try:
+        before = f.read_text() if f.exists() else ""
+        if before and isinstance(json.loads(before), dict):
+            _write_text(f.with_name(f.name + ".bak"), before)  # the last whole version
+    except (OSError, ValueError):
+        pass
+    _write_text(f, json.dumps(data))
+
+
+def _write_text(f: Path, text: str) -> None:
     f.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
     fd, tmp = tempfile.mkstemp(dir=f.parent, prefix=".acct-")
     try:
         os.chmod(tmp, 0o600)
         with os.fdopen(fd, "w") as fh:
-            json.dump(data, fh)
+            fh.write(text)
+            fh.flush()
+            os.fsync(fh.fileno())  # a sign-up is sent right after this: a power cut must not leave an empty file
         os.replace(tmp, f)
     except BaseException:
         Path(tmp).unlink(missing_ok=True)
         raise
 
 
-def _password(simple: bool) -> str:
-    classes = [string.ascii_uppercase, string.ascii_lowercase, string.digits] + ([] if simple else [SYMBOLS])
-    size = 14 if simple else 16
+_NO_SYMBOLS_RX = re.compile(
+    r"(?:\b(?:no|not|without|cannot|can['’]t|never|avoid)\b[^.\n]{0,40}\b(?:special|symbols?|punctuation)|"
+    r"\b(?:only|just)\b[^.\n]{0,20}\bletters\b[^.\n]{0,20}\b(?:numbers|digits)|\balphanumeric\b[^.\n]{0,20}\bonly\b|\bonly alphanumeric)", re.I)
+_SYMBOL_WANTED_RX = re.compile(r"\b(?:at least|one|two|a|an|needs?|requires?|includ(?:e|es|ing)|contains?|must have|minimum|with)\b[^.,;\n]{0,40}\b(?:special|symbols?|punctuation)", re.I)
+_REFUSED_RX = re.compile(r"\b(?:not|no|never|without|cannot|can['\u2019]t|except|avoid|forbidden|prohibited|invalid|disallowed|excluded?|unsupported)\b", re.I)
+_SYMBOL_LIST_RX = re.compile(r"(?:special|symbols?|characters?)[^\n:(]{0,40}[:(]\s*((?:[^\w\s]\s*,?\s*){2,})", re.I)
+_SIZE_RANGE_RX = re.compile(r"\b(\d{1,3})\s*(?:-|–|to|and)\s*(\d{1,3})\s*(?:characters|chars|zeichen|caract|symbols|letters)", re.I)
+_SIZE_MIN_RX = re.compile(r"(?:at least|minimum(?: length)?(?: of| is)?:?|min\.?|mindestens|au moins|al menos)\s*(\d{1,3})\s*(?:or more )?(?:characters|chars|zeichen|caract)", re.I)
+_SIZE_MAX_RX = re.compile(r"(?:at most|maximum(?: length)?(?: of| is)?:?|max\.?|no (?:more|longer) than|up to|not exceed|höchstens|maximal)\s*(\d{1,3})", re.I)
+
+
+_ABOUT_PASSWORD_RX = re.compile(r"passwor|passwort|kennwort|mot de passe|contrase|senha|wachtwoord|has[łl]o|l[öo]senord|adgangskode|passord|"
+                                r"character|symbol|letters|digits|zeichen|caract", re.I)
+
+
+def password_rules(text: str, maxlength: int = 0) -> dict:
+    """What a site says about its passwords: {"min", "max", "symbols"}; only what the text really states."""
+    text, rules = "\n".join(ln for ln in str(text or "").splitlines() if _ABOUT_PASSWORD_RX.search(ln)), {}
+    span = _SIZE_RANGE_RX.search(text)
+    low, high = _SIZE_MIN_RX.search(text), _SIZE_MAX_RX.search(text)
+    if span:
+        rules["min"], rules["max"] = int(span[1]), int(span[2])
+    if low:
+        rules["min"] = int(low[1])
+    if high:
+        rules["max"] = int(high[1])
+    rules = {k: v for k, v in rules.items() if (8 if k == "max" else 1) <= v <= 128}  # "no more than 2 equal characters" is no length
+    if maxlength > 0:
+        rules["max"] = min(maxlength, rules.get("max") or maxlength)
+    listed = _SYMBOL_LIST_RX.search(text)
+    # "no spaces, with at least one special character": what is refused and what is wanted stand in two parts of the sentence.
+    clauses = [c for c in re.split(r"[.,;\n]|\b(?:and|but)\b", text) if c.strip()]
+    refused = [c for c in clauses if _NO_SYMBOLS_RX.search(c)]
+    if (refused or _NO_SYMBOLS_RX.search(text) and re.search(r"\b(?:only|just|alphanumeric)\b", _NO_SYMBOLS_RX.search(text)[0], re.I)) and not any(_SYMBOL_WANTED_RX.search(c) for c in clauses if c not in refused):
+        rules["symbols"] = ""
+    elif listed:
+        named = "".join(dict.fromkeys(c for c in listed[1] if not c.isspace() and c not in ",()\"'<>\\"))
+        said = re.split(r"[.\n]", text[:listed.start()])[-1] + text[listed.start():listed.start(1)] + re.split(r"[.\n]", text[listed.end(1):])[0]
+        rules["symbols"] = "".join(c for c in SYMBOLS if c not in listed[1]) if _REFUSED_RX.search(said) else named or SYMBOLS
+    return rules
+
+
+def _password(simple: bool, rules: dict | None = None) -> str:
+    rules = rules or {}
+    symbols = "" if simple else rules.get("symbols", SYMBOLS)
+    classes = [string.ascii_uppercase, string.ascii_lowercase, string.digits] + ([symbols] if symbols else [])
+    size = max(14 if simple else 16, rules.get("min") or 0)
+    size = max(len(classes), min(size, rules.get("max") or size))
     alphabet = "".join(classes)
-    chars = [secrets.choice(c) for c in classes] + [secrets.choice(alphabet) for _ in range(size - len(classes))]
-    secrets.SystemRandom().shuffle(chars)
-    return "".join(chars)
+    while True:
+        chars = [secrets.choice(c) for c in classes] + [secrets.choice(alphabet) for _ in range(size - len(classes))]
+        secrets.SystemRandom().shuffle(chars)
+        # Sites refuse a repeated character and, some of them, a first character that is no letter.
+        if chars[0].isalpha() and all(a != b for a, b in zip(chars, chars[1:])):
+            return "".join(chars)
 
 
 def get(host: str) -> dict | None:
     """-> {"email", "password", "created"} or None. A pending password (sign-up not confirmed) and a password the site
     refused are not returned."""
-    acct = _load().get(_key(host))
+    acct = _load().get(_key(host)) if host else None  # no name of an employer: nobody's password
     return None if not acct or acct.get("pending") or acct.get("password_rejected") else acct
 
 
 def _other_lane_signing_up(acct: dict) -> bool:
     """A pending claim made by another lane less than PENDING_MINUTES ago."""
-    if not acct.get("pending") or acct.get("owner", _owner()) == _owner():
-        return False
-    created = _when(acct.get("created"))
+    if not acct.get("pending") or acct.get("owner", _owner()) == _owner() or not _lives(str(acct.get("owner") or "")):
+        return False  # its own, or of a run that ended (a crash): nobody is busy with it
+    created = _when(acct.get("claimed") or acct.get("created"))
     return bool(created) and datetime.now(timezone.utc) - created < timedelta(minutes=PENDING_MINUTES)
 
 
-def create(host: str, email: str, simple: bool = False, pending: bool = False) -> str:
+def _lives(owner: str) -> bool:
+    """Does the lane "process:thread" that made a claim still run? One that cannot be read counts as running."""
+    pid, _, thread = owner.partition(":")
+    if not pid.isdigit():
+        return True
+    if int(pid) == os.getpid():
+        return not thread.isdigit() or int(thread) in {t.ident for t in threading.enumerate()}
+    if os.name == "nt":
+        return bool(core._windows_process(int(pid))[0])
+    try:
+        os.kill(int(pid), 0)
+        return Path(f"/proc/{pid}/stat").read_text().split(")")[-1].split()[0] != "Z"
+    except ProcessLookupError:
+        return False
+    except (OSError, IndexError):  # of another user, or a system without /proc
+        return True
+
+
+def other_lane_signing_up(host: str) -> bool:
+    return _other_lane_signing_up(_load().get(_key(host)) or {})
+
+
+def create(host: str, email: str, simple: bool = False, pending: bool = False, rules: dict | None = None) -> str:
     """New password for `host` (saved before it is typed anywhere). simple=True: letters and digits only, 14 chars,
     for sites that reject symbols. pending=True: kept, but get() ignores it until confirm() (the sign-up went through).
     Raises SignUpInProgress while another lane's sign-up on the same host is pending (L8), and AccountExists when a
@@ -170,11 +280,161 @@ def create(host: str, email: str, simple: bool = False, pending: bool = False) -
             raise AccountExists(f"an account on {_key(host)} was confirmed meanwhile")
         if _other_lane_signing_up(old):
             raise SignUpInProgress(f"another sign-up on {_key(host)} is in progress")
-        pw = _password(simple)
+        pw = _password(simple, rules)
         data[_key(host)] = {"email": email, "password": pw, "created": core.now_iso(),
-                            **({"pending": True, "owner": _owner()} if pending else {})}
+                            **({"pending": True, "owner": _owner()} if pending else {}),
+                            **({"sign_ups": old["sign_ups"]} if pending and old.get("sign_ups") else {})}
         _save(data)
     return pw
+
+
+def passwords() -> list[str]:
+    """Every saved password, only to cover it in a picture. Never logged or returned by the API."""
+    return [a["password"] for a in _load().values() if a.get("password")]
+
+
+def open_claim(host: str) -> dict | None:
+    """A sign-up of this app that was never confirmed and that no other lane is busy with: {"email", "password",
+    "created", "sent", "tested", "mine"}. Nobody knows yet whether the site made the account, so its password is tested
+    once before anything else. None after the site said that the email already has an account."""
+    acct = (_load().get(_key(host)) or {}) if host else {}
+    if not acct.get("pending") or acct.get("password_rejected") or _other_lane_signing_up(acct):
+        return None
+    return {"email": acct.get("email") or "", "password": acct.get("password") or "", "created": acct.get("created") or "",
+            # An older version did not note whether its form was sent: then it may have been.
+            "sent": bool(acct.get("sent", True)), "tested": bool(acct.get("tested")), "mine": acct.get("owner") == _owner(),
+            "sign_ups": int(acct.get("sign_ups") or 0)}
+
+
+def reserve(host: str, email: str, rules: dict | None = None, replace: bool = False) -> str:
+    """The password for a sign-up that is about to be typed. An earlier sign-up of unknown outcome keeps its password:
+    if the site did make that account, the saved password must stay the right one. replace=True: the site just refused
+    this password, so another one by `rules` takes its place."""
+    with _store_lock():
+        data = _load()
+        acct = data.get(_key(host)) or {}
+        if acct.get("pending") and acct.get("password") and not acct.get("password_rejected"):
+            if _other_lane_signing_up(acct):
+                raise SignUpInProgress(f"another sign-up on {_key(host)} is in progress")
+            acct.update(owner=_owner(), claimed=core.now_iso(), email=email or acct.get("email") or "")
+            if "sent" not in acct:  # of an older version, which did not count: it may have been sent
+                acct.update(sent=True, sign_ups=1)
+            if replace:
+                acct.update(password=_password(False, rules), sent=False)
+                acct.pop("tested", None)
+            _save(data)
+            return acct["password"]
+    pw = create(host, email, pending=True, rules=rules)
+    _update_claim(host, pw, lambda acct: acct.update(sent=False))
+    return pw
+
+
+def _update_claim(host: str, password: str, change) -> bool:
+    """Change this lane's own open sign-up, and no other one."""
+    with _store_lock():
+        data = _load()
+        acct = data.get(_key(host)) or {}
+        if not acct.get("pending") or not password or acct.get("password") != password or acct.get("owner", _owner()) != _owner():
+            return False
+        change(acct)
+        _save(data)
+        return True
+
+
+def mark_sent(host: str, password: str) -> bool:
+    """Stored BEFORE the button is pressed: after a crash the account may exist with exactly this password."""
+    return _update_claim(host, password, lambda acct: acct.update(sent=True, sign_ups=int(acct.get("sign_ups") or 0) + 1))
+
+
+def mark_refused(host: str, password: str) -> None:
+    """The site showed the sign-up form again and said what it does not accept: this press made no account."""
+    def change(acct):
+        left = max(0, int(acct.get("sign_ups") or 0) - 1)
+        acct.update(sign_ups=left, sent=left > 0)
+    _update_claim(host, password, change)
+
+
+def unsent(host: str, password: str, pressed: bool) -> None:
+    """The form was not sent this time (pressed: mark_sent had already counted it). Drop the claim, unless an earlier run
+    may have sent the form with this same password."""
+    if pressed:
+        mark_refused(host, password)
+    if not int((_load().get(_key(host)) or {}).get("sign_ups") or 0):
+        release_unsent(host, password)
+
+
+def refuse_password(host: str, password: str) -> None:
+    """The site did not accept this saved login. Where the account was once seen to work, only the owner can help. Where
+    it never was, the sign-up behind it may have failed: it becomes an open sign-up again, with its test used up."""
+    key = _key(host)
+    with _store_lock():
+        data, rec = _load(), _load_sessions()["sites"].get(key) or {}
+        acct = data.get(key) or {}
+        if acct.get("password") != password:
+            return
+        if acct.get("pending") or acct.get("password_unproven") and not rec.get("proven"):
+            acct.pop("password_unproven", None)
+            acct.update(pending=True, tested=True, sent=True, owner=_owner(), claimed=core.now_iso(),
+                        sign_ups=max(1, int(acct.get("sign_ups") or 0)))
+            _save(data)
+            return
+    reject_password(host, password)
+
+
+def mark_exists(host: str, password: str) -> None:
+    """The site says that this email already has an account: only the owner knows its password."""
+    with _store_lock():
+        data = _load()
+        acct = data.get(_key(host)) or {}
+        if password and acct.get("password") == password:
+            acct.pop("password_unproven", None)
+            acct.update(password_rejected=True, account_exists=True)
+            _save(data)
+
+
+def account_exists(host: str) -> bool:
+    return bool((_load().get(_key(host)) or {}).get("account_exists"))
+
+
+def no_account_here(url: str) -> bool:
+    """The owner says that he has no account on this site: what was noted about one no longer stops a sign-up. A saved
+    password that may still work is kept. -> False when the page names no employer site."""
+    key = site_key(url)
+    if not key:
+        return False
+    with _store_lock():
+        data, sess = _load(), _load_sessions()
+        key = _known(key, data, sess["sites"])
+        acct = data.get(key)
+        if acct and acct.get("password_rejected"):
+            del data[key]
+            _save(data)
+        elif acct and acct.get("pending") and acct.get("sign_ups"):
+            acct["sign_ups"] = 0
+            _save(data)
+        rec = sess["sites"].get(key)
+        if rec is not None:
+            if acct and not acct.get("password_rejected"):
+                rec.update(source="created_by_app")
+                rec.pop("proven", None)
+            else:
+                del sess["sites"][key]
+            _write_private(_sessions_path(), sess)
+    return True
+
+
+def known_key(key: str) -> str:
+    """`key`, or the one other sign-in host of the same employer that already has a saved account and did not refuse it here."""
+    return key if key in (_load_sessions().get("separate") or []) else _known(key, _load())
+
+
+def keep_apart(host: str) -> None:
+    """The login of the employer's other host is not accepted on this one: it has accounts of its own."""
+    with _store_lock():
+        data = _load_sessions()
+        if host and _key(host) not in (data.get("separate") or []):
+            data["separate"] = [*(data.get("separate") or []), _key(host)][-200:]
+            _write_private(_sessions_path(), data)
 
 
 def pending(host: str) -> bool:
@@ -196,9 +456,10 @@ def release_unsent(host: str, password: str) -> bool:
         return True
 
 
-def confirm(host: str) -> bool:
+def confirm(host: str, proven: bool = False) -> bool:
     """The site accepted the sign-up: later runs sign in with this password. Only the lane that saved the pending
-    password confirms it (N12): False when the pending claim is another lane's (it replaced a stale claim)."""
+    password confirms it (N12): False when the pending claim is another lane's (it replaced a stale claim).
+    proven=False: nobody was seen signed in with it yet, so the next sign-in tests it."""
     with _store_lock():
         data = _load()
         acct = data.get(_key(host))
@@ -206,8 +467,10 @@ def confirm(host: str) -> bool:
             return False
         if acct.get("owner", _owner()) != _owner():
             return False
-        acct.pop("pending", None)
-        acct.pop("owner", None)
+        for name in ("pending", "owner", "sent", "tested", "claimed", "sign_ups"):
+            acct.pop(name, None)
+        if not proven:
+            acct["password_unproven"] = True
         _save(data)
         return True
 
@@ -301,7 +564,21 @@ def account_key(url: str, host: str) -> str:
     """Where the account for this page is stored: per employer on a shared portal host. With the host alone, one
     employer's password was typed at another, and only the first employer on such a portal could ever get an account."""
     key = site_key(url)
-    return key if key.partition("/")[0] == _key(host) else _key(host)
+    if key.partition("/")[0] == _key(host):
+        return known_key(key)
+    if not shared_portal(host):
+        return known_key(_key(host))
+    # The page does not say whose it is: the company of the chosen job does. Without one, nobody's password fits here.
+    import posting_page
+    from posting_identity import _company_slug
+    company = _company_slug(str((posting_page.job_of_run.get() or {}).get("company") or ""))
+    return f"{_key(host)}/~{company}" if company else ""
+
+
+def shared_portal(host: str) -> bool:
+    """Do several employers share this host, each with accounts of its own?"""
+    h = _key(host)
+    return bool(any(rx.search(h) for rx, _ in _SHARED_QUERY) or _SHARED_WORKDAY_RX.search(h) or _SHARED_PATH_RX.match(h))
 
 
 def _same_employer(a: str, b: str, both: bool) -> bool:
@@ -346,8 +623,8 @@ def _confirm_by_owner(acct: dict) -> bool:
     another lane is doing right now is left to that lane."""
     if not acct.get("pending") or _other_lane_signing_up(acct):
         return False
-    acct.pop("pending", None)
-    acct.pop("owner", None)
+    for name in ("pending", "owner", "sent", "tested", "claimed", "sign_ups"):
+        acct.pop(name, None)
     if not acct.get("password_rejected"):
         acct["password_unproven"] = True
     return True
@@ -369,8 +646,9 @@ def _source(acct: dict | None, by_owner: bool) -> str:
 
 
 def record_sign_in(page_url: str, wall_url: str = "", by_owner: bool = True, company: str = "") -> str:
-    """The program saw the sign-in wall go away on this site. Confirms this site's own pending sign-up, whichever
-    process or thread made it. -> the site key, or "" when the page is not the site that asked."""
+    """The program saw a signed-in page of this site (account_step.signed_in_page), never only a tap on Done. Confirms
+    this site's own pending sign-up, whichever process or thread made it. -> the site key, or "" when the page is not
+    the site that asked."""
     key = _signed_in_site(wall_url, page_url)
     if not key:
         return ""
@@ -385,7 +663,7 @@ def record_sign_in(page_url: str, wall_url: str = "", by_owner: bool = True, com
         source = _source(acct, by_owner)
         if not by_owner and rec.get("source"):
             source = rec["source"]
-        rec.update(state="signed_in", last_signed_in=now, last_checked=now, source=source,
+        rec.update(state="signed_in", last_signed_in=now, last_checked=now, source=source, proven=True,
                    created=rec.get("created") or now)
         rec.pop("evidence", None)
         if company:
@@ -435,7 +713,7 @@ def note_application(url: str) -> bool:
         if acct and _confirm_by_owner(acct):
             _save(data)
         rec = rec or {"source": _source(acct, True), "created": str((acct or {}).get("created") or "")}
-        rec.update(state="signed_in", last_checked=core.now_iso())
+        rec.update(state="signed_in", last_checked=core.now_iso(), proven=True)
         rec.pop("evidence", None)
         sess["sites"][key] = rec
         _write_private(_sessions_path(), sess)
@@ -443,7 +721,9 @@ def note_application(url: str) -> bool:
 
 
 def owner_managed(url: str) -> bool:
-    """The owner has an account here that this app has no working password for: never sign up a second one."""
+    """The owner has an account here that this app has no working password for: never sign up a second one. Only a page
+    that was seen signed in counts, or the site's own word: a record made from a tap on Done (older versions) says
+    nothing, and the app then signs up by itself."""
     key = site_key(url)
     if not key:
         return False
@@ -452,7 +732,8 @@ def owner_managed(url: str) -> bool:
     acct = data.get(key)
     if acct and not acct.get("password_rejected"):
         return False
-    return bool(acct) or (sites.get(key) or {}).get("source") == "signed_in_by_you"
+    rec = sites.get(key) or {}
+    return bool(acct) or rec.get("source") == "signed_in_by_you" and bool(rec.get("proven"))
 
 
 def prove_password(host: str, password: str) -> None:
@@ -483,7 +764,7 @@ def _set_password_flag(host: str, password: str, flag: str | None) -> None:
 def signed_in(url: str) -> bool:
     """A sign-in on exactly this site was proven recently and no wall was met since."""
     rec = _load_sessions()["sites"].get(site_key(url) or "-") or {}
-    return rec.get("state") == "signed_in" and _recent(rec.get("last_checked"))
+    return rec.get("state") == "signed_in" and bool(rec.get("proven")) and _recent(rec.get("last_checked"))
 
 
 def _recent(value, days: float = RECENT_DAYS) -> bool:
@@ -548,7 +829,7 @@ def backfill_once() -> bool:
                 "state": "saved", "source": _source(acct, True), "created": (created or at or app_at).isoformat(timespec="seconds"),
                 "last_signed_in": at.isoformat(timespec="seconds") if confirmed else "",
                 "last_checked": app_at.isoformat(timespec="seconds") if app_at else "",
-                "evidence": at.isoformat(timespec="seconds") if at else "",
+                "evidence": at.isoformat(timespec="seconds") if at else "", **({"proven": True} if confirmed else {}),
                 **({"company": company[:60]} if company else {})}
         if changed:
             _save(data)
@@ -585,10 +866,17 @@ def _day(value) -> str:
 
 def _employer_row(key: str, acct: dict | None, rec: dict | None) -> dict:
     acct, rec = acct or {}, rec or {}
-    pending_only = bool(acct.get("pending")) and not rec
     source = rec.get("source") or "created_by_app"
     own = source == "signed_in_by_you" or bool(acct.get("password_rejected"))
-    if rec.get("state") == "needs_sign_in":
+    # Nobody saw this site signed in: the record came from a tap on Done, and the page may have been anything.
+    only_tapped = bool(rec) and not acct and source == "signed_in_by_you" and not rec.get("proven")
+    pending_only = bool(acct.get("pending")) and not rec or only_tapped
+    if only_tapped:
+        state = "unfinished"
+        when = f" on {_day(rec['evidence'])}" if rec.get("evidence") else ""
+        detail = (f"You finished a sign-in request here{when}, but the app never saw this site signed in. "
+                  "If an application needs an account, the app creates one.")
+    elif rec.get("state") == "needs_sign_in":
         state = "needs_sign_in"
         detail = "This site asked for a sign-in again. Only you can renew it: the app will open the site for you when an application needs it."
     elif pending_only:

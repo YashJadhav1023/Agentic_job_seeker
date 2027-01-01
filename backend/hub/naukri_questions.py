@@ -506,7 +506,8 @@ def answer_drawer(page, F: dict, job: dict | None = None, ask=None, ask_user=Non
                 while not _finished(page, before, out["answered"]) and time.monotonic() < close_end:
                     page.wait_for_timeout(250)
                 break
-            if st["bots"] > sig[1] or st["question"] != d["label"] or _evidence(before, _body(page)):
+            nothing_new = st["bots"] == sig[1] and st.get("users") and not st.get("bubbles")  # its last bubble is the note above his own reply
+            if st["bots"] > sig[1] or st["question"] != d["label"] and not nothing_new or _evidence(before, _body(page)):
                 break
             if time.monotonic() >= wait_end:
                 return done("stalled", "no next Naukri question after answering: " + d["label"][:120])

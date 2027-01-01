@@ -337,7 +337,8 @@ void main() {
           (chip.renderObject! as RenderBox).size.width.round(),
       };
       expect(widths, hasLength(1));
-      expect(tester.getSize(find.byType(NrChip).first).height, 64);
+      // 56 in a track with 4 of padding.
+      expect(tester.getSize(find.byType(NrChip).first).height, 56);
       expect(
         tester.getSemantics(find.bySemanticsLabel('To apply, 12')),
         isSemantics(isSelected: true, isButton: true),

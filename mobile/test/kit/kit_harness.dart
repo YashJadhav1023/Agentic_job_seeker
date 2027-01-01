@@ -32,6 +32,7 @@ Future<void> pumpKit(
   bool still = false,
   bool talk = false,
   TextDirection direction = TextDirection.ltr,
+  Widget Function(Widget)? around,
 }) async {
   tester.view
     ..devicePixelRatio = 2
@@ -51,7 +52,10 @@ Future<void> pumpKit(
             disableAnimations: still,
             accessibleNavigation: talk,
           ),
-          child: Directionality(textDirection: direction, child: child!),
+          child: Directionality(
+            textDirection: direction,
+            child: around?.call(child!) ?? child!,
+          ),
         ),
         home: home,
       ),

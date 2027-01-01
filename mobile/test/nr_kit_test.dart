@@ -61,10 +61,12 @@ void main() {
     expect(taps, 1);
   });
 
-  testWidgets('skeletons stop moving when animations are off', (tester) async {
-    await tester.pumpWidget(_app(const NrSkeletonList(), still: true));
+  testWidgets('a skeleton never moves and has the rows of the real list', (
+    tester,
+  ) async {
+    await tester.pumpWidget(_app(const NrSkeletonList(rows: 3)));
     await tester.pumpAndSettle();
-    expect(find.byType(NrSkeleton), findsWidgets);
+    expect(find.byType(NrListRow), findsNWidgets(3));
   });
 
   testWidgets('the nav hides while a tab sheet is open', (tester) async {

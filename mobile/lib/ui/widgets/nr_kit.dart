@@ -7,6 +7,7 @@ import 'dart:math' as math;
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
+import 'package:flutter/scheduler.dart';
 import 'package:flutter/services.dart';
 
 import '../kit/blocks.dart';
@@ -239,15 +240,28 @@ class _NrPageState extends State<NrPage> {
   bool _moved(ScrollMetrics m, int depth) {
     if (depth == 0 && m.axis == Axis.vertical) {
       _pixels.value = m.pixels.clamp(0, 65).toDouble();
-      double height(GlobalKey key) {
-        final box = key.currentContext?.findRenderObject();
-        return box is RenderBox && box.hasSize ? box.size.height : 0;
-      }
-
-      _onPanel.value =
-          m.pixels < 1 || height(_panelKey) - m.pixels > height(_headerKey);
+      if (widget.panel != null) _seePanel(m.pixels);
     }
     return false;
+  }
+
+  /// Whether the header still lies on the panel.
+  void _seePanel(double pixels) {
+    // No size may be read while the list is laid out.
+    if (SchedulerBinding.instance.schedulerPhase ==
+        SchedulerPhase.persistentCallbacks) {
+      SchedulerBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _seePanel(pixels);
+      });
+      return;
+    }
+    double height(GlobalKey key) {
+      final box = key.currentContext?.findRenderObject();
+      return box is RenderBox && box.hasSize ? box.size.height : 0;
+    }
+
+    _onPanel.value =
+        pixels < 1 || height(_panelKey) - pixels > height(_headerKey);
   }
 
   void _toTop() {

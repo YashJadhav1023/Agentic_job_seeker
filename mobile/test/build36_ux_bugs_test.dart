@@ -525,6 +525,11 @@ void main() {
       await tester.pumpWidget(_app(server));
       await tester.pumpAndSettle();
       await _tapKey(tester, 'cap:applications');
+      // The app asks again by itself for a while. The still skeleton no longer
+      // keeps the test clock running, so the time passes here.
+      for (var i = 0; i < 60; i++) {
+        await tester.pump(const Duration(seconds: 1));
+      }
       expect(
         find.text("Update your server to see today's breakdown."),
         findsOneWidget,

@@ -334,6 +334,11 @@ void main() {
         ),
       );
       await tester.pumpAndSettle();
+      // The app asks again by itself for a while. The still skeleton no longer
+      // keeps the test clock running, so the time passes here.
+      for (var i = 0; i < 60; i++) {
+        await tester.pump(const Duration(seconds: 1));
+      }
       expect(tester.takeException(), isNull);
       // An unreachable server is explained first; the cause is one tap away.
       final details = find.text('Technical details');

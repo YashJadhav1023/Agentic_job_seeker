@@ -125,18 +125,18 @@ void main() {
     var tries = 0;
     final first = ApiException('Cannot reach server.');
     await tester.pumpWidget(_panel(first, () => tries++));
-    final spinner = find.byType(CircularProgressIndicator);
-    expect(spinner, findsNothing);
+    final trying = find.text('Trying again');
+    expect(trying, findsNothing);
     await tester.tap(find.text('Try again'));
     await tester.pump();
     expect(tries, 1);
-    expect(spinner, findsOneWidget);
+    expect(trying, findsOneWidget);
     // The next answer is again an error: the button is free once more.
     await tester.pumpWidget(
       _panel(ApiException('Cannot reach server.'), () => tries++),
     );
     await tester.pump();
-    expect(spinner, findsNothing);
+    expect(trying, findsNothing);
     await tester.pumpWidget(const SizedBox());
   });
 }

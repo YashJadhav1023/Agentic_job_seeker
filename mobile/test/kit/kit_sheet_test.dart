@@ -50,7 +50,8 @@ void main() {
     below = 0;
     await pumpKit(
       tester,
-      around?.call(page()) ?? page(),
+      page(),
+      around: around,
       still: still,
       text: text,
       size: size,
@@ -311,6 +312,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(tester.takeException(), isNull);
     await tester.enterText(find.byKey(const ValueKey('note')), 'x');
+    await tester.pump();
     await tester.binding.handlePopRoute();
     await tester.pumpAndSettle();
     expect(tester.takeException(), isNull);

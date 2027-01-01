@@ -496,7 +496,6 @@ class AppTheme {
   // Old names of the corners in [NrRadius]. To be deleted.
   static const radiusObject = NrRadius.card;
   static const radiusTile = NrRadius.tile;
-  static const radiusField = NrRadius.sheet;
 
   static bool isDark(BuildContext context) =>
       Theme.of(context).brightness == Brightness.dark;

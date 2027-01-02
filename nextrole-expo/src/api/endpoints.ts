@@ -300,7 +300,7 @@ export function createEndpoints(client: ApiClient) {
       jd_text?: string;
       recruiter?: string;
     }) => tool<JsonObject>('generate_linkedin_pitch', args as unknown as JsonObject),
-    reviewApplication: (args: { job_id: number; task_id?: number; outcome: string; note?: string }) =>
+    reviewApplication: (args: { job_id: number; task_id: number; outcome: string; note?: string }) =>
       tool<JsonObject>('review_application', args as unknown as JsonObject),
     addHrContact: (args: {
       email: string;

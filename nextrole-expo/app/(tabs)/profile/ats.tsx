@@ -94,7 +94,7 @@ export default function AtsScreen() {
     result.chars !== undefined ? `${result.chars.toLocaleString()} characters` : null,
   ].filter(Boolean);
 
-  const breakdownEntries = result.breakdown ? Object.entries(result.breakdown) : [];
+  const breakdownItems = result.breakdown ?? [];
   const fixes = result.fixes ?? [];
   const roles = result.roles ?? [];
   const rolesRefined = result.roles_source === 'ollama' || result.roles_source === 'ollama+rules';
@@ -151,24 +151,30 @@ export default function AtsScreen() {
         </ThemedText>
       )}
 
-      {breakdownEntries.length > 0 ? (
+      {breakdownItems.length > 0 ? (
         <Card>
           <ThemedText variant="title" accessibilityRole="header">
             Score breakdown
           </ThemedText>
-          {breakdownEntries.map(([part, value]) => {
-            const pct = Math.max(0, Math.min(100, value));
+          {breakdownItems.map((item, idx) => {
+            const maxPts = item.max > 0 ? item.max : 1;
+            const pct = Math.max(0, Math.min(100, (item.points / maxPts) * 100));
             return (
-              <View key={part} style={styles.breakdownRow}>
+              <View key={item.key || `${item.part}-${idx}`} style={styles.breakdownRow}>
                 <View style={styles.breakdownLabel}>
-                  <ThemedText style={styles.flex}>{formatKey(part)}</ThemedText>
+                  <ThemedText style={styles.flex}>{item.part || formatKey(item.key)}</ThemedText>
                   <ThemedText strong tnum>
-                    {Math.round(value)}
+                    {item.max > 0 ? `${Math.round(item.points)} / ${Math.round(item.max)}` : String(Math.round(item.points))}
                   </ThemedText>
                 </View>
                 <View style={[styles.barTrack, { backgroundColor: colors.canvasSunken }]}>
                   <View style={[styles.barFill, { width: `${pct}%`, backgroundColor: colors.accent }]} />
                 </View>
+                {item.reason ? (
+                  <ThemedText variant="caption" tone="secondary">
+                    {item.reason}
+                  </ThemedText>
+                ) : null}
               </View>
             );
           })}

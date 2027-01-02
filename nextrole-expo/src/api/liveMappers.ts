@@ -71,8 +71,8 @@ const NATIVE_ROUTES: Record<string, string> = {
   attention_list: '/attention',
   alarm_list: '/(tabs)/agent/alarms',
   list_jobs: '/(tabs)/jobs',
-  list_hr_contacts: '/(tabs)/jobs/contacts',
-  whatsapp_status: '/(tabs)/jobs/whatsapp',
+  list_hr_contacts: '/contacts',
+  whatsapp_status: '/whatsapp',
   form_questions: '/(tabs)/agent/questions',
 };
 

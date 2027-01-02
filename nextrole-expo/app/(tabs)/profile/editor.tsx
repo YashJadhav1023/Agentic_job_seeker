@@ -4,7 +4,7 @@ import React, { useEffect, useState } from 'react';
 import { Alert, StyleSheet, TextInput, View } from 'react-native';
 
 import { ActionButton, HairlineGroup, HairlineRow, StatusChip, ThemedText } from '@/components';
-import { useAppStore } from '@/state';
+import { shallowEqual, useStoreSelector } from '@/state';
 import { utf8Length } from '@/storage';
 import {
   BORDER_CURVE,
@@ -34,7 +34,15 @@ function escalations(before: string, after: string): string[] {
 }
 
 export default function ProfileEditorScreen() {
-  const { profile, saveProfileYaml, openReceipt, liveApi } = useAppStore();
+  const { profile, saveProfileYaml, openReceipt, liveApi } = useStoreSelector(
+    (s) => ({
+      profile: s.profile,
+      saveProfileYaml: s.saveProfileYaml,
+      openReceipt: s.openReceipt,
+      liveApi: s.liveApi,
+    }),
+    shallowEqual
+  );
   const navigation = useNavigation();
   const { colors, fontsLoaded } = useTheme();
   const [draft, setDraft] = useState(profile.yaml);

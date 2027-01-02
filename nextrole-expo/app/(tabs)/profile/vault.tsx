@@ -4,7 +4,7 @@ import React, { useMemo, useState } from 'react';
 import { Pressable, StyleSheet, View } from 'react-native';
 
 import { ActionButton, HairlineGroup, HairlineRow, StatusChip, ThemedText } from '@/components';
-import { useAppStore } from '@/state';
+import { shallowEqual, useStoreSelector } from '@/state';
 import { layout, spacing, useTheme } from '@/theme';
 import type { DocTier, DocumentItem } from '@/types';
 import { formatBytes, formatRelativeTime } from '@/utils';
@@ -27,7 +27,16 @@ const TIERS: Array<{ tier: Exclude<DocTier, 'blocked'>; title: string; note: str
 type Picked = { filename: string; bytes: number };
 
 export default function VaultScreen() {
-  const { documents, deleteDocument, openReceipt, liveApi, syncNow } = useAppStore();
+  const { documents, deleteDocument, openReceipt, liveApi, syncNow } = useStoreSelector(
+    (s) => ({
+      documents: s.documents,
+      deleteDocument: s.deleteDocument,
+      openReceipt: s.openReceipt,
+      liveApi: s.liveApi,
+      syncNow: s.syncNow,
+    }),
+    shallowEqual
+  );
   const { colors } = useTheme();
   // Files chosen this session. Mock mode keeps them on this screen only.
   const [added, setAdded] = useState<Record<string, Picked>>({});

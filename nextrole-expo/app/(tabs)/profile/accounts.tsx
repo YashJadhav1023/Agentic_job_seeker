@@ -12,7 +12,7 @@ import {
   StatusChip,
   ThemedText,
 } from '@/components';
-import { useAppStore } from '@/state';
+import { shallowEqual, useStoreSelector } from '@/state';
 import { BORDER_CURVE, layout, radius, spacing, textVariants, useTheme } from '@/theme';
 import type { SiteAccount } from '@/types';
 import { formatRelativeTime, platformLabel } from '@/utils';
@@ -75,7 +75,17 @@ function isSafeHttpUrl(raw?: string): raw is string {
 }
 
 export default function AccountsScreen() {
-  const { accountsOverview, siteAccounts, unlinkPlatform, openReceipt, liveApi, syncNow } = useAppStore();
+  const { accountsOverview, siteAccounts, unlinkPlatform, openReceipt, liveApi, syncNow } = useStoreSelector(
+    (s) => ({
+      accountsOverview: s.accountsOverview,
+      siteAccounts: s.siteAccounts,
+      unlinkPlatform: s.unlinkPlatform,
+      openReceipt: s.openReceipt,
+      liveApi: s.liveApi,
+      syncNow: s.syncNow,
+    }),
+    shallowEqual
+  );
   const { colors } = useTheme();
   const [query, setQuery] = useState('');
   const [howOpen, setHowOpen] = useState(false);

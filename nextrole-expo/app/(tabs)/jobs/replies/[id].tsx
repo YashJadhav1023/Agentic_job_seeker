@@ -21,8 +21,13 @@ import { BORDER_CURVE, radius, spacing, useTheme } from '@/theme';
 import type { RecruiterReply, RecruiterReplyStatus } from '@/types';
 import { afterSave, formatBytes, formatRelativeTime } from '@/utils';
 
-import { DataGate, goBack, Panel, useHasData } from '../../home/_layout';
+import { DataGate, Panel, useHasData } from '../../home/_layout';
 import { TextField } from '../_layout';
+
+function goBack() {
+  if (router.canGoBack()) router.back();
+  else router.replace(asHref('/replies'));
+}
 
 interface ReplyWithTopic extends RecruiterReply {
   classification?: string;
@@ -118,7 +123,7 @@ export default function ReplyScreen() {
             title="Reply not found"
             message="It may have been removed."
             actionLabel="Back to replies"
-            onAction={() => router.replace(asHref('/(tabs)/jobs/replies'))}
+            onAction={() => router.replace(asHref('/replies'))}
           />
         </DataGate>
       </ScreenScroll>

@@ -2,7 +2,7 @@ import React from 'react';
 
 import { ThemedText } from '@/components';
 import { ANSWER_RULES_META } from '@/mocks';
-import { useAppStore } from '@/state';
+import { shallowEqual, useStoreSelector } from '@/state';
 import type { AnswerRuleValue } from '@/types';
 
 import { Card, Chips, Screen, ToggleRow } from '../agent/_layout';
@@ -10,12 +10,18 @@ import { Card, Chips, Screen, ToggleRow } from '../agent/_layout';
 type Choice = 'yes' | 'no' | 'ask';
 
 export default function RulesScreen() {
-  const { profile, toggleRule, liveApi } = useAppStore();
+  const { answerRules, toggleRule } = useStoreSelector(
+    (s) => ({
+      answerRules: s.profile.answer_rules,
+      toggleRule: s.toggleRule,
+    }),
+    shallowEqual
+  );
 
   return (
     <Screen title="Standing answer rules" subtitle="Changes save at once and can be undone">
       {ANSWER_RULES_META.map((rule) => {
-        const value = profile.answer_rules[rule.key];
+        const value = answerRules[rule.key];
         // The salary format rule is a plain on/off switch; the others can also stay on "Ask".
         if (!rule.inGuidedQuestions) {
           return (

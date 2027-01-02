@@ -2,7 +2,7 @@ import React, { useState } from 'react';
 import { StyleSheet, View } from 'react-native';
 
 import { ActionButton, HairlineGroup, HairlineRow, StateView, StatusChip, ThemedText } from '@/components';
-import { useAppStore } from '@/state';
+import { shallowEqual, useStoreSelector } from '@/state';
 import { spacing } from '@/theme';
 import type { GuidedQuestion } from '@/types';
 import { afterSave, formatIdempotencyKey, generateIdempotencyKey } from '@/utils';
@@ -23,7 +23,15 @@ function validate(q: GuidedQuestion, value: string): string | undefined {
 }
 
 export default function GuidedScreen() {
-  const { guidedQuestions, saveGuidedAnswers, liveApi, syncNow } = useAppStore();
+  const { guidedQuestions, saveGuidedAnswers, liveApi, syncNow } = useStoreSelector(
+    (s) => ({
+      guidedQuestions: s.guidedQuestions,
+      saveGuidedAnswers: s.saveGuidedAnswers,
+      liveApi: s.liveApi,
+      syncNow: s.syncNow,
+    }),
+    shallowEqual
+  );
   const [token, setToken] = useState<string>();
   const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState<string>();

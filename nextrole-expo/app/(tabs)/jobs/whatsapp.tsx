@@ -1,5 +1,6 @@
 import * as DocumentPicker from 'expo-document-picker';
 import { Image } from 'expo-image';
+import { router } from 'expo-router';
 import { AlertTriangle, Eye, FileUp, RefreshCw, Send, Share2, Unlink } from 'lucide-react-native';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
@@ -15,6 +16,7 @@ import {
 
 import {
   ActionButton,
+  asHref,
   HairlineGroup,
   HairlineRow,
   HeroHeader,
@@ -28,8 +30,13 @@ import { BORDER_CURVE, layout, radius, spacing, useTheme } from '@/theme';
 import type { WhatsAppContactStatus } from '@/types';
 import { afterSave, formatClockTime, hapticSelection } from '@/utils';
 
-import { DataGate, goBack, Panel, useIsLive } from '../home/_layout';
+import { DataGate, Panel, useIsLive } from '../home/_layout';
 import { TextField } from './_layout';
+
+function goBack() {
+  if (router.canGoBack()) router.back();
+  else router.replace(asHref('/(tabs)/jobs'));
+}
 
 const CONTACT_META: Record<WhatsAppContactStatus, { label: string; tone: StatusTone }> = {
   new: { label: 'Not messaged', tone: 'neutral' },

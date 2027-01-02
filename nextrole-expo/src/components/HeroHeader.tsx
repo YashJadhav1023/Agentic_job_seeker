@@ -28,13 +28,20 @@ export function HeroHeader({ title, subtitle, onBack, trailing, children }: Hero
         styles.band,
         {
           backgroundColor: colors.surfacePanel,
-          borderBottomColor: colors.borderSubtle,
-          paddingTop: insets.top + spacing.s2 + pillClearance,
+          borderBottomColor: colors.glassBorder,
+          paddingTop: insets.top + (pillClearance > 0 ? spacing.s1 + pillClearance : spacing.s1),
           paddingStart: insets.left + spacing.s2,
           paddingEnd: insets.right + spacing.s2,
         },
       ]}
     >
+      <View
+        pointerEvents="none"
+        style={[
+          styles.ambientBand,
+          { top: insets.top, backgroundColor: colors.ambientTop },
+        ]}
+      />
       <View style={styles.row}>
         {onBack ? (
           <Pressable
@@ -66,13 +73,20 @@ export function HeroHeader({ title, subtitle, onBack, trailing, children }: Hero
 
 const styles = StyleSheet.create({
   band: {
-    paddingBottom: spacing.s3,
-    gap: spacing.s2,
-    borderBottomLeftRadius: radius.sheet,
-    borderBottomRightRadius: radius.sheet,
-    borderBottomWidth: StyleSheet.hairlineWidth,
+    overflow: 'hidden',
+    paddingBottom: spacing.s2,
+    gap: spacing.s1,
+    borderBottomLeftRadius: radius.lg,
+    borderBottomRightRadius: radius.lg,
+    borderBottomWidth: 1,
     borderCurve: BORDER_CURVE,
   },
-  row: { flexDirection: 'row', alignItems: 'center', gap: spacing.s3 },
-  titles: { flex: 1, gap: spacing.micro },
+  ambientBand: {
+    position: 'absolute',
+    left: 0,
+    right: 0,
+    height: spacing.s5,
+  },
+  row: { flexDirection: 'row', alignItems: 'center', gap: spacing.s2 },
+  titles: { flex: 1, gap: 0 },
 });

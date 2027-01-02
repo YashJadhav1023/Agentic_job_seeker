@@ -26,7 +26,7 @@ import { PanResponder, Pressable, ScrollView, StyleSheet, TextInput, View } from
 import { ApiError } from '@/api/client';
 import type { Endpoints, JsonObject } from '@/api/endpoints';
 import { ActionButton, GlassSurface, StateView, StatusChip, ThemedText } from '@/components';
-import { useAppStore } from '@/state';
+import { shallowEqual, useStoreSelector } from '@/state';
 import {
   BORDER_CURVE,
   DEFAULT_BLURHASH,
@@ -58,9 +58,14 @@ const TOUCH_HINTS: Record<TouchMode, string> = {
 
 export default function RemoteViewScreen() {
   const { rid } = useLocalSearchParams<{ rid: string }>();
-  const { attentionItems, liveApi } = useAppStore();
   const numericRid = Number(rid);
-  const item = attentionItems.find((a) => a.id === numericRid && a.status === 'open');
+  const { item, liveApi } = useStoreSelector(
+    (s) => ({
+      item: s.attentionItems.find((a) => a.id === numericRid && a.status === 'open'),
+      liveApi: s.liveApi,
+    }),
+    shallowEqual
+  );
 
   if (!item) {
     return (
@@ -213,7 +218,13 @@ function SecretTypeBox({
 }
 
 function DemoViewer({ item }: { item: AttentionItem }) {
-  const { resolveAttentionValue, openReceipt } = useAppStore();
+  const { resolveAttentionValue, openReceipt } = useStoreSelector(
+    (s) => ({
+      resolveAttentionValue: s.resolveAttentionValue,
+      openReceipt: s.openReceipt,
+    }),
+    shallowEqual
+  );
   const { colors } = useTheme();
   const [log, setLog] = useState<{ seq: number; lines: string[] }>({ seq: 0, lines: [] });
   const [text, setText] = useState('');
@@ -422,7 +433,14 @@ const LIVE_KEYS: Array<{ label: string; command: JsonObject; icon: LucideIcon }>
 
 /** Frames stay strictly in memory as data URIs and are never written to disk. */
 function LiveViewer({ item, api }: { item: AttentionItem; api: Endpoints }) {
-  const { resolveAttentionValue, openReceipt, lastErrorBanner } = useAppStore();
+  const { resolveAttentionValue, openReceipt, lastErrorBanner } = useStoreSelector(
+    (s) => ({
+      resolveAttentionValue: s.resolveAttentionValue,
+      openReceipt: s.openReceipt,
+      lastErrorBanner: s.lastErrorBanner,
+    }),
+    shallowEqual
+  );
   const { colors } = useTheme();
   const [frame, setFrame] = useState<{
     uri?: string;

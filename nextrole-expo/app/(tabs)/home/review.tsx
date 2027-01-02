@@ -14,7 +14,7 @@ import {
   ThemedText,
   useBottomClearance,
 } from '@/components';
-import { useAppStore } from '@/state';
+import { shallowEqual, useStoreSelector } from '@/state';
 import { receiptCheckText } from '@/state/liveActions';
 import { spacing, useTheme } from '@/theme';
 import type { Job, NeedCategory, StoppedOption } from '@/types';
@@ -49,7 +49,16 @@ function safeWebUrl(raw: string | undefined): string | null {
 
 export default function ReviewScreen() {
   const { colors } = useTheme();
-  const { jobs, skipJob, markReviewJob, liveApi, syncNow } = useAppStore();
+  const { jobs, skipJob, markReviewJob, liveApi, syncNow } = useStoreSelector(
+    (s) => ({
+      jobs: s.jobs,
+      skipJob: s.skipJob,
+      markReviewJob: s.markReviewJob,
+      liveApi: s.liveApi,
+      syncNow: s.syncNow,
+    }),
+    shallowEqual
+  );
   const hasData = useHasData();
   const gutter = useGutter();
   const bottom = useBottomClearance();

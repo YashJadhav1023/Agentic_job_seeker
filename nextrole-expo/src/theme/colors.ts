@@ -8,15 +8,15 @@ const primitives = {
   ivoryCanvas: '#F8F5EE',
   ivorySunken: '#EFECE3',
   porcelainWhite: '#FFFFFF',
-  sagePanel: '#EBF1EC',
+  sagePanel: '#EDF2ED',
   sageRaised: '#E2EAE3',
   sagePressed: '#D5E1D7',
   ivoryRowPress: '#F1EFE8',
-  ivoryHairline: '#E4DFD4',
+  ivoryHairline: '#DFDAD0',
   sageBoundary: '#758279',
   forestInk: '#141D18',
   forestInkSecondary: '#3E4B43',
-  forestInkMuted: '#55625A',
+  forestInkMuted: '#525F57',
 
   forestAccent: '#164A37',
   forestAccentPress: '#0F3829',
@@ -28,11 +28,11 @@ const primitives = {
   botanicalCanvas: '#0F1612',
   botanicalSunken: '#0A100D',
   botanicalSurface: '#16211B',
-  botanicalPanel: '#1E2D25',
-  botanicalRaised: '#25362D',
+  botanicalPanel: '#1C2A23',
+  botanicalRaised: '#24352C',
   botanicalPressed: '#2F4439',
   botanicalRowPress: '#1B2821',
-  botanicalHairline: '#293B31',
+  botanicalHairline: '#2A3D33',
   botanicalBoundary: '#688072',
   warmIvoryInk: '#F3EFE6',
   sageLightInk: '#C8D3CB',
@@ -89,6 +89,9 @@ export interface SemanticColors {
   surfacePressed: string;
   surfaceRowPressed: string;
   glassOverlay: string;
+  glassFloating: string;
+  glassBorder: string;
+  ambientTop: string;
   specularTop: string;
   imageOutline: string;
   borderSubtle: string;
@@ -144,8 +147,11 @@ export const lightColors: SemanticColors = {
   surfaceElevated: primitives.sageRaised,
   surfacePressed: primitives.sagePressed,
   surfaceRowPressed: primitives.ivoryRowPress,
-  glassOverlay: 'rgba(248, 245, 238, 0.90)',
-  specularTop: 'rgba(255, 255, 255, 0.92)',
+  glassOverlay: 'rgba(250, 248, 242, 0.88)',
+  glassFloating: 'rgba(253, 251, 246, 0.96)',
+  glassBorder: 'rgba(22, 74, 55, 0.10)',
+  ambientTop: 'rgba(255, 255, 255, 0.56)',
+  specularTop: 'rgba(255, 255, 255, 0.96)',
   imageOutline: 'rgba(20, 29, 24, 0.08)',
   borderSubtle: primitives.ivoryHairline,
   borderStrong: primitives.sageBoundary,
@@ -200,8 +206,11 @@ export const darkColors: SemanticColors = {
   surfaceElevated: primitives.botanicalRaised,
   surfacePressed: primitives.botanicalPressed,
   surfaceRowPressed: primitives.botanicalRowPress,
-  glassOverlay: 'rgba(22, 33, 27, 0.88)',
-  specularTop: 'rgba(243, 239, 230, 0.12)',
+  glassOverlay: 'rgba(24, 36, 29, 0.88)',
+  glassFloating: 'rgba(25, 38, 31, 0.95)',
+  glassBorder: 'rgba(232, 240, 234, 0.11)',
+  ambientTop: 'rgba(94, 194, 142, 0.06)',
+  specularTop: 'rgba(232, 240, 234, 0.16)',
   imageOutline: 'rgba(243, 239, 230, 0.10)',
   borderSubtle: primitives.botanicalHairline,
   borderStrong: primitives.botanicalBoundary,

@@ -5,7 +5,7 @@ import React, { useState } from 'react';
 import { StyleSheet } from 'react-native';
 
 import { ActionButton, asHref, OtpInput, StateView, StatusChip, ThemedText } from '@/components';
-import { useAppStore } from '@/state';
+import { shallowEqual, useStoreSelector } from '@/state';
 import { BORDER_CURVE, DEFAULT_BLURHASH, radius, useTheme } from '@/theme';
 import type { AttentionItem } from '@/types';
 import { afterSave, codePointLength } from '@/utils';
@@ -18,8 +18,15 @@ const CAPTCHA_PNG = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAPAAAABQCAAAA
 
 export default function AttentionDetailScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
-  const { attentionItems, attentionSync, booting, syncNow } = useAppStore();
-  const item = attentionItems.find((a) => a.id === Number(id) && a.status === 'open');
+  const { item, attentionSync, booting, syncNow } = useStoreSelector(
+    (s) => ({
+      item: s.attentionItems.find((a) => a.id === Number(id) && a.status === 'open'),
+      attentionSync: s.attentionSync,
+      booting: s.booting,
+      syncNow: s.syncNow,
+    }),
+    shallowEqual
+  );
 
   // A tapped push can arrive before the first answer from the server: not found yet is not closed.
   if (!item && (booting || attentionSync === 'pending')) {
@@ -47,7 +54,15 @@ export default function AttentionDetailScreen() {
 }
 
 function Prompt({ item }: { item: AttentionItem }) {
-  const { resolveAttentionValue, skipAttention, liveApi, lastErrorBanner } = useAppStore();
+  const { resolveAttentionValue, skipAttention, liveApi, lastErrorBanner } = useStoreSelector(
+    (s) => ({
+      resolveAttentionValue: s.resolveAttentionValue,
+      skipAttention: s.skipAttention,
+      liveApi: s.liveApi,
+      lastErrorBanner: s.lastErrorBanner,
+    }),
+    shallowEqual
+  );
   const { colors } = useTheme();
   const now = useNow();
   const [value, setValue] = useState('');

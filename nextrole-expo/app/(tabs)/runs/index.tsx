@@ -27,7 +27,7 @@ import {
   ThemedText,
   useBottomClearance,
 } from '@/components';
-import { useAppStore } from '@/state';
+import { shallowEqual, useStoreSelector } from '@/state';
 import { BORDER_CURVE, layout, radius, spacing, useTheme } from '@/theme';
 import type { Alarm, AlarmDay, AlarmTask, RunSummary } from '@/types';
 import { formatClockTime, formatRelativeTime, generateIdempotencyKey } from '@/utils';
@@ -192,7 +192,22 @@ export default function RunsTabScreen() {
     cancelRun,
     liveApi,
     syncNow,
-  } = useAppStore();
+  } = useStoreSelector(
+    (s) => ({
+      runs: s.runs,
+      queueSnapshot: s.queueSnapshot,
+      alarms: s.alarms,
+      schedulerStatus: s.schedulerStatus,
+      addAlarm: s.addAlarm,
+      deleteAlarm: s.deleteAlarm,
+      toggleAlarm: s.toggleAlarm,
+      openReceipt: s.openReceipt,
+      cancelRun: s.cancelRun,
+      liveApi: s.liveApi,
+      syncNow: s.syncNow,
+    }),
+    shallowEqual
+  );
 
   const hasData = useHasData();
   const gutter = useGutter();
@@ -441,7 +456,7 @@ export default function RunsTabScreen() {
       <FlashList
         data={tab === 'history' && hasData ? history : []}
         keyExtractor={(run) => run.run_id}
-        estimatedItemSize={140}
+        estimatedItemSize={120}
         contentContainerStyle={{ paddingBottom: bottom }}
         refreshControl={
           <RefreshControl refreshing={refreshing} onRefresh={() => void onRefresh()} tintColor={colors.accent} />
@@ -460,12 +475,14 @@ export default function RunsTabScreen() {
                 <ActionButton
                   label="History"
                   variant={tab === 'history' ? 'primary' : 'secondary'}
+                  dense
                   onPress={() => setTab('history')}
                   style={styles.flex}
                 />
                 <ActionButton
                   label="Start times"
                   variant={tab === 'alarms' ? 'primary' : 'secondary'}
+                  dense
                   onPress={() => setTab('alarms')}
                   style={styles.flex}
                 />
@@ -811,29 +828,31 @@ export default function RunsTabScreen() {
 
 const styles = StyleSheet.create({
   fill: { flex: 1 },
-  header: { gap: spacing.s2, paddingBottom: spacing.s1 },
+  header: { gap: spacing.s1, paddingBottom: spacing.s1 },
   body: { gap: spacing.s2 },
-  item: { paddingBottom: spacing.s2 },
+  item: { paddingBottom: spacing.s1 },
   segmentWrap: { flexDirection: 'row', gap: spacing.s1 },
   noticeCard: {
-    padding: spacing.s1 + 4,
+    paddingHorizontal: spacing.s2,
+    paddingVertical: spacing.s1,
     borderRadius: radius.md,
     borderCurve: BORDER_CURVE,
   },
   runTop: { flexDirection: 'row', alignItems: 'flex-start', gap: spacing.s1 },
   progressTrack: { height: 6, borderRadius: radius.full, overflow: 'hidden' },
   progressFill: { height: '100%', borderRadius: radius.full },
-  queueTrailing: { flexDirection: 'row', alignItems: 'center', gap: spacing.s1 + 2 },
+  queueTrailing: { flexDirection: 'row', alignItems: 'center', gap: spacing.s1 },
   rowActions: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.s1 },
   alarmsBody: { gap: spacing.s2 },
-  clockRow: { flexDirection: 'row', alignItems: 'center', gap: spacing.s1 + 2 },
+  clockRow: { flexDirection: 'row', alignItems: 'center', gap: spacing.s1 },
   presets: { gap: spacing.s1 },
   presetList: { gap: spacing.s1 },
   presetCard: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: spacing.s1 + 2,
-    padding: spacing.s2,
+    gap: spacing.s1,
+    paddingHorizontal: spacing.s2,
+    paddingVertical: spacing.s1,
     borderRadius: radius.md,
     borderCurve: BORDER_CURVE,
     borderWidth: StyleSheet.hairlineWidth,
@@ -843,7 +862,8 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: spacing.s1,
-    padding: spacing.s1 + 2,
+    paddingHorizontal: spacing.s1,
+    paddingVertical: spacing.s1,
     borderRadius: radius.sm,
     borderCurve: BORDER_CURVE,
   },

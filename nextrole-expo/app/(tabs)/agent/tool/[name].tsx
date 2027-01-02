@@ -4,7 +4,7 @@ import React, { useState } from 'react';
 import { StyleSheet, View } from 'react-native';
 
 import { ActionButton, asHref, RecessedBottomSheet, StateView, StatusChip, ThemedText } from '@/components';
-import { useAppStore } from '@/state';
+import { shallowEqual, useStoreSelector } from '@/state';
 import { spacing } from '@/theme';
 import type { Tool, ToolParamSchema } from '@/types';
 import { generateIdempotencyKey } from '@/utils';
@@ -18,8 +18,7 @@ const ALWAYS_RECEIPT = ['suppress_contact', 'cancel_run', 'autopilot_stop', 'res
 
 export default function ToolScreen() {
   const { name } = useLocalSearchParams<{ name: string }>();
-  const { getToolByName } = useAppStore();
-  const tool = getToolByName(name ?? '');
+  const tool = useStoreSelector((s) => s.getToolByName(name ?? ''));
 
   if (!tool) {
     return (
@@ -54,7 +53,21 @@ function parseArgs(tool: Tool, values: Values): Record<string, unknown> {
 }
 
 function Runner({ tool }: { tool: Tool }) {
-  const store = useAppStore();
+  const store = useStoreSelector(
+    (s) => ({
+      deleteAlarm: s.deleteAlarm,
+      unlinkPlatform: s.unlinkPlatform,
+      unlinkWhatsApp: s.unlinkWhatsApp,
+      suppressContact: s.suppressContact,
+      cancelRun: s.cancelRun,
+      setAutopilotStopped: s.setAutopilotStopped,
+      decideUnsureMessage: s.decideUnsureMessage,
+      retryOutageJobs: s.retryOutageJobs,
+      liveApi: s.liveApi,
+      openReceipt: s.openReceipt,
+    }),
+    shallowEqual
+  );
   const [values, setValues] = useState<Values>(() => initialValues(tool));
   const [practice, setPractice] = useState(true);
   const [errors, setErrors] = useState<Values>({});

@@ -4,11 +4,12 @@ import { StyleSheet, View, type StyleProp, type ViewStyle } from 'react-native';
 import { KeyboardAwareScrollView, type KeyboardAwareScrollViewProps } from 'react-native-keyboard-controller';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
-import { useAppStore } from '@/state';
+import { useStoreSelector } from '@/state';
 import { layout, spacing, useTheme } from '@/theme';
 
 import { useDockHeight, useKeyboardOpen } from './dockMetrics';
-import { useLivePillClearance } from './LiveActivityPill';
+import { isBottomDockVisible } from './FloatingContextDock';
+import { useLivePillClearance, useLivePillVisible } from './LiveActivityPill';
 import { StatusBarScrim } from './StatusBarScrim';
 
 export interface ScreenScrollProps extends KeyboardAwareScrollViewProps {
@@ -17,18 +18,18 @@ export interface ScreenScrollProps extends KeyboardAwareScrollViewProps {
   bodyStyle?: StyleProp<ViewStyle>;
 }
 
-/** Bottom space to keep clear of the grounded tab bar and the floating dock. */
+/** Bottom space to keep clear of the grounded tab bar and the floating dock when visible. */
 export function useBottomClearance(): number {
   const insets = useSafeAreaInsets();
   const segments = useSegments() as string[];
-  const { activeDockMode } = useAppStore();
+  const activeDockMode = useStoreSelector((s) => s.activeDockMode);
+  const pillVisible = useLivePillVisible();
   const measured = useDockHeight();
   const keyboardOpen = useKeyboardOpen();
   if (segments[0] !== '(tabs)') return insets.bottom + spacing.s2;
-  const dock =
-    activeDockMode === 'idle' || keyboardOpen
-      ? spacing.s2
-      : Math.max(measured, layout.dockHeight) + layout.dockOffsetAboveTabs + spacing.s2;
+  const dock = isBottomDockVisible(activeDockMode, pillVisible, keyboardOpen)
+    ? Math.max(measured, layout.dockHeight) + layout.dockOffsetAboveTabs + spacing.s1
+    : spacing.s2;
   return layout.tabBarHeight + insets.bottom + dock;
 }
 
@@ -43,7 +44,7 @@ export function ScreenScroll({ header, children, style, bodyStyle, contentContai
       <KeyboardAwareScrollView
         contentInsetAdjustmentBehavior="never"
         keyboardShouldPersistTaps="handled"
-        bottomOffset={spacing.s3}
+        bottomOffset={spacing.s2}
         {...rest}
         style={[styles.fill, { backgroundColor: colors.canvas }, style]}
         contentContainerStyle={[{ paddingBottom: bottom }, contentContainerStyle]}
@@ -53,7 +54,9 @@ export function ScreenScroll({ header, children, style, bodyStyle, contentContai
           style={[
             styles.body,
             {
-              paddingTop: header ? spacing.s3 : insets.top + spacing.s2 + pillClearance,
+              paddingTop: header
+                ? spacing.s2
+                : insets.top + (pillClearance > 0 ? spacing.s1 + pillClearance : spacing.s2),
               paddingStart: insets.left + spacing.s2,
               paddingEnd: insets.right + spacing.s2,
             },
@@ -70,5 +73,5 @@ export function ScreenScroll({ header, children, style, bodyStyle, contentContai
 
 const styles = StyleSheet.create({
   fill: { flex: 1 },
-  body: { width: '100%', maxWidth: layout.readingMaxWidth, alignSelf: 'center', gap: spacing.s3 },
+  body: { width: '100%', maxWidth: layout.readingMaxWidth, alignSelf: 'center', gap: layout.sectionGap },
 });

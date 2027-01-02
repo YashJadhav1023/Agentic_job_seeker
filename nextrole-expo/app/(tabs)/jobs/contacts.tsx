@@ -10,7 +10,7 @@ import {
   ShieldCheck,
   X,
 } from 'lucide-react-native';
-import React, { memo, useCallback, useEffect, useMemo, useState } from 'react';
+import React, { memo, useCallback, useDeferredValue, useEffect, useMemo, useState } from 'react';
 import {
   Pressable,
   RefreshControl,
@@ -49,8 +49,13 @@ import {
 import type { HrContact } from '@/types';
 import { formatRelativeTime, generateIdempotencyKey, hapticSelection } from '@/utils';
 
-import { DataGate, goBack, Panel, useGutter, useHasData, useIsLive } from '../home/_layout';
+import { DataGate, Panel, useGutter, useHasData, useIsLive } from '../home/_layout';
 import { TextField } from './_layout';
+
+function goBack() {
+  if (router.canGoBack()) router.back();
+  else router.replace(asHref('/(tabs)/jobs'));
+}
 
 type ConfidenceFilter = 'all' | 'high' | 'medium' | 'low';
 
@@ -124,21 +129,28 @@ interface ContactRowProps {
 
 const ContactRow = memo(function ContactRow({ contact, onOpen, onDraft }: ContactRowProps) {
   const { colors } = useTheme();
-  const primaryName = contact.name.trim() || contact.company.trim() || contact.email;
-  const secondaryEmail = contact.name.trim() || contact.company.trim() ? contact.email : '';
+  const nameClean = contact.name.trim();
+  const emailClean = contact.email.trim();
+  const companyClean = contact.company.trim();
+  const hasDistinctName = Boolean(
+    nameClean && nameClean.toLowerCase() !== emailClean.toLowerCase()
+  );
+  const title = hasDistinctName ? nameClean : emailClean;
+  const secondaryEmail = hasDistinctName ? emailClean : '';
   const metaParts = [
-    contact.name.trim() ? contact.company.trim() : '',
     contact.role.trim(),
+    companyClean && companyClean.toLowerCase() !== title.toLowerCase() ? companyClean : '',
     contact.city.trim(),
     contact.confidence !== 'high' ? confidenceLabel(contact.confidence) : '',
   ].filter(Boolean);
   const emailed = contact.status === 'emailed';
   const showStatusChip = contact.status !== 'new';
+  const a11yName = hasDistinctName ? `${title}, ${emailClean}` : title;
 
   return (
     <Pressable
       accessibilityRole="button"
-      accessibilityLabel={`${primaryName}, ${contact.email}, ${STATUS[contact.status].label}`}
+      accessibilityLabel={`${a11yName}, ${STATUS[contact.status].label}`}
       onPress={() => onOpen(contact)}
       style={({ pressed }) => [
         styles.rowCard,
@@ -150,13 +162,13 @@ const ContactRow = memo(function ContactRow({ contact, onOpen, onDraft }: Contac
     >
       <View style={[styles.monogram, { backgroundColor: colors.accentSoft }]}>
         <ThemedText variant="caption" strong color={colors.accentInk}>
-          {initialsFor(contact.company || primaryName)}
+          {initialsFor(companyClean || title)}
         </ThemedText>
       </View>
 
       <View style={styles.rowBody}>
         <ThemedText strong numberOfLines={1}>
-          {primaryName}
+          {title}
         </ThemedText>
         {secondaryEmail ? (
           <ThemedText variant="caption" tone="secondary" numberOfLines={1}>
@@ -242,6 +254,7 @@ export default function ContactsScreen() {
   const bottom = useBottomClearance();
 
   const [query, setQuery] = useState('');
+  const deferredQuery = useDeferredValue(query);
   const [confidence, setConfidence] = useState<ConfidenceFilter>('all');
   const [shown, setShown] = useState(PAGE_SIZE);
   const [refreshing, setRefreshing] = useState(false);
@@ -319,7 +332,7 @@ export default function ContactsScreen() {
   }, [allContacts]);
 
   const filtered = useMemo(() => {
-    const q = query.trim().toLowerCase();
+    const q = deferredQuery.trim().toLowerCase();
     return allContacts.filter((c) => {
       if (confidence !== 'all' && c.confidence !== confidence) return false;
       if (!q) return true;
@@ -331,7 +344,7 @@ export default function ContactsScreen() {
         c.city.toLowerCase().includes(q)
       );
     });
-  }, [allContacts, confidence, query]);
+  }, [allContacts, confidence, deferredQuery]);
 
   const visible = useMemo(() => filtered.slice(0, shown), [filtered, shown]);
   const remaining = Math.max(0, filtered.length - visible.length);
@@ -358,7 +371,10 @@ export default function ContactsScreen() {
     (contact: HrContact) => {
       const targetRole = contact.role || profile.target_roles[0] || 'open roles';
       const companyText = contact.company ? ` at ${contact.company}` : '';
-      const greeting = contact.name && contact.name !== contact.email ? contact.name : 'Hiring Team';
+      const greeting =
+        contact.name.trim() && contact.name.trim().toLowerCase() !== contact.email.trim().toLowerCase()
+          ? contact.name.trim()
+          : 'Hiring Team';
       setDraftError(null);
       setDraftContact(contact);
       setDraftSubject(`Application regarding ${targetRole}${companyText}`);
@@ -448,7 +464,7 @@ export default function ContactsScreen() {
       if (!liveApi) {
         const added: HrContact = {
           id: Date.now() % 1_000_000,
-          name: addCompany.trim() || email,
+          name: addCompany.trim(),
           email,
           company: addCompany.trim(),
           role: addRole.trim() || 'Hiring post',
@@ -912,7 +928,7 @@ export default function ContactsScreen() {
         ListEmptyComponent={
           hasData ? (
             <View style={gutter}>
-              {query.trim() || confidence !== 'all' ? (
+              {deferredQuery.trim() || confidence !== 'all' ? (
                 <StateView
                   state="empty"
                   title="No contacts match"
@@ -945,18 +961,38 @@ export default function ContactsScreen() {
 
       {/* Contact detail & actions sheet */}
       <RecessedBottomSheet visible={selected !== null} onClose={() => setSelected(null)}>
-        {selected ? (
+        {selected
+          ? (() => {
+              const selectedName = selected.name.trim();
+              const selectedEmail = selected.email.trim();
+              const selectedCompany = selected.company.trim();
+              const selectedTitle =
+                selectedName && selectedName.toLowerCase() !== selectedEmail.toLowerCase()
+                  ? selectedName
+                  : selectedCompany || selectedEmail;
+              const showSelectedEmail =
+                selectedTitle.toLowerCase() !== selectedEmail.toLowerCase();
+              const selectedMeta = [
+                selected.role.trim(),
+                selectedCompany && selectedCompany.toLowerCase() !== selectedTitle.toLowerCase()
+                  ? selectedCompany
+                  : '',
+                selected.city.trim(),
+              ].filter(Boolean);
+              return (
           <View style={styles.sheetStack}>
             <View style={styles.tight}>
               <ThemedText variant="title" accessibilityRole="header">
-                {selected.company || selected.name || selected.email}
+                {selectedTitle}
               </ThemedText>
-              <ThemedText tone="secondary" selectable>
-                {selected.email}
-              </ThemedText>
-              {selected.role || selected.city ? (
+              {showSelectedEmail ? (
+                <ThemedText tone="secondary" selectable>
+                  {selectedEmail}
+                </ThemedText>
+              ) : null}
+              {selectedMeta.length > 0 ? (
                 <ThemedText variant="caption" tone="tertiary">
-                  {[selected.role, selected.city].filter(Boolean).join(' · ')}
+                  {selectedMeta.join(' · ')}
                 </ThemedText>
               ) : null}
             </View>
@@ -1029,7 +1065,9 @@ export default function ContactsScreen() {
               </Panel>
             ) : null}
           </View>
-        ) : null}
+              );
+            })()
+          : null}
       </RecessedBottomSheet>
 
       {/* Add contact manually sheet */}
@@ -1327,9 +1365,9 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   headerBody: {
-    paddingTop: spacing.s2,
-    paddingBottom: spacing.s2,
-    gap: spacing.s2,
+    paddingTop: spacing.s1,
+    paddingBottom: spacing.s1,
+    gap: spacing.s1,
   },
   searchWrap: { gap: spacing.micro },
   searchBox: {
@@ -1367,7 +1405,8 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'flex-start',
     gap: spacing.s2,
-    padding: spacing.s2,
+    paddingHorizontal: spacing.s2,
+    paddingVertical: spacing.s1 + spacing.micro,
     borderRadius: radius.lg,
     borderCurve: BORDER_CURVE,
     borderTopWidth: StyleSheet.hairlineWidth,
@@ -1379,7 +1418,6 @@ const styles = StyleSheet.create({
     borderCurve: BORDER_CURVE,
     alignItems: 'center',
     justifyContent: 'center',
-    marginTop: 2,
   },
   rowBody: { flex: 1, minWidth: 0, gap: spacing.micro },
   rowChips: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.s1, paddingTop: spacing.micro },

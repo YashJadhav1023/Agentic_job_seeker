@@ -2,7 +2,7 @@ import { Save } from 'lucide-react-native';
 import React, { useState } from 'react';
 
 import { ActionButton, HairlineGroup, HairlineRow, RecessedBottomSheet, StatusChip, ThemedText } from '@/components';
-import { useAppStore } from '@/state';
+import { shallowEqual, useStoreSelector } from '@/state';
 import type { SecretStatus } from '@/types';
 
 import { countdown, Field, Notice, Screen, useNow, verified } from '../agent/_layout';
@@ -10,7 +10,14 @@ import { countdown, Field, Notice, Screen, useNow, verified } from '../agent/_la
 const GROUPS: SecretStatus['group'][] = ['Mail & Alerts', 'AI Models', 'Search & Discovery'];
 
 export default function SecretsScreen() {
-  const { secrets, markSecretConfigured, openReceipt } = useAppStore();
+  const { secrets, markSecretConfigured, openReceipt } = useStoreSelector(
+    (s) => ({
+      secrets: s.secrets,
+      markSecretConfigured: s.markSecretConfigured,
+      openReceipt: s.openReceipt,
+    }),
+    shallowEqual
+  );
   const now = useNow();
   const [target, setTarget] = useState<SecretStatus | null>(null);
   const [value, setValue] = useState('');

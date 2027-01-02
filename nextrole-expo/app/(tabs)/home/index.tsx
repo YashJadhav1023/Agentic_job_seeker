@@ -4,6 +4,7 @@ import {
   BarChart3,
   CalendarClock,
   CheckCircle2,
+  ChevronRight,
   ClipboardCheck,
   FileText,
   LogIn,
@@ -34,15 +35,14 @@ import {
   ScreenScroll,
   ShimmerSkeleton,
   StateView,
-  StatusChip,
   ThemedText,
 } from '@/components';
-import { useAppStore } from '@/state';
+import { shallowEqual, useStoreSelector } from '@/state';
 import { BORDER_CURVE, layout, radius, spacing, useTheme } from '@/theme';
-import type { DataAdapterMode } from '@/types';
+import type { DataAdapterMode, RunSummary } from '@/types';
 import { formatClockTime, formatPercent, platformLabel } from '@/utils';
 
-import { ChipRow, DataGate, Panel, RUN_STATUS_WORD, useHasData } from './_layout';
+import { ChipRow, DataGate, RUN_STATUS_WORD, useHasData } from './_layout';
 
 const STATES: ReadonlyArray<{ value: DataAdapterMode; label: string }> = [
   { value: 'content', label: 'Content' },
@@ -119,7 +119,35 @@ export default function HomeScreen() {
     openReceipt,
     cancelRun,
     connectionMode,
-  } = useAppStore();
+  } = useStoreSelector(
+    (s) => ({
+      adapterMode: s.adapterMode,
+      setAdapterMode: s.setAdapterMode,
+      lastSyncedAt: s.lastSyncedAt,
+      paired: s.paired,
+      profile: s.profile,
+      resumeMeta: s.resumeMeta,
+      accountsOverview: s.accountsOverview,
+      automationStatus: s.automationStatus,
+      setAutopilotStopped: s.setAutopilotStopped,
+      todaySummary: s.todaySummary,
+      pausedServices: s.pausedServices,
+      attentionItems: s.attentionItems,
+      pendingReviewCount: s.pendingReviewCount,
+      waitingDecisions: s.waitingDecisions,
+      unreadRepliesCount: s.unreadRepliesCount,
+      runs: s.runs,
+      queueSnapshot: s.queueSnapshot,
+      applications: s.applications,
+      recruiterReplies: s.recruiterReplies,
+      liveApi: s.liveApi,
+      syncNow: s.syncNow,
+      openReceipt: s.openReceipt,
+      cancelRun: s.cancelRun,
+      connectionMode: s.connectionMode,
+    }),
+    shallowEqual
+  );
 
   const hasData = useHasData();
   const [refreshing, setRefreshing] = useState(false);
@@ -147,11 +175,13 @@ export default function HomeScreen() {
     }
   }, [liveApi]);
 
+  const todaySheetOpen = todaySheetTab !== null;
+
   useEffect(() => {
-    if (todaySheetTab !== null && liveApi) {
+    if (todaySheetOpen && liveApi) {
       void loadTodayActivity();
     }
-  }, [todaySheetTab, liveApi, loadTodayActivity]);
+  }, [todaySheetOpen, liveApi, loadTodayActivity]);
 
   const onRefresh = useCallback(async () => {
     setRefreshing(true);
@@ -162,14 +192,20 @@ export default function HomeScreen() {
     }
   }, [syncNow]);
 
-  const attention = attentionItems.filter((a) => a.status === 'open').length;
+  const attention = useMemo(
+    () => attentionItems.filter((a) => a.status === 'open').length,
+    [attentionItems]
+  );
   const decisions = waitingDecisions.unsure_messages.length + waitingDecisions.outage_jobs.length;
-  const needs = [
-    { title: 'Attention', subtitle: 'Codes, sign-ins and human checks', count: attention, icon: ShieldAlert, path: '/attention' },
-    { title: 'Review', subtitle: 'Jobs to confirm or unblock', count: pendingReviewCount, icon: ClipboardCheck, path: '/(tabs)/home/review' },
-    { title: 'Decisions', subtitle: 'Unsure messages and outage jobs', count: decisions, icon: Scale, path: '/(tabs)/home/decisions' },
-    { title: 'Replies', subtitle: 'Recruiter drafts to check', count: unreadRepliesCount, icon: MessageSquare, path: '/(tabs)/jobs/replies' },
-  ];
+  const needs = useMemo(
+    () => [
+      { title: 'Attention', subtitle: 'Codes & sign-ins', count: attention, icon: ShieldAlert, path: '/attention' },
+      { title: 'Review', subtitle: 'Jobs to confirm', count: pendingReviewCount, icon: ClipboardCheck, path: '/(tabs)/home/review' },
+      { title: 'Decisions', subtitle: 'Unsure & outages', count: decisions, icon: Scale, path: '/(tabs)/home/decisions' },
+      { title: 'Replies', subtitle: 'Recruiter drafts', count: unreadRepliesCount, icon: MessageSquare, path: '/replies' },
+    ],
+    [attention, pendingReviewCount, decisions, unreadRepliesCount]
+  );
   const totalNeeds = needs.reduce((sum, item) => sum + item.count, 0);
 
   const hasResume = Boolean(resumeMeta.filename);
@@ -202,26 +238,28 @@ export default function HomeScreen() {
     Promise.resolve(setAutopilotStopped(false)).finally(() => setTogglingAuto(false));
   };
 
-  const stopActiveRun = () => {
-    if (!activeRun) return;
-    openReceipt({
-      id: `cancel_run:${activeRun.run_id}`,
-      title: `Stop ${activeRun.title}`,
-      subtitle: 'Remaining items will not run. Anything already sent stays sent.',
-      slideLabel: 'Slide to stop run',
-      fallbackButtonLabel: 'Stop this run',
-      verifiedTitle: 'Run stopped',
-      tone: 'danger',
-      details: [
-        { label: 'Run ID', value: activeRun.run_id, mono: true, selectable: true },
-        { label: 'Progress', value: `${activeRun.done}/${activeRun.total}`, tnum: true },
-      ],
-      onConfirm: async () => {
-        void cancelRun(activeRun.run_id);
-        return { status: 'verified', title: 'Run stopped', message: 'Confirmed by server response.', ctaLabel: 'Done' };
-      },
-    });
-  };
+  const stopRun = useCallback(
+    (run: RunSummary) => {
+      openReceipt({
+        id: `cancel_run:${run.run_id}`,
+        title: `Stop ${run.title}`,
+        subtitle: 'Remaining items will not run. Anything already sent stays sent.',
+        slideLabel: 'Slide to stop run',
+        fallbackButtonLabel: 'Stop this run',
+        verifiedTitle: 'Run stopped',
+        tone: 'danger',
+        details: [
+          { label: 'Run ID', value: run.run_id, mono: true, selectable: true },
+          { label: 'Progress', value: `${run.done}/${run.total}`, tnum: true },
+        ],
+        onConfirm: async () => {
+          void cancelRun(run.run_id);
+          return { status: 'verified', title: 'Run stopped', message: 'Confirmed by server response.', ctaLabel: 'Done' };
+        },
+      });
+    },
+    [openReceipt, cancelRun]
+  );
 
   const appliedRows = useMemo<TodayActivityItem[]>(() => {
     if (liveApi && liveTodayPayload) {
@@ -270,11 +308,17 @@ export default function HomeScreen() {
     todaySummary;
 
   const greeting = greetingFor(profile.full_name, paired);
+  const modeLabel = automationStatus.dry_run ? 'Practice' : automationStatus.real_actions_allowed ? 'Live' : 'Blocked';
+  const rawState = !autoOn ? 'Paused' : activeRun ? 'Running' : automationStatus.state?.trim() || 'Idle';
+  const stateLabel = rawState.charAt(0).toUpperCase() + rawState.slice(1);
   const subtitle = !hasData
     ? undefined
     : adapterMode === 'stale'
       ? `Last seen ${formatClockTime(lastSyncedAt)}`
-      : `${automationStatus.dry_run ? 'Practice mode' : automationStatus.real_actions_allowed ? 'Live sending on' : 'Sending blocked'} · ${autoOn ? automationStatus.state : 'Paused'}`;
+      : `${modeLabel} · ${stateLabel}`;
+
+  const appliedA11y = `Applied today: ${appliedCount}${appliedLimit === null ? '' : ` of ${appliedLimit}`}. Tap to view list.`;
+  const emailsA11y = `Emails today: ${emailsCount}${emailLimit === null ? '' : ` of ${emailLimit}`}. Tap to view list.`;
 
   return (
     <ScreenScroll
@@ -289,25 +333,61 @@ export default function HomeScreen() {
             <Pressable
               accessibilityRole="button"
               accessibilityLabel="Server status"
-              onPress={() => router.push(asHref('/(tabs)/home/status'))}
-              hitSlop={spacing.s1}
-              style={[styles.statusBtn, { backgroundColor: colors.surfaceElevated }]}
+              onPress={() => router.push(asHref('/server-status'))}
+              hitSlop={spacing.micro}
+              style={({ pressed }) => [
+                styles.statusBtn,
+                {
+                  backgroundColor: pressed ? colors.surfacePressed : colors.surfaceElevated,
+                  borderColor: colors.borderSubtle,
+                },
+              ]}
             >
               <Server size={layout.iconSm} strokeWidth={1.75} color={colors.accent} />
             </Pressable>
           }
         >
           {hasData ? (
-            <View style={styles.hero}>
-              <QuotaRing
-                label="Applications today"
-                value={appliedCount}
-                limit={appliedLimit}
-              />
-              <View style={styles.telemetry}>
-                <Metric label="Average match" value={formatPercent(todaySummary.avg_match_score)} large />
-                <Metric label="Strong matches" value={String(todaySummary.strong_matches_today)} />
-                <Metric label="Replies today" value={String(todaySummary.replies_today)} />
+            <View style={styles.heroRow}>
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel={appliedA11y}
+                onPress={() => setTodaySheetTab('applied')}
+                style={({ pressed }) => [styles.ringTap, pressed && styles.pressedFade]}
+              >
+                <QuotaRing
+                  size={80}
+                  label="Applied"
+                  value={appliedCount}
+                  limit={appliedLimit}
+                />
+              </Pressable>
+              <View style={styles.metricGrid}>
+                <View style={styles.metricLine}>
+                  <MiniMetric
+                    label="Match %"
+                    value={formatPercent(todaySummary.avg_match_score)}
+                    onPress={() => router.push(asHref('/(tabs)/home/analytics'))}
+                  />
+                  <MiniMetric
+                    label="Strong"
+                    value={String(todaySummary.strong_matches_today)}
+                    onPress={() => router.push(asHref('/(tabs)/jobs'))}
+                  />
+                </View>
+                <View style={styles.metricLine}>
+                  <MiniMetric
+                    label="Emails"
+                    value={String(emailsCount)}
+                    accessibilityLabel={emailsA11y}
+                    onPress={() => setTodaySheetTab('emails')}
+                  />
+                  <MiniMetric
+                    label="Replies"
+                    value={String(todaySummary.replies_today)}
+                    onPress={() => router.push(asHref('/replies'))}
+                  />
+                </View>
               </View>
             </View>
           ) : adapterMode === 'loading' ? (
@@ -327,17 +407,17 @@ export default function HomeScreen() {
 
       <DataGate emptyTitle="Nothing to report yet" emptyMessage="Runs and alerts show here after your first search.">
         {setupIncomplete ? (
-          <HairlineGroup title="First steps" footer="Finish these once so NextRole can find and match jobs for you.">
+          <HairlineGroup title="First steps" footer="Finish these once to start matching jobs.">
             <HairlineRow
               icon={paired ? CheckCircle2 : Server}
               title={paired ? 'Hub connected' : 'Connect your hub'}
-              subtitle={paired ? 'Ready to sync' : 'Enter your server address and token'}
+              subtitle={paired ? 'Ready to sync' : 'Server address and token'}
               onPress={paired ? undefined : () => router.push(asHref('/(auth)/pair'))}
             />
             <HairlineRow
               icon={hasResume ? CheckCircle2 : FileText}
               title={hasResume ? resumeMeta.filename : 'Add your resume'}
-              subtitle={hasResume ? 'Saved on your server' : 'Upload a PDF so jobs match your skills'}
+              subtitle={hasResume ? 'Saved on server' : 'Upload a PDF to match skills'}
               onPress={() => router.push(asHref('/(tabs)/profile/resume'))}
             />
             <HairlineRow
@@ -349,97 +429,57 @@ export default function HomeScreen() {
           </HairlineGroup>
         ) : null}
 
-        {hasData ? (
-          <View style={styles.todayPair}>
-            <Pressable
-              accessibilityRole="button"
-              accessibilityLabel={`Applied today: ${appliedCount}. Tap to view list.`}
-              onPress={() => setTodaySheetTab('applied')}
-              style={({ pressed }) => [
-                styles.todayTile,
-                {
-                  backgroundColor: pressed ? colors.surfacePressed : colors.surfacePanel,
-                  borderColor: colors.borderSubtle,
-                },
-              ]}
-            >
-              <ThemedText variant="display" strong tnum>
-                {String(appliedCount)}
-              </ThemedText>
-              <ThemedText variant="caption" tone="secondary">
-                {appliedLimit === null ? 'Applied today' : `Applied today · of ${appliedLimit}`}
-              </ThemedText>
-            </Pressable>
-            <Pressable
-              accessibilityRole="button"
-              accessibilityLabel={`Emails today: ${emailsCount}. Tap to view list.`}
-              onPress={() => setTodaySheetTab('emails')}
-              style={({ pressed }) => [
-                styles.todayTile,
-                {
-                  backgroundColor: pressed ? colors.surfacePressed : colors.surfacePanel,
-                  borderColor: colors.borderSubtle,
-                },
-              ]}
-            >
-              <ThemedText variant="display" strong tnum>
-                {String(emailsCount)}
-              </ThemedText>
-              <ThemedText variant="caption" tone="secondary">
-                {emailLimit === null ? 'Emails today' : `Emails today · of ${emailLimit}`}
-              </ThemedText>
-            </Pressable>
-          </View>
-        ) : null}
-
-        {activeRun ? (
-          <Panel>
-            <View style={styles.runHead}>
-              <View style={styles.flex}>
-                <StatusChip
-                  tone={activeRun.dry_run ? 'neutral' : 'accent'}
-                  label={activeRun.status === 'queued' ? 'Queued' : activeRun.dry_run ? 'Running (practice)' : 'Running now'}
-                />
-                <ThemedText variant="title">{activeRun.title}</ThemedText>
-                <ThemedText variant="caption" tone="secondary" tnum>
-                  {`${activeRun.done}/${activeRun.total} · Updated ${formatClockTime(activeRun.updated_at)}`}
-                </ThemedText>
-              </View>
-            </View>
-            <View style={styles.rowActions}>
-              <ActionButton
-                label="View run"
-                variant="secondary"
-                onPress={() => router.push(runDetailHref(activeRun.run_id))}
-                style={styles.flex}
-              />
-              {activeRun.can_stop ? (
-                <ActionButton label="Stop" icon={Square} variant="danger" onPress={stopActiveRun} />
-              ) : null}
-            </View>
-          </Panel>
-        ) : (
-          <Panel>
-            <ThemedText variant="title">Nothing is running</ThemedText>
-            <ThemedText variant="caption" tone="secondary">
-              Search boards for fresh matches or inspect your scheduled runs.
+        {!activeRun ? (
+          <View
+            style={[
+              styles.idleBar,
+              {
+                backgroundColor: colors.surfacePanel,
+                borderColor: colors.borderSubtle,
+                borderTopColor: colors.specularTop,
+              },
+            ]}
+          >
+            <ThemedText variant="caption" strong tone="secondary" numberOfLines={1} style={styles.idleLabel}>
+              Nothing running
             </ThemedText>
-            <View style={styles.rowActions}>
+            <View style={styles.idleActions}>
               <ActionButton
                 label="Find jobs"
                 icon={Search}
+                dense
                 onPress={() => router.push(asHref('/(tabs)/search'))}
-                style={styles.flex}
               />
               <ActionButton
-                label="Start times"
+                label="Alarms"
                 icon={CalendarClock}
                 variant="secondary"
+                dense
                 onPress={() => router.push(asHref('/(tabs)/runs?view=alarms'))}
               />
             </View>
-          </Panel>
-        )}
+          </View>
+        ) : null}
+
+        {hasData ? (
+          <View
+            accessibilityLabel="Workflow steps"
+            style={[
+              styles.flowStrip,
+              {
+                backgroundColor: colors.surfacePanel,
+                borderColor: colors.borderSubtle,
+                borderTopColor: colors.specularTop,
+              },
+            ]}
+          >
+            <FlowStep label="1 Search" onPress={() => router.push(asHref('/(tabs)/search'))} />
+            <ChevronRight size={14} strokeWidth={1.75} color={colors.inkTertiary} />
+            <FlowStep label="2 Jobs" onPress={() => router.push(asHref('/(tabs)/jobs'))} />
+            <ChevronRight size={14} strokeWidth={1.75} color={colors.inkTertiary} />
+            <FlowStep label="3 Replies" onPress={() => router.push(asHref('/replies'))} />
+          </View>
+        ) : null}
 
         {pausedServices.length > 0 ? (
           <HairlineGroup title="Paused services">
@@ -450,7 +490,7 @@ export default function HomeScreen() {
                 title={service.label}
                 subtitle={
                   service.open_until
-                    ? `${service.reason} Resumes around ${formatClockTime(service.open_until)}.`
+                    ? `${service.reason} Resumes ${formatClockTime(service.open_until)}`
                     : service.reason
                 }
               />
@@ -481,11 +521,13 @@ export default function HomeScreen() {
             onPress={() => handleAutopilotToggle(!autoOn)}
             style={styles.switchRow}
           >
-            <CalendarClock size={layout.iconSm} strokeWidth={1.75} color={autoOn ? colors.accent : colors.inkTertiary} />
+            <View style={[styles.iconWell, { backgroundColor: colors.canvasSunken }]}>
+              <CalendarClock size={layout.iconSm} strokeWidth={1.75} color={autoOn ? colors.accent : colors.inkTertiary} />
+            </View>
             <View style={styles.flex}>
               <ThemedText strong>Automatic mode</ThemedText>
-              <ThemedText variant="caption" tone="secondary">
-                {autoOn ? 'Scheduled runs can start by themselves.' : 'Paused. Tap to turn back on.'}
+              <ThemedText variant="caption" tone="secondary" numberOfLines={1}>
+                {autoOn ? 'Scheduled runs enabled' : 'Paused · tap to resume'}
               </ThemedText>
             </View>
             <Switch
@@ -501,17 +543,17 @@ export default function HomeScreen() {
             icon={ShieldCheck}
             title={
               automationStatus.dry_run
-                ? 'Practice mode'
+                ? 'Safety rules · Practice'
                 : automationStatus.real_actions_allowed
-                  ? 'Sending for real'
-                  : 'Real sending blocked'
+                  ? 'Safety rules · Live'
+                  : 'Safety rules · Blocked'
             }
             subtitle={
               automationStatus.dry_run
-                ? 'Nothing is sent. Tap to adjust safety rules.'
+                ? 'Nothing is sent'
                 : automationStatus.real_actions_allowed
-                  ? 'Applications and emails really go out.'
-                  : 'Update safety settings before live runs.'
+                  ? 'Applications and emails send for real'
+                  : 'Update rules before live runs'
             }
             onPress={() => router.push(asHref('/(tabs)/profile/rules'))}
           />
@@ -521,38 +563,70 @@ export default function HomeScreen() {
           {runs.length === 0 ? (
             <HairlineRow title="No runs yet" subtitle="Searches and applies show here." />
           ) : (
-            runs.slice(0, 3).map((run) => (
-              <HairlineRow
-                key={run.run_id}
-                icon={run.status === 'running' ? Play : Activity}
-                title={run.title}
-                subtitle={`${RUN_STATUS_WORD[run.status]}${run.dry_run ? ' in practice' : ''}`}
-                value={`${run.done}/${run.total}`}
-                tnum
-                onPress={() => router.push(runDetailHref(run.run_id))}
-              />
-            ))
+            runs.slice(0, 3).map((run) => {
+              const showStop = run.status === 'running' && run.can_stop;
+              return (
+                <HairlineRow
+                  key={run.run_id}
+                  icon={run.status === 'running' ? Play : Activity}
+                  title={run.title}
+                  subtitle={`${RUN_STATUS_WORD[run.status]}${run.dry_run ? ' · Practice' : ''}`}
+                  trailing={
+                    <View style={styles.runTrailing}>
+                      <ThemedText variant="caption" tone="secondary" tnum>
+                        {`${run.done}/${run.total}`}
+                      </ThemedText>
+                      {showStop ? (
+                        <Pressable
+                          accessibilityRole="button"
+                          accessibilityLabel={`Stop ${run.title}`}
+                          hitSlop={spacing.s1}
+                          onPress={() => stopRun(run)}
+                          style={({ pressed }) => [
+                            styles.stopLink,
+                            { backgroundColor: pressed ? colors.dangerSoft : 'transparent' },
+                          ]}
+                        >
+                          <Square size={12} strokeWidth={2} color={colors.dangerInk} />
+                          <ThemedText variant="caption" strong color={colors.dangerInk}>
+                            Stop
+                          </ThemedText>
+                        </Pressable>
+                      ) : null}
+                      <ChevronRight size={layout.iconSm} strokeWidth={1.75} color={colors.inkTertiary} />
+                    </View>
+                  }
+                  onPress={() => router.push(runDetailHref(run.run_id))}
+                />
+              );
+            })
           )}
         </HairlineGroup>
 
-        <View style={styles.links}>
+        <View style={styles.quickRow}>
           <ActionButton
-            label="All runs"
+            label="Runs"
             icon={Activity}
             variant="secondary"
+            dense
             onPress={() => router.push(asHref('/(tabs)/runs'))}
+            style={styles.flex}
           />
           <ActionButton
             label="Analytics"
             icon={BarChart3}
             variant="secondary"
+            dense
             onPress={() => router.push(asHref('/(tabs)/home/analytics'))}
+            style={styles.flex}
           />
           <ActionButton
-            label="Server status"
+            label="Status"
             icon={Server}
             variant="secondary"
-            onPress={() => router.push(asHref('/(tabs)/home/status'))}
+            dense
+            onPress={() => router.push(asHref('/server-status'))}
+            style={styles.flex}
           />
         </View>
       </DataGate>
@@ -582,12 +656,14 @@ export default function HomeScreen() {
           <ActionButton
             label={`Applied (${appliedRows.length})`}
             variant={todaySheetTab === 'applied' ? 'primary' : 'secondary'}
+            dense
             onPress={() => setTodaySheetTab('applied')}
             style={styles.flex}
           />
           <ActionButton
             label={`Emails (${emailRows.length})`}
             variant={todaySheetTab === 'emails' ? 'primary' : 'secondary'}
+            dense
             onPress={() => setTodaySheetTab('emails')}
             style={styles.flex}
           />
@@ -597,6 +673,7 @@ export default function HomeScreen() {
           <ActionButton
             label="Change the daily limit"
             variant="quiet"
+            dense
             onPress={() => {
               setTodaySheetTab(null);
               router.push(asHref('/(tabs)/profile/editor'));
@@ -653,53 +730,151 @@ export default function HomeScreen() {
   );
 }
 
-function Metric({ label, value, large }: { label: string; value: string; large?: boolean }) {
+function FlowStep({ label, onPress }: { label: string; onPress: () => void }) {
+  const { colors } = useTheme();
   return (
-    <View accessible accessibilityLabel={`${label}: ${value}`}>
-      <ThemedText variant={large ? 'display' : 'body'} strong tnum>
-        {value}
-      </ThemedText>
-      <ThemedText variant="caption" tone="secondary">
+    <Pressable
+      accessibilityRole="button"
+      accessibilityLabel={label}
+      hitSlop={spacing.micro}
+      onPress={onPress}
+      style={({ pressed }) => [
+        styles.flowStep,
+        { backgroundColor: pressed ? colors.surfacePressed : 'transparent' },
+      ]}
+    >
+      <ThemedText variant="caption" strong color={colors.accentInk} numberOfLines={1}>
         {label}
       </ThemedText>
-    </View>
+    </Pressable>
+  );
+}
+
+function MiniMetric({
+  label,
+  value,
+  accessibilityLabel,
+  onPress,
+}: {
+  label: string;
+  value: string;
+  accessibilityLabel?: string;
+  onPress: () => void;
+}) {
+  const { colors } = useTheme();
+  return (
+    <Pressable
+      accessibilityRole="button"
+      accessibilityLabel={accessibilityLabel ?? `${label}: ${value}`}
+      onPress={onPress}
+      style={({ pressed }) => [
+        styles.metricTile,
+        {
+          backgroundColor: pressed ? colors.surfacePressed : colors.surfaceElevated,
+          borderColor: colors.borderSubtle,
+          borderTopColor: colors.specularTop,
+        },
+      ]}
+    >
+      <ThemedText variant="title" strong tnum numberOfLines={1}>
+        {value}
+      </ThemedText>
+      <ThemedText variant="caption" tone="secondary" numberOfLines={1}>
+        {label}
+      </ThemedText>
+    </Pressable>
   );
 }
 
 const styles = StyleSheet.create({
-  hero: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: spacing.s3 },
-  telemetry: { flex: 1, minWidth: spacing.s8 * 2, gap: spacing.s1 },
+  heroRow: { flexDirection: 'row', alignItems: 'center', gap: spacing.s2 },
+  ringTap: { borderRadius: radius.lg },
+  pressedFade: { opacity: 0.78 },
+  metricGrid: { flex: 1, minWidth: 0, gap: spacing.s1 },
+  metricLine: { flexDirection: 'row', gap: spacing.s1 },
+  metricTile: {
+    flex: 1,
+    minWidth: 0,
+    minHeight: layout.minTouchTarget,
+    paddingHorizontal: spacing.s1,
+    paddingVertical: spacing.micro,
+    justifyContent: 'center',
+    borderRadius: radius.md,
+    borderCurve: BORDER_CURVE,
+    borderWidth: StyleSheet.hairlineWidth,
+  },
   statusBtn: {
-    width: layout.minTouchTarget - spacing.s1,
-    height: layout.minTouchTarget - spacing.s1,
+    width: layout.pillVisualHeight,
+    height: layout.pillVisualHeight,
     borderRadius: radius.full,
+    borderWidth: StyleSheet.hairlineWidth,
     alignItems: 'center',
     justifyContent: 'center',
   },
-  todayPair: { flexDirection: 'row', gap: spacing.s1 + 2 },
-  todayTile: {
-    flex: 1,
-    minHeight: spacing.s8 + spacing.s2,
-    padding: spacing.s2,
-    justifyContent: 'center',
-    gap: spacing.micro,
+  idleBar: {
+    minHeight: layout.minTouchTarget,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: spacing.s1,
+    paddingHorizontal: spacing.s2,
+    paddingVertical: spacing.s1,
     borderRadius: radius.lg,
     borderCurve: BORDER_CURVE,
     borderWidth: StyleSheet.hairlineWidth,
   },
-  runHead: { flexDirection: 'row', alignItems: 'flex-start', gap: spacing.s1 },
-  rowActions: { flexDirection: 'row', gap: spacing.s1 },
-  switchRow: {
-    minHeight: layout.minTouchTarget + spacing.s1,
+  idleLabel: { flexShrink: 1 },
+  idleActions: { flexDirection: 'row', alignItems: 'center', gap: spacing.s1 },
+  flowStrip: {
+    minHeight: layout.pillVisualHeight,
     flexDirection: 'row',
     alignItems: 'center',
-    gap: spacing.s1 + 2,
-    paddingHorizontal: spacing.s2,
-    paddingVertical: spacing.s1,
+    justifyContent: 'space-between',
+    paddingHorizontal: spacing.s1,
+    paddingVertical: spacing.micro,
+    borderRadius: radius.md,
+    borderCurve: BORDER_CURVE,
+    borderWidth: StyleSheet.hairlineWidth,
   },
-  flex: { flex: 1, gap: spacing.micro / 2 },
+  flowStep: {
+    flex: 1,
+    minHeight: layout.pillVisualHeight - spacing.s1,
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingHorizontal: spacing.micro,
+    borderRadius: radius.sm,
+    borderCurve: BORDER_CURVE,
+  },
+  switchRow: {
+    minHeight: layout.minTouchTarget,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.s1,
+    paddingVertical: spacing.micro,
+    paddingStart: spacing.micro,
+    paddingEnd: spacing.s1,
+  },
+  iconWell: {
+    width: spacing.s5,
+    height: spacing.s5,
+    borderRadius: radius.sm,
+    borderCurve: BORDER_CURVE,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  runTrailing: { flexDirection: 'row', alignItems: 'center', gap: spacing.s1 },
+  stopLink: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.micro,
+    paddingHorizontal: spacing.s1,
+    paddingVertical: spacing.micro,
+    borderRadius: radius.sm,
+    borderCurve: BORDER_CURVE,
+  },
+  quickRow: { flexDirection: 'row', gap: spacing.s1 },
+  flex: { flex: 1, minWidth: 0 },
   devSwitch: { gap: spacing.s1 },
-  links: { gap: spacing.s1 },
   sheetHead: { flexDirection: 'row', alignItems: 'center', gap: spacing.s1 },
   sheetTabs: { flexDirection: 'row', gap: spacing.s1 },
 });

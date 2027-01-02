@@ -18,7 +18,7 @@ import {
   Users,
   X,
 } from 'lucide-react-native';
-import React, { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { memo, useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, TextInput, View } from 'react-native';
 
 import {
@@ -396,6 +396,7 @@ export default function JobsScreen() {
   const [runId, setRunId] = useState<string | undefined>(() => params.run_id?.trim() || undefined);
   const [searchOpen, setSearchOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
+  const deferredSearchQuery = useDeferredValue(searchQuery);
   const [hideLowFit, setHideLowFit] = useState(false);
   const [picking, setPicking] = useState(false);
   const [sortSheetOpen, setSortSheetOpen] = useState(false);
@@ -509,7 +510,7 @@ export default function JobsScreen() {
   }, [liveApi, bucketCounts, pendingReviewCount, jobsPage, runId, jobTotals]);
 
   const visible = useMemo(() => {
-    const q = searchQuery.trim().toLowerCase();
+    const q = deferredSearchQuery.trim().toLowerCase();
     const list = bucketJobs[bucket].filter((job) => {
       if (hideLowFit && job.score < 50) return false;
       return matchesQuery(job, q);
@@ -521,7 +522,7 @@ export default function JobsScreen() {
       sorted.sort((a, b) => jobTimestampMs(b) - jobTimestampMs(a) || b.score - a.score);
     }
     return sorted;
-  }, [bucketJobs, bucket, hideLowFit, searchQuery, sort]);
+  }, [bucketJobs, bucket, hideLowFit, deferredSearchQuery, sort]);
 
   const eligibleVisible = useMemo(() => visible.filter(canSelectJob), [visible]);
   const selectedJobs = useMemo(() => {
@@ -540,7 +541,7 @@ export default function JobsScreen() {
     ? 'Loading run jobs…'
     : visible.length === 0
       ? `0 of ${activeTotal} jobs`
-      : searchQuery.trim() || hideLowFit
+      : deferredSearchQuery.trim() || hideLowFit
         ? `${visible.length} shown of ${activeTotal} jobs`
         : `${showingStart}–${showingEnd} of ${activeTotal} jobs`;
 
@@ -708,28 +709,28 @@ export default function JobsScreen() {
                   dense
                   label="Find jobs"
                   icon={Search}
-                  onPress={() => openPath('/(tabs)/jobs/search')}
+                  onPress={() => openPath('/(tabs)/search')}
                 />
                 <ActionButton
                   dense
                   label={unreadRepliesCount > 0 ? `Replies (${unreadRepliesCount})` : 'Replies'}
                   icon={Mail}
                   variant="secondary"
-                  onPress={() => openPath('/(tabs)/jobs/replies')}
+                  onPress={() => openPath('/replies')}
                 />
                 <ActionButton
                   dense
                   label="Contacts"
                   icon={Users}
                   variant="secondary"
-                  onPress={() => openPath('/(tabs)/jobs/contacts')}
+                  onPress={() => openPath('/contacts')}
                 />
                 <ActionButton
                   dense
                   label="WhatsApp"
                   icon={MessageCircle}
                   variant="secondary"
-                  onPress={() => openPath('/(tabs)/jobs/whatsapp')}
+                  onPress={() => openPath('/whatsapp')}
                 />
               </ScrollView>
             </HeroHeader>
@@ -988,7 +989,7 @@ export default function JobsScreen() {
                 <StateView
                   state="empty"
                   title={
-                    searchQuery.trim()
+                    deferredSearchQuery.trim()
                       ? 'No matches in this list'
                       : hideLowFit && lowMatchCount > 0
                         ? 'Only low matches here'
@@ -1001,25 +1002,25 @@ export default function JobsScreen() {
                               : 'No jobs to apply to right now'
                   }
                   message={
-                    searchQuery.trim()
+                    deferredSearchQuery.trim()
                       ? 'Try another word or clear the search filter.'
                       : hideLowFit && lowMatchCount > 0
                         ? `${lowMatchCount} low match${lowMatchCount === 1 ? ' is' : 'es are'} hidden.`
                         : 'Pick another stage or search for more roles.'
                   }
                   actionLabel={
-                    searchQuery.trim()
+                    deferredSearchQuery.trim()
                       ? 'Clear search'
                       : hideLowFit && lowMatchCount > 0
                         ? 'Show them'
                         : 'Find jobs'
                   }
                   onAction={
-                    searchQuery.trim()
+                    deferredSearchQuery.trim()
                       ? () => setSearchQuery('')
                       : hideLowFit && lowMatchCount > 0
                         ? () => setHideLowFit(false)
-                        : () => openPath('/(tabs)/jobs/search')
+                        : () => openPath('/(tabs)/search')
                   }
                 />
               )}
@@ -1074,7 +1075,7 @@ export default function JobsScreen() {
             icon={Search}
             onPress={() => {
               setMoreSheetOpen(false);
-              openPath('/(tabs)/jobs/search');
+              openPath('/(tabs)/search');
             }}
           />
           <HairlineRow
@@ -1123,7 +1124,7 @@ function Separator() {
 const styles = StyleSheet.create({
   fill: { flex: 1 },
   flex: { flex: 1, minWidth: 0 },
-  header: { gap: spacing.s2, paddingBottom: spacing.s2 },
+  header: { gap: spacing.s1, paddingBottom: spacing.s1 },
   headerActions: { flexDirection: 'row', alignItems: 'center', gap: spacing.micro },
   iconBtn: {
     width: layout.minTouchTarget,
@@ -1136,7 +1137,6 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: spacing.s1,
-    paddingVertical: 2,
   },
   stageChip: {
     minHeight: layout.pillVisualHeight,
@@ -1149,9 +1149,8 @@ const styles = StyleSheet.create({
     borderWidth: 1,
   },
   countPill: {
-    minWidth: 24,
-    paddingHorizontal: spacing.s1 - 2,
-    paddingVertical: 2,
+    minWidth: spacing.s3,
+    paddingHorizontal: spacing.s1,
     borderRadius: radius.full,
     alignItems: 'center',
     justifyContent: 'center',
@@ -1176,7 +1175,7 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     gap: spacing.micro,
     paddingHorizontal: spacing.s1 + spacing.micro,
-    paddingVertical: spacing.micro + 2,
+    paddingVertical: spacing.micro,
     borderRadius: radius.full,
     borderWidth: 1,
   },
@@ -1209,7 +1208,7 @@ const styles = StyleSheet.create({
     gap: spacing.s1,
   },
   selectLinks: { flexDirection: 'row', alignItems: 'center', gap: spacing.micro },
-  separator: { height: spacing.s2 },
+  separator: { height: spacing.s1 },
   footer: { paddingTop: spacing.s2 },
   cardTop: {
     flexDirection: 'row',
@@ -1218,12 +1217,11 @@ const styles = StyleSheet.create({
     borderRadius: radius.md,
   },
   monogram: {
-    width: 42,
-    height: 42,
+    width: spacing.s5,
+    height: spacing.s5,
     borderRadius: radius.full,
     alignItems: 'center',
     justifyContent: 'center',
-    marginTop: 2,
   },
   cardBody: { flex: 1, minWidth: 0, gap: spacing.micro },
   titleRow: { flexDirection: 'row', alignItems: 'flex-start', gap: spacing.s1 },

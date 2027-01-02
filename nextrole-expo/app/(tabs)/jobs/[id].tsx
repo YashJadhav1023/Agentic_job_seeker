@@ -1467,13 +1467,13 @@ export default function JobDetailScreen() {
             title="Find HR emails"
             subtitle="Browse verified HR contacts"
             icon={Users}
-            onPress={() => router.push(asHref('/(tabs)/jobs/contacts'))}
+            onPress={() => router.push(asHref('/contacts'))}
           />
           <HairlineRow
             title="WhatsApp"
             subtitle="Message recruiter contacts on WhatsApp"
             icon={Phone}
-            onPress={() => router.push(asHref('/(tabs)/jobs/whatsapp'))}
+            onPress={() => router.push(asHref('/whatsapp'))}
           />
         </HairlineGroup>
 

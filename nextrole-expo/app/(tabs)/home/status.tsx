@@ -13,7 +13,7 @@ import {
   StateView,
   ThemedText,
 } from '@/components';
-import { useAppStore } from '@/state';
+import { shallowEqual, useStoreSelector } from '@/state';
 import { BORDER_CURVE, layout, radius, spacing, useTheme } from '@/theme';
 import { formatBytes } from '@/utils';
 
@@ -47,14 +47,30 @@ export default function ServerStatusScreen() {
     liveApi,
     syncNow,
     resumeMeta,
-    profile,
+    hasProfileIdentity,
     accountsOverview,
     automationStatus,
     pausedServices,
-    queueSnapshot,
+    runningCount,
+    maxParallel,
     todaySummary,
     connectionMode,
-  } = useAppStore();
+  } = useStoreSelector(
+    (s) => ({
+      liveApi: s.liveApi,
+      syncNow: s.syncNow,
+      resumeMeta: s.resumeMeta,
+      hasProfileIdentity: Boolean(s.profile.full_name && s.profile.email),
+      accountsOverview: s.accountsOverview,
+      automationStatus: s.automationStatus,
+      pausedServices: s.pausedServices,
+      runningCount: s.queueSnapshot.running.length,
+      maxParallel: s.queueSnapshot.max_parallel,
+      todaySummary: s.todaySummary,
+      connectionMode: s.connectionMode,
+    }),
+    shallowEqual
+  );
 
   const [refreshing, setRefreshing] = useState(false);
   const [loading, setLoading] = useState(Boolean(liveApi));
@@ -209,8 +225,8 @@ export default function ServerStatusScreen() {
       {
         key: 'profile',
         label: 'Profile',
-        ok: Boolean(profile.full_name && profile.email),
-        detail: profile.full_name && profile.email ? 'Complete' : 'Add your name and email',
+        ok: hasProfileIdentity,
+        detail: hasProfileIdentity ? 'Complete' : 'Add your name and email',
         fixPath: '/(tabs)/profile/editor',
       },
       {
@@ -289,8 +305,8 @@ export default function ServerStatusScreen() {
   const appliedCap = hub ? (hubCaps.applications == null ? null : num(hubCaps.applications)) : todaySummary.applications_limit;
   const emails = hub ? num(hubToday.emails_sent) : todaySummary.emails_today;
   const emailsCap = hub ? (hubCaps.emails == null ? null : num(hubCaps.emails)) : todaySummary.emails_limit;
-  const runningNow = hub ? (Array.isArray(hubRuns.running) ? hubRuns.running.length : 0) : queueSnapshot.running.length;
-  const slots = hub ? num(hubRuns.max_parallel) : queueSnapshot.max_parallel;
+  const runningNow = hub ? (Array.isArray(hubRuns.running) ? hubRuns.running.length : 0) : runningCount;
+  const slots = hub ? num(hubRuns.max_parallel) : maxParallel;
 
   const headline =
     problems.length > 1

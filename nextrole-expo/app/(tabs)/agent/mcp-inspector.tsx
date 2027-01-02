@@ -3,7 +3,7 @@ import { Send } from 'lucide-react-native';
 import React, { useState } from 'react';
 
 import { ActionButton, asHref, ThemedText } from '@/components';
-import { useAppStore } from '@/state';
+import { shallowEqual, useStoreSelector } from '@/state';
 
 import { Chips, Field, MonoBlock, Notice, Screen } from './_layout';
 
@@ -16,7 +16,15 @@ const TEMPLATES: Record<Method, string> = {
 };
 
 export default function McpInspectorScreen() {
-  const { tools, serverUrl, getToolByName, liveApi } = useAppStore();
+  const { tools, serverUrl, getToolByName, liveApi } = useStoreSelector(
+    (s) => ({
+      tools: s.tools,
+      serverUrl: s.serverUrl,
+      getToolByName: s.getToolByName,
+      liveApi: s.liveApi,
+    }),
+    shallowEqual
+  );
   const [method, setMethod] = useState<Method>('tools/list');
   const [params, setParams] = useState(TEMPLATES['tools/list']);
   const [error, setError] = useState<string>();

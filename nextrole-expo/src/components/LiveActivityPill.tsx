@@ -13,7 +13,7 @@ import Animated, {
 } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
-import { useAppStore } from '@/state';
+import { shallowEqual, useAppStore, useStoreSelector } from '@/state';
 import { durations, layout, projectVelocity, radius, spacing, springV3, useTheme } from '@/theme';
 import type { LiveRunState } from '@/types';
 import { hapticImpactLight } from '@/utils';
@@ -31,7 +31,10 @@ export interface LiveActivityPillProps {
 
 /** The run the pill should show: not dismissed, not on auth screens, not stale for 10 minutes. */
 function useVisibleLiveRun(): LiveRunState | null {
-  const { liveRun, isPillHiddenForRun } = useAppStore();
+  const { liveRun, isPillHiddenForRun } = useStoreSelector(
+    (s) => ({ liveRun: s.liveRun, isPillHiddenForRun: s.isPillHiddenForRun }),
+    shallowEqual
+  );
   const segments = useSegments() as string[];
   const [expiredRunId, setExpiredRunId] = useState<string | null>(null);
   const runId = liveRun?.runId;
@@ -49,9 +52,14 @@ function useVisibleLiveRun(): LiveRunState | null {
   return liveRun;
 }
 
+/** True when the top LiveActivityPill is currently visible for an active run. */
+export function useLivePillVisible(): boolean {
+  return useVisibleLiveRun() !== null;
+}
+
 /** Top padding headers must reserve so the pill never covers them. */
 export function useLivePillClearance(): number {
-  return useVisibleLiveRun() ? layout.minTouchTarget : 0;
+  return useVisibleLiveRun() ? layout.pillVisualHeight : 0;
 }
 
 export function LiveActivityPill({ compact = false, hidden = false }: LiveActivityPillProps = {}) {
@@ -120,7 +128,7 @@ function Pill({ run, compact }: { run: LiveRunState; compact: boolean }) {
       >
         <Animated.View style={[styles.pillFrame, animated]}>
           <Pressable
-            hitSlop={{ top: spacing.micro, bottom: spacing.micro }}
+            hitSlop={{ top: spacing.s1, bottom: spacing.s1 }}
             accessibilityRole="button"
             accessibilityLabel={`${run.title}, ${progress}${freshness ? `, ${freshness}` : ''}. ${
               run.waitingOnOwner ? 'Open waits that need you' : 'Open run'
@@ -133,19 +141,21 @@ function Pill({ run, compact }: { run: LiveRunState; compact: boolean }) {
               router.push(run.waitingOnOwner ? asHref('/attention') : runDetailHref(run.runId))
             }
           >
-            <GlassSurface corner={radius.full} contentStyle={[styles.row, compact && styles.rowCompact]}>
-              <Icon size={layout.iconSm} strokeWidth={1.75} color={ink} />
+            <GlassSurface corner={radius.full} elevation="floating" contentStyle={[styles.row, compact && styles.rowCompact]}>
+              <Icon size={16} strokeWidth={1.75} color={ink} />
               <ThemedText variant="caption" color={ink} numberOfLines={1} style={styles.title}>
                 {run.title}
               </ThemedText>
               {!compact && freshness ? (
-                <ThemedText variant="caption" tone="secondary" tnum>
+                <ThemedText variant="caption" tone="secondary" tnum numberOfLines={1}>
                   {freshness}
                 </ThemedText>
               ) : null}
-              <ThemedText variant="caption" color={ink} tnum>
-                {progress}
-              </ThemedText>
+              {progress ? (
+                <ThemedText variant="caption" color={ink} tnum numberOfLines={1}>
+                  {progress}
+                </ThemedText>
+              ) : null}
             </GlassSurface>
           </Pressable>
         </Animated.View>
@@ -155,18 +165,19 @@ function Pill({ run, compact }: { run: LiveRunState; compact: boolean }) {
 }
 
 const styles = StyleSheet.create({
-  anchor: { position: 'absolute', left: 0, right: 0, alignItems: 'center' },
+  anchor: { position: 'absolute', left: 0, right: 0, alignItems: 'center', zIndex: 20 },
   wrap: { maxWidth: '92%' },
   pillFrame: { borderRadius: radius.full },
   row: {
-    minHeight: layout.pillVisualHeight,
+    minHeight: layout.pillCompactHeight,
     flexDirection: 'row',
     alignItems: 'center',
     gap: spacing.s1,
+    paddingVertical: spacing.micro,
     paddingHorizontal: spacing.s2,
   },
   rowCompact: {
-    paddingHorizontal: spacing.s1 + spacing.micro,
+    paddingHorizontal: spacing.s1,
   },
   title: { flexShrink: 1, minWidth: 0 },
 });

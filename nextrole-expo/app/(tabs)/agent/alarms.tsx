@@ -11,7 +11,7 @@ import {
   StatusChip,
   ThemedText,
 } from '@/components';
-import { useAppStore } from '@/state';
+import { shallowEqual, useStoreSelector } from '@/state';
 import { spacing } from '@/theme';
 import type { Alarm, AlarmDay, AlarmTask } from '@/types';
 import { formatRelativeTime, generateIdempotencyKey } from '@/utils';
@@ -120,7 +120,19 @@ function findConflicts(candidate: Alarm, existing: Alarm[], windowMinutes = 30):
 }
 
 export default function AlarmsScreen() {
-  const { alarms, schedulerStatus, addAlarm, deleteAlarm, toggleAlarm, openReceipt, liveApi, syncNow } = useAppStore();
+  const { alarms, schedulerStatus, addAlarm, deleteAlarm, toggleAlarm, openReceipt, liveApi, syncNow } = useStoreSelector(
+    (s) => ({
+      alarms: s.alarms,
+      schedulerStatus: s.schedulerStatus,
+      addAlarm: s.addAlarm,
+      deleteAlarm: s.deleteAlarm,
+      toggleAlarm: s.toggleAlarm,
+      openReceipt: s.openReceipt,
+      liveApi: s.liveApi,
+      syncNow: s.syncNow,
+    }),
+    shallowEqual
+  );
   const nowMs = useNow(30_000);
   const [editing, setEditing] = useState<Alarm | null>(null);
   const [limit, setLimit] = useState('10');

@@ -23,7 +23,7 @@ export function StatusBarScrim({ tone = 'canvas', backgroundColor, style }: Stat
       pointerEvents="none"
       importantForAccessibility="no"
       accessibilityElementsHidden
-      style={[styles.scrim, { height: insets.top, backgroundColor: fill }, style]}
+      style={[styles.scrim, { height: Math.ceil(insets.top), backgroundColor: fill }, style]}
     />
   );
 }
@@ -34,6 +34,6 @@ const styles = StyleSheet.create({
     top: 0,
     left: 0,
     right: 0,
-    zIndex: 10,
+    zIndex: 20,
   },
 });

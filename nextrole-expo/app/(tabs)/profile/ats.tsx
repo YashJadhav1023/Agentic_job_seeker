@@ -5,7 +5,7 @@ import { StyleSheet, View } from 'react-native';
 
 import { mapAts } from '@/api/liveMappers';
 import { ActionButton, HairlineGroup, HairlineRow, QuotaRing, StatusChip, ThemedText } from '@/components';
-import { useAppStore } from '@/state';
+import { shallowEqual, useStoreSelector } from '@/state';
 import { radius, spacing, useTheme } from '@/theme';
 import type { AtsResult } from '@/types';
 import { codePointLength, formatBytes } from '@/utils';
@@ -24,7 +24,14 @@ function formatKey(key: string): string {
 }
 
 export default function AtsScreen() {
-  const { atsResult, resumeMeta, liveApi } = useAppStore();
+  const { atsResult, resumeMeta, liveApi } = useStoreSelector(
+    (s) => ({
+      atsResult: s.atsResult,
+      resumeMeta: s.resumeMeta,
+      liveApi: s.liveApi,
+    }),
+    shallowEqual
+  );
   const { colors } = useTheme();
   const [upload, setUpload] = useState<{ uri: string; name: string; type: string; size?: number }>();
   const [source, setSource] = useState<Source>('saved');

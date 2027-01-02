@@ -14,7 +14,7 @@ import {
   StatusChip,
   ThemedText,
 } from '@/components';
-import { useAppStore } from '@/state';
+import { shallowEqual, useStoreSelector } from '@/state';
 import { BORDER_CURVE, layout, radius, spacing, useTheme } from '@/theme';
 import type { AnalyticsFunnel } from '@/types';
 import { formatPercent, formatRelativeTime, platformLabel } from '@/utils';
@@ -60,11 +60,24 @@ export default function AnalyticsScreen() {
     answerSourcesReport,
     todaySummary,
     jobs,
-    hrContacts,
+    hrContactsCount,
     runs,
     liveApi,
     syncNow,
-  } = useAppStore();
+  } = useStoreSelector(
+    (s) => ({
+      analyticsFunnel: s.analyticsFunnel,
+      conversionReport: s.conversionReport,
+      answerSourcesReport: s.answerSourcesReport,
+      todaySummary: s.todaySummary,
+      jobs: s.jobs,
+      hrContactsCount: s.hrContacts.length,
+      runs: s.runs,
+      liveApi: s.liveApi,
+      syncNow: s.syncNow,
+    }),
+    shallowEqual
+  );
 
   const [refreshing, setRefreshing] = useState(false);
   const [tracker, setTracker] = useState<Record<string, unknown> | null>(null);
@@ -153,7 +166,7 @@ export default function AnalyticsScreen() {
     jobs_found: tracker ? num(totals.jobs_found) : analyticsFunnel.discovered,
     applications: tracker ? num(totals.applications) : analyticsFunnel.submission_confirmed,
     emails_sent: tracker ? num(totals.emails_sent) : analyticsFunnel.emailed_hr,
-    hr_contacts: tracker ? num(totals.hr_contacts) : hrContacts.length,
+    hr_contacts: tracker ? num(totals.hr_contacts) : hrContactsCount,
     emails_failed: tracker ? num(totals.emails_failed) : 0,
   };
 
@@ -390,7 +403,7 @@ export default function AnalyticsScreen() {
           label="Server status"
           icon={Server}
           variant="secondary"
-          onPress={() => router.push(asHref('/(tabs)/home/status'))}
+          onPress={() => router.push(asHref('/server-status'))}
         />
       </DataGate>
     </ScreenScroll>

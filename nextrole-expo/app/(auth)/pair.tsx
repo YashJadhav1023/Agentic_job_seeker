@@ -25,7 +25,7 @@ import {
   ThemedText,
 } from '@/components';
 import { registerFcmToken, requestPushPermission } from '@/notifications';
-import { useAppStore } from '@/state';
+import { shallowEqual, useStoreSelector } from '@/state';
 import {
   isValidToken,
   loadCredentials,
@@ -139,7 +139,16 @@ function classifyFailure(error: unknown, host: string): FailureInfo {
 
 export default function PairScreen() {
   const { colors } = useTheme();
-  const { pairWithServer, switchToDemoMode, hasSavedServer, serverUrl, connectionMode } = useAppStore();
+  const { pairWithServer, switchToDemoMode, hasSavedServer, serverUrl, connectionMode } = useStoreSelector(
+    (s) => ({
+      pairWithServer: s.pairWithServer,
+      switchToDemoMode: s.switchToDemoMode,
+      hasSavedServer: s.hasSavedServer,
+      serverUrl: s.serverUrl,
+      connectionMode: s.connectionMode,
+    }),
+    shallowEqual
+  );
 
   const [step, setStep] = useState<Step>('credentials');
   const [url, setUrl] = useState('');

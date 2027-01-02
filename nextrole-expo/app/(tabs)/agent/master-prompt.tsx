@@ -5,7 +5,7 @@ import { Pressable, StyleSheet, TextInput, View } from 'react-native';
 
 import { ActionButton, asHref, HairlineGroup, HairlineRow, StatusChip, ThemedText } from '@/components';
 import { ANSWER_RULES_META } from '@/mocks';
-import { useAppStore } from '@/state';
+import { shallowEqual, useStoreSelector } from '@/state';
 import {
   BORDER_CURVE,
   fallbackWeightFamilies,
@@ -103,7 +103,15 @@ interface QaPreviewReply {
 }
 
 export default function MasterPromptScreen() {
-  const { profile, saveProfileYaml, liveApi, refreshAdditions } = useAppStore();
+  const { profile, saveProfileYaml, liveApi, refreshAdditions } = useStoreSelector(
+    (s) => ({
+      profile: s.profile,
+      saveProfileYaml: s.saveProfileYaml,
+      liveApi: s.liveApi,
+      refreshAdditions: s.refreshAdditions,
+    }),
+    shallowEqual
+  );
   const { colors } = useTheme();
 
   const [tab, setTab] = useState<Tab>('edit');

@@ -14,7 +14,7 @@ import {
   useBottomClearance,
 } from '@/components';
 import { StatusBarScrim } from '@/components/StatusBarScrim';
-import { useAppStore } from '@/state';
+import { shallowEqual, useStoreSelector } from '@/state';
 import { spacing, layout, useTheme } from '@/theme';
 import type { FormQuestion } from '@/types';
 import { afterSave, codePointLength, formatRelativeTime } from '@/utils';
@@ -49,7 +49,16 @@ function parseSelected(raw: string, options: string[]): string[] {
 }
 
 export default function QuestionsScreen() {
-  const { formQuestions, addCustomQuestion, answerFormQuestion, deleteQuestion, syncNow } = useAppStore();
+  const { formQuestions, addCustomQuestion, answerFormQuestion, deleteQuestion, syncNow } = useStoreSelector(
+    (s) => ({
+      formQuestions: s.formQuestions,
+      addCustomQuestion: s.addCustomQuestion,
+      answerFormQuestion: s.answerFormQuestion,
+      deleteQuestion: s.deleteQuestion,
+      syncNow: s.syncNow,
+    }),
+    shallowEqual
+  );
   const { colors } = useTheme();
   const insets = useSafeAreaInsets();
   const bottom = useBottomClearance();

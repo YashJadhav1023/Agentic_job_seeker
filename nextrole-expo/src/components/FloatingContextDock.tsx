@@ -14,13 +14,14 @@ import Animated, {
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { canApply } from '@/api/mappers';
-import { useAppStore } from '@/state';
+import { shallowEqual, useStoreSelector } from '@/state';
 import { durations, easings, layout, radius, spacing, springV3, useTheme } from '@/theme';
 import type { DockMode, IrreversibleActionSpec, ReceiptResultPayload } from '@/types';
 
 import { ActionButton } from './ActionButton';
 import { setDockHeight, useKeyboardOpen } from './dockMetrics';
 import { GlassSurface } from './GlassSurface';
+import { useLivePillVisible } from './LiveActivityPill';
 import { asHref, runDetailHref } from './routes';
 import { ThemedText } from './ThemedText';
 
@@ -29,18 +30,36 @@ export interface FloatingContextDockProps {
   hidden?: boolean;
 }
 
+/** True only when the bottom dock should render (suppresses duplicate active-run chrome while the top pill is visible). */
+export function isBottomDockVisible(
+  activeDockMode: DockMode,
+  pillVisible: boolean,
+  keyboardOpen: boolean
+): boolean {
+  if (keyboardOpen || activeDockMode === 'idle') return false;
+  if (activeDockMode === 'active-run' && pillVisible) return false;
+  return true;
+}
+
 export function FloatingContextDock({ compact = false, hidden = false }: FloatingContextDockProps = {}) {
   const insets = useSafeAreaInsets();
   const reduceMotion = useReducedMotion();
-  const { activeDockMode } = useAppStore();
+  const activeDockMode = useStoreSelector((s) => s.activeDockMode);
+  const pillVisible = useLivePillVisible();
   const keyboardOpen = useKeyboardOpen();
-  const visible = !hidden && activeDockMode !== 'idle' && !keyboardOpen;
+  const visible = !hidden && isBottomDockVisible(activeDockMode, pillVisible, keyboardOpen);
 
-  // Keep the last content mounted while the dock fades out.
-  const [lastMode, setLastMode] = useState<DockMode>(activeDockMode);
+  // Keep the last visible content mounted only while the dock fades out, then unmount so children stop subscribing.
+  const [lastMode, setLastMode] = useState<DockMode>(visible ? activeDockMode : 'idle');
   useEffect(() => {
-    if (activeDockMode !== 'idle') setLastMode(activeDockMode);
-  }, [activeDockMode]);
+    if (visible) {
+      setLastMode(activeDockMode);
+      return;
+    }
+    if (lastMode === 'idle') return;
+    const timer = setTimeout(() => setLastMode('idle'), durations.exitFast);
+    return () => clearTimeout(timer);
+  }, [visible, activeDockMode, lastMode]);
   const mode = visible ? activeDockMode : lastMode;
 
   const opacity = useSharedValue(visible ? 1 : 0);
@@ -75,7 +94,11 @@ export function FloatingContextDock({ compact = false, hidden = false }: Floatin
         style={[styles.shell, animated]}
         onLayout={(e) => setDockHeight(e.nativeEvent.layout.height)}
       >
-        <GlassSurface corner={radius.dock} contentStyle={[styles.body, compact && styles.bodyCompact]}>
+        <GlassSurface
+          corner={radius.dock}
+          elevation="floating"
+          contentStyle={[styles.body, compact && styles.bodyCompact]}
+        >
           <Animated.View key={mode} entering={FadeIn.duration(durations.exitFast)} style={styles.row}>
             {mode === 'multi-select-jobs' ? <SelectionContent /> : null}
             {mode === 'pending-attention' ? <AttentionContent /> : null}
@@ -88,19 +111,37 @@ export function FloatingContextDock({ compact = false, hidden = false }: Floatin
 }
 
 function SelectionContent() {
-  const { selectedJobIds, clearSelectedJobs, automationStatus, todaySummary, queueSnapshot, openReceipt, getJobById } =
-    useAppStore();
+  const {
+    selectedJobIds,
+    clearSelectedJobs,
+    live,
+    applicationsLimit,
+    applicationsToday,
+    launchRunId,
+    openReceipt,
+    getJobById,
+  } = useStoreSelector(
+    (s) => ({
+      selectedJobIds: s.selectedJobIds,
+      clearSelectedJobs: s.clearSelectedJobs,
+      live: !s.automationStatus.dry_run && s.automationStatus.real_actions_allowed,
+      applicationsLimit: s.todaySummary.applications_limit,
+      applicationsToday: s.todaySummary.applications_today,
+      launchRunId: s.queueSnapshot.running[0]?.run_id,
+      openReceipt: s.openReceipt,
+      getJobById: s.getJobById,
+    }),
+    shallowEqual
+  );
   // A job can stop being applicable after it was selected.
   const ids = selectedJobIds.filter((id) => {
     const job = getJobById(id);
     return job !== undefined && canApply(job);
   });
   const count = ids.length;
-  const live = !automationStatus.dry_run && automationStatus.real_actions_allowed;
   const noun = count === 1 ? 'job' : 'jobs';
 
   const apply = () => {
-    const limit = todaySummary.applications_limit;
     const spec: IrreversibleActionSpec = {
       id: `apply_to_jobs:${ids.join(',')}`,
       title: `Apply to ${count} ${noun}`,
@@ -116,13 +157,13 @@ function SelectionContent() {
         { label: 'Mode', value: live ? 'Live send' : 'Practice', tone: live ? 'danger' : 'default' },
         {
           label: 'Daily cap left',
-          value: limit === null ? 'No cap' : String(Math.max(0, limit - todaySummary.applications_today)),
+          value: applicationsLimit === null ? 'No cap' : String(Math.max(0, applicationsLimit - applicationsToday)),
           tnum: true,
         },
       ],
       warningNote: 'A job counts as applied only after the server confirms the submission.',
       simulateOutcome: 'queued',
-      launchRunId: queueSnapshot.running[0]?.run_id,
+      launchRunId,
       onConfirm: async (): Promise<ReceiptResultPayload> => {
         try {
           clearSelectedJobs();
@@ -130,7 +171,7 @@ function SelectionContent() {
             status: 'queued',
             title: 'Queued — waiting for proof',
             message: 'Launched on the hub. Submission counts only after server confirmation.',
-            runId: queueSnapshot.running[0]?.run_id,
+            runId: launchRunId,
             ctaLabel: 'Track progress',
           };
         } catch {
@@ -162,9 +203,15 @@ function SelectionContent() {
 
 function AttentionContent() {
   const { colors } = useTheme();
-  const { attentionItems, dismissPendingAttentionDock } = useAppStore();
-  const open = attentionItems.filter((item) => item.status === 'open');
-  const label = open.length === 1 ? '1 wait needs you' : `${open.length} waits need you`;
+  const { openCount, firstOpenId, dismissPendingAttentionDock } = useStoreSelector((s) => {
+    const open = s.attentionItems.filter((item) => item.status === 'open');
+    return {
+      openCount: open.length,
+      firstOpenId: open[0]?.id,
+      dismissPendingAttentionDock: s.dismissPendingAttentionDock,
+    };
+  }, shallowEqual);
+  const label = openCount === 1 ? '1 wait needs you' : `${openCount} waits need you`;
 
   return (
     <>
@@ -185,7 +232,7 @@ function AttentionContent() {
       <ActionButton
         label="Review"
         corner={radius.dockInner}
-        onPress={() => router.push(asHref(open[0] ? `/attention/${open[0].id}` : '/attention'))}
+        onPress={() => router.push(asHref(firstOpenId ? `/attention/${firstOpenId}` : '/attention'))}
       />
     </>
   );
@@ -193,7 +240,10 @@ function AttentionContent() {
 
 function RunContent() {
   const { colors } = useTheme();
-  const { liveRun, cancelRun, openReceipt } = useAppStore();
+  const { liveRun, cancelRun, openReceipt } = useStoreSelector(
+    (s) => ({ liveRun: s.liveRun, cancelRun: s.cancelRun, openReceipt: s.openReceipt }),
+    shallowEqual
+  );
   if (!liveRun) return null;
   const { runId, title, done, total, isLive, lastSeenAt, canStop } = liveRun;
   const Icon = isLive ? Activity : Clock;

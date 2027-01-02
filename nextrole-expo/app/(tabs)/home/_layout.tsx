@@ -1,11 +1,12 @@
 import { router, Stack } from 'expo-router';
+import { AlertCircle } from 'lucide-react-native';
 import React, { useState } from 'react';
 import { Pressable, StyleSheet, View, type StyleProp, type ViewStyle } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
-import { ActionButton, asHref, StateView, ThemedText } from '@/components';
+import { asHref, StateView, ThemedText } from '@/components';
 import type { SkeletonPreset } from '@/components';
-import { useAppStore } from '@/state';
+import { shallowEqual, useStoreSelector } from '@/state';
 import { BORDER_CURVE, layout, radius, spacing, useTheme, useThemeColors } from '@/theme';
 import type { Job, RunStatus } from '@/types';
 import { afterSave, formatClockTime, hapticSelection, platformLabel } from '@/utils';
@@ -36,13 +37,14 @@ export function goBack() {
 }
 
 export function useHasData(): boolean {
-  const { adapterMode } = useAppStore();
+  const adapterMode = useStoreSelector((s) => s.adapterMode);
   return adapterMode === 'content' || adapterMode === 'stale';
 }
 
 export function useIsLive(): boolean {
-  const { automationStatus } = useAppStore();
-  return !automationStatus.dry_run && automationStatus.real_actions_allowed;
+  return useStoreSelector(
+    (s) => !s.automationStatus.dry_run && s.automationStatus.real_actions_allowed
+  );
 }
 
 /** Renders the loading, empty, error and stale states around a screen's content. */
@@ -57,8 +59,25 @@ export function DataGate({
   skeleton?: SkeletonPreset;
   children?: React.ReactNode;
 }) {
-  const { adapterMode, setAdapterMode, lastSyncedAt, lastErrorBanner, clearErrorBanner } = useAppStore();
+  const { colors } = useTheme();
+  const { adapterMode, setAdapterMode, lastSyncedAt, lastErrorBanner, clearErrorBanner, syncNow } =
+    useStoreSelector(
+      (s) => ({
+        adapterMode: s.adapterMode,
+        setAdapterMode: s.setAdapterMode,
+        lastSyncedAt: s.lastSyncedAt,
+        lastErrorBanner: s.lastErrorBanner,
+        clearErrorBanner: s.clearErrorBanner,
+        syncNow: s.syncNow,
+      }),
+      shallowEqual
+    );
   const restore = () => setAdapterMode('content');
+  const retryBanner = () => {
+    if (adapterMode === 'stale') setAdapterMode('content');
+    clearErrorBanner();
+    void syncNow();
+  };
 
   if (adapterMode === 'loading') return <StateView state="loading" skeleton={skeleton} />;
   if (adapterMode === 'empty') {
@@ -80,11 +99,51 @@ export function DataGate({
   return (
     <>
       {lastErrorBanner ? (
-        <View style={styles.errorRow}>
-          <ThemedText variant="caption" tone="danger" accessibilityLiveRegion="polite" style={styles.flex}>
+        <View
+          accessibilityLiveRegion="polite"
+          style={[
+            styles.noticeStrip,
+            {
+              backgroundColor: colors.canvasSunken,
+              borderColor: colors.borderSubtle,
+              borderTopColor: colors.specularTop,
+            },
+          ]}
+        >
+          <AlertCircle size={16} strokeWidth={1.75} color={colors.inkTertiary} />
+          <ThemedText variant="caption" tone="secondary" numberOfLines={2} style={styles.flex}>
             {lastErrorBanner}
           </ThemedText>
-          <ActionButton label="Dismiss" variant="quiet" onPress={clearErrorBanner} />
+          <View style={styles.noticeActions}>
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="Retry sync"
+              hitSlop={spacing.s1}
+              onPress={retryBanner}
+              style={({ pressed }) => [
+                styles.noticeBtn,
+                { backgroundColor: pressed ? colors.surfacePressed : colors.surfaceElevated },
+              ]}
+            >
+              <ThemedText variant="caption" strong color={colors.accentInk}>
+                Retry
+              </ThemedText>
+            </Pressable>
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="Dismiss notice"
+              hitSlop={spacing.s1}
+              onPress={clearErrorBanner}
+              style={({ pressed }) => [
+                styles.noticeBtn,
+                pressed && { backgroundColor: colors.surfaceRowPressed },
+              ]}
+            >
+              <ThemedText variant="caption" tone="tertiary">
+                Dismiss
+              </ThemedText>
+            </Pressable>
+          </View>
         </View>
       ) : null}
       {adapterMode === 'stale' ? (
@@ -145,7 +204,17 @@ export function ChipRow<T extends string>({
 export function Panel({ children, style }: { children: React.ReactNode; style?: StyleProp<ViewStyle> }) {
   const { colors } = useTheme();
   return (
-    <View style={[styles.panel, { backgroundColor: colors.surfacePanel, borderTopColor: colors.specularTop }, style]}>
+    <View
+      style={[
+        styles.panel,
+        {
+          backgroundColor: colors.surfacePanel,
+          borderColor: colors.borderSubtle,
+          borderTopColor: colors.specularTop,
+        },
+        style,
+      ]}
+    >
       {children}
     </View>
   );
@@ -177,7 +246,14 @@ export function useServerFirst() {
 }
 
 export function useReviewActions() {
-  const { markReviewJob, showUndoToast, openReceipt } = useAppStore();
+  const { markReviewJob, showUndoToast, openReceipt } = useStoreSelector(
+    (s) => ({
+      markReviewJob: s.markReviewJob,
+      showUndoToast: s.showUndoToast,
+      openReceipt: s.openReceipt,
+    }),
+    shallowEqual
+  );
   const live = useIsLive();
   const { busy, run } = useServerFirst();
   const [notice, setNotice] = useState<string | null>(null);
@@ -233,7 +309,23 @@ export function useReviewActions() {
 
 const styles = StyleSheet.create({
   flex: { flex: 1 },
-  errorRow: { flexDirection: 'row', alignItems: 'center', gap: spacing.s1 },
+  noticeStrip: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.s1,
+    paddingHorizontal: spacing.s1,
+    paddingVertical: spacing.micro,
+    borderRadius: radius.md,
+    borderCurve: BORDER_CURVE,
+    borderWidth: StyleSheet.hairlineWidth,
+  },
+  noticeActions: { flexDirection: 'row', alignItems: 'center', gap: spacing.micro },
+  noticeBtn: {
+    paddingHorizontal: spacing.s1,
+    paddingVertical: spacing.micro,
+    borderRadius: radius.sm,
+    borderCurve: BORDER_CURVE,
+  },
   wrap: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.s1 },
   chip: {
     minHeight: layout.minTouchTarget,
@@ -246,9 +338,9 @@ const styles = StyleSheet.create({
   },
   panel: {
     padding: spacing.s2,
-    gap: spacing.s2,
+    gap: spacing.s1,
     borderRadius: radius.lg,
     borderCurve: BORDER_CURVE,
-    borderTopWidth: StyleSheet.hairlineWidth,
+    borderWidth: StyleSheet.hairlineWidth,
   },
 });

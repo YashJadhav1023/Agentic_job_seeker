@@ -13,7 +13,7 @@ import {
   ThemedText,
   useBottomClearance,
 } from '@/components';
-import { useAppStore } from '@/state';
+import { shallowEqual, useStoreSelector } from '@/state';
 import { spacing, useTheme } from '@/theme';
 import type { OutageJob, UnsureMessage } from '@/types';
 import { formatRelativeTime } from '@/utils';
@@ -34,7 +34,16 @@ type DecisionRow =
 
 export default function DecisionsScreen() {
   const { colors } = useTheme();
-  const { waitingDecisions, decideUnsureMessage, retryOutageJobs, openReceipt, syncNow } = useAppStore();
+  const { waitingDecisions, decideUnsureMessage, retryOutageJobs, openReceipt, syncNow } = useStoreSelector(
+    (s) => ({
+      waitingDecisions: s.waitingDecisions,
+      decideUnsureMessage: s.decideUnsureMessage,
+      retryOutageJobs: s.retryOutageJobs,
+      openReceipt: s.openReceipt,
+      syncNow: s.syncNow,
+    }),
+    shallowEqual
+  );
   const hasData = useHasData();
   const gutter = useGutter();
   const bottom = useBottomClearance();

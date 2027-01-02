@@ -80,7 +80,7 @@ export const MOCK_TOOLS: Tool[] = [
       auto_apply: { type: 'boolean', description: 'Queue matched roles automatically', default: false },
       dry_run: { type: 'boolean', description: 'Practice mode (no real sends)', default: true },
     },
-    nativeRoute: '/(tabs)/jobs/search',
+    nativeRoute: '/(tabs)/search',
   },
   {
     name: 'job_detail',
@@ -124,7 +124,7 @@ export const MOCK_TOOLS: Tool[] = [
       auto_apply: { type: 'boolean', description: 'Queue matching posts', default: false },
       dry_run: { type: 'boolean', description: 'Practice mode', default: true },
     },
-    nativeRoute: '/(tabs)/jobs/search',
+    nativeRoute: '/(tabs)/search',
   },
   {
     name: 'career_scan',
@@ -135,7 +135,7 @@ export const MOCK_TOOLS: Tool[] = [
     properties: {
       max_companies: { type: 'number', description: 'Number of companies per scan', default: 20, core: true },
     },
-    nativeRoute: '/(tabs)/jobs/search',
+    nativeRoute: '/(tabs)/search',
   },
   {
     name: 'career_page_scan',
@@ -146,7 +146,7 @@ export const MOCK_TOOLS: Tool[] = [
     properties: {
       urls: { type: 'array', description: 'Career or Greenhouse/Lever URLs', core: true },
     },
-    nativeRoute: '/(tabs)/jobs/search',
+    nativeRoute: '/(tabs)/search',
   },
   {
     name: 'career_page_results',
@@ -176,7 +176,7 @@ export const MOCK_TOOLS: Tool[] = [
       location: { type: 'string', description: 'Location or Remote', core: true },
       boards: { type: 'array', description: 'Boards to query', default: ['linkedin', 'naukri', 'indeed'] },
     },
-    nativeRoute: '/(tabs)/jobs/search',
+    nativeRoute: '/(tabs)/search',
   },
   {
     name: 'global_search',
@@ -189,7 +189,7 @@ export const MOCK_TOOLS: Tool[] = [
       auto_apply: { type: 'boolean', description: 'Auto-apply strong matches', default: false },
       dry_run: { type: 'boolean', description: 'Practice mode', default: true },
     },
-    nativeRoute: '/(tabs)/jobs/search',
+    nativeRoute: '/(tabs)/search',
   },
   {
     name: 'search_results',
@@ -382,7 +382,7 @@ export const MOCK_TOOLS: Tool[] = [
       company: { type: 'string', description: 'Employer name' },
       role: { type: 'string', description: 'Contact role or title' },
     },
-    nativeRoute: '/(tabs)/jobs/contacts',
+    nativeRoute: '/contacts',
   },
   {
     name: 'find_hr_emails',
@@ -394,14 +394,14 @@ export const MOCK_TOOLS: Tool[] = [
       location: { type: 'string', description: 'City or region', default: 'Bengaluru', core: true },
       industry: { type: 'string', description: 'Domain focus', default: 'Cloud Infrastructure', core: true },
     },
-    nativeRoute: '/(tabs)/jobs/contacts',
+    nativeRoute: '/contacts',
   },
   {
     name: 'list_hr_contacts',
     category: 'Find contacts',
     description: 'List stored HR contacts with verification confidence and outreach status.',
     readOnly: true, destructive: false, idempotent: true, openWorld: false, acceptsDryRun: false, goesOut: false,
-    required: [], properties: {}, nativeRoute: '/(tabs)/jobs/contacts',
+    required: [], properties: {}, nativeRoute: '/contacts',
   },
   {
     name: 'find_contact',
@@ -479,7 +479,7 @@ export const MOCK_TOOLS: Tool[] = [
       max_emails: { type: 'number', description: 'Cap for this batch', default: 5, core: true },
       dry_run: { type: 'boolean', description: 'Practice mode (no emails sent)', default: true, core: true },
     },
-    nativeRoute: '/(tabs)/jobs/contacts',
+    nativeRoute: '/contacts',
   },
   {
     name: 'send_email',
@@ -494,7 +494,7 @@ export const MOCK_TOOLS: Tool[] = [
       attach_resume: { type: 'boolean', description: 'Attach active resume PDF', default: true },
       dry_run: { type: 'boolean', description: 'Practice mode', default: true },
     },
-    nativeRoute: '/(tabs)/jobs/replies',
+    nativeRoute: '/replies',
   },
   {
     name: 'compose_email',
@@ -526,14 +526,14 @@ export const MOCK_TOOLS: Tool[] = [
     properties: {
       email_or_domain: { type: 'string', description: 'Email address or domain to block permanently', core: true },
     },
-    nativeRoute: '/(tabs)/jobs/contacts',
+    nativeRoute: '/contacts',
   },
   {
     name: 'whatsapp_status',
     category: 'Outreach',
     description: 'Gateway health, link state, daily cap usage, and contact counts.',
     readOnly: true, destructive: false, idempotent: true, openWorld: true, acceptsDryRun: false, goesOut: false,
-    required: [], properties: {}, nativeRoute: '/(tabs)/jobs/whatsapp',
+    required: [], properties: {}, nativeRoute: '/whatsapp',
   },
   {
     name: 'whatsapp_link',
@@ -545,14 +545,14 @@ export const MOCK_TOOLS: Tool[] = [
       method: { type: 'string', description: 'Pairing method', enum: ['pairing_code', 'qr'], default: 'pairing_code', core: true },
       phone: { type: 'string', description: 'Phone with country code (for 8-char code)', core: true },
     },
-    nativeRoute: '/(tabs)/jobs/whatsapp',
+    nativeRoute: '/whatsapp',
   },
   {
     name: 'whatsapp_unlink',
     category: 'Outreach',
     description: 'Log out the linked WhatsApp gateway session.',
     readOnly: false, destructive: true, idempotent: false, openWorld: false, acceptsDryRun: false, goesOut: false,
-    required: [], properties: {}, nativeRoute: '/(tabs)/jobs/whatsapp',
+    required: [], properties: {}, nativeRoute: '/whatsapp',
   },
   {
     name: 'whatsapp_settings',
@@ -565,7 +565,7 @@ export const MOCK_TOOLS: Tool[] = [
       delay_sec: { type: 'number', description: 'Delay between sends (seconds)', default: 45 },
       recipients_expect_my_message: { type: 'boolean', description: 'Confirm contacts expect outreach', default: false, core: true },
     },
-    nativeRoute: '/(tabs)/jobs/whatsapp',
+    nativeRoute: '/whatsapp',
   },
   {
     name: 'whatsapp_import_numbers',
@@ -577,14 +577,14 @@ export const MOCK_TOOLS: Tool[] = [
       numbers: { type: 'string', description: 'Newline or comma-separated numbers', core: true },
       company: { type: 'string', description: 'Optional company tag' },
     },
-    nativeRoute: '/(tabs)/jobs/whatsapp',
+    nativeRoute: '/whatsapp',
   },
   {
     name: 'whatsapp_contacts',
     category: 'Outreach',
     description: 'List WhatsApp outreach contacts and delivery/reply statuses.',
     readOnly: true, destructive: false, idempotent: true, openWorld: false, acceptsDryRun: false, goesOut: false,
-    required: [], properties: {}, nativeRoute: '/(tabs)/jobs/whatsapp',
+    required: [], properties: {}, nativeRoute: '/whatsapp',
   },
   {
     name: 'whatsapp_send',
@@ -596,7 +596,7 @@ export const MOCK_TOOLS: Tool[] = [
       limit: { type: 'number', description: 'Max recipients in this batch', default: 5, core: true },
       dry_run: { type: 'boolean', description: 'Practice mode', default: true, core: true },
     },
-    nativeRoute: '/(tabs)/jobs/whatsapp',
+    nativeRoute: '/whatsapp',
   },
 
   // Other — Account, Resume & Human Help (13)

@@ -23,7 +23,7 @@ import {
   ThemedText,
   type SkeletonPreset,
 } from '@/components';
-import { useAppStore } from '@/state';
+import { shallowEqual, useStoreSelector } from '@/state';
 import {
   BORDER_CURVE,
   fallbackWeightFamilies,
@@ -101,7 +101,16 @@ export function Screen({
   emptyMessage,
   children,
 }: ScreenProps) {
-  const { adapterMode, setAdapterMode, lastSyncedAt, lastErrorBanner, clearErrorBanner } = useAppStore();
+  const { adapterMode, setAdapterMode, lastSyncedAt, lastErrorBanner, clearErrorBanner } = useStoreSelector(
+    (s) => ({
+      adapterMode: s.adapterMode,
+      setAdapterMode: s.setAdapterMode,
+      lastSyncedAt: s.lastSyncedAt,
+      lastErrorBanner: s.lastErrorBanner,
+      clearErrorBanner: s.clearErrorBanner,
+    }),
+    shallowEqual
+  );
   const reload = () => setAdapterMode('content');
 
   let body: React.ReactNode = children;

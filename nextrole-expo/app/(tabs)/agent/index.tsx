@@ -17,7 +17,7 @@ import {
 } from '@/components';
 import { StatusBarScrim } from '@/components/StatusBarScrim';
 import { TOOL_CATEGORIES } from '@/mocks';
-import { useAppStore } from '@/state';
+import { shallowEqual, useStoreSelector } from '@/state';
 import { layout, radius, spacing, useTheme } from '@/theme';
 import type { Tool, ToolCategory } from '@/types';
 import { hapticSelection } from '@/utils';
@@ -36,7 +36,17 @@ const LINKS = [
 ];
 
 export default function AgentScreen() {
-  const { tools, openCommandPalette, adapterMode, toolsError, reloadTools, connectionMode } = useAppStore();
+  const { tools, openCommandPalette, adapterMode, toolsError, reloadTools, connectionMode } = useStoreSelector(
+    (s) => ({
+      tools: s.tools,
+      openCommandPalette: s.openCommandPalette,
+      adapterMode: s.adapterMode,
+      toolsError: s.toolsError,
+      reloadTools: s.reloadTools,
+      connectionMode: s.connectionMode,
+    }),
+    shallowEqual
+  );
   const [reloading, setReloading] = useState(false);
   const reload = useCallback(() => {
     setReloading(true);

@@ -58,8 +58,8 @@ const ROUTES: Record<PushKind, RouteFor> = {
   question: ({ attention, job }) =>
     attention ? `/attention/${attention}` : job ? `/(tabs)/jobs/${job}` : '/attention',
   form_question: () => '/(tabs)/agent/questions',
-  email_reply: () => '/(tabs)/jobs/replies',
-  whatsapp_reply: () => '/(tabs)/jobs/whatsapp',
+  email_reply: () => '/replies',
+  whatsapp_reply: () => '/whatsapp',
   review: ({ job }) => (job ? `/(tabs)/jobs/${job}` : '/(tabs)/home/review'),
   job_match: jobRoute,
   application: jobRoute,

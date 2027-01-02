@@ -999,11 +999,19 @@ const HrContactPreviewRow = memo(function HrContactPreviewRow({
   contact: HrContact;
   onPress: () => void;
 }) {
-  const subtitle = [contact.company, contact.role, contact.city].filter(Boolean).join(' · ');
+  const nameClean = contact.name.trim();
+  const emailClean = contact.email.trim();
+  const hasDistinctName = Boolean(nameClean && nameClean.toLowerCase() !== emailClean.toLowerCase());
+  const title = hasDistinctName ? nameClean : emailClean || contact.company.trim();
+  const meta = [contact.company, contact.role, contact.city]
+    .map((part) => part.trim())
+    .filter((part) => part && part.toLowerCase() !== title.toLowerCase())
+    .join(' · ');
+  const subtitle = hasDistinctName ? [emailClean, meta].filter(Boolean).join(' · ') : meta || undefined;
   return (
     <HairlineRow
-      title={contact.name || contact.email}
-      subtitle={subtitle || contact.email}
+      title={title}
+      subtitle={subtitle}
       value={contact.status === 'verified' ? 'Verified' : undefined}
       onPress={onPress}
     />
@@ -2006,7 +2014,7 @@ export default function SearchScreen() {
     subtitle: string;
     onPress?: () => void;
   } => {
-    const openWa = () => router.push(asHref('/(tabs)/jobs/whatsapp'));
+    const openWa = () => router.push(asHref('/whatsapp'));
     if (liveApi) {
       if (liveWa.loading && liveWa.configured === undefined) {
         return { badge: 'Checking…', tone: 'neutral', subtitle: 'Checking the WhatsApp connection.' };
@@ -2611,7 +2619,7 @@ export default function SearchScreen() {
                 icon={Users}
                 variant="secondary"
                 dense
-                onPress={() => router.push(asHref('/(tabs)/jobs/contacts'))}
+                onPress={() => router.push(asHref('/contacts'))}
               />
               <ActionButton
                 label="Add a contact"
@@ -2648,7 +2656,7 @@ export default function SearchScreen() {
                   label={`See all ${hrContacts.length}`}
                   variant="quiet"
                   dense
-                  onPress={() => router.push(asHref('/(tabs)/jobs/contacts'))}
+                  onPress={() => router.push(asHref('/contacts'))}
                 />
               </View>
               {shownBestContacts.length === 0 ? (
@@ -2665,7 +2673,7 @@ export default function SearchScreen() {
                     <HrContactPreviewRow
                       key={contact.id}
                       contact={contact}
-                      onPress={() => router.push(asHref('/(tabs)/jobs/contacts'))}
+                      onPress={() => router.push(asHref('/contacts'))}
                     />
                   ))}
                 </HairlineGroup>

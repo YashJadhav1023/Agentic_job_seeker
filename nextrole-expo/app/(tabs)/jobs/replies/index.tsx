@@ -27,7 +27,12 @@ import { BORDER_CURVE, layout, radius, spacing, useTheme } from '@/theme';
 import type { RecruiterReply, RecruiterReplyStatus } from '@/types';
 import { formatRelativeTime, hapticSelection } from '@/utils';
 
-import { DataGate, goBack, useGutter, useHasData } from '../../home/_layout';
+import { DataGate, useGutter, useHasData } from '../../home/_layout';
+
+function goBack() {
+  if (router.canGoBack()) router.back();
+  else router.replace(asHref('/(tabs)/jobs'));
+}
 
 type InboxTab = 'all' | 'pending_review' | 'sent';
 
@@ -301,7 +306,7 @@ export default function RepliesScreen() {
   }, [fetchLive, liveApi, scanning, syncNow, tab]);
 
   const handleOpen = useCallback((id: number) => {
-    router.push(asHref(`/(tabs)/jobs/replies/${id}`));
+    router.push(asHref(`/replies/${id}`));
   }, []);
 
   const handleDismiss = useCallback(

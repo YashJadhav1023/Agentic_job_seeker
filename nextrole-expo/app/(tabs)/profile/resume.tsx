@@ -4,7 +4,7 @@ import React, { useState } from 'react';
 import { StyleSheet, View } from 'react-native';
 
 import { ActionButton, HairlineGroup, HairlineRow, StatusChip, ThemedText } from '@/components';
-import { useAppStore } from '@/state';
+import { shallowEqual, useStoreSelector } from '@/state';
 import { spacing } from '@/theme';
 import { formatBytes, formatRelativeTime } from '@/utils';
 
@@ -13,7 +13,15 @@ import { Notice, queued, Screen, ToggleRow } from '../agent/_layout';
 const MAX_BYTES = 5 * 1024 * 1024;
 
 export default function ResumeScreen() {
-  const { resumeMeta, openReceipt, liveApi, syncNow } = useAppStore();
+  const { resumeMeta, openReceipt, liveApi, syncNow } = useStoreSelector(
+    (s) => ({
+      resumeMeta: s.resumeMeta,
+      openReceipt: s.openReceipt,
+      liveApi: s.liveApi,
+      syncNow: s.syncNow,
+    }),
+    shallowEqual
+  );
   const [picked, setPicked] = useState<{ name: string; size: number; uri: string } | null>(null);
   // Default update_profile to false so uploading a new resume never silently overwrites curated profile facts.
   const [flags, setFlags] = useState({ update_profile: false, replace_search: false, sync_naukri: false });

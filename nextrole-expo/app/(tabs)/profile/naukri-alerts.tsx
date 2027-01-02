@@ -4,7 +4,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Pressable, StyleSheet, View } from 'react-native';
 
 import { ActionButton, HairlineGroup, HairlineRow, StatusChip, ThemedText } from '@/components';
-import { useAppStore } from '@/state';
+import { shallowEqual, useStoreSelector } from '@/state';
 import { layout, spacing, useTheme } from '@/theme';
 import { formatRelativeTime } from '@/utils';
 
@@ -68,7 +68,16 @@ function syncFeedback(last: Record<string, unknown> | null): string | undefined 
 }
 
 export default function NaukriAlertsScreen() {
-  const { naukriAlerts, toggleNaukriAlerts, liveApi, syncNow, lastErrorBanner } = useAppStore();
+  const { naukriAlerts, toggleNaukriAlerts, liveApi, syncNow, lastErrorBanner } = useStoreSelector(
+    (s) => ({
+      naukriAlerts: s.naukriAlerts,
+      toggleNaukriAlerts: s.toggleNaukriAlerts,
+      liveApi: s.liveApi,
+      syncNow: s.syncNow,
+      lastErrorBanner: s.lastErrorBanner,
+    }),
+    shallowEqual
+  );
   const { colors } = useTheme();
   const [note, setNote] = useState<string>();
   const [syncing, setSyncing] = useState(false);

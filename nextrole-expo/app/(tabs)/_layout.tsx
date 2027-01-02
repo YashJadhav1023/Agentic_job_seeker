@@ -1,3 +1,4 @@
+import { StackActions } from '@react-navigation/native';
 import { Tabs } from 'expo-router';
 import { Activity, Briefcase, House, LayoutGrid, Search, type LucideIcon } from 'lucide-react-native';
 import React from 'react';
@@ -29,7 +30,13 @@ export default function TabsLayout() {
     <View style={styles.fill}>
       <Tabs
         tabBar={(props) => <TabBar {...props} />}
-        screenOptions={{ headerShown: false, animation: 'none', sceneStyle: { backgroundColor: colors.canvas } }}
+        screenOptions={{
+          headerShown: false,
+          animation: 'none',
+          lazy: true,
+          freezeOnBlur: true,
+          sceneStyle: { backgroundColor: colors.canvas },
+        }}
       >
         {TABS.map((tab) => (
           <Tabs.Screen key={tab.name} name={tab.name} options={{ title: tab.label }} />
@@ -95,9 +102,34 @@ function TabBar({ state, navigation }: TabBarProps) {
             style={styles.item}
             onPress={() => {
               const event = navigation.emit({ type: 'tabPress', target: route.key, canPreventDefault: true });
-              if (!focused && !event.defaultPrevented) {
-                hapticSelection();
-                navigation.navigate(route.name, route.params);
+              if (event.defaultPrevented) return;
+              const nested = route.state;
+              const isDeep = Boolean(
+                nested &&
+                  nested.type === 'stack' &&
+                  typeof nested.index === 'number' &&
+                  nested.index > 0 &&
+                  typeof nested.key === 'string'
+              );
+              if (focused) {
+                if (isDeep && nested?.key) {
+                  hapticSelection();
+                  navigation.dispatch({ ...StackActions.popToTop(), target: nested.key });
+                }
+                return;
+              }
+              hapticSelection();
+              const paramsScreen =
+                route.params && typeof route.params === 'object' && 'screen' in route.params
+                  ? (route.params as { screen?: unknown }).screen
+                  : undefined;
+              if (isDeep || (paramsScreen && paramsScreen !== 'index')) {
+                if (isDeep && nested?.key) {
+                  navigation.dispatch({ ...StackActions.popToTop(), target: nested.key });
+                }
+                navigation.navigate(route.name, { screen: 'index' });
+              } else {
+                navigation.navigate(route.name);
               }
             }}
             onLongPress={() => navigation.emit({ type: 'tabLongPress', target: route.key })}
@@ -136,47 +168,43 @@ const styles = StyleSheet.create({
   row: { flexDirection: 'row' },
   item: {
     flex: 1,
-    minHeight: layout.tabBarHeight + spacing.micro,
-    paddingTop: spacing.s1 + spacing.micro,
-    paddingBottom: spacing.micro + 2,
+    minHeight: layout.tabBarHeight,
+    paddingTop: spacing.s1,
+    paddingBottom: spacing.micro,
     alignItems: 'center',
     justifyContent: 'center',
-    gap: 3,
+    gap: spacing.micro,
   },
   indicator: {
     position: 'absolute',
     top: 0,
-    width: 28,
+    width: spacing.s3 + spacing.micro,
     height: 3,
     borderBottomLeftRadius: radius.full,
     borderBottomRightRadius: radius.full,
   },
   iconWrap: {
-    width: 28,
-    height: 24,
+    width: spacing.s3 + spacing.micro,
+    height: spacing.s3,
     alignItems: 'center',
     justifyContent: 'center',
   },
   badge: {
     position: 'absolute',
-    top: -4,
+    top: -6,
     start: 14,
-    minWidth: 16,
-    height: 16,
-    paddingHorizontal: 4,
+    minWidth: 20,
+    minHeight: 20,
+    paddingHorizontal: spacing.micro,
     borderRadius: radius.full,
     borderWidth: 1.5,
     alignItems: 'center',
     justifyContent: 'center',
   },
   badgeText: {
-    fontSize: 10,
-    lineHeight: 12,
     includeFontPadding: false,
   },
   label: {
-    fontSize: 11,
-    lineHeight: 14,
     includeFontPadding: false,
   },
 });

@@ -13,7 +13,7 @@ import {
   ThemedText,
 } from '@/components';
 import { registerFcmToken, requestPushPermission } from '@/notifications/pushHandler';
-import { useAppStore } from '@/state';
+import { shallowEqual, useStoreSelector } from '@/state';
 import { spacing } from '@/theme';
 import { formatRelativeTime } from '@/utils';
 
@@ -33,7 +33,17 @@ function isAllowedAlertUrl(raw: string, allowNtfy = false): boolean {
 }
 
 export default function NotificationsScreen() {
-  const { notificationStatus, rotateNtfyTopic, openReceipt, liveApi, syncNow, markSecretConfigured } = useAppStore();
+  const { notificationStatus, rotateNtfyTopic, openReceipt, liveApi, syncNow, markSecretConfigured } = useStoreSelector(
+    (s) => ({
+      notificationStatus: s.notificationStatus,
+      rotateNtfyTopic: s.rotateNtfyTopic,
+      openReceipt: s.openReceipt,
+      liveApi: s.liveApi,
+      syncNow: s.syncNow,
+      markSecretConfigured: s.markSecretConfigured,
+    }),
+    shallowEqual
+  );
   const { ntfy, telegram, fcm, last_test } = notificationStatus;
   const [test, setTest] = useState(last_test);
   const [ntfyReady, setNtfyReady] = useState(ntfy.configured);

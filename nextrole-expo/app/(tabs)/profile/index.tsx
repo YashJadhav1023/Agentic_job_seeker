@@ -23,7 +23,7 @@ import { StyleSheet, View } from 'react-native';
 
 import { getInstalledBuild } from '@/api/updater';
 import { ActionButton, asHref, HairlineGroup, HairlineRow, StatusChip, ThemedText } from '@/components';
-import { useAppStore } from '@/state';
+import { shallowEqual, useStoreSelector } from '@/state';
 import { radius, spacing, useTheme } from '@/theme';
 import type { DataAdapterMode } from '@/types';
 import { formatClockTime, formatInrLpa } from '@/utils';
@@ -70,9 +70,30 @@ export default function ProfileScreen() {
     switchToDemoMode,
     switchToLiveMode,
     syncNow,
-    secrets,
-    siteAccounts,
-  } = useAppStore();
+    configuredAi,
+    loginsNeedingYou,
+  } = useStoreSelector(
+    (s) => ({
+      profile: s.profile,
+      serverUrl: s.serverUrl,
+      paired: s.paired,
+      lastSyncedAt: s.lastSyncedAt,
+      adapterMode: s.adapterMode,
+      setAdapterMode: s.setAdapterMode,
+      simulateRollbackOnToggle: s.simulateRollbackOnToggle,
+      setSimulateRollbackOnToggle: s.setSimulateRollbackOnToggle,
+      disconnect: s.disconnect,
+      openReceipt: s.openReceipt,
+      connectionMode: s.connectionMode,
+      hasSavedServer: s.hasSavedServer,
+      switchToDemoMode: s.switchToDemoMode,
+      switchToLiveMode: s.switchToLiveMode,
+      syncNow: s.syncNow,
+      configuredAi: s.secrets.filter((x) => x.group === 'AI Models' && x.configured).length,
+      loginsNeedingYou: s.siteAccounts.filter((a) => a.state === 'needs_sign_in' || a.state === 'unfinished').length,
+    }),
+    shallowEqual
+  );
   const { colors, resolvedScheme, setColorMode } = useTheme();
   const live = connectionMode === 'live';
   const [syncing, setSyncing] = useState(false);
@@ -99,8 +120,6 @@ export default function ProfileScreen() {
     profile.notice_period_days > 0 ? `${profile.notice_period_days}d notice` : null,
   ].filter(Boolean);
 
-  const configuredAi = secrets.filter((s) => s.group === 'AI Models' && s.configured).length;
-  const loginsNeedingYou = siteAccounts.filter((a) => a.state === 'needs_sign_in' || a.state === 'unfinished').length;
   const installed = getInstalledBuild();
   const appVersion = installed.versionName;
   const buildCode = installed.versionCode || 1;

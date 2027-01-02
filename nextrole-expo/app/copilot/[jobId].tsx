@@ -20,7 +20,7 @@ import {
 import type { Endpoints } from '@/api/endpoints';
 import { asObj } from '@/api/liveMappers';
 import { ActionButton, HairlineGroup, HairlineRow, StateView, ThemedText } from '@/components';
-import { useAppStore } from '@/state';
+import { shallowEqual, useStoreSelector } from '@/state';
 import { BORDER_CURVE, radius, spacing, useTheme, type SemanticColors } from '@/theme';
 import type { Job } from '@/types';
 import { formatInrLpa } from '@/utils';
@@ -35,8 +35,14 @@ const OPEN_FIELDS = [
 
 export default function CopilotScreen() {
   const { jobId } = useLocalSearchParams<{ jobId: string }>();
-  const { getJobById, liveApi, connectionMode } = useAppStore();
-  const job = getJobById(Number(jobId));
+  const { job, liveApi, connectionMode } = useStoreSelector(
+    (s) => ({
+      job: s.getJobById(Number(jobId)),
+      liveApi: s.liveApi,
+      connectionMode: s.connectionMode,
+    }),
+    shallowEqual
+  );
 
   if (!job) {
     return (
@@ -77,7 +83,14 @@ button{margin-top:24px;opacity:.5}
 }
 
 function Copilot({ job }: { job: Job }) {
-  const { profile, resumeMeta, openReceipt } = useAppStore();
+  const { profile, resumeMeta, openReceipt } = useStoreSelector(
+    (s) => ({
+      profile: s.profile,
+      resumeMeta: s.resumeMeta,
+      openReceipt: s.openReceipt,
+    }),
+    shallowEqual
+  );
   const { colors } = useTheme();
   const web = useRef<WebView>(null);
   const [filled, setFilled] = useState(false);
@@ -217,7 +230,7 @@ const STATUS_POLLS = 70;
  * submits; the owner does that on the page.
  */
 function LiveCopilot({ job, api }: { job: Job; api: Endpoints }) {
-  const { openReceipt } = useAppStore();
+  const openReceipt = useStoreSelector((s) => s.openReceipt);
   const { colors } = useTheme();
   const web = useRef<WebView>(null);
   const [plan, setPlan] = useState<CopilotPlan>();

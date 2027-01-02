@@ -2,7 +2,7 @@ import { router, useLocalSearchParams } from 'expo-router';
 import React, { useEffect, useState } from 'react';
 
 import { asHref, StateView, ThemedText } from '@/components';
-import { useAppStore } from '@/state';
+import { shallowEqual, useStoreSelector } from '@/state';
 
 import { Screen } from '../../(tabs)/agent/_layout';
 
@@ -10,9 +10,17 @@ const RESOLVE_MS = 700;
 
 export default function SessionWaitScreen() {
   const { runId } = useLocalSearchParams<{ runId: string }>();
-  const { attentionItems, liveApi, syncNow } = useAppStore();
+  const { match, liveApi, syncNow } = useStoreSelector(
+    (s) => ({
+      match: s.attentionItems.find(
+        (a) => a.run_id === runId && a.status === 'open' && (a.kind === 'login' || a.kind === 'human_check')
+      ),
+      liveApi: s.liveApi,
+      syncNow: s.syncNow,
+    }),
+    shallowEqual
+  );
   const [checked, setChecked] = useState(false);
-  const match = attentionItems.find((a) => a.run_id === runId && a.status === 'open' && (a.kind === 'login' || a.kind === 'human_check'));
 
   // Mock of GET /browser/session/{runId}/attention.
   useEffect(() => {

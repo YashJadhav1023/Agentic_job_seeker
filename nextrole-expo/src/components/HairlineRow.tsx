@@ -2,7 +2,7 @@ import { Check, ChevronRight, type LucideIcon } from 'lucide-react-native';
 import React from 'react';
 import { Pressable, StyleSheet, View, type PressableProps } from 'react-native';
 
-import { BORDER_CURVE, layout, radius, spacing, useTheme } from '@/theme';
+import { BORDER_CURVE, concentricRadii, layout, radius, spacing, useTheme } from '@/theme';
 
 import { ThemedText } from './ThemedText';
 
@@ -56,7 +56,7 @@ export function HairlineRow({
       ]}
     >
       {Icon ? (
-        <View style={[styles.well, { backgroundColor: colors.canvasSunken }]}>
+        <View style={[styles.well, { backgroundColor: colors.canvasSunken, borderColor: colors.glassBorder }]}>
           <Icon size={layout.iconSm} strokeWidth={1.75} color={destructive ? colors.dangerInk : colors.inkSecondary} />
         </View>
       ) : null}
@@ -93,17 +93,18 @@ const styles = StyleSheet.create({
     paddingVertical: spacing.micro,
     paddingStart: spacing.micro,
     paddingEnd: spacing.s1,
-    borderRadius: radius.md,
+    borderRadius: concentricRadii.borderedWellInner,
     borderCurve: BORDER_CURVE,
   },
   well: {
-    width: spacing.s5,
-    height: spacing.s5,
+    width: spacing.s4,
+    height: spacing.s4,
     borderRadius: radius.sm,
+    borderWidth: 1,
     borderCurve: BORDER_CURVE,
     alignItems: 'center',
     justifyContent: 'center',
   },
-  text: { flex: 1, minWidth: 0, gap: spacing.micro, paddingStart: spacing.micro },
+  text: { flex: 1, minWidth: 0, gap: 0, paddingStart: spacing.micro },
   value: { flexShrink: 1, textAlign: 'right' },
 });

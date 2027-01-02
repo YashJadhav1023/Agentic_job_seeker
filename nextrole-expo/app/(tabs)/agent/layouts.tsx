@@ -2,13 +2,13 @@ import { ChevronDown, ChevronUp } from 'lucide-react-native';
 import React, { useState } from 'react';
 
 import { ActionButton, HairlineGroup, HairlineRow, ThemedText } from '@/components';
-import { useAppStore } from '@/state';
+import { useStoreSelector } from '@/state';
 import { formatRelativeTime } from '@/utils';
 
 import { Card, Notice, Screen } from './_layout';
 
 export default function LayoutsScreen() {
-  const { formLayouts } = useAppStore();
+  const formLayouts = useStoreSelector((s) => s.formLayouts);
   const [open, setOpen] = useState<string | null>(null);
 
   return (

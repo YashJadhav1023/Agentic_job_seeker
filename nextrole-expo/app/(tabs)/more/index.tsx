@@ -117,7 +117,7 @@ const GROUPS: Array<{ id: string; title: string; entries: MenuEntry[] }> = [
         key: 'inbox',
         title: 'Recruiter inbox',
         subtitle: 'Read replies and send drafted answers.',
-        route: '/(tabs)/jobs/replies',
+        route: '/replies',
         icon: Inbox,
         keywords: 'email replies messages recruiter inbox drafts',
       },
@@ -125,7 +125,7 @@ const GROUPS: Array<{ id: string; title: string; entries: MenuEntry[] }> = [
         key: 'hr-contacts',
         title: 'HR contacts',
         subtitle: 'Verified recruiter directory and outreach history.',
-        route: '/(tabs)/jobs/contacts',
+        route: '/contacts',
         icon: Users,
         keywords: 'hr contacts directory recruiters list suppress',
       },
@@ -166,7 +166,7 @@ const GROUPS: Array<{ id: string; title: string; entries: MenuEntry[] }> = [
         key: 'whatsapp',
         title: 'WhatsApp outreach',
         subtitle: 'Link WhatsApp, import numbers and manage replies.',
-        route: '/(tabs)/jobs/whatsapp',
+        route: '/whatsapp',
         icon: MessageCircle,
         keywords: 'whatsapp outreach contacts link bulk messages',
         canSend: true,
@@ -244,7 +244,7 @@ const GROUPS: Array<{ id: string; title: string; entries: MenuEntry[] }> = [
         key: 'server-status',
         title: 'Server status',
         subtitle: 'Check that everything is connected and ready.',
-        route: '/(tabs)/home/status',
+        route: '/server-status',
         icon: Activity,
         keywords: 'server status health connection paused services',
       },
@@ -479,6 +479,69 @@ export default function MoreScreen() {
           )
         ) : (
           <View style={styles.sections}>
+            {/* Compact "How NextRole works" flow strip */}
+            <View
+              style={[
+                styles.flowCard,
+                {
+                  backgroundColor: colors.surfacePanel,
+                  borderColor: colors.glassBorder,
+                  borderTopColor: colors.specularTop,
+                },
+              ]}
+            >
+              <ThemedText variant="caption" tone="secondary" strong>
+                How NextRole works
+              </ThemedText>
+              <View style={styles.flowSteps}>
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel="Step 1: Search jobs"
+                  onPress={() => openEntry('/(tabs)/search')}
+                  style={({ pressed }) => [
+                    styles.flowStep,
+                    { backgroundColor: pressed ? colors.surfacePressed : colors.surfaceElevated, borderColor: colors.borderSubtle },
+                  ]}
+                >
+                  <ThemedText variant="caption" strong color={colors.accentInk} tnum>
+                    1. Search
+                  </ThemedText>
+                </Pressable>
+                <ThemedText variant="caption" tone="tertiary">
+                  →
+                </ThemedText>
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel="Step 2: Review and apply to jobs"
+                  onPress={() => openEntry('/(tabs)/jobs')}
+                  style={({ pressed }) => [
+                    styles.flowStep,
+                    { backgroundColor: pressed ? colors.surfacePressed : colors.surfaceElevated, borderColor: colors.borderSubtle },
+                  ]}
+                >
+                  <ThemedText variant="caption" strong color={colors.accentInk} tnum>
+                    2. Review & Apply
+                  </ThemedText>
+                </Pressable>
+                <ThemedText variant="caption" tone="tertiary">
+                  →
+                </ThemedText>
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel="Step 3: Check runs and replies"
+                  onPress={() => openEntry('/replies')}
+                  style={({ pressed }) => [
+                    styles.flowStep,
+                    { backgroundColor: pressed ? colors.surfacePressed : colors.surfaceElevated, borderColor: colors.borderSubtle },
+                  ]}
+                >
+                  <ThemedText variant="caption" strong color={colors.accentInk} tnum>
+                    3. Runs & Replies
+                  </ThemedText>
+                </Pressable>
+              </View>
+            </View>
+
             {/* Owner profile card */}
             <Pressable
               accessibilityRole="button"
@@ -592,7 +655,28 @@ export default function MoreScreen() {
 
 const styles = StyleSheet.create({
   fill: { flex: 1 },
-  sections: { gap: spacing.s3 },
+  sections: { gap: spacing.s2 },
+  flowCard: {
+    padding: spacing.s2,
+    gap: spacing.s1,
+    borderRadius: radius.lg,
+    borderCurve: BORDER_CURVE,
+    borderWidth: 1,
+    borderTopWidth: 1,
+  },
+  flowSteps: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    alignItems: 'center',
+    gap: spacing.s1,
+  },
+  flowStep: {
+    paddingHorizontal: spacing.s1,
+    paddingVertical: spacing.micro,
+    borderRadius: radius.sm,
+    borderCurve: BORDER_CURVE,
+    borderWidth: StyleSheet.hairlineWidth,
+  },
   searchBar: {
     flexDirection: 'row',
     alignItems: 'center',

@@ -1,6 +1,6 @@
 import type { LucideIcon } from 'lucide-react-native';
 import React from 'react';
-import { ActivityIndicator, Pressable, StyleSheet, type PressableProps, type StyleProp, type ViewStyle } from 'react-native';
+import { ActivityIndicator, Platform, Pressable, StyleSheet, type PressableProps, type StyleProp, type ViewStyle } from 'react-native';
 import Animated, { useAnimatedStyle, useSharedValue, withTiming } from 'react-native-reanimated';
 
 import { BORDER_CURVE, durations, easings, layout, radius, spacing, useTheme } from '@/theme';
@@ -35,12 +35,13 @@ function DenseActionButton({
   variant = 'primary',
   icon: Icon,
   loading = false,
+  dense = false,
   disabled,
   corner = radius.md,
   style,
   accessibilityLabel,
   ...rest
-}: Omit<ActionButtonProps, 'dense'>) {
+}: ActionButtonProps) {
   const { colors } = useTheme();
   const isDisabled = Boolean(disabled) || loading;
   const palette = getButtonPalette(variant, colors);
@@ -50,14 +51,15 @@ function DenseActionButton({
       accessibilityRole="button"
       accessibilityLabel={accessibilityLabel ?? label}
       accessibilityState={{ disabled: isDisabled, busy: loading }}
-      hitSlop={spacing.micro}
+      hitSlop={dense ? spacing.micro : undefined}
       pressRetentionOffset={spacing.s2}
       disabled={isDisabled}
       {...rest}
       style={({ pressed }) => [
         styles.button,
-        styles.denseButton,
+        dense && styles.denseButton,
         { borderRadius: corner, backgroundColor: pressed ? palette.pressed : palette.bg },
+        pressed && !isDisabled && styles.pressed,
         isDisabled && !loading && styles.disabled,
         style,
       ]}
@@ -132,7 +134,11 @@ function AnimatedActionButton({
 }
 
 export function ActionButton({ dense = false, ...props }: ActionButtonProps) {
-  return dense ? <DenseActionButton {...props} /> : <AnimatedActionButton {...props} />;
+  return dense || Platform.OS === 'android' ? (
+    <DenseActionButton dense={dense} {...props} />
+  ) : (
+    <AnimatedActionButton {...props} />
+  );
 }
 
 const styles = StyleSheet.create({
@@ -152,5 +158,6 @@ const styles = StyleSheet.create({
     paddingVertical: spacing.micro,
   },
   label: { textAlign: 'center', flexShrink: 1 },
+  pressed: { opacity: 0.86 },
   disabled: { opacity: 0.48 },
 });

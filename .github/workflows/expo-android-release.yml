@@ -82,8 +82,10 @@ jobs:
         run: |
           npx expo prebuild --platform android --clean --no-install
           grep -q "NEXTROLE_RELEASE_SIGNING" android/app/build.gradle
+          grep -q "System.getenv(\"KEYSTORE_PATH\") ? signingConfigs.release" android/app/build.gradle
           grep -q "versionCode ${NEXTROLE_VERSION_CODE}" android/app/build.gradle
           test -f android/app/google-services.json
+          sed -n '/signingConfigs {/,/packagingOptions {/p' android/app/build.gradle
 
       - name: Build signed release APK
         working-directory: nextrole-expo/android

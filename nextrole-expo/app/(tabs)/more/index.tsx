@@ -399,7 +399,7 @@ export default function MoreScreen() {
       <ScreenScroll
         header={
           <HeroHeader
-            title="More"
+            title="Menu"
             subtitle="Profile, tools, accounts and settings"
           >
             <View

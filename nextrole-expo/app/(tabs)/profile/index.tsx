@@ -205,7 +205,7 @@ export default function ProfileScreen() {
           onPress={() => router.push(asHref('/(tabs)/profile/rules'))}
         />
         <HairlineRow
-          title="More menu"
+          title="Menu"
           subtitle="All features, search and developer tools"
           icon={LayoutGrid}
           onPress={() => router.push(asHref('/(tabs)/more'))}

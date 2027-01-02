@@ -101,8 +101,16 @@ const styles = StyleSheet.create({
   // Absolute so content scrolls under the glass; ScreenScroll reserves the clearance.
   bar: { position: 'absolute', left: 0, right: 0, bottom: 0 },
   row: { flexDirection: 'row' },
-  item: { flex: 1, minHeight: layout.tabBarHeight, alignItems: 'center', justifyContent: 'center', gap: spacing.micro },
-  indicator: { position: 'absolute', top: 0, width: spacing.s4, height: 3, borderRadius: radius.full },
+  item: {
+    flex: 1,
+    minHeight: layout.tabBarHeight + spacing.micro,
+    paddingTop: spacing.s1,
+    paddingBottom: spacing.micro,
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: spacing.micro,
+  },
+  indicator: { position: 'absolute', top: 0, width: spacing.s3, height: 3, borderRadius: radius.full },
   badge: {
     position: 'absolute',
     top: -spacing.micro,

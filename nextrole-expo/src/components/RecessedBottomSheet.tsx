@@ -7,7 +7,7 @@ import {
   type BottomSheetBackdropProps,
   type BottomSheetBackgroundProps,
 } from '@gorhom/bottom-sheet';
-import React, { useCallback, useEffect, useId, useRef } from 'react';
+import React, { useCallback, useEffect, useRef } from 'react';
 import { BackHandler, StyleSheet, useWindowDimensions, View } from 'react-native';
 import { useAnimatedReaction, useReducedMotion, useSharedValue } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -15,6 +15,8 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { BORDER_CURVE, durations, easings, radius, shadows, spacing, springV3, useTheme } from '@/theme';
 
 import { useRecessIndexMap } from './RecessedSheetRoot';
+
+let nextSheetKey = 0;
 
 export interface RecessedBottomSheetProps {
   visible: boolean;
@@ -53,7 +55,12 @@ export function RecessedBottomSheet({
   const insets = useSafeAreaInsets();
   const { height } = useWindowDimensions();
   const reduceMotion = useReducedMotion();
-  const id = useId();
+  const sheetKeyRef = useRef<string | null>(null);
+  if (sheetKeyRef.current === null) {
+    nextSheetKey += 1;
+    sheetKeyRef.current = `s_${nextSheetKey}`;
+  }
+  const sheetKey = sheetKeyRef.current;
   const indexMap = useRecessIndexMap();
   const animatedIndex = useSharedValue(-1);
   const ref = useRef<BottomSheetModal>(null);
@@ -62,10 +69,19 @@ export function RecessedBottomSheet({
   visibleRef.current = visible;
 
   useAnimatedReaction(
-    () => animatedIndex.get(),
+    () => animatedIndex.value,
     (index) => {
-      indexMap.set({ ...indexMap.get(), [id]: index });
-    }
+      'worklet';
+      const prev = indexMap.value;
+      if (prev[sheetKey] === index) return;
+      const next: Record<string, number> = {};
+      for (const k in prev) {
+        next[k] = prev[k];
+      }
+      next[sheetKey] = index;
+      indexMap.value = next;
+    },
+    [sheetKey]
   );
 
   const springOpen = useBottomSheetSpringConfigs(springV3.sheet);
@@ -92,11 +108,14 @@ export function RecessedBottomSheet({
   }, [visible, locked, onClose]);
 
   const handleDismiss = useCallback(() => {
-    indexMap.set({ ...indexMap.get(), [id]: -1 });
+    const prev = indexMap.value;
+    if (prev[sheetKey] !== -1) {
+      indexMap.value = { ...prev, [sheetKey]: -1 };
+    }
     presented.current = false;
     // Swipe or scrim dismissal: tell the owner. Programmatic dismissal already has visible=false.
     if (visibleRef.current) onClose();
-  }, [id, indexMap, onClose]);
+  }, [sheetKey, indexMap, onClose]);
 
   const renderBackdrop = useCallback(
     (props: BottomSheetBackdropProps) => (

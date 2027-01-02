@@ -8,7 +8,7 @@ import { SourceSans3_600SemiBold } from '@expo-google-fonts/source-sans-3/600Sem
 import { SourceSans3_700Bold } from '@expo-google-fonts/source-sans-3/700Bold';
 import { useFonts } from 'expo-font';
 import * as Notifications from 'expo-notifications';
-import { router, Stack, useRootNavigationState, useSegments } from 'expo-router';
+import { router, Stack, useNavigationContainerRef, useSegments } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
 import React, { useEffect, useRef } from 'react';
 import { StyleSheet } from 'react-native';
@@ -34,15 +34,16 @@ configureForegroundNotifications();
 /** Opens the screen for a tapped push, including the tap that cold-started the app. Navigation only. */
 function usePushRouting() {
   const { booting, showUndoToast } = useAppStore();
-  const ready = Boolean(useRootNavigationState()?.key) && !booting;
+  const navRef = useNavigationContainerRef();
   const handled = useRef(new Set<string>());
   const toast = useRef(showUndoToast);
   toast.current = showUndoToast;
 
   useEffect(() => {
-    if (!ready) return;
+    if (booting) return;
+    let alive = true;
     const open = (response: Notifications.NotificationResponse | null) => {
-      if (!response) return;
+      if (!alive || !response || !navRef.isReady()) return;
       const id = response.notification.request.identifier;
       if (handled.current.has(id)) return;
       handled.current.add(id);
@@ -50,21 +51,35 @@ function usePushRouting() {
       if (route) router.push(asHref(route));
       else toast.current({ message: 'Test notification received.', actionLabel: 'OK', onUndo: () => {} });
     };
-    Notifications.getLastNotificationResponseAsync().then(open).catch(() => {});
+    const timer = setTimeout(() => {
+      Notifications.getLastNotificationResponseAsync().then(open).catch(() => {});
+    }, 300);
     const sub = Notifications.addNotificationResponseReceivedListener(open);
-    return () => sub.remove();
-  }, [ready]);
+    return () => {
+      alive = false;
+      clearTimeout(timer);
+      sub.remove();
+    };
+  }, [booting, navRef]);
 }
 
 /** An unpaired phone sees only the pair screen, however it arrived. */
 function useRequirePairing() {
   const { booting, paired } = useAppStore();
-  const ready = Boolean(useRootNavigationState()?.key) && !booting;
+  const navRef = useNavigationContainerRef();
   const first = (useSegments() as string[])[0];
 
   useEffect(() => {
-    if (ready && !paired && first && first !== '(auth)') router.replace(asHref('/(auth)/pair'));
-  }, [ready, paired, first]);
+    if (booting || paired || !first || first === '(auth)') return;
+    if (navRef.isReady()) {
+      router.replace(asHref('/(auth)/pair'));
+      return;
+    }
+    const timer = setTimeout(() => {
+      if (navRef.isReady()) router.replace(asHref('/(auth)/pair'));
+    }, 200);
+    return () => clearTimeout(timer);
+  }, [booting, paired, first, navRef]);
 }
 
 export default function RootLayout() {

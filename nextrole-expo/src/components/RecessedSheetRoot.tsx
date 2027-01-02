@@ -12,7 +12,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { BORDER_CURVE, radius, useTheme } from '@/theme';
 
-/** animatedIndex of every mounted sheet, keyed by sheet id. -1 closed, 0 presented. */
+/** animatedIndex of every mounted sheet, keyed by sheet key. -1 closed, 0 presented. */
 export type RecessIndexMap = SharedValue<Record<string, number>>;
 
 const RecessContext = createContext<RecessIndexMap | null>(null);
@@ -38,17 +38,23 @@ export function RecessedSheetRoot({ children, overlay }: RecessedSheetRootProps)
   const indexMap = useSharedValue<Record<string, number>>({});
 
   const recess = useAnimatedStyle(() => {
+    'worklet';
     if (reduceMotion || height === 0) return {};
-    const index = Math.max(-1, ...Object.values(indexMap.get()));
+    const map = indexMap.value;
+    let index = -1;
+    for (const k in map) {
+      if (map[k] > index) index = map[k];
+    }
     const clamp = Extrapolation.CLAMP;
-    return {
-      borderRadius: interpolate(index, [-1, 0], [0, radius.sheet], clamp),
-      opacity: interpolate(index, [-1, 0], [1, 0.84], clamp),
-      transform: [
-        { scale: interpolate(index, [-1, 0], [1, 0.9], clamp) },
-        { translateY: interpolate(index, [-1, 0], [0, insets.top * 0.25], clamp) },
-      ],
-    };
+      const next = {
+        borderRadius: interpolate(index, [-1, 0], [0, radius.sheet], clamp),
+        opacity: interpolate(index, [-1, 0], [1, 0.84], clamp),
+        transform: [
+          { scale: interpolate(index, [-1, 0], [1, 0.9], clamp) },
+          { translateY: interpolate(index, [-1, 0], [0, insets.top * 0.25], clamp) },
+        ],
+      };
+      return next;
   }, [reduceMotion, insets.top, height]);
 
   return (

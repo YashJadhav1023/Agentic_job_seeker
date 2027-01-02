@@ -26,14 +26,17 @@ import {
   UndoToastHost,
 } from '@/components';
 import { configureForegroundNotifications, pushDataOf, routeForPush } from '@/notifications';
-import { AppMockStoreProvider, useAppStore } from '@/state';
+import { AppMockStoreProvider, shallowEqual, useStoreSelector } from '@/state';
 import { ThemeProvider, useTheme } from '@/theme';
 
 configureForegroundNotifications();
 
 /** Opens the screen for a tapped push, including the tap that cold-started the app. Navigation only. */
 function usePushRouting() {
-  const { booting, showUndoToast } = useAppStore();
+  const { booting, showUndoToast } = useStoreSelector(
+    (s) => ({ booting: s.booting, showUndoToast: s.showUndoToast }),
+    shallowEqual
+  );
   const navRef = useNavigationContainerRef();
   const handled = useRef(new Set<string>());
   const toast = useRef(showUndoToast);
@@ -65,7 +68,10 @@ function usePushRouting() {
 
 /** An unpaired phone sees only the pair screen, however it arrived. */
 function useRequirePairing() {
-  const { booting, paired } = useAppStore();
+  const { booting, paired } = useStoreSelector(
+    (s) => ({ booting: s.booting, paired: s.paired }),
+    shallowEqual
+  );
   const navRef = useNavigationContainerRef();
   const first = (useSegments() as string[])[0];
 

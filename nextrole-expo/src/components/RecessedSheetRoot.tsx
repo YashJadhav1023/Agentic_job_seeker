@@ -1,5 +1,5 @@
 import React, { createContext, useContext } from 'react';
-import { StyleSheet, useWindowDimensions, View } from 'react-native';
+import { Platform, StyleSheet, useWindowDimensions, View } from 'react-native';
 import Animated, {
   Extrapolation,
   interpolate,
@@ -11,6 +11,8 @@ import Animated, {
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { BORDER_CURVE, radius, useTheme } from '@/theme';
+
+const SKIP_ANDROID_RECESS = Platform.OS === 'android';
 
 /** animatedIndex of every mounted sheet, keyed by sheet key. -1 closed, 0 presented. */
 export type RecessIndexMap = SharedValue<Record<string, number>>;
@@ -39,30 +41,33 @@ export function RecessedSheetRoot({ children, overlay }: RecessedSheetRootProps)
 
   const recess = useAnimatedStyle(() => {
     'worklet';
-    if (reduceMotion || height === 0) return {};
+    if (SKIP_ANDROID_RECESS || reduceMotion || height === 0) return {};
     const map = indexMap.value;
     let index = -1;
     for (const k in map) {
       if (map[k] > index) index = map[k];
     }
     const clamp = Extrapolation.CLAMP;
-      const next = {
-        borderRadius: interpolate(index, [-1, 0], [0, radius.sheet], clamp),
-        opacity: interpolate(index, [-1, 0], [1, 0.84], clamp),
-        transform: [
-          { scale: interpolate(index, [-1, 0], [1, 0.9], clamp) },
-          { translateY: interpolate(index, [-1, 0], [0, insets.top * 0.25], clamp) },
-        ],
-      };
-      return next;
+    return {
+      borderRadius: interpolate(index, [-1, 0], [0, radius.sheet], clamp),
+      opacity: interpolate(index, [-1, 0], [1, 0.84], clamp),
+      transform: [
+        { scale: interpolate(index, [-1, 0], [1, 0.9], clamp) },
+        { translateY: interpolate(index, [-1, 0], [0, insets.top * 0.25], clamp) },
+      ],
+    };
   }, [reduceMotion, insets.top, height]);
 
   return (
     <RecessContext.Provider value={indexMap}>
-      <View style={[styles.fill, { backgroundColor: colors.canvasSunken }]}>
-        <Animated.View style={[styles.shell, { backgroundColor: colors.canvas }, recess]}>
-          {children}
-        </Animated.View>
+      <View style={[styles.fill, { backgroundColor: SKIP_ANDROID_RECESS ? colors.canvas : colors.canvasSunken }]}>
+        {SKIP_ANDROID_RECESS ? (
+          <View style={[styles.shell, { backgroundColor: colors.canvas }]}>{children}</View>
+        ) : (
+          <Animated.View style={[styles.shell, { backgroundColor: colors.canvas }, recess]}>
+            {children}
+          </Animated.View>
+        )}
         {overlay}
       </View>
     </RecessContext.Provider>

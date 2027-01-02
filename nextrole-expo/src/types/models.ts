@@ -147,6 +147,17 @@ export interface SalaryRange {
   period: 'year' | 'month';
 }
 
+export type JobSort = 'newest' | 'score';
+
+export type JobBucketTotals = Record<string, number>;
+
+export interface JobDuplicateInfo {
+  job_id?: number;
+  title?: string;
+  company?: string;
+  message?: string;
+}
+
 export interface Job {
   id: number;
   title: string;
@@ -182,6 +193,14 @@ export interface Job {
   submission_confirmed?: boolean;
   reason_code?: string;
   reason?: string;
+  duplicate_of?: JobDuplicateInfo;
+  application_method?: string;
+  manual_employer_link?: boolean;
+  employer_url?: string;
+  board_url?: string;
+  can_reopen_form?: boolean;
+  likely_not_sent?: boolean;
+  not_sent?: boolean;
   logo_initials: string;
   blurhash?: string;
 }
@@ -357,6 +376,15 @@ export interface GuidedQuestion {
   current_value?: string;
 }
 
+export interface PromptAddition {
+  id: number;
+  question: string;
+  answer: string;
+  scope: string;
+  scope_label: string;
+  answered_at: string;
+}
+
 export interface UserProfile {
   full_name: string;
   email: string;
@@ -375,6 +403,7 @@ export interface UserProfile {
   skill_years: Record<string, number>;
   master_prompt: string;
   master_prompt_additions: string[];
+  prompt_additions?: PromptAddition[];
   answer_rules: AnswerRulesMap;
   title_filter: TitleFilter;
   limits: {
@@ -542,6 +571,17 @@ export interface AtsResult {
   missing_keywords: string[];
   format_checks: Array<{ label: string; passed: boolean; note: string }>;
   checked_at: string;
+  breakdown?: Record<string, number>;
+  roles?: string[];
+  roles_source?: string;
+  keyword_coverage_pct?: number | null;
+  words?: number;
+  pages?: number;
+  chars?: number;
+  fixes?: string[];
+  layout_issues?: string[];
+  skills_found?: string[];
+  note?: string;
 }
 
 export interface SiteAccount {
@@ -764,6 +804,9 @@ export interface FormQuestion {
   job_id?: number;
   job_title?: string;
   company?: string;
+  scope?: string;
+  options?: string[];
+  multi?: boolean;
   max_chars: number;
   updated_at: string;
   status: 'pending' | 'answered';

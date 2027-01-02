@@ -2,13 +2,13 @@ import { router } from 'expo-router';
 import React from 'react';
 
 import { asHref, ScreenScroll, StateView } from '@/components';
-import { useAppStore } from '@/state';
+import { useStoreSelector } from '@/state';
 
 export default function NotFoundScreen() {
-  const { paired } = useAppStore();
+  const paired = useStoreSelector((s) => s.paired);
   const destination = asHref(paired ? '/(tabs)/home' : '/(auth)/pair');
 
-
+  // ScreenScroll renders the pinned StatusBarScrim above scrolled content.
   return (
     <ScreenScroll>
       <StateView

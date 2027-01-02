@@ -9,6 +9,8 @@ export interface GlassSurfaceProps extends ViewProps {
   corner?: number;
   /** Use solid surfacePanel (WebView, remote viewer, video frames). */
   forceOpaque?: boolean;
+  /** Draw a crisp 1px hairline border around the shell (default true). */
+  bordered?: boolean;
   style?: StyleProp<ViewStyle>;
   contentStyle?: StyleProp<ViewStyle>;
 }
@@ -19,6 +21,7 @@ const canBlur = Platform.OS === 'ios';
 export function GlassSurface({
   corner = radius.lg,
   forceOpaque = false,
+  bordered = true,
   style,
   contentStyle,
   children,
@@ -30,7 +33,13 @@ export function GlassSurface({
   return (
     <View
       {...rest}
-      style={[styles.shell, { borderRadius: corner }, !blur && { backgroundColor: colors.surfacePanel }, style]}
+      style={[
+        styles.shell,
+        { borderRadius: corner },
+        bordered && { borderWidth: 1, borderColor: colors.borderSubtle },
+        !blur && { backgroundColor: colors.surfacePanel },
+        style,
+      ]}
     >
       {blur ? (
         <>
@@ -44,10 +53,12 @@ export function GlassSurface({
         </>
       ) : null}
       <View style={contentStyle}>{children}</View>
-      <View
-        pointerEvents="none"
-        style={[styles.specular, { borderTopColor: colors.specularTop, borderRadius: corner }]}
-      />
+      {isDark ? (
+        <View
+          pointerEvents="none"
+          style={[styles.specular, { borderTopColor: colors.specularTop, borderRadius: corner }]}
+        />
+      ) : null}
     </View>
   );
 }

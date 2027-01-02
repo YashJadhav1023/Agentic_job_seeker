@@ -1,10 +1,10 @@
 import { BottomSheetTextInput } from '@gorhom/bottom-sheet';
 import { router } from 'expo-router';
 import { Briefcase, LayoutGrid, Settings, ShieldAlert, Wrench, type LucideIcon } from 'lucide-react-native';
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import { Pressable, StyleSheet, View } from 'react-native';
 
-import { useAppStore } from '@/state';
+import { useStoreSelector } from '@/state';
 import { BORDER_CURVE, layout, radius, spacing, textVariants, useTheme } from '@/theme';
 import type { QuickFindEntry, QuickFindEntryKind, Tool } from '@/types';
 import { buildQuickFindIndex, searchQuickFind } from '@/utils';
@@ -23,15 +23,14 @@ const kindIcon: Record<QuickFindEntryKind, LucideIcon> = {
 
 const SNAP_POINTS = ['85%'];
 
-/** Open with `useAppStore().openCommandPalette()`. */
-export function CommandPalette() {
+/** Mounted only while the palette is open so a closed palette builds zero search index and renders zero rows. */
+function CommandPaletteBody({ onClose }: { onClose: () => void }) {
   const { colors, fontsLoaded } = useTheme();
-  const { commandPaletteOpen, closeCommandPalette, jobs, tools, getToolByName, openReceipt } = useAppStore();
+  const jobs = useStoreSelector((s) => s.jobs);
+  const tools = useStoreSelector((s) => s.tools);
+  const getToolByName = useStoreSelector((s) => s.getToolByName);
+  const openReceipt = useStoreSelector((s) => s.openReceipt);
   const [query, setQuery] = useState('');
-
-  useEffect(() => {
-    if (commandPaletteOpen) setQuery('');
-  }, [commandPaletteOpen]);
 
   const index = useMemo(() => buildQuickFindIndex(jobs, tools), [jobs, tools]);
   const results = useMemo(() => searchQuickFind(index, query), [index, query]);
@@ -62,14 +61,14 @@ export function CommandPalette() {
 
   // Selecting never executes: risky tools open the receipt, everything else navigates.
   const select = (entry: QuickFindEntry) => {
-    closeCommandPalette();
+    onClose();
     const tool = entry.toolName ? getToolByName(entry.toolName) : undefined;
     if (tool && (tool.goesOut || tool.destructive)) openToolReceipt(tool);
     else if (entry.route) router.push(asHref(entry.route));
   };
 
   return (
-    <RecessedBottomSheet visible={commandPaletteOpen} onClose={closeCommandPalette} snapPoints={SNAP_POINTS}>
+    <>
       <BottomSheetTextInput
         value={query}
         onChangeText={setQuery}
@@ -81,7 +80,7 @@ export function CommandPalette() {
           if (results[0]) select(results[0]);
         }}
         onKeyPress={(e) => {
-          if (e.nativeEvent.key === 'Escape') closeCommandPalette();
+          if (e.nativeEvent.key === 'Escape') onClose();
         }}
         accessibilityLabel="Search screens, jobs and tools"
         placeholder="resume, Platform Engineer, send_email"
@@ -130,6 +129,18 @@ export function CommandPalette() {
           );
         })}
       </View>
+    </>
+  );
+}
+
+/** Open with `useAppStore().openCommandPalette()` or `useStoreSelector(s => s.openCommandPalette)`. */
+export function CommandPalette() {
+  const commandPaletteOpen = useStoreSelector((s) => s.commandPaletteOpen);
+  const closeCommandPalette = useStoreSelector((s) => s.closeCommandPalette);
+
+  return (
+    <RecessedBottomSheet visible={commandPaletteOpen} onClose={closeCommandPalette} snapPoints={SNAP_POINTS}>
+      {commandPaletteOpen ? <CommandPaletteBody onClose={closeCommandPalette} /> : null}
     </RecessedBottomSheet>
   );
 }

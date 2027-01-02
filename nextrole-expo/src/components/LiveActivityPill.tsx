@@ -14,7 +14,7 @@ import Animated, {
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { useAppStore } from '@/state';
-import { durations, layout, projectVelocity, radius, shadows, spacing, springV3, useTheme } from '@/theme';
+import { durations, layout, projectVelocity, radius, spacing, springV3, useTheme } from '@/theme';
 import type { LiveRunState } from '@/types';
 import { hapticImpactLight } from '@/utils';
 
@@ -23,6 +23,11 @@ import { asHref, runDetailHref } from './routes';
 import { ThemedText } from './ThemedText';
 
 const STALE_KEEP_MS = 10 * 60_000;
+
+export interface LiveActivityPillProps {
+  compact?: boolean;
+  hidden?: boolean;
+}
 
 /** The run the pill should show: not dismissed, not on auth screens, not stale for 10 minutes. */
 function useVisibleLiveRun(): LiveRunState | null {
@@ -49,19 +54,19 @@ export function useLivePillClearance(): number {
   return useVisibleLiveRun() ? layout.minTouchTarget : 0;
 }
 
-export function LiveActivityPill() {
+export function LiveActivityPill({ compact = false, hidden = false }: LiveActivityPillProps = {}) {
   const run = useVisibleLiveRun();
   const insets = useSafeAreaInsets();
 
-  if (!run) return null;
+  if (hidden || !run) return null;
   return (
     <View pointerEvents="box-none" style={[styles.anchor, { top: insets.top + spacing.s1 }]}>
-      <Pill key={run.runId} run={run} />
+      <Pill key={run.runId} run={run} compact={compact} />
     </View>
   );
 }
 
-function Pill({ run }: { run: LiveRunState }) {
+function Pill({ run, compact }: { run: LiveRunState; compact: boolean }) {
   const { colors } = useTheme();
   const { dismissRunPill } = useAppStore();
   const { width } = useWindowDimensions();
@@ -113,7 +118,7 @@ function Pill({ run }: { run: LiveRunState }) {
         exiting={FadeOut.duration(durations.exitFast)}
         style={styles.wrap}
       >
-        <Animated.View style={[styles.shadow, animated]}>
+        <Animated.View style={[styles.pillFrame, animated]}>
           <Pressable
             hitSlop={{ top: spacing.micro, bottom: spacing.micro }}
             accessibilityRole="button"
@@ -128,12 +133,12 @@ function Pill({ run }: { run: LiveRunState }) {
               router.push(run.waitingOnOwner ? asHref('/attention') : runDetailHref(run.runId))
             }
           >
-            <GlassSurface corner={radius.full} contentStyle={styles.row}>
+            <GlassSurface corner={radius.full} contentStyle={[styles.row, compact && styles.rowCompact]}>
               <Icon size={layout.iconSm} strokeWidth={1.75} color={ink} />
               <ThemedText variant="caption" color={ink} numberOfLines={1} style={styles.title}>
                 {run.title}
               </ThemedText>
-              {freshness ? (
+              {!compact && freshness ? (
                 <ThemedText variant="caption" tone="secondary" tnum>
                   {freshness}
                 </ThemedText>
@@ -152,13 +157,16 @@ function Pill({ run }: { run: LiveRunState }) {
 const styles = StyleSheet.create({
   anchor: { position: 'absolute', left: 0, right: 0, alignItems: 'center' },
   wrap: { maxWidth: '92%' },
-  shadow: { borderRadius: radius.full, boxShadow: shadows.dock },
+  pillFrame: { borderRadius: radius.full },
   row: {
     minHeight: layout.pillVisualHeight,
     flexDirection: 'row',
     alignItems: 'center',
     gap: spacing.s1,
     paddingHorizontal: spacing.s2,
+  },
+  rowCompact: {
+    paddingHorizontal: spacing.s1 + spacing.micro,
   },
   title: { flexShrink: 1, minWidth: 0 },
 });

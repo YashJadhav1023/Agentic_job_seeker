@@ -9,6 +9,7 @@ import { layout, spacing, useTheme } from '@/theme';
 
 import { useDockHeight, useKeyboardOpen } from './dockMetrics';
 import { useLivePillClearance } from './LiveActivityPill';
+import { StatusBarScrim } from './StatusBarScrim';
 
 export interface ScreenScrollProps extends KeyboardAwareScrollViewProps {
   /** Edge-to-edge node such as HeroHeader. When set, it owns the top safe area. */
@@ -38,29 +39,32 @@ export function ScreenScroll({ header, children, style, bodyStyle, contentContai
   const bottom = useBottomClearance();
 
   return (
-    <KeyboardAwareScrollView
-      contentInsetAdjustmentBehavior="never"
-      keyboardShouldPersistTaps="handled"
-      bottomOffset={spacing.s3}
-      {...rest}
-      style={[styles.fill, { backgroundColor: colors.canvas }, style]}
-      contentContainerStyle={[{ paddingBottom: bottom }, contentContainerStyle]}
-    >
-      {header}
-      <View
-        style={[
-          styles.body,
-          {
-            paddingTop: header ? spacing.s3 : insets.top + spacing.s2 + pillClearance,
-            paddingStart: insets.left + spacing.s2,
-            paddingEnd: insets.right + spacing.s2,
-          },
-          bodyStyle,
-        ]}
+    <View style={[styles.fill, { backgroundColor: colors.canvas }]}>
+      <KeyboardAwareScrollView
+        contentInsetAdjustmentBehavior="never"
+        keyboardShouldPersistTaps="handled"
+        bottomOffset={spacing.s3}
+        {...rest}
+        style={[styles.fill, { backgroundColor: colors.canvas }, style]}
+        contentContainerStyle={[{ paddingBottom: bottom }, contentContainerStyle]}
       >
-        {children}
-      </View>
-    </KeyboardAwareScrollView>
+        {header}
+        <View
+          style={[
+            styles.body,
+            {
+              paddingTop: header ? spacing.s3 : insets.top + spacing.s2 + pillClearance,
+              paddingStart: insets.left + spacing.s2,
+              paddingEnd: insets.right + spacing.s2,
+            },
+            bodyStyle,
+          ]}
+        >
+          {children}
+        </View>
+      </KeyboardAwareScrollView>
+      <StatusBarScrim tone={header ? 'panel' : 'canvas'} />
+    </View>
   );
 }
 

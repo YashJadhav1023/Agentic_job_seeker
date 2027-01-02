@@ -33,6 +33,7 @@ export const EMPTY_PROFILE: UserProfile = {
   skill_years: {},
   master_prompt: '',
   master_prompt_additions: [],
+  prompt_additions: [],
   answer_rules: {
     relatives_at_company: null,
     worked_at_company_before: null,

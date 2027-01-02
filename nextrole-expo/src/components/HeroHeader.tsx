@@ -28,6 +28,7 @@ export function HeroHeader({ title, subtitle, onBack, trailing, children }: Hero
         styles.band,
         {
           backgroundColor: colors.surfacePanel,
+          borderBottomColor: colors.borderSubtle,
           paddingTop: insets.top + spacing.s2 + pillClearance,
           paddingStart: insets.left + spacing.s2,
           paddingEnd: insets.right + spacing.s2,
@@ -69,6 +70,7 @@ const styles = StyleSheet.create({
     gap: spacing.s2,
     borderBottomLeftRadius: radius.sheet,
     borderBottomRightRadius: radius.sheet,
+    borderBottomWidth: StyleSheet.hairlineWidth,
     borderCurve: BORDER_CURVE,
   },
   row: { flexDirection: 'row', alignItems: 'center', gap: spacing.s3 },

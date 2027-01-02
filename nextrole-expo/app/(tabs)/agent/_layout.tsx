@@ -101,8 +101,7 @@ export function Screen({
   emptyMessage,
   children,
 }: ScreenProps) {
-  const { adapterMode, setAdapterMode, lastSyncedAt, lastErrorBanner, clearErrorBanner, connectionMode } =
-    useAppStore();
+  const { adapterMode, setAdapterMode, lastSyncedAt, lastErrorBanner, clearErrorBanner } = useAppStore();
   const reload = () => setAdapterMode('content');
 
   let body: React.ReactNode = children;
@@ -131,7 +130,6 @@ export function Screen({
           <ActionButton label="Dismiss error" variant="quiet" onPress={clearErrorBanner} />
         </View>
       ) : null}
-      {connectionMode === 'live' ? <Notice text="Live mode: this data comes from your server." /> : null}
       {gate && adapterMode === 'stale' ? (
         <StateView
           state="stale"

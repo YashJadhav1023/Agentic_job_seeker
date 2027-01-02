@@ -114,7 +114,7 @@ export default function RunDetailScreen() {
             title="Run not found"
             message="It may have aged out of history."
             actionLabel="See all runs"
-            onAction={() => router.replace(asHref('/(tabs)/home/runs'))}
+            onAction={() => router.replace(asHref('/(tabs)/runs'))}
           />
         ) : (
           <>

@@ -35,6 +35,51 @@ export function listOf(payload: unknown, ...keys: string[]): Obj[] {
   return [];
 }
 
+export interface ListJobsMeta {
+  total: number;
+  counts: Record<string, number>;
+  hasMore: boolean;
+  nextOffset: number | null;
+}
+
+export function mapListJobsMeta(payload: unknown): ListJobsMeta {
+  const root = obj(payload);
+  const rawCounts = obj(root.counts);
+  const counts: Record<string, number> = {};
+  for (const [key, value] of Object.entries(rawCounts)) {
+    const n = Number(value);
+    if (Number.isFinite(n)) counts[key] = n;
+  }
+  const list = listOf(payload, 'jobs', 'items');
+  const totalRaw = Number(root.total);
+  const nextRaw = root.next_offset === null || root.next_offset === undefined ? null : Number(root.next_offset);
+  return {
+    total: Number.isFinite(totalRaw) ? totalRaw : list.length,
+    counts,
+    hasMore: root.has_more === true,
+    nextOffset: nextRaw !== null && Number.isFinite(nextRaw) ? nextRaw : null,
+  };
+}
+
+function stringList(value: unknown): string[] {
+  if (Array.isArray(value)) return value.map((s) => String(s).trim()).filter(Boolean);
+  if (typeof value === 'string' && value.trim()) return value.split(',').map((s) => s.trim()).filter(Boolean);
+  return [];
+}
+
+export function mapDuplicateOf(value: unknown): Job['duplicate_of'] {
+  const d = obj(value);
+  if (!Object.keys(d).length) return undefined;
+  const idVal = Number(d.job_id ?? d.id);
+  const out: NonNullable<Job['duplicate_of']> = {
+    job_id: Number.isFinite(idVal) && idVal > 0 ? idVal : undefined,
+    title: str(d.title) || undefined,
+    company: str(d.company) || undefined,
+    message: str(d.message) || undefined,
+  };
+  return Object.values(out).some((v) => v !== undefined) ? out : undefined;
+}
+
 const PLATFORMS: readonly PlatformName[] = ['linkedin', 'naukri', 'indeed', 'wellfound', 'direct'];
 const STATUSES: readonly JobPipelineStatus[] = [
   'new', 'scored', 'previewed', 'queued', 'running', 'retryable', 'applied', 'already_applied', 'emailed', 'replied',
@@ -148,7 +193,8 @@ export function mapJob(raw: Obj): Job {
   const running = status === 'running' || status === 'queued';
   const guard = obj(raw.guard);
   const checked = typeof guard.safe === 'boolean';
-  const matched = Array.isArray(raw.matched) ? raw.matched : str(raw.matched).split(',');
+  const matched = stringList(raw.matched ?? raw.matched_skills);
+  const missing = stringList(raw.missing_skills ?? raw.skills_not_found_in_resume ?? raw.missing);
   return {
     id: num(raw.job_id ?? raw.id),
     title: str(raw.title, 'Untitled role'),
@@ -166,8 +212,8 @@ export function mapJob(raw: Obj): Job {
     score: Math.round(num(raw.score)),
     experience_range: str(raw.experience_range, 'Not stated'),
     description: str(raw.description),
-    matched_skills: matched.map((s) => String(s).trim()).filter(Boolean),
-    missing_skills: [],
+    matched_skills: matched,
+    missing_skills: missing,
     match_notes: str(raw.reason),
     need: running || status === 'skip' || status === 'closed' ? undefined : needOf(display),
     latest_task_id: num(raw.application_task_id) || undefined,
@@ -177,6 +223,14 @@ export function mapJob(raw: Obj): Job {
     undo: str(undo.action) ? (undo as unknown as Job['undo']) : undefined,
     stopped: mapStopped(raw.stopped),
     reason: str(outcome.reason) || undefined,
+    duplicate_of: mapDuplicateOf(raw.duplicate_of),
+    application_method: str(raw.application_method) || undefined,
+    manual_employer_link: raw.manual_employer_link === true || undefined,
+    employer_url: str(raw.employer_url) || undefined,
+    board_url: str(raw.board_url) || undefined,
+    can_reopen_form: raw.can_reopen_form === true || undefined,
+    likely_not_sent: raw.likely_not_sent === true || undefined,
+    not_sent: raw.not_sent === true || undefined,
     guard: {
       safe: checked ? guard.safe === true : true,
       checked,
@@ -225,13 +279,17 @@ export function mapContact(raw: Obj, index: number): HrContact {
 export function mapQuestion(raw: Obj): FormQuestion {
   const id = num(raw.id);
   const answer = str(raw.answer);
+  const options = Array.isArray(raw.options) ? raw.options.map((x) => String(x)).filter(Boolean) : undefined;
   return {
     id,
     live: raw.live === true || id < 0,
     question: str(raw.question) || str(raw.label),
-    hint: str(raw.hint) || undefined,
+    hint: str(raw.hint) || str(raw.context) || undefined,
     answer,
     job_id: raw.job_id ? num(raw.job_id) : undefined,
+    scope: str(raw.scope) || undefined,
+    options: options && options.length ? options : undefined,
+    multi: raw.multi === true || undefined,
     max_chars: 1000,
     updated_at: str(raw.updated_at) || str(raw.seen),
     status: answer ? 'answered' : 'pending',

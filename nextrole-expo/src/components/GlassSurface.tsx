@@ -13,8 +13,8 @@ export interface GlassSurfaceProps extends ViewProps {
   contentStyle?: StyleProp<ViewStyle>;
 }
 
-const canBlur =
-  Platform.OS !== 'android' || Number(Platform.Version) >= glass.minBlurAndroidApi;
+// dimezisBlurView on Android 36 Fabric clips/hides sibling subtrees behind absolute overlays.
+const canBlur = Platform.OS === 'ios';
 
 export function GlassSurface({
   corner = radius.lg,

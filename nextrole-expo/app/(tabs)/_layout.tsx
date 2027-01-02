@@ -16,7 +16,7 @@ const TABS: Array<{ name: string; label: string; icon: LucideIcon }> = [
   { name: 'search', label: 'Search', icon: Search },
   { name: 'jobs', label: 'Jobs', icon: Briefcase },
   { name: 'runs', label: 'Runs', icon: Activity },
-  { name: 'more', label: 'More', icon: LayoutGrid },
+  { name: 'more', label: 'Menu', icon: LayoutGrid },
 ];
 
 // Hidden tab stacks keep deep links like /(tabs)/agent/... and /(tabs)/profile/... working.

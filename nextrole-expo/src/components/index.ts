@@ -1,4 +1,6 @@
 export { ThemedText, type ThemedTextProps, type TextTone } from './ThemedText';
+export { NextRoleMark, type NextRoleMarkProps } from './NextRoleMark';
+export { StatusBarScrim, type StatusBarScrimProps } from './StatusBarScrim';
 export { GlassSurface, type GlassSurfaceProps } from './GlassSurface';
 export { HeroHeader, type HeroHeaderProps } from './HeroHeader';
 export { RecessedSheetRoot, useRecessIndexMap, type RecessedSheetRootProps, type RecessIndexMap } from './RecessedSheetRoot';

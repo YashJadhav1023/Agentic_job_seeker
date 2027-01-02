@@ -15,11 +15,66 @@ export interface ActionButtonProps extends Omit<PressableProps, 'style' | 'child
   icon?: LucideIcon;
   /** Submitting state: disables the button and shows the 20dp inline indicator. */
   loading?: boolean;
+  /** Compact list mode: skips Reanimated shared value allocation and uses lightweight Pressable feedback. */
+  dense?: boolean;
   corner?: number;
   style?: StyleProp<ViewStyle>;
 }
 
-export function ActionButton({
+function getButtonPalette(variant: ActionButtonVariant, colors: ReturnType<typeof useTheme>['colors']) {
+  return {
+    primary: { bg: colors.accent, pressed: colors.accentPressed, ink: colors.onAccent },
+    danger: { bg: colors.danger, pressed: colors.dangerPressed, ink: colors.onDanger },
+    secondary: { bg: colors.surfaceElevated, pressed: colors.surfacePressed, ink: colors.inkPrimary },
+    quiet: { bg: 'transparent', pressed: colors.surfaceRowPressed, ink: colors.inkPrimary },
+  }[variant];
+}
+
+function DenseActionButton({
+  label,
+  variant = 'primary',
+  icon: Icon,
+  loading = false,
+  disabled,
+  corner = radius.md,
+  style,
+  accessibilityLabel,
+  ...rest
+}: Omit<ActionButtonProps, 'dense'>) {
+  const { colors } = useTheme();
+  const isDisabled = Boolean(disabled) || loading;
+  const palette = getButtonPalette(variant, colors);
+
+  return (
+    <Pressable
+      accessibilityRole="button"
+      accessibilityLabel={accessibilityLabel ?? label}
+      accessibilityState={{ disabled: isDisabled, busy: loading }}
+      hitSlop={spacing.micro}
+      pressRetentionOffset={spacing.s2}
+      disabled={isDisabled}
+      {...rest}
+      style={({ pressed }) => [
+        styles.button,
+        styles.denseButton,
+        { borderRadius: corner, backgroundColor: pressed ? palette.pressed : palette.bg },
+        isDisabled && !loading && styles.disabled,
+        style,
+      ]}
+    >
+      {loading ? (
+        <ActivityIndicator size={layout.iconSm} color={palette.ink} />
+      ) : Icon ? (
+        <Icon size={layout.iconSm} strokeWidth={1.75} color={palette.ink} />
+      ) : null}
+      <ThemedText strong color={palette.ink} style={styles.label}>
+        {label}
+      </ThemedText>
+    </Pressable>
+  );
+}
+
+function AnimatedActionButton({
   label,
   variant = 'primary',
   icon: Icon,
@@ -31,20 +86,14 @@ export function ActionButton({
   onPressOut,
   accessibilityLabel,
   ...rest
-}: ActionButtonProps) {
+}: Omit<ActionButtonProps, 'dense'>) {
   const { colors } = useTheme();
   const scale = useSharedValue(1);
   const isDisabled = Boolean(disabled) || loading;
   const animated = useAnimatedStyle(() => ({ transform: [{ scale: scale.get() }] }));
   const press = (to: number) =>
     scale.set(withTiming(to, { duration: durations.press, easing: easings.uiOut }));
-
-  const palette = {
-    primary: { bg: colors.accent, pressed: colors.accentPressed, ink: colors.onAccent },
-    danger: { bg: colors.danger, pressed: colors.dangerPressed, ink: colors.onDanger },
-    secondary: { bg: colors.surfaceElevated, pressed: colors.surfacePressed, ink: colors.inkPrimary },
-    quiet: { bg: 'transparent', pressed: colors.surfaceRowPressed, ink: colors.inkPrimary },
-  }[variant];
+  const palette = getButtonPalette(variant, colors);
 
   return (
     <Animated.View style={[animated, style]}>
@@ -82,6 +131,10 @@ export function ActionButton({
   );
 }
 
+export function ActionButton({ dense = false, ...props }: ActionButtonProps) {
+  return dense ? <DenseActionButton {...props} /> : <AnimatedActionButton {...props} />;
+}
+
 const styles = StyleSheet.create({
   button: {
     minHeight: layout.minTouchTarget,
@@ -92,6 +145,11 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     gap: spacing.s1,
     borderCurve: BORDER_CURVE,
+  },
+  denseButton: {
+    minHeight: layout.pillVisualHeight,
+    paddingHorizontal: spacing.s1 + spacing.micro,
+    paddingVertical: spacing.micro,
   },
   label: { textAlign: 'center', flexShrink: 1 },
   disabled: { opacity: 0.48 },

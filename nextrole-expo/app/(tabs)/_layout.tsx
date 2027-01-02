@@ -1,11 +1,11 @@
 import { Tabs } from 'expo-router';
-import { Briefcase, House, UserRound, Wrench, type LucideIcon } from 'lucide-react-native';
+import { Activity, Briefcase, House, LayoutGrid, Search, type LucideIcon } from 'lucide-react-native';
 import React from 'react';
 import { Pressable, StyleSheet, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { FloatingContextDock, GlassSurface, ThemedText } from '@/components';
-import { useAppStore } from '@/state';
+import { shallowEqual, useStoreSelector } from '@/state';
 import { layout, radius, spacing, useTheme } from '@/theme';
 import { hapticSelection } from '@/utils';
 
@@ -13,10 +13,14 @@ type TabBarProps = Parameters<NonNullable<React.ComponentProps<typeof Tabs>['tab
 
 const TABS: Array<{ name: string; label: string; icon: LucideIcon }> = [
   { name: 'home', label: 'Home', icon: House },
+  { name: 'search', label: 'Search', icon: Search },
   { name: 'jobs', label: 'Jobs', icon: Briefcase },
-  { name: 'agent', label: 'Agent', icon: Wrench },
-  { name: 'profile', label: 'Profile', icon: UserRound },
+  { name: 'runs', label: 'Runs', icon: Activity },
+  { name: 'more', label: 'More', icon: LayoutGrid },
 ];
+
+// Hidden tab stacks keep deep links like /(tabs)/agent/... and /(tabs)/profile/... working.
+const HIDDEN_TABS = ['agent', 'profile'] as const;
 
 export default function TabsLayout() {
   const { colors } = useTheme();
@@ -30,26 +34,47 @@ export default function TabsLayout() {
         {TABS.map((tab) => (
           <Tabs.Screen key={tab.name} name={tab.name} options={{ title: tab.label }} />
         ))}
+        {HIDDEN_TABS.map((name) => (
+          <Tabs.Screen key={name} name={name} options={{ href: null }} />
+        ))}
       </Tabs>
       <FloatingContextDock />
     </View>
   );
 }
 
+interface TabBadge {
+  count: number;
+  meaning: string;
+  tone: 'attention' | 'accent';
+}
+
 function TabBar({ state, navigation }: TabBarProps) {
   const { colors } = useTheme();
   const insets = useSafeAreaInsets();
-  const { needsYouCount, formQuestions } = useAppStore();
-  const badges: Record<string, { count: number; meaning: string }> = {
-    home: { count: needsYouCount, meaning: 'need you' },
-    agent: { count: formQuestions.filter((q) => q.status === 'pending').length, meaning: 'questions to answer' },
+  const { homeBadgeCount, activeRuns, pendingQuestions } = useStoreSelector(
+    (s) => ({
+      homeBadgeCount: s.needsYouCount + s.pendingReviewCount,
+      activeRuns: s.queueSnapshot.running.length + s.queueSnapshot.queued.length,
+      pendingQuestions: s.formQuestions.filter((q) => q.status === 'pending').length,
+    }),
+    shallowEqual
+  );
+
+  const badges: Record<string, TabBadge> = {
+    home: { count: homeBadgeCount, meaning: 'need you', tone: 'attention' },
+    runs: { count: activeRuns, meaning: 'active runs', tone: 'accent' },
+    more: { count: pendingQuestions, meaning: 'questions to answer', tone: 'attention' },
   };
 
   return (
     <GlassSurface
       corner={0}
       style={styles.bar}
-      contentStyle={[styles.row, { paddingBottom: insets.bottom, paddingStart: insets.left, paddingEnd: insets.right }]}
+      contentStyle={[
+        styles.row,
+        { paddingBottom: insets.bottom, paddingStart: insets.left, paddingEnd: insets.right },
+      ]}
     >
       {TABS.map(({ name, label, icon: Icon }) => {
         const index = state.routes.findIndex((r) => r.name === name);
@@ -58,6 +83,8 @@ function TabBar({ state, navigation }: TabBarProps) {
         const focused = state.index === index;
         const badge = badges[name];
         const count = badge?.count ?? 0;
+        const badgeBg = badge?.tone === 'accent' ? colors.accent : colors.attention;
+        const badgeInk = badge?.tone === 'accent' ? colors.onAccent : colors.onAttention;
 
         return (
           <Pressable
@@ -76,17 +103,23 @@ function TabBar({ state, navigation }: TabBarProps) {
             onLongPress={() => navigation.emit({ type: 'tabLongPress', target: route.key })}
           >
             {focused ? <View style={[styles.indicator, { backgroundColor: colors.accent }]} /> : null}
-            <View>
-              <Icon size={layout.iconMd} strokeWidth={1.75} color={focused ? colors.accent : colors.inkTertiary} />
+            <View style={styles.iconWrap}>
+              <Icon size={22} strokeWidth={focused ? 2 : 1.75} color={focused ? colors.accent : colors.inkTertiary} />
               {count > 0 ? (
-                <View style={[styles.badge, { backgroundColor: colors.attention }]}>
-                  <ThemedText variant="caption" tnum color={colors.onAttention} style={styles.badgeText}>
+                <View style={[styles.badge, { backgroundColor: badgeBg, borderColor: colors.canvas }]}>
+                  <ThemedText variant="caption" tnum color={badgeInk} style={styles.badgeText}>
                     {count > 99 ? '99+' : count}
                   </ThemedText>
                 </View>
               ) : null}
             </View>
-            <ThemedText variant="caption" tone={focused ? 'primary' : 'tertiary'} numberOfLines={1} style={styles.label}>
+            <ThemedText
+              variant="caption"
+              strong={focused}
+              tone={focused ? 'accent' : 'tertiary'}
+              numberOfLines={1}
+              style={styles.label}
+            >
               {label}
             </ThemedText>
           </Pressable>
@@ -104,22 +137,46 @@ const styles = StyleSheet.create({
   item: {
     flex: 1,
     minHeight: layout.tabBarHeight + spacing.micro,
-    paddingTop: spacing.s1,
-    paddingBottom: spacing.micro,
+    paddingTop: spacing.s1 + spacing.micro,
+    paddingBottom: spacing.micro + 2,
     alignItems: 'center',
     justifyContent: 'center',
-    gap: spacing.micro,
+    gap: 3,
   },
-  indicator: { position: 'absolute', top: 0, width: spacing.s3, height: 3, borderRadius: radius.full },
+  indicator: {
+    position: 'absolute',
+    top: 0,
+    width: 28,
+    height: 3,
+    borderBottomLeftRadius: radius.full,
+    borderBottomRightRadius: radius.full,
+  },
+  iconWrap: {
+    width: 28,
+    height: 24,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
   badge: {
     position: 'absolute',
-    top: -spacing.micro,
-    start: spacing.s2,
-    minWidth: spacing.s2,
-    paddingHorizontal: spacing.micro,
+    top: -4,
+    start: 14,
+    minWidth: 16,
+    height: 16,
+    paddingHorizontal: 4,
     borderRadius: radius.full,
+    borderWidth: 1.5,
     alignItems: 'center',
+    justifyContent: 'center',
   },
-  badgeText: { includeFontPadding: false },
-  label: { includeFontPadding: false },
+  badgeText: {
+    fontSize: 10,
+    lineHeight: 12,
+    includeFontPadding: false,
+  },
+  label: {
+    fontSize: 11,
+    lineHeight: 14,
+    includeFontPadding: false,
+  },
 });

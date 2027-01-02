@@ -3,7 +3,7 @@
 // app.json sets android.allowBackup=false, which keeps it off backups.
 import * as FileSystem from 'expo-file-system';
 
-import { digestOf, utf8Length } from './digest';
+import { digestOf, exceedsUtf8Bytes, fastHash } from './digest';
 
 export const KEPT_ANSWERS = [
   'tools',
@@ -29,6 +29,8 @@ const MAX_FILES = 60;
 const MAX_AGE_MS = 14 * 24 * 60 * 60_000;
 const MAX_SKEW_MS = 5 * 60_000;
 const DEDUP_MS = 60_000;
+const COALESCE_MS = 120;
+const TRIM_IDLE_MS = 1_500;
 
 /** Files that share the server folder but are not cached answers. Quotas and expiry skip them. */
 export type PrivateFile = 'taps.json' | 'queue.json';
@@ -41,7 +43,69 @@ const isObj = (value: unknown): value is Obj => typeof value === 'object' && val
 let serverDigest: string | null = null;
 let generation = 0;
 let chain: Promise<unknown> = Promise.resolve();
-const recentWrites = new Map<string, { digest: string; at: number }>();
+const MAX_MEMORY_ENTRIES = 60;
+const recentWrites = new Map<string, { hash: string; at: number }>();
+const memoryCache = new Map<string, { data: Json; at: number; kind: KeptAnswer }>();
+
+function setBounded<T>(map: Map<string, T>, key: string, value: T, limit = MAX_MEMORY_ENTRIES): void {
+  if (map.has(key)) map.delete(key);
+  map.set(key, value);
+  while (map.size > limit) {
+    const oldest = map.keys().next().value;
+    if (oldest === undefined) break;
+    map.delete(oldest);
+  }
+}
+
+interface PendingWrite {
+  kind: KeptAnswer;
+  variant: string;
+  data: Json;
+  startedIn: number;
+  resolvers: Array<(ok: boolean) => void>;
+}
+
+const pendingWrites = new Map<string, PendingWrite>();
+let flushTimer: ReturnType<typeof setTimeout> | null = null;
+let trimTimer: ReturnType<typeof setTimeout> | null = null;
+let trimDir: string | null = null;
+
+function cancelTimers(): void {
+  if (flushTimer) {
+    clearTimeout(flushTimer);
+    flushTimer = null;
+  }
+  if (trimTimer) {
+    clearTimeout(trimTimer);
+    trimTimer = null;
+  }
+  trimDir = null;
+  for (const entry of pendingWrites.values()) {
+    for (const resolve of entry.resolvers) resolve(false);
+  }
+  pendingWrites.clear();
+}
+
+function isExpiredEntry(kind: KeptAnswer, at: number): boolean {
+  const age = Date.now() - at;
+  const wrongDay = ONLY_TODAY.includes(kind) && new Date(at).toDateString() !== new Date().toDateString();
+  return !Number.isFinite(at) || age > MAX_AGE_MS || age < -MAX_SKEW_MS || wrongDay;
+}
+
+function scheduleTrim(dir: string): void {
+  trimDir = dir;
+  if (trimTimer) clearTimeout(trimTimer);
+  const startedIn = generation;
+  trimTimer = setTimeout(() => {
+    trimTimer = null;
+    const target = trimDir;
+    trimDir = null;
+    if (!target || startedIn !== generation) return;
+    void locked(async () => {
+      if (startedIn === generation) await trim(target);
+    }).catch(() => {});
+  }, TRIM_IDLE_MS);
+}
 
 /** Runs file operations one at a time so a wipe cannot interleave with a write. */
 function locked<T>(work: () => Promise<T>): Promise<T> {
@@ -204,9 +268,11 @@ export const cacheStore = {
 
   /** Opens the folder for one server and deletes every other server's folder. */
   open(baseUrl: string): Promise<void> {
+    cancelTimers();
     serverDigest = digestOf(baseUrl);
     const digest = serverDigest;
     recentWrites.clear();
+    memoryCache.clear();
     return locked(async () => {
       const root = rootDir();
       if (!root) return;
@@ -216,66 +282,133 @@ export const cacheStore = {
     });
   },
 
-  async write(kind: KeptAnswer, variant: string, data: Json, startedIn: number = generation): Promise<boolean> {
+  write(kind: KeptAnswer, variant: string, data: Json, startedIn: number = generation): Promise<boolean> {
     assertKept(kind);
     if (kind === 'jobs') {
       const parts = variant.split('|');
-      if (parts[2] !== '0' || parts[6] !== '') return false; // first page, no run filter
+      if (parts[2] !== '0' || parts[6] !== '') return Promise.resolve(false); // first page, no run filter
     }
-    return locked(async () => {
-      const dir = serverDir();
-      if (!dir || startedIn !== generation) return false;
-      const name = fileName(kind, variant);
-      const cleaned = JSON.stringify(sanitize(kind, data));
-      if (cleaned === undefined) return false;
-      const digest = digestOf(cleaned);
-      const previous = recentWrites.get(`${dir}${name}`);
-      if (previous && previous.digest === digest && Date.now() - previous.at < DEDUP_MS) return true;
-      const envelope = `{"format":1,"kind":${JSON.stringify(kind)},"variant":${JSON.stringify(variant)},"server":${JSON.stringify(
-        serverDigest
-      )},"at":${Date.now()},"data":${cleaned}}`;
-      if (utf8Length(envelope) > MAX_FILE) {
-        await remove(`${dir}${name}`); // never leave a stale copy behind
-        return false;
+    const dir = serverDir();
+    if (!dir || startedIn !== generation) return Promise.resolve(false);
+    const name = fileName(kind, variant);
+    const uri = `${dir}${name}`;
+    const existing = pendingWrites.get(uri);
+    return new Promise<boolean>((resolve) => {
+      if (existing) {
+        existing.data = data;
+        existing.startedIn = startedIn;
+        existing.resolvers.push(resolve);
+      } else {
+        pendingWrites.set(uri, { kind, variant, data, startedIn, resolvers: [resolve] });
       }
-      if (!(await atomicWrite(dir, name, envelope, startedIn))) return false;
-      recentWrites.set(`${dir}${name}`, { digest, at: Date.now() });
-      await trim(dir);
-      return true;
+      if (!flushTimer) {
+        flushTimer = setTimeout(() => {
+          flushTimer = null;
+          const batch = [...pendingWrites.entries()];
+          pendingWrites.clear();
+          void locked(async () => {
+            let wroteAny = false;
+            let lastDir: string | null = null;
+            for (const [entryUri, entry] of batch) {
+              let ok = false;
+              try {
+                const activeDir = serverDir();
+                if (!activeDir || entry.startedIn !== generation) {
+                  ok = false;
+                } else {
+                  const entryName = fileName(entry.kind, entry.variant);
+                  const sanitized = sanitize(entry.kind, entry.data);
+                  const cleaned = JSON.stringify(sanitized);
+                  if (cleaned === undefined) {
+                    ok = false;
+                  } else if (cleaned.length > MAX_FILE) {
+                    // Rough length check BEFORE hashing or building the envelope.
+                    recentWrites.delete(entryUri);
+                    memoryCache.delete(entryUri);
+                    await remove(entryUri);
+                    ok = false;
+                  } else {
+                    const hash = fastHash(cleaned);
+                    const now = Date.now();
+                    const previous = recentWrites.get(entryUri);
+                    if (previous && previous.hash === hash && now - previous.at < DEDUP_MS) {
+                      setBounded(memoryCache, entryUri, { data: sanitized, at: now, kind: entry.kind });
+                      ok = true;
+                    } else {
+                      const envelope = `{"format":1,"kind":${JSON.stringify(entry.kind)},"variant":${JSON.stringify(
+                        entry.variant
+                      )},"server":${JSON.stringify(serverDigest)},"at":${now},"data":${cleaned}}`;
+                      if (exceedsUtf8Bytes(envelope, MAX_FILE)) {
+                        recentWrites.delete(entryUri);
+                        memoryCache.delete(entryUri);
+                        await remove(entryUri); // never leave a stale copy behind
+                        ok = false;
+                      } else if (await atomicWrite(activeDir, entryName, envelope, entry.startedIn)) {
+                        setBounded(recentWrites, entryUri, { hash, at: now });
+                        setBounded(memoryCache, entryUri, { data: sanitized, at: now, kind: entry.kind });
+                        wroteAny = true;
+                        lastDir = activeDir;
+                        ok = true;
+                      }
+                    }
+                  }
+                }
+              } catch {
+                ok = false;
+              }
+              for (const done of entry.resolvers) done(ok);
+            }
+            if (wroteAny && lastDir) scheduleTrim(lastDir);
+          }).catch(() => {
+            for (const [, entry] of batch) {
+              for (const done of entry.resolvers) done(false);
+            }
+          });
+        }, COALESCE_MS);
+      }
     });
   },
 
   async read(kind: KeptAnswer, variant: string): Promise<{ data: Json; at: number } | null> {
     assertKept(kind);
+    const dirNow = serverDir();
+    if (!dirNow) return null;
+    const uriNow = `${dirNow}${fileName(kind, variant)}`;
+    const cached = memoryCache.get(uriNow);
+    if (cached && cached.kind === kind) {
+      if (!isExpiredEntry(kind, cached.at)) return { data: cached.data, at: cached.at };
+      memoryCache.delete(uriNow);
+    }
     return locked(async () => {
       const dir = serverDir();
       if (!dir) return null;
       const uri = `${dir}${fileName(kind, variant)}`;
+      const mem = memoryCache.get(uri);
+      if (mem && mem.kind === kind && !isExpiredEntry(kind, mem.at)) return { data: mem.data, at: mem.at };
       try {
         const info = await FileSystem.getInfoAsync(uri);
         if (!info.exists) return null;
         if ((info.size ?? 0) > MAX_FILE * 2) {
+          memoryCache.delete(uri);
           await remove(uri);
           return null;
         }
         const envelope = JSON.parse(await FileSystem.readAsStringAsync(uri)) as Obj;
         const at = Number(envelope.at);
-        const age = Date.now() - at;
-        const wrongDay = ONLY_TODAY.includes(kind) && new Date(at).toDateString() !== new Date().toDateString();
         if (
           envelope.format !== 1 ||
           envelope.kind !== kind ||
           envelope.server !== serverDigest ||
-          !Number.isFinite(at) ||
-          age > MAX_AGE_MS ||
-          age < -MAX_SKEW_MS ||
-          wrongDay
+          isExpiredEntry(kind, at)
         ) {
+          memoryCache.delete(uri);
           await remove(uri);
           return null;
         }
+        setBounded(memoryCache, uri, { data: envelope.data, at, kind });
         return { data: envelope.data, at };
       } catch {
+        memoryCache.delete(uri);
         await remove(uri);
         return null;
       }
@@ -301,7 +434,9 @@ export const cacheStore = {
   wipe(): Promise<void> {
     generation += 1;
     serverDigest = null;
+    cancelTimers();
     recentWrites.clear();
+    memoryCache.clear();
     return locked(async () => {
       const root = rootDir();
       if (root) await FileSystem.deleteAsync(root, { idempotent: true });

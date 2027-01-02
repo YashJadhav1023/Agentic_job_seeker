@@ -186,6 +186,44 @@ async function ifKnown<T>(work: Promise<T>): Promise<T | null> {
   }
 }
 
+export interface ListJobsArgs {
+  statuses?: string[];
+  status?: string;
+  min_score?: number;
+  needs_review?: boolean;
+  exclude_failed?: boolean;
+  active_only?: boolean;
+  ready_only?: boolean;
+  job_ids?: number[];
+  run_id?: string;
+  limit?: number;
+  offset?: number;
+  sort?: 'newest' | 'score';
+}
+
+export interface ListJobsReply {
+  counts: Record<string, number>;
+  jobs: JsonObject[];
+  total: number;
+  offset: number;
+  limit: number;
+  has_more: boolean;
+  next_offset: number | null;
+}
+
+export interface GlobalSearchArgs {
+  query?: string;
+  location?: string;
+  locations?: string[];
+  sites?: string[];
+  hours_old?: number;
+  per_search?: number;
+  auto_apply?: boolean;
+  apply_limit?: number;
+  dry_run?: boolean;
+  career_urls?: string[];
+}
+
 export function createEndpoints(client: ApiClient) {
   const get = <T = JsonObject>(path: string, options?: RequestOptions) => client.request<T>('GET', path, options);
   const call = <T = JsonObject>(method: Method, path: string, options?: RequestOptions) =>
@@ -226,9 +264,56 @@ export function createEndpoints(client: ApiClient) {
   return {
     // 4.1
     health: () => get<{ ok: boolean; version?: string; tools?: number }>('/health', { ...status, open: true }),
+    warmUp: () =>
+      get('/health', { ...status, open: true }).then(
+        () => true,
+        () => false
+      ),
     listTools: () => get<{ tools: JsonObject[] }>('/api/v1/tools', status),
     callTool: tool,
     mcp: (message: JsonObject | JsonObject[]) => call('POST', '/mcp', { json: message }),
+
+    // Typed tool helpers matching backend/hub and mobile/lib/api/client.dart
+    listJobs: (args: ListJobsArgs = {}) => tool<ListJobsReply>('list_jobs', args as unknown as JsonObject),
+    globalSearch: (args: GlobalSearchArgs) => tool<JsonObject>('global_search', args as unknown as JsonObject),
+    searchResults: (runId: string) => tool<JsonObject>('search_results', { run_id: runId }),
+    jobMatch: (jobId: number) => tool<JsonObject>('job_match', { job_id: jobId }),
+    composeEmail: (args: {
+      job_id?: number;
+      title?: string;
+      company?: string;
+      jd_text?: string;
+      source?: string;
+      cold?: boolean;
+    }) => tool<JsonObject>('compose_email', args as unknown as JsonObject),
+    findContact: (args: {
+      job_id?: number;
+      company?: string;
+      jd_text?: string;
+      website?: string;
+      probe?: boolean;
+    }) => tool<JsonObject>('find_contact', args as unknown as JsonObject),
+    generateLinkedinPitch: (args: {
+      job_id?: number;
+      title?: string;
+      company?: string;
+      jd_text?: string;
+      recruiter?: string;
+    }) => tool<JsonObject>('generate_linkedin_pitch', args as unknown as JsonObject),
+    reviewApplication: (args: { job_id: number; task_id?: number; outcome: string; note?: string }) =>
+      tool<JsonObject>('review_application', args as unknown as JsonObject),
+    addHrContact: (args: {
+      email: string;
+      source_url: string;
+      role?: string;
+      company?: string;
+      city?: string;
+      post_asks_for_resume?: boolean;
+    }) => tool<JsonObject>('add_hr_contact', args as unknown as JsonObject),
+    verifyEmail: (email: string) => tool<JsonObject>('verify_email', { email }),
+    sendHrEmails: (args: { dry_run?: boolean; limit?: number; post_recipients?: string[] } = {}) =>
+      tool<JsonObject>('send_hr_emails', args as unknown as JsonObject),
+    runAlarm: (alarmId: string) => tool<JsonObject>('alarm_run_now', { id: alarmId }),
 
     // 4.2
     today: () => get('/api/v1/today'),
@@ -248,6 +333,7 @@ export function createEndpoints(client: ApiClient) {
         raw: { text: yaml, contentType: 'application/yaml' },
         headers: version ? { 'If-Match': version } : undefined,
       }),
+    saveProfileJson: (data: JsonObject) => call('PUT', '/api/v1/profile', { ...long, json: data }),
     patchProfile: (patch: JsonObject, version?: string) =>
       call('PATCH', '/api/v1/profile', { ...long, json: patch, headers: version ? { 'If-Match': version } : undefined }),
     setAnswerRule: (key: AnswerRuleKey, value: boolean | null) =>
@@ -258,7 +344,7 @@ export function createEndpoints(client: ApiClient) {
     saveGuided: (answers: JsonObject, review: string) =>
       call('POST', '/api/v1/profile/guided-questions/save', { ...long, json: { answers, review } }),
     promptAdditions: (query: { company?: string; location?: string; global_only?: boolean } = {}) =>
-      get('/api/v1/master-prompt/additions', { query }),
+      ifKnown(get('/api/v1/master-prompt/additions', { query })),
     generatePrompt: (body: { brief?: string; existing_prompt?: string }) =>
       call('POST', '/api/v1/master-prompt/generate', { ...slow, json: body }),
     previewAnswer: (body: JsonObject & { question: string }) => call('POST', '/api/v1/qa/preview', { ...slow, json: body }),

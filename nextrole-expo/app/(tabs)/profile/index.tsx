@@ -1,23 +1,30 @@
+import Constants from 'expo-constants';
 import { router } from 'expo-router';
 import {
   BellRing,
+  Cpu,
+  Download,
   FileCheck,
   FileCode,
   FileText,
   FolderLock,
   KeyRound,
+  LayoutGrid,
   ListChecks,
   LogOut,
   Mail,
   MessageCircleQuestion,
   RefreshCw,
+  ShieldCheck,
   UsersRound,
 } from 'lucide-react-native';
 import React, { useState } from 'react';
+import { StyleSheet, View } from 'react-native';
 
+import { getInstalledBuild } from '@/api/updater';
 import { ActionButton, asHref, HairlineGroup, HairlineRow, StatusChip, ThemedText } from '@/components';
 import { useAppStore } from '@/state';
-import { useTheme } from '@/theme';
+import { radius, spacing, useTheme } from '@/theme';
 import type { DataAdapterMode } from '@/types';
 import { formatClockTime, formatInrLpa } from '@/utils';
 
@@ -30,13 +37,21 @@ const LINKS = [
   { path: 'resume', title: 'Resume', icon: FileText },
   { path: 'ats', title: 'ATS checker', icon: FileCheck },
   { path: 'vault', title: 'Document vault', icon: FolderLock },
-  { path: 'accounts', title: 'Accounts and site logins', icon: UsersRound },
-  { path: 'secrets', title: 'Secrets', icon: KeyRound },
+  { path: 'accounts', title: 'Site logins & Gmail', icon: UsersRound },
+  { path: 'secrets', title: 'AI keys & secrets', icon: KeyRound },
   { path: 'naukri-alerts', title: 'Naukri alerts', icon: Mail },
-  { path: 'notifications', title: 'Notifications', icon: BellRing },
+  { path: 'notifications', title: 'Phone alerts', icon: BellRing },
+  { path: 'updates', title: 'Check for updates', icon: Download },
 ];
 
 const MODES: DataAdapterMode[] = ['content', 'loading', 'empty', 'stale', 'error'];
+
+function initialsOf(name: string): string {
+  const parts = name.trim().split(/\s+/).filter(Boolean);
+  if (parts.length === 0) return 'NR';
+  if (parts.length === 1) return parts[0].slice(0, 2).toUpperCase();
+  return `${parts[0][0]}${parts[parts.length - 1][0]}`.toUpperCase();
+}
 
 export default function ProfileScreen() {
   const {
@@ -55,9 +70,13 @@ export default function ProfileScreen() {
     switchToDemoMode,
     switchToLiveMode,
     syncNow,
+    secrets,
+    siteAccounts,
   } = useAppStore();
+  const { colors, resolvedScheme, setColorMode } = useTheme();
   const live = connectionMode === 'live';
   const [syncing, setSyncing] = useState(false);
+
   const sync = async () => {
     setSyncing(true);
     try {
@@ -66,16 +85,31 @@ export default function ProfileScreen() {
       setSyncing(false);
     }
   };
+
   const changeMode = async (mode: 'demo' | 'live') => {
     if (mode === connectionMode) return;
     if (mode === 'demo') switchToDemoMode();
     else if (!(await switchToLiveMode())) router.push(asHref('/(auth)/pair'));
   };
-  const { resolvedScheme, setColorMode } = useTheme();
-  const host = serverUrl.replace(/^https:\/\//, '');
+
+  const host = serverUrl.replace(/^https?:\/\//, '');
+  const metaParts = [
+    profile.location.trim() || null,
+    profile.years_experience > 0 ? `${profile.years_experience} yrs exp` : null,
+    profile.notice_period_days > 0 ? `${profile.notice_period_days}d notice` : null,
+  ].filter(Boolean);
+
+  const configuredAi = secrets.filter((s) => s.group === 'AI Models' && s.configured).length;
+  const loginsNeedingYou = siteAccounts.filter((a) => a.state === 'needs_sign_in' || a.state === 'unfinished').length;
+  const installed = getInstalledBuild();
+  const appVersion = installed.versionName;
+  const buildCode = installed.versionCode || 1;
+  const buildSha =
+    typeof Constants.expoConfig?.extra?.buildSha === 'string'
+      ? Constants.expoConfig.extra.buildSha
+      : 'local';
 
   const confirmDisconnect = () => {
-    // In Demo mode the shown address is a sample, so name the saved server instead.
     const target = !live && hasSavedServer ? 'your saved server' : host;
     openReceipt({
       id: 'disconnect',
@@ -101,28 +135,47 @@ export default function ProfileScreen() {
 
   return (
     <Screen title="Profile" subtitle="Who you are and how this app connects" back={false} gate={false}>
-      {adapterMode === 'loading' || adapterMode === 'error' || adapterMode === 'empty' ? (
+      {__DEV__ && (adapterMode === 'loading' || adapterMode === 'error' || adapterMode === 'empty') ? (
         <StatusChip tone="attention" label={`Simulating the ${adapterMode} state on other screens`} />
       ) : null}
-      <StatusChip tone={live ? 'verified' : 'neutral'} label={live ? 'Live: your server' : 'Demo: sample data'} />
+
       <Card>
-        {live ? (
-          <ThemedText variant="caption" tone="secondary">
-            Profile from your server.
+        <View style={styles.identity}>
+          <View style={[styles.avatar, { backgroundColor: colors.accentSoft }]}>
+            <ThemedText variant="title" color={colors.accentInk}>
+              {initialsOf(profile.full_name)}
+            </ThemedText>
+          </View>
+          <View style={styles.identityText}>
+            <ThemedText variant="title" numberOfLines={2}>
+              {profile.full_name.trim() || 'Your profile'}
+            </ThemedText>
+            <ThemedText variant="caption" tone="secondary" numberOfLines={2}>
+              {profile.headline.trim() || 'Add your headline in the profile editor'}
+            </ThemedText>
+          </View>
+        </View>
+        {metaParts.length > 0 ? (
+          <ThemedText variant="caption" tone="secondary" tnum>
+            {metaParts.join(' · ')}
           </ThemedText>
         ) : null}
-        <ThemedText variant="display">{profile.full_name}</ThemedText>
-        <ThemedText tone="secondary">{profile.headline}</ThemedText>
-        <ThemedText variant="caption" tone="secondary" tnum>
-          {`${profile.location}  ${profile.years_experience} years  ${profile.notice_period_days} days notice`}
-        </ThemedText>
-        <ThemedText variant="caption" tone="secondary" tnum>
-          {`Current ${formatInrLpa(profile.current_ctc_inr)}  Expected ${formatInrLpa(profile.expected_ctc_inr)}`}
-        </ThemedText>
+        <HairlineGroup>
+          <HairlineRow
+            title="Current CTC"
+            value={profile.current_ctc_inr > 0 ? formatInrLpa(profile.current_ctc_inr) : 'Not set'}
+            tnum
+          />
+          <HairlineRow
+            title="Expected CTC"
+            value={profile.expected_ctc_inr > 0 ? formatInrLpa(profile.expected_ctc_inr) : 'Not set'}
+            tnum
+          />
+        </HairlineGroup>
       </Card>
 
       <HairlineGroup title="Server">
-        <HairlineRow title="Address" value={host} />
+        <HairlineRow title="Address" value={host || 'Not paired'} mono />
         <HairlineRow title="Connection" value={live ? 'Paired' : paired ? 'Demo' : 'Not paired'} />
         <HairlineRow title="Last synced" value={formatClockTime(lastSyncedAt)} tnum />
       </HairlineGroup>
@@ -138,45 +191,91 @@ export default function ProfileScreen() {
       />
       <ActionButton label="Sync now" variant="quiet" icon={RefreshCw} loading={syncing} onPress={() => void sync()} />
 
+      <HairlineGroup title="Safety & AI">
+        <HairlineRow
+          title="AI provider keys"
+          subtitle={configuredAi > 0 ? `${configuredAi} configured` : 'No AI keys set yet'}
+          icon={Cpu}
+          onPress={() => router.push(asHref('/(tabs)/profile/secrets'))}
+        />
+        <HairlineRow
+          title="Safety & sending rules"
+          subtitle={profile.safety.dry_run_default ? 'Practice mode on by default' : 'Live sends enabled'}
+          icon={ShieldCheck}
+          onPress={() => router.push(asHref('/(tabs)/profile/rules'))}
+        />
+        <HairlineRow
+          title="More menu"
+          subtitle="All features, search and developer tools"
+          icon={LayoutGrid}
+          onPress={() => router.push(asHref('/(tabs)/more'))}
+        />
+      </HairlineGroup>
+
       <HairlineGroup title="Manage">
         {LINKS.map((link) => (
           <HairlineRow
             key={link.path}
             title={link.title}
             icon={link.icon}
+            trailing={
+              link.path === 'accounts' && loginsNeedingYou > 0 ? (
+                <StatusChip tone="attention" label={`${loginsNeedingYou} need you`} tnum />
+              ) : undefined
+            }
             onPress={() => router.push(asHref(`/(tabs)/profile/${link.path}`))}
           />
         ))}
       </HairlineGroup>
 
-      <Chips<'dark' | 'light'>
+      <Chips<'light' | 'dark'>
         label="Appearance"
         options={[
-          { value: 'dark', label: 'Dark 60/30/10' },
-          { value: 'light', label: 'Light' },
+          { value: 'light', label: 'Ivory Light' },
+          { value: 'dark', label: 'Forest Dark' },
         ]}
         value={resolvedScheme}
         onChange={setColorMode}
       />
 
-      {live ? null : (
-        <>
-      <Chips<DataAdapterMode>
-        label="Mock state simulator"
-        options={MODES.map((m) => ({ value: m, label: m }))}
-        value={adapterMode}
-        onChange={setAdapterMode}
-      />
-      <ToggleRow
-        title="Simulate failed saves"
-        subtitle="Instant switches roll back with an error"
-        value={simulateRollbackOnToggle}
-        onValueChange={setSimulateRollbackOnToggle}
-      />
-        </>
-      )}
+      {__DEV__ && !live ? (
+        <Card>
+          <ThemedText variant="caption" tone="secondary">
+            Developer simulator (DEV builds only)
+          </ThemedText>
+          <Chips<DataAdapterMode>
+            label="Mock state simulator"
+            options={MODES.map((m) => ({ value: m, label: m }))}
+            value={adapterMode}
+            onChange={setAdapterMode}
+          />
+          <ToggleRow
+            title="Simulate failed saves"
+            subtitle="Instant switches roll back with an error"
+            value={simulateRollbackOnToggle}
+            onValueChange={setSimulateRollbackOnToggle}
+          />
+        </Card>
+      ) : null}
 
       <ActionButton label="Disconnect server" variant="danger" icon={LogOut} onPress={confirmDisconnect} />
+
+      <ThemedText variant="caption" tone="tertiary" mono tnum style={styles.footer}>
+        {`NextRole v${appVersion} · build ${buildCode} · ${buildSha}`}
+      </ThemedText>
     </Screen>
   );
 }
+
+const styles = StyleSheet.create({
+  identity: { flexDirection: 'row', alignItems: 'center', gap: spacing.s2 },
+  avatar: {
+    width: 52,
+    height: 52,
+    borderRadius: radius.full,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  identityText: { flex: 1, minWidth: 0, gap: 2 },
+  footer: { textAlign: 'center', paddingTop: spacing.s1 },
+});

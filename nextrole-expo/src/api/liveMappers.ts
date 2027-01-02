@@ -20,6 +20,7 @@ import type {
   NotificationStatus,
   PausedService,
   PlatformName,
+  PromptAddition,
   ResumeMeta,
   RunDetail,
   RunOutcomeRow,
@@ -35,7 +36,7 @@ import type {
   WhatsAppStatus,
 } from '@/types';
 
-import { listOf, mapJob, mapRun, mapStopped, needOf } from './mappers';
+import { listOf, mapDuplicateOf, mapJob, mapRun, mapStopped, needOf } from './mappers';
 
 type Obj = Record<string, unknown>;
 
@@ -115,7 +116,11 @@ export function mapTool(raw: Obj): Tool {
 
 // ---- Profile ----
 
-export function mapProfile(payload: unknown, additions: string[] = []): UserProfile {
+export function mapProfile(
+  payload: unknown,
+  additions: string[] = [],
+  promptAdditions?: PromptAddition[]
+): UserProfile {
   const root = asObj(payload);
   const p = asObj(root.profile);
   const applicant = asObj(p.applicant);
@@ -160,6 +165,7 @@ export function mapProfile(payload: unknown, additions: string[] = []): UserProf
     skill_years: Object.fromEntries(Object.entries(asObj(asObj(p.screening).skill_years)).map(([k, v]) => [k, num(v)])),
     master_prompt: str(applicant.master_prompt),
     master_prompt_additions: additions,
+    prompt_additions: promptAdditions,
     answer_rules: answerRules,
     title_filter: {
       include: str(filter.include).split('|').filter(Boolean),
@@ -185,8 +191,46 @@ export function mapProfile(payload: unknown, additions: string[] = []): UserProf
   };
 }
 
+export function formatAdditionAnswer(raw: unknown): string {
+  if (raw === null || raw === undefined) return '';
+  if (typeof raw === 'boolean') return raw ? 'Yes' : 'No';
+  if (Array.isArray(raw)) return raw.map(formatAdditionAnswer).filter(Boolean).join(', ');
+  if (typeof raw === 'object') {
+    return Object.entries(raw as Obj)
+      .map(([k, v]) => `${k}: ${formatAdditionAnswer(v)}`)
+      .filter((entry) => !entry.endsWith(': '))
+      .join(', ');
+  }
+  const text = str(raw).trim();
+  if ((text.startsWith('[') && text.endsWith(']')) || (text.startsWith('{') && text.endsWith('}'))) {
+    try {
+      const parsed: unknown = JSON.parse(text);
+      if (Array.isArray(parsed) || (typeof parsed === 'object' && parsed !== null)) {
+        return formatAdditionAnswer(parsed);
+      }
+    } catch {
+      return text;
+    }
+  }
+  return text;
+}
+
+export const mapAdditionObjects = (payload: unknown): PromptAddition[] =>
+  listOf(payload, 'additions').map((a, index) => {
+    const scope = str(a.scope);
+    const idVal = num(a.id, index + 1);
+    return {
+      id: idVal,
+      question: str(a.question).trim(),
+      answer: formatAdditionAnswer(a.answer),
+      scope,
+      scope_label: str(a.scope_label) || (scope ? scope : 'global'),
+      answered_at: str(a.answered_at),
+    };
+  });
+
 export const mapAdditions = (payload: unknown): string[] =>
-  listOf(payload, 'additions').map((a) => (a.question ? `${str(a.question)}: ${str(a.answer)}` : str(a.answer)));
+  mapAdditionObjects(payload).map((a) => (a.question ? `${a.question}: ${a.answer}` : a.answer));
 
 const GUIDED_TYPES: readonly GuidedQuestionType[] = [
   'text', 'email', 'phone', 'url', 'number', 'yes_no', 'yes_no_ask', 'choice', 'list', 'money', 'unknown',
@@ -230,6 +274,23 @@ export function mapResume(payload: unknown): ResumeMeta {
 
 export function mapAts(payload: unknown, filename: string): AtsResult {
   const r = asObj(payload);
+  const rawBreakdown = asObj(r.breakdown);
+  const breakdown: Record<string, number> = {};
+  for (const [k, v] of Object.entries(rawBreakdown)) {
+    const n = Number(v);
+    if (v !== null && v !== '' && Number.isFinite(n)) breakdown[k] = n;
+  }
+  const layoutIssues = strings(r.layout_issues);
+  const fixes = strings(r.fixes);
+  const roles = strings(r.roles);
+  const skillsFound = strings(r.skills_found);
+  const covRaw = r.keyword_coverage_pct;
+  const keywordCoveragePct =
+    covRaw === null || covRaw === undefined || covRaw === ''
+      ? null
+      : Number.isFinite(Number(covRaw))
+        ? Number(covRaw)
+        : null;
   return {
     source: r.source === 'upload' ? 'upload' : 'saved',
     filename,
@@ -238,10 +299,20 @@ export function mapAts(payload: unknown, filename: string): AtsResult {
     missing_keywords: strings(r.missing_keywords),
     format_checks: [
       { label: 'Readable text', passed: r.readable === true, note: str(r.note) },
-      ...strings(r.layout_issues).map((note, i) => ({ label: `Layout issue ${i + 1}`, passed: false, note })),
-      ...strings(r.fixes).map((note, i) => ({ label: `Suggested fix ${i + 1}`, passed: false, note })),
+      ...layoutIssues.map((note, i) => ({ label: `Layout issue ${i + 1}`, passed: false, note })),
     ],
     checked_at: new Date().toISOString(),
+    breakdown: Object.keys(breakdown).length ? breakdown : undefined,
+    roles: roles.length ? roles : undefined,
+    roles_source: str(r.roles_source) || undefined,
+    keyword_coverage_pct: keywordCoveragePct,
+    words: r.words === undefined || r.words === null ? undefined : num(r.words),
+    pages: r.pages === undefined || r.pages === null ? undefined : num(r.pages),
+    chars: r.chars === undefined || r.chars === null ? undefined : num(r.chars),
+    fixes: fixes.length ? fixes : undefined,
+    layout_issues: layoutIssues.length ? layoutIssues : undefined,
+    skills_found: skillsFound.length ? skillsFound : undefined,
+    note: str(r.note) || undefined,
   };
 }
 
@@ -445,6 +516,13 @@ export function mergeReview(jobs: Job[], review: unknown): Job[] {
       retry_after: str(row.retry_after) || undefined,
       handoff_url: str(row.handoff_url) || undefined,
       reason: str(row.reason) || undefined,
+      duplicate_of: mapDuplicateOf(row.duplicate_of),
+      manual_employer_link: row.manual_employer_link === true || undefined,
+      employer_url: str(row.employer_url) || undefined,
+      board_url: str(row.board_url) || undefined,
+      can_reopen_form: row.can_reopen_form === true || undefined,
+      likely_not_sent: row.likely_not_sent === true || undefined,
+      not_sent: row.not_sent === true || undefined,
       ...(typeof display.state === 'string' ? { display: display as unknown as Job['display'] } : {}),
     };
     // A field the row does not carry must not erase what the job list said.

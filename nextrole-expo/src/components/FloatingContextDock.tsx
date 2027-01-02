@@ -15,7 +15,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { canApply } from '@/api/mappers';
 import { useAppStore } from '@/state';
-import { durations, easings, layout, radius, shadows, spacing, springV3, useTheme } from '@/theme';
+import { durations, easings, layout, radius, spacing, springV3, useTheme } from '@/theme';
 import type { DockMode, IrreversibleActionSpec, ReceiptResultPayload } from '@/types';
 
 import { ActionButton } from './ActionButton';
@@ -24,12 +24,17 @@ import { GlassSurface } from './GlassSurface';
 import { asHref, runDetailHref } from './routes';
 import { ThemedText } from './ThemedText';
 
-export function FloatingContextDock() {
+export interface FloatingContextDockProps {
+  compact?: boolean;
+  hidden?: boolean;
+}
+
+export function FloatingContextDock({ compact = false, hidden = false }: FloatingContextDockProps = {}) {
   const insets = useSafeAreaInsets();
   const reduceMotion = useReducedMotion();
   const { activeDockMode } = useAppStore();
   const keyboardOpen = useKeyboardOpen();
-  const visible = activeDockMode !== 'idle' && !keyboardOpen;
+  const visible = !hidden && activeDockMode !== 'idle' && !keyboardOpen;
 
   // Keep the last content mounted while the dock fades out.
   const [lastMode, setLastMode] = useState<DockMode>(activeDockMode);
@@ -70,7 +75,7 @@ export function FloatingContextDock() {
         style={[styles.shell, animated]}
         onLayout={(e) => setDockHeight(e.nativeEvent.layout.height)}
       >
-        <GlassSurface corner={radius.dock} contentStyle={styles.body}>
+        <GlassSurface corner={radius.dock} contentStyle={[styles.body, compact && styles.bodyCompact]}>
           <Animated.View key={mode} entering={FadeIn.duration(durations.exitFast)} style={styles.row}>
             {mode === 'multi-select-jobs' ? <SelectionContent /> : null}
             {mode === 'pending-attention' ? <AttentionContent /> : null}
@@ -231,8 +236,9 @@ function RunContent() {
 
 const styles = StyleSheet.create({
   anchor: { position: 'absolute', left: spacing.s2, right: spacing.s2, alignItems: 'center' },
-  shell: { width: '100%', maxWidth: layout.dockMaxWidth, borderRadius: radius.dock, boxShadow: shadows.dock },
+  shell: { width: '100%', maxWidth: layout.dockMaxWidth, borderRadius: radius.dock },
   body: { minHeight: layout.dockHeight, padding: spacing.s1, justifyContent: 'center' },
+  bodyCompact: { minHeight: layout.pillVisualHeight, padding: spacing.micro },
   row: { flexDirection: 'row', alignItems: 'center', gap: spacing.s1 },
   info: { flex: 1, minWidth: 0, paddingHorizontal: spacing.s1 },
   inline: { flexDirection: 'row', alignItems: 'center', gap: spacing.s1 },

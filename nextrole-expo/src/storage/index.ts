@@ -10,4 +10,4 @@ export {
   type QueuedItem,
   type SendOutcome,
 } from './offlineQueue';
-export { digestOf } from './digest';
+export { digestOf, exceedsUtf8Bytes, fastHash, utf8Length } from './digest';

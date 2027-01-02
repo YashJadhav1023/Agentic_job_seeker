@@ -1,8 +1,8 @@
 import { FlashList } from '@shopify/flash-list';
 import { router } from 'expo-router';
 import { AlarmClock, FileText, LayoutTemplate, MessagesSquare, Search, Terminal } from 'lucide-react-native';
-import React, { useMemo, useState } from 'react';
-import { Pressable, StyleSheet, View } from 'react-native';
+import React, { memo, useCallback, useMemo, useState } from 'react';
+import { Pressable, ScrollView, StyleSheet, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import {
@@ -15,12 +15,14 @@ import {
   ThemedText,
   useBottomClearance,
 } from '@/components';
+import { StatusBarScrim } from '@/components/StatusBarScrim';
 import { TOOL_CATEGORIES } from '@/mocks';
 import { useAppStore } from '@/state';
-import { layout, spacing, useTheme } from '@/theme';
+import { layout, radius, spacing, useTheme } from '@/theme';
 import type { Tool, ToolCategory } from '@/types';
+import { hapticSelection } from '@/utils';
 
-import { Chips, Field } from './_layout';
+import { Field, goBack } from './_layout';
 
 type Filter = 'All' | ToolCategory;
 type Item = { kind: 'group'; category: ToolCategory; count: number } | { kind: 'tool'; tool: Tool };
@@ -36,15 +38,22 @@ const LINKS = [
 export default function AgentScreen() {
   const { tools, openCommandPalette, adapterMode, toolsError, reloadTools, connectionMode } = useAppStore();
   const [reloading, setReloading] = useState(false);
-  const reload = () => {
+  const reload = useCallback(() => {
     setReloading(true);
     void reloadTools().finally(() => setReloading(false));
-  };
+  }, [reloadTools]);
   const { colors } = useTheme();
   const insets = useSafeAreaInsets();
   const bottom = useBottomClearance();
   const [query, setQuery] = useState('');
   const [filter, setFilter] = useState<Filter>('All');
+
+  const countsByCategory = useMemo(() => {
+    const map = new Map<ToolCategory, number>();
+    for (const c of TOOL_CATEGORIES) map.set(c, 0);
+    for (const t of tools) map.set(t.category, (map.get(t.category) ?? 0) + 1);
+    return map;
+  }, [tools]);
 
   const items = useMemo<Item[]>(() => {
     const q = query.trim().toLowerCase();
@@ -62,16 +71,31 @@ export default function AgentScreen() {
   }, [tools, query, filter]);
 
   const ready = adapterMode === 'content' || adapterMode === 'stale';
-  // A failed or empty list is a load problem, never "no tool matches your search".
   const failed = adapterMode === 'error' || (connectionMode === 'live' && toolsError !== null);
   const empty = !failed && (adapterMode === 'empty' || (ready && tools.length === 0));
-  const side = { paddingStart: insets.left + spacing.s2, paddingEnd: insets.right + spacing.s2 };
+  const side = useMemo(
+    () => ({ paddingStart: insets.left + spacing.s2, paddingEnd: insets.right + spacing.s2 }),
+    [insets.left, insets.right]
+  );
+
+  const chipOptions: Array<{ value: Filter; label: string; count: number }> = useMemo(
+    () => [
+      { value: 'All', label: 'All', count: tools.length },
+      ...TOOL_CATEGORIES.map((c) => ({ value: c, label: c, count: countsByCategory.get(c) ?? 0 })),
+    ],
+    [tools.length, countsByCategory]
+  );
+
+  const openTool = useCallback((name: string) => {
+    router.push(asHref(`/(tabs)/agent/tool/${name}`));
+  }, []);
 
   const header = (
     <View style={styles.header}>
       <HeroHeader
-        title="Agent"
-        subtitle={`${tools.length} tools in ${TOOL_CATEGORIES.length} groups`}
+        title="All tools"
+        subtitle={`${tools.length} developer tools in ${TOOL_CATEGORIES.length} groups`}
+        onBack={goBack}
         trailing={
           <Pressable
             accessibilityRole="button"
@@ -84,7 +108,7 @@ export default function AgentScreen() {
         }
       />
       <View style={[styles.controls, side]}>
-        <HairlineGroup>
+        <HairlineGroup title="Shortcuts">
           {LINKS.map((link) => (
             <HairlineRow
               key={link.path}
@@ -95,15 +119,50 @@ export default function AgentScreen() {
             />
           ))}
         </HairlineGroup>
-        <Field label="Search tools" placeholder="apply, email, alarm" value={query} onChangeText={setQuery} autoCapitalize="none" />
-        <Chips<Filter>
-          options={[
-            { value: 'All', label: 'All', count: tools.length },
-            ...TOOL_CATEGORIES.map((c) => ({ value: c, label: c, count: tools.filter((t) => t.category === c).length })),
-          ]}
-          value={filter}
-          onChange={setFilter}
+        <Field
+          label="Search tools"
+          placeholder="apply, email, alarm"
+          value={query}
+          onChangeText={setQuery}
+          autoCapitalize="none"
+          autoCorrect={false}
         />
+      </View>
+
+      <ScrollView
+        horizontal
+        showsHorizontalScrollIndicator={false}
+        contentContainerStyle={[styles.chipRow, side]}
+      >
+        {chipOptions.map((option) => {
+          const selected = filter === option.value;
+          return (
+            <Pressable
+              key={option.value}
+              accessibilityRole="radio"
+              accessibilityState={{ checked: selected }}
+              accessibilityLabel={`${option.label}, ${option.count}`}
+              onPress={() => {
+                hapticSelection();
+                setFilter(option.value);
+              }}
+              style={[
+                styles.chip,
+                {
+                  backgroundColor: selected ? colors.accentSoft : colors.surfaceElevated,
+                  borderColor: selected ? colors.accent : colors.borderSubtle,
+                },
+              ]}
+            >
+              <ThemedText variant="caption" tone={selected ? 'accent' : 'secondary'} tnum numberOfLines={1}>
+                {`${option.label}  ${option.count}`}
+              </ThemedText>
+            </Pressable>
+          );
+        })}
+      </ScrollView>
+
+      <View style={[styles.controls, side]}>
         {adapterMode === 'stale' ? <StatusChip tone="attention" label="Showing saved tool list" /> : null}
         {adapterMode === 'loading' || reloading ? <StateView state="loading" /> : null}
         {!reloading && (failed || empty) ? (
@@ -130,56 +189,95 @@ export default function AgentScreen() {
     </View>
   );
 
+  const renderItem = useCallback(
+    ({ item }: { item: Item }) => (
+      <View style={side}>
+        {item.kind === 'group' ? (
+          <ThemedText variant="title" tnum accessibilityRole="header" style={styles.group}>
+            {`${item.category} · ${item.count}`}
+          </ThemedText>
+        ) : (
+          <ToolRow tool={item.tool} onOpen={openTool} borderColor={colors.borderSubtle} pressedColor={colors.surfaceRowPressed} />
+        )}
+      </View>
+    ),
+    [side, openTool, colors.borderSubtle, colors.surfaceRowPressed]
+  );
+
   return (
     <View style={[styles.fill, { backgroundColor: colors.canvas }]}>
+      <StatusBarScrim tone="panel" />
       <FlashList
         data={ready ? items : []}
-        estimatedItemSize={spacing.s8 + spacing.s4}
+        estimatedItemSize={76}
         keyboardShouldPersistTaps="handled"
-        keyExtractor={(item) => (item.kind === 'group' ? item.category : item.tool.name)}
+        keyExtractor={(item) => (item.kind === 'group' ? `g:${item.category}` : item.tool.name)}
         getItemType={(item) => item.kind}
         ListHeaderComponent={header}
         contentContainerStyle={{ paddingBottom: bottom }}
-        renderItem={({ item }) => (
-          <View style={side}>
-            {item.kind === 'group' ? (
-              <ThemedText variant="title" tnum accessibilityRole="header" style={styles.group}>
-                {`${item.category}  ${item.count}`}
-              </ThemedText>
-            ) : (
-              <ToolRow tool={item.tool} />
-            )}
-          </View>
-        )}
+        renderItem={renderItem}
       />
     </View>
   );
 }
 
-function ToolRow({ tool }: { tool: Tool }) {
-  const { colors } = useTheme();
+interface ToolRowProps {
+  tool: Tool;
+  onOpen: (name: string) => void;
+  borderColor: string;
+  pressedColor: string;
+}
+
+const ToolRow = memo(function ToolRow({ tool, onOpen, borderColor, pressedColor }: ToolRowProps) {
   return (
-    <View style={[styles.row, { borderBottomColor: colors.borderSubtle }]}>
-      <HairlineRow
-        title={tool.name}
-        subtitle={tool.description}
-        onPress={() => router.push(asHref(`/(tabs)/agent/tool/${tool.name}`))}
-      />
+    <Pressable
+      accessibilityRole="button"
+      accessibilityLabel={`${tool.name}. ${tool.description}`}
+      onPress={() => onOpen(tool.name)}
+      style={({ pressed }) => [
+        styles.row,
+        { borderBottomColor: borderColor },
+        pressed && { backgroundColor: pressedColor },
+      ]}
+    >
+      <View style={styles.rowText}>
+        <ThemedText strong mono numberOfLines={1}>
+          {tool.name}
+        </ThemedText>
+        <ThemedText variant="caption" tone="secondary" numberOfLines={2}>
+          {tool.description}
+        </ThemedText>
+      </View>
       {tool.goesOut || tool.destructive ? (
         <View style={styles.badges}>
           {tool.goesOut ? <StatusChip tone="attention" label="Goes out" /> : null}
           {tool.destructive ? <StatusChip tone="danger" label="Destructive" /> : null}
         </View>
       ) : null}
-    </View>
+    </Pressable>
   );
-}
+});
 
 const styles = StyleSheet.create({
   fill: { flex: 1 },
-  header: { gap: spacing.s3 },
+  header: { gap: spacing.s2 },
   controls: { gap: spacing.s2 },
+  chipRow: { gap: spacing.s1, paddingVertical: spacing.micro },
+  chip: {
+    minHeight: 36,
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingHorizontal: spacing.s2,
+    borderRadius: radius.full,
+    borderWidth: StyleSheet.hairlineWidth,
+  },
   group: { paddingTop: spacing.s3, paddingBottom: spacing.s1 },
-  row: { borderBottomWidth: StyleSheet.hairlineWidth, paddingVertical: spacing.micro },
-  badges: { flexDirection: 'row', gap: spacing.s1, paddingHorizontal: spacing.s1, paddingBottom: spacing.s1 },
+  row: {
+    borderBottomWidth: StyleSheet.hairlineWidth,
+    paddingVertical: spacing.s1 + 2,
+    paddingHorizontal: spacing.micro,
+    gap: spacing.micro,
+  },
+  rowText: { gap: 2 },
+  badges: { flexDirection: 'row', gap: spacing.s1, paddingTop: 2 },
 });

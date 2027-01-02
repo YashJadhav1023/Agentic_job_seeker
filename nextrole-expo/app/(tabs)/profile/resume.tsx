@@ -15,7 +15,8 @@ const MAX_BYTES = 5 * 1024 * 1024;
 export default function ResumeScreen() {
   const { resumeMeta, openReceipt, liveApi, syncNow } = useAppStore();
   const [picked, setPicked] = useState<{ name: string; size: number; uri: string } | null>(null);
-  const [flags, setFlags] = useState({ update_profile: true, replace_search: false, sync_naukri: false });
+  // Default update_profile to false so uploading a new resume never silently overwrites curated profile facts.
+  const [flags, setFlags] = useState({ update_profile: false, replace_search: false, sync_naukri: false });
   const [error, setError] = useState<string>();
   const [status, setStatus] = useState<string>();
 
@@ -73,14 +74,14 @@ export default function ResumeScreen() {
   const upload = () => {
     if (!picked) return;
     const finish = () => {
-      setStatus(`${picked.name} passed the checks. Mock mode does not upload it.`);
+      setStatus(`${picked.name} passed the checks. Demo mode does not upload it.`);
       setPicked(null);
     };
     const file = { uri: picked.uri, name: picked.name, type: 'application/pdf', size: picked.size };
     if (flags.sync_naukri) overwriteNaukri(picked.name, picked.size, undefined, finish, { file, flags });
     else if (!liveApi) finish();
     else {
-      setStatus('Uploading.');
+      setStatus('Uploading…');
       liveApi
         .uploadResume(file, flags)
         .then(() => {
@@ -103,17 +104,16 @@ export default function ResumeScreen() {
           subtitle={resumeMeta.updated_at ? `Updated ${formatRelativeTime(resumeMeta.updated_at)}` : undefined}
         />
         <HairlineRow title="Size" value={formatBytes(resumeMeta.bytes)} tnum />
-        {liveApi ? null : <HairlineRow title="Pages" value={String(resumeMeta.pages)} tnum />}
-        <HairlineRow title="SHA-256" value={resumeMeta.sha256_short} tnum />
+        <HairlineRow title="Pages" value={resumeMeta.pages > 0 ? String(resumeMeta.pages) : 'Not reported'} tnum />
+        <HairlineRow title="SHA-256" value={resumeMeta.sha256_short || '—'} tnum mono />
         <HairlineRow title="Text layer" value={resumeMeta.readable ? 'Readable' : 'Not readable'} />
-        {liveApi ? null : (
         <HairlineRow
           title="Naukri sync"
-          value={resumeMeta.naukri_synced_at ? formatRelativeTime(resumeMeta.naukri_synced_at) : 'Never'}
+          value={resumeMeta.naukri_synced_at ? formatRelativeTime(resumeMeta.naukri_synced_at) : 'Not reported'}
           tnum
         />
-        )}
       </HairlineGroup>
+
       <ActionButton
         label="Sync to Naukri"
         variant="secondary"
@@ -126,19 +126,30 @@ export default function ResumeScreen() {
       />
 
       <ThemedText variant="title">Skills found</ThemedText>
-      <View style={styles.chips}>
-        {resumeMeta.extracted_skills.map((skill) => (
-          <StatusChip key={skill} label={skill} tone="neutral" />
-        ))}
-      </View>
+      {resumeMeta.extracted_skills.length > 0 ? (
+        <View style={styles.chips}>
+          {resumeMeta.extracted_skills.map((skill) => (
+            <StatusChip key={skill} label={skill} tone="neutral" />
+          ))}
+        </View>
+      ) : (
+        <ThemedText variant="caption" tone="secondary">
+          No extracted skills reported yet.
+        </ThemedText>
+      )}
 
       <ThemedText variant="title">Replace resume</ThemedText>
       <ActionButton label="Choose PDF (5 MB max)" variant="secondary" icon={Upload} onPress={() => void pick()} />
       {error ? <Notice tone="danger" text={error} /> : null}
       {picked ? (
         <>
-          <ThemedText tnum>{`${picked.name}  ${formatBytes(picked.size)}`}</ThemedText>
-          <ToggleRow title="Update profile from resume" value={flags.update_profile} onValueChange={flag('update_profile')} />
+          <ThemedText tnum>{`${picked.name} · ${formatBytes(picked.size)}`}</ThemedText>
+          <ToggleRow
+            title="Update profile from resume"
+            subtitle="Off by default so saved profile facts stay untouched"
+            value={flags.update_profile}
+            onValueChange={flag('update_profile')}
+          />
           <ToggleRow title="Replace search keywords" value={flags.replace_search} onValueChange={flag('replace_search')} />
           <ToggleRow title="Also sync to Naukri" value={flags.sync_naukri} onValueChange={flag('sync_naukri')} />
           <ActionButton label="Upload resume" icon={Upload} onPress={upload} />

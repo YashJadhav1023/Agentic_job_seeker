@@ -3,7 +3,7 @@ import React, { useState } from 'react';
 import { Pressable, StyleSheet, View, type StyleProp, type ViewStyle } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
-import { StateView, ThemedText } from '@/components';
+import { ActionButton, asHref, StateView, ThemedText } from '@/components';
 import type { SkeletonPreset } from '@/components';
 import { useAppStore } from '@/state';
 import { BORDER_CURVE, layout, radius, spacing, useTheme, useThemeColors } from '@/theme';
@@ -31,7 +31,8 @@ export const RUN_STATUS_WORD: Record<RunStatus, string> = {
 };
 
 export function goBack() {
-  router.back();
+  if (router.canGoBack()) router.back();
+  else router.replace(asHref('/(tabs)/home'));
 }
 
 export function useHasData(): boolean {
@@ -56,7 +57,7 @@ export function DataGate({
   skeleton?: SkeletonPreset;
   children?: React.ReactNode;
 }) {
-  const { adapterMode, setAdapterMode, lastSyncedAt, connectionMode, lastErrorBanner } = useAppStore();
+  const { adapterMode, setAdapterMode, lastSyncedAt, lastErrorBanner, clearErrorBanner } = useAppStore();
   const restore = () => setAdapterMode('content');
 
   if (adapterMode === 'loading') return <StateView state="loading" skeleton={skeleton} />;
@@ -78,11 +79,13 @@ export function DataGate({
   }
   return (
     <>
-      {connectionMode === 'live' ? (
-        <ThemedText variant="caption" tone={lastErrorBanner ? 'danger' : 'secondary'} accessibilityLiveRegion="polite">
-          {lastErrorBanner ??
-            'Live mode: this data comes from your server.'}
-        </ThemedText>
+      {lastErrorBanner ? (
+        <View style={styles.errorRow}>
+          <ThemedText variant="caption" tone="danger" accessibilityLiveRegion="polite" style={styles.flex}>
+            {lastErrorBanner}
+          </ThemedText>
+          <ActionButton label="Dismiss" variant="quiet" onPress={clearErrorBanner} />
+        </View>
       ) : null}
       {adapterMode === 'stale' ? (
         <StateView
@@ -229,6 +232,8 @@ export function useReviewActions() {
 }
 
 const styles = StyleSheet.create({
+  flex: { flex: 1 },
+  errorRow: { flexDirection: 'row', alignItems: 'center', gap: spacing.s1 },
   wrap: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.s1 },
   chip: {
     minHeight: layout.minTouchTarget,

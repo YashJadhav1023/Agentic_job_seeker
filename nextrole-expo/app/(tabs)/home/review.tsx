@@ -1,24 +1,26 @@
+import { FlashList } from '@shopify/flash-list';
 import { router } from 'expo-router';
-import React, { useState } from 'react';
-import { Linking, StyleSheet, View } from 'react-native';
+import React, { useCallback, useMemo, useState } from 'react';
+import { Linking, RefreshControl, StyleSheet, View } from 'react-native';
 
 import {
   ActionButton,
   asHref,
   HairlineRow,
   HeroHeader,
-  ScreenScroll,
   StateView,
+  StatusBarScrim,
   StatusChip,
   ThemedText,
+  useBottomClearance,
 } from '@/components';
 import { useAppStore } from '@/state';
 import { receiptCheckText } from '@/state/liveActions';
-import { spacing } from '@/theme';
+import { spacing, useTheme } from '@/theme';
 import type { Job, NeedCategory, StoppedOption } from '@/types';
 import { formatClockTime, formatRelativeTime, platformLabel } from '@/utils';
 
-import { DataGate, goBack, Panel, useReviewActions, useServerFirst } from './_layout';
+import { DataGate, goBack, Panel, useGutter, useHasData, useReviewActions, useServerFirst } from './_layout';
 
 const NEED_ORDER: NeedCategory[] = ['answer', 'check_sent', 'company_site', 'human_check', 'sign_in', 'error'];
 
@@ -31,14 +33,42 @@ const NEED_LABEL: Record<NeedCategory, string> = {
   error: 'Stopped',
 };
 
+type ReviewJob = Job & { need: NeedCategory };
+
+function safeWebUrl(raw: string | undefined): string | null {
+  if (!raw) return null;
+  const trimmed = raw.trim();
+  if (!/^https?:\/\//i.test(trimmed)) return null;
+  try {
+    const parsed = new URL(trimmed);
+    return parsed.protocol === 'https:' || parsed.protocol === 'http:' ? parsed.toString() : null;
+  } catch {
+    return null;
+  }
+}
+
 export default function ReviewScreen() {
+  const { colors } = useTheme();
   const { jobs, skipJob, markReviewJob, liveApi, syncNow } = useAppStore();
+  const hasData = useHasData();
+  const gutter = useGutter();
+  const bottom = useBottomClearance();
   const { busy, notice, mark, retry } = useReviewActions();
   const scan = useServerFirst();
   const [scanResult, setScanResult] = useState<string | null>(null);
   const [checking, setChecking] = useState(false);
+  const [refreshing, setRefreshing] = useState(false);
 
-  const checkReceipts = async () => {
+  const onRefresh = useCallback(async () => {
+    setRefreshing(true);
+    try {
+      await syncNow();
+    } finally {
+      setRefreshing(false);
+    }
+  }, [syncNow]);
+
+  const checkReceipts = useCallback(async () => {
     if (!liveApi) return setScanResult('Demo mode: no mail was checked.');
     setChecking(true);
     setScanResult(null);
@@ -51,13 +81,23 @@ export default function ReviewScreen() {
     } finally {
       setChecking(false);
     }
+  }, [liveApi, syncNow]);
+
+  const items = useMemo<ReviewJob[]>(() => {
+    if (!hasData) return [];
+    return jobs
+      .filter((job): job is ReviewJob => job.need !== undefined)
+      .sort((a, b) => NEED_ORDER.indexOf(a.need) - NEED_ORDER.indexOf(b.need));
+  }, [hasData, jobs]);
+
+  const openUrl = (job: Job) => {
+    const target = safeWebUrl(job.handoff_url ?? job.apply_url ?? job.url);
+    if (!target) {
+      setScanResult('This job has no valid http/https link to open.');
+      return;
+    }
+    void Linking.openURL(target).catch(() => {});
   };
-
-  const items = jobs
-    .filter((job): job is Job & { need: NeedCategory } => job.need !== undefined)
-    .sort((a, b) => NEED_ORDER.indexOf(a.need) - NEED_ORDER.indexOf(b.need));
-
-  const openUrl = (job: Job) => void Linking.openURL(job.handoff_url ?? job.apply_url ?? job.url).catch(() => {});
 
   const resolveWait = (job: Job) => {
     const id = job.waiting_for?.attention_id;
@@ -73,6 +113,7 @@ export default function ReviewScreen() {
             key={value}
             label="It was sent"
             variant="secondary"
+            dense
             disabled={disabled}
             loading={busy === `mark_applied:${job.id}`}
             onPress={() => mark(job, 'mark_applied')}
@@ -84,28 +125,50 @@ export default function ReviewScreen() {
             key={value}
             label="It was not sent"
             variant="secondary"
+            dense
             disabled={disabled}
             loading={busy === `not_applied:${job.id}`}
             onPress={() => mark(job, 'not_applied')}
           />
         );
-      case 'open_on_phone':
-        return <ActionButton key={value} label="Open on phone" variant="secondary" onPress={() => openUrl(job)} />;
+      case 'open_on_phone': {
+        const hasUrl = safeWebUrl(job.handoff_url ?? job.apply_url ?? job.url) !== null;
+        return (
+          <ActionButton
+            key={value}
+            label="Open on phone"
+            variant="secondary"
+            dense
+            disabled={!hasUrl}
+            onPress={() => openUrl(job)}
+          />
+        );
+      }
       case 'retry':
         return (
           <ActionButton
             key={value}
             label="Retry"
+            dense
             disabled={disabled || Boolean(job.stopped?.retry_blocked ?? job.retry_blocked_reason)}
             onPress={() => retry(job)}
           />
         );
       case 'skip':
-        return <ActionButton key={value} label="Skip" variant="quiet" disabled={disabled} onPress={() => skipJob(job.id)} />;
+        return (
+          <ActionButton
+            key={value}
+            label="Skip"
+            variant="quiet"
+            dense
+            disabled={disabled}
+            onPress={() => skipJob(job.id)}
+          />
+        );
     }
   };
 
-  const actions = (job: Job & { need: NeedCategory }) => {
+  const actions = (job: ReviewJob) => {
     if (job.stopped) return job.stopped.options.map((value) => option(job, value));
     switch (job.need) {
       case 'answer':
@@ -113,6 +176,7 @@ export default function ReviewScreen() {
           <ActionButton
             key="answer"
             label="Answer questions"
+            dense
             onPress={() =>
               job.waiting_for?.attention_id ? resolveWait(job) : router.push(asHref('/(tabs)/agent/questions'))
             }
@@ -123,7 +187,12 @@ export default function ReviewScreen() {
         return [option(job, 'sent'), option(job, 'not_sent'), option(job, 'skip')];
       case 'company_site':
         return [
-          <ActionButton key="copilot" label="Open Copilot" onPress={() => router.push(asHref(`/copilot/${job.id}`))} />,
+          <ActionButton
+            key="copilot"
+            label="Open Copilot"
+            dense
+            onPress={() => router.push(asHref(`/copilot/${job.id}`))}
+          />,
           option(job, 'open_on_phone'),
           option(job, 'skip'),
         ];
@@ -133,6 +202,7 @@ export default function ReviewScreen() {
           <ActionButton
             key="resolve"
             label={job.need === 'sign_in' ? 'Sign in' : 'Solve check'}
+            dense
             onPress={() => resolveWait(job)}
           />,
           option(job, 'skip'),
@@ -143,36 +213,43 @@ export default function ReviewScreen() {
   };
 
   return (
-    <ScreenScroll header={<HeroHeader title="Review inbox" subtitle="Most urgent first" onBack={goBack} />}>
-      <DataGate emptyTitle="Nothing needs review" emptyMessage="The next check runs when scheduled.">
-        <ActionButton
-          label={checking ? 'Checking Gmail' : 'Check Gmail receipts'}
-          variant="secondary"
-          disabled={checking || scan.busy !== null}
-          onPress={() => void checkReceipts()}
-        />
-        {scanResult ? (
-          <ThemedText variant="caption" tone="secondary" tnum accessibilityLiveRegion="polite">
-            {scanResult}
-          </ThemedText>
-        ) : null}
-        {notice ? (
-          <ThemedText tone="secondary" accessibilityLiveRegion="polite">
-            {notice}
-          </ThemedText>
-        ) : null}
-
-        {items.length === 0 ? (
-          <StateView
-            state="empty"
-            title="Nothing needs review"
-            message="The next check runs when scheduled."
-            actionLabel="Go to jobs"
-            onAction={() => router.push(asHref('/(tabs)/jobs'))}
-          />
-        ) : (
-          items.map((job) => (
-            <Panel key={job.id}>
+    <View style={[styles.fill, { backgroundColor: colors.canvas }]}>
+      <FlashList
+        data={items}
+        keyExtractor={(job) => String(job.id)}
+        estimatedItemSize={240}
+        contentContainerStyle={{ paddingBottom: bottom }}
+        refreshControl={
+          <RefreshControl refreshing={refreshing} onRefresh={() => void onRefresh()} tintColor={colors.accent} />
+        }
+        ListHeaderComponent={
+          <View style={styles.header}>
+            <HeroHeader title="Review inbox" subtitle="Most urgent first" onBack={goBack} />
+            <View style={[gutter, styles.block]}>
+              <DataGate emptyTitle="Nothing needs review" emptyMessage="The next check runs when scheduled.">
+                <ActionButton
+                  label={checking ? 'Checking Gmail' : 'Check Gmail receipts'}
+                  variant="secondary"
+                  disabled={checking || scan.busy !== null}
+                  onPress={() => void checkReceipts()}
+                />
+                {scanResult ? (
+                  <ThemedText variant="caption" tone="secondary" tnum accessibilityLiveRegion="polite">
+                    {scanResult}
+                  </ThemedText>
+                ) : null}
+                {notice ? (
+                  <ThemedText tone="secondary" accessibilityLiveRegion="polite">
+                    {notice}
+                  </ThemedText>
+                ) : null}
+              </DataGate>
+            </View>
+          </View>
+        }
+        renderItem={({ item: job }) => (
+          <View style={[gutter, styles.item]}>
+            <Panel>
               <HairlineRow
                 title={job.title}
                 subtitle={`${job.company} on ${platformLabel(job.platform)}`}
@@ -231,6 +308,7 @@ export default function ReviewScreen() {
                   <ActionButton
                     label="Not this mail"
                     variant="quiet"
+                    dense
                     disabled={busy !== null || scan.busy !== null}
                     onPress={() => scan.run(`mail:${job.id}`, () => markReviewJob(job.id, 'not_this_mail'))}
                     loading={scan.busy === `mail:${job.id}`}
@@ -240,13 +318,30 @@ export default function ReviewScreen() {
 
               <View style={styles.block}>{actions(job)}</View>
             </Panel>
-          ))
+          </View>
         )}
-      </DataGate>
-    </ScreenScroll>
+        ListEmptyComponent={
+          hasData ? (
+            <View style={gutter}>
+              <StateView
+                state="empty"
+                title="Nothing needs review"
+                message="The next check runs when scheduled."
+                actionLabel="Go to jobs"
+                onAction={() => router.push(asHref('/(tabs)/jobs'))}
+              />
+            </View>
+          ) : null
+        }
+      />
+      <StatusBarScrim tone="panel" />
+    </View>
   );
 }
 
 const styles = StyleSheet.create({
+  fill: { flex: 1 },
+  header: { gap: spacing.s2, paddingBottom: spacing.s2 },
+  item: { paddingBottom: spacing.s2 },
   block: { gap: spacing.s1 },
 });

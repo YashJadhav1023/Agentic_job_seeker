@@ -3,26 +3,35 @@ import { ScanSearch, Upload } from 'lucide-react-native';
 import React, { useState } from 'react';
 import { StyleSheet, View } from 'react-native';
 
-import { ActionButton, HairlineGroup, HairlineRow, QuotaRing, StatusChip, ThemedText } from '@/components';
 import { mapAts } from '@/api/liveMappers';
+import { ActionButton, HairlineGroup, HairlineRow, QuotaRing, StatusChip, ThemedText } from '@/components';
 import { useAppStore } from '@/state';
-import { spacing } from '@/theme';
+import { radius, spacing, useTheme } from '@/theme';
 import type { AtsResult } from '@/types';
 import { codePointLength, formatBytes } from '@/utils';
 
-import { Chips, Field, Notice, Screen } from '../agent/_layout';
+import { Card, Chips, Field, Notice, Screen } from '../agent/_layout';
 
 const MAX_KEYWORDS = 12_000;
 const MAX_BYTES = 5 * 1024 * 1024;
+const NOT_EMPLOYER_NOTE = "This is not an employer's ATS score or hiring decision.";
 type Source = 'saved' | 'upload';
+
+function formatKey(key: string): string {
+  return key
+    .replace(/_/g, ' ')
+    .replace(/\b\w/g, (ch) => ch.toUpperCase());
+}
 
 export default function AtsScreen() {
   const { atsResult, resumeMeta, liveApi } = useAppStore();
+  const { colors } = useTheme();
   const [upload, setUpload] = useState<{ uri: string; name: string; type: string; size?: number }>();
   const [source, setSource] = useState<Source>('saved');
   const [file, setFile] = useState<string | null>(null);
   const [keywords, setKeywords] = useState('');
   const [error, setError] = useState<string>();
+  const [checking, setChecking] = useState(false);
   const [result, setResult] = useState<AtsResult>(atsResult);
 
   const pick = async () => {
@@ -45,37 +54,53 @@ export default function AtsScreen() {
     if (!liveApi) return;
     if (source === 'upload' && !upload) return setError('Choose a PDF first.');
     setError(undefined);
+    setChecking(true);
     try {
-      const reply = await liveApi.atsCheck(keywords, source === 'upload' ? upload : undefined);
+      const reply = await liveApi.atsCheck(keywords.trim(), source === 'upload' ? upload : undefined);
       setResult(mapAts(reply, source === 'upload' ? upload!.name : resumeMeta.filename));
     } catch (failure) {
       setError(failure instanceof Error ? failure.message : 'The server did not answer.');
+    } finally {
+      setChecking(false);
     }
   };
 
   const check = () => {
-    if (liveApi) return void checkLive();
     if (codePointLength(keywords) > MAX_KEYWORDS) return setError(`Keep keywords under ${MAX_KEYWORDS} characters.`);
+    if (liveApi) return void checkLive();
     if (source === 'upload' && !file) return setError('Choose a PDF first.');
     setError(undefined);
     const words = Array.from(new Set(keywords.split(/[,\n]/).map((w) => w.trim()).filter(Boolean)));
     const known = resumeMeta.extracted_skills.map((s) => s.toLowerCase());
-    // The mock can only compare against the saved resume's skill list.
     const matched = words.length ? words.filter((w) => known.includes(w.toLowerCase())) : atsResult.matched_keywords;
     const missing = words.length ? words.filter((w) => !known.includes(w.toLowerCase())) : atsResult.missing_keywords;
+    const coverage = words.length ? Math.round((matched.length / words.length) * 100) : null;
     setResult({
       ...atsResult,
       source,
       filename: source === 'upload' && file ? file : resumeMeta.filename,
-      score: words.length ? Math.round((matched.length / words.length) * 100) : atsResult.score,
+      score: coverage ?? atsResult.score,
+      keyword_coverage_pct: coverage,
       matched_keywords: matched,
       missing_keywords: missing,
+      pages: resumeMeta.pages || undefined,
       checked_at: new Date().toISOString(),
     });
   };
 
+  const docStats = [
+    result.pages !== undefined ? `${result.pages} ${result.pages === 1 ? 'page' : 'pages'}` : null,
+    result.words !== undefined ? `${result.words.toLocaleString()} words` : null,
+    result.chars !== undefined ? `${result.chars.toLocaleString()} characters` : null,
+  ].filter(Boolean);
+
+  const breakdownEntries = result.breakdown ? Object.entries(result.breakdown) : [];
+  const fixes = result.fixes ?? [];
+  const roles = result.roles ?? [];
+  const rolesRefined = result.roles_source === 'ollama' || result.roles_source === 'ollama+rules';
+
   return (
-    <Screen title="ATS checker" subtitle="How a screening system reads the PDF" skeleton="card">
+    <Screen title="ATS checker" subtitle="How screening software reads your resume" skeleton="card">
       <Chips<Source>
         label="Resume"
         options={[
@@ -89,7 +114,7 @@ export default function AtsScreen() {
         <ActionButton label={file ?? 'Choose PDF (5 MB max)'} variant="secondary" icon={Upload} onPress={() => void pick()} />
       ) : null}
       <Field
-        label="Keywords, comma or line separated"
+        label="Job keywords (optional, comma or line separated)"
         placeholder="Kubernetes, Terraform, Crossplane"
         value={keywords}
         onChangeText={setKeywords}
@@ -97,33 +122,120 @@ export default function AtsScreen() {
         error={error}
         multiline
       />
-      <ActionButton label="Check resume" icon={ScanSearch} onPress={check} />
-      {!liveApi && source === 'upload' ? <Notice text="Mock scores for a temporary PDF reuse the saved resume skills." /> : null}
+      <ActionButton
+        label={checking ? 'Checking resume…' : 'Check my resume score'}
+        icon={ScanSearch}
+        loading={checking}
+        onPress={check}
+      />
+      {!liveApi && source === 'upload' ? <Notice text="Demo scores for a temporary PDF reuse the saved resume skills." /> : null}
 
-      {result.checked_at ? <QuotaRing value={result.score} limit={100} label={`ATS score for ${result.filename}`} /> : null}
+      {result.checked_at ? (
+        <Card>
+          <QuotaRing value={result.score} limit={100} label={`ATS score for ${result.filename}`} />
+          <ThemedText variant="caption" tone="secondary">
+            {NOT_EMPLOYER_NOTE}
+          </ThemedText>
+          {typeof result.keyword_coverage_pct === 'number' ? (
+            <ThemedText strong tnum>{`${Math.round(result.keyword_coverage_pct)}% keyword match`}</ThemedText>
+          ) : null}
+          {docStats.length > 0 ? (
+            <ThemedText variant="caption" tone="tertiary" tnum>
+              {docStats.join(' · ')}
+            </ThemedText>
+          ) : null}
+        </Card>
+      ) : (
+        <ThemedText variant="caption" tone="secondary">
+          {NOT_EMPLOYER_NOTE}
+        </ThemedText>
+      )}
 
-      <ThemedText variant="title" tnum>{`Matched  ${result.matched_keywords.length}`}</ThemedText>
-      <View style={styles.chips}>
-        {result.matched_keywords.map((word) => (
-          <StatusChip key={word} tone="verified" label={word} />
-        ))}
+      {breakdownEntries.length > 0 ? (
+        <Card>
+          <ThemedText variant="title" accessibilityRole="header">
+            Score breakdown
+          </ThemedText>
+          {breakdownEntries.map(([part, value]) => {
+            const pct = Math.max(0, Math.min(100, value));
+            return (
+              <View key={part} style={styles.breakdownRow}>
+                <View style={styles.breakdownLabel}>
+                  <ThemedText style={styles.flex}>{formatKey(part)}</ThemedText>
+                  <ThemedText strong tnum>
+                    {Math.round(value)}
+                  </ThemedText>
+                </View>
+                <View style={[styles.barTrack, { backgroundColor: colors.canvasSunken }]}>
+                  <View style={[styles.barFill, { width: `${pct}%`, backgroundColor: colors.accent }]} />
+                </View>
+              </View>
+            );
+          })}
+        </Card>
+      ) : null}
+
+      {fixes.length > 0 ? (
+        <HairlineGroup title="Top fixes">
+          {fixes.map((fix, idx) => (
+            <HairlineRow key={`${idx}-${fix.slice(0, 16)}`} title={`${idx + 1}. ${fix}`} />
+          ))}
+        </HairlineGroup>
+      ) : null}
+
+      {roles.length > 0 ? (
+        <View style={styles.section}>
+          <ThemedText variant="title" accessibilityRole="header">
+            Suggested roles
+          </ThemedText>
+          <View style={styles.chips}>
+            {roles.map((role) => (
+              <StatusChip key={role} tone="neutral" label={role} />
+            ))}
+          </View>
+          {rolesRefined ? (
+            <ThemedText variant="caption" tone="tertiary">
+              Refined using your configured model
+            </ThemedText>
+          ) : null}
+        </View>
+      ) : null}
+
+      <View style={styles.section}>
+        <ThemedText variant="title" tnum>{`Found in resume · ${result.matched_keywords.length}`}</ThemedText>
+        <View style={styles.chips}>
+          {result.matched_keywords.map((word) => (
+            <StatusChip key={word} tone="verified" label={word} />
+          ))}
+        </View>
       </View>
-      <ThemedText variant="title" tnum>{`Missing  ${result.missing_keywords.length}`}</ThemedText>
-      <View style={styles.chips}>
-        {result.missing_keywords.map((word) => (
-          <StatusChip key={word} tone="attention" label={word} />
-        ))}
+
+      <View style={styles.section}>
+        <ThemedText variant="title" tnum>{`Missing keywords · ${result.missing_keywords.length}`}</ThemedText>
+        <View style={styles.chips}>
+          {result.missing_keywords.map((word) => (
+            <StatusChip key={word} tone="attention" label={word} />
+          ))}
+        </View>
       </View>
 
       <HairlineGroup title="Format checks">
         {result.format_checks.map((item) => (
-          <HairlineRow key={item.label} title={item.label} subtitle={item.note} value={item.passed ? 'Passed' : 'Failed'} />
+          <HairlineRow key={item.label} title={item.label} subtitle={item.note} value={item.passed ? 'Passed' : 'Check'} />
         ))}
       </HairlineGroup>
+
+      {result.note ? <ThemedText variant="caption" tone="secondary">{result.note}</ThemedText> : null}
     </Screen>
   );
 }
 
 const styles = StyleSheet.create({
+  section: { gap: spacing.s1 },
   chips: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.s1 },
+  breakdownRow: { gap: spacing.micro },
+  breakdownLabel: { flexDirection: 'row', alignItems: 'center', gap: spacing.s2 },
+  flex: { flex: 1 },
+  barTrack: { height: 6, borderRadius: radius.full, overflow: 'hidden' },
+  barFill: { height: '100%', borderRadius: radius.full },
 });

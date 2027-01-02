@@ -1,0 +1,138 @@
+name: NextRole Expo Android Release APK
+
+# nextrole-expo/** pushes to main refresh the rolling `latest` GitHub pre-release
+# using the exact existing production keystore so installed NextRole apps update in-place.
+on:
+  push:
+    branches: [main]
+    paths:
+      - "nextrole-expo/**"
+      - ".github/workflows/expo-android-release.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: android-release-latest
+  cancel-in-progress: false
+
+jobs:
+  release:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+          cache: npm
+          cache-dependency-path: nextrole-expo/package-lock.json
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+          cache: gradle
+
+      - name: Compute monotonic versionCode
+        run: |
+          python3 - <<'PY'
+          import os, time
+          epoch = 1735689600  # 2025-01-01 UTC (matches mobile/tool/build_apk.py)
+          code = int(time.time()) - epoch
+          if not 63081188 < code <= 2_100_000_000:
+              raise SystemExit(f"Unexpected versionCode: {code}")
+          with open(os.environ["GITHUB_ENV"], "a", encoding="utf-8") as f:
+              f.write(f"NEXTROLE_VERSION_CODE={code}\n")
+          print(f"NEXTROLE_VERSION_CODE={code}")
+          PY
+
+      - name: Decode release keystore
+        env:
+          KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+        run: |
+          set -euo pipefail
+          test -n "$KEYSTORE_BASE64" || { echo "Release signing is required"; exit 1; }
+          umask 077
+          printf '%s' "$KEYSTORE_BASE64" | tr -d '\n\r ' | base64 -d > "$RUNNER_TEMP/release.jks"
+          test -s "$RUNNER_TEMP/release.jks" || { echo "Decoded keystore is empty"; exit 1; }
+          echo "KEYSTORE_PATH=$RUNNER_TEMP/release.jks" >> "$GITHUB_ENV"
+
+      - name: Write google-services.json
+        env:
+          GOOGLE_SERVICES_JSON_B64: ${{ secrets.GOOGLE_SERVICES_JSON_B64 }}
+        run: |
+          set -euo pipefail
+          test -n "$GOOGLE_SERVICES_JSON_B64" || { echo "::error::GOOGLE_SERVICES_JSON_B64 secret is not set"; exit 1; }
+          umask 077
+          printf '%s' "$GOOGLE_SERVICES_JSON_B64" | tr -d '\n\r ' | base64 -d > nextrole-expo/google-services.json
+          test -s nextrole-expo/google-services.json || { echo "::error::google-services.json is empty"; exit 1; }
+
+      - name: Install JS dependencies and type-check
+        working-directory: nextrole-expo
+        run: |
+          npm ci
+          npx tsc --noEmit
+
+      - name: Prebuild Android native project
+        working-directory: nextrole-expo
+        run: |
+          npx expo prebuild --platform android --clean --no-install
+          grep -q "NEXTROLE_RELEASE_SIGNING" android/app/build.gradle
+          grep -q "versionCode ${NEXTROLE_VERSION_CODE}" android/app/build.gradle
+          test -f android/app/google-services.json
+
+      - name: Build signed release APK
+        working-directory: nextrole-expo/android
+        env:
+          KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          chmod +x gradlew
+          ./gradlew assembleRelease \
+            -PreactNativeArchitectures=arm64-v8a,armeabi-v7a \
+            --no-daemon \
+            -Dorg.gradle.jvmargs="-Xmx4096m -XX:MaxMetaspaceSize=1024m" \
+            --console=plain
+
+      - name: Verify APK signature and sign update metadata
+        env:
+          KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          mkdir -p mobile/build
+          cp nextrole-expo/android/app/build/outputs/apk/release/app-release.apk mobile/build/agentic-job-seeker.apk
+          cp nextrole-expo/release-notes.txt mobile/release-notes.txt
+          python3 mobile/tool/publish_update.py
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: nextrole-expo-apk
+          path: |
+            mobile/build/agentic-job-seeker.apk
+            mobile/build/nextrole-update.json
+          if-no-files-found: error
+
+      - name: Publish rolling pre-release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: latest
+          name: Latest Android APK
+          prerelease: true
+          make_latest: "false"
+          fail_on_unmatched_files: true
+          files: |
+            mobile/build/agentic-job-seeker.apk
+            mobile/build/nextrole-update.json
+          generate_release_notes: false
+
+      - name: Clean up secrets
+        if: always()
+        run: |
+          rm -f "$RUNNER_TEMP/release.jks"
+          rm -f nextrole-expo/google-services.json nextrole-expo/android/app/google-services.json

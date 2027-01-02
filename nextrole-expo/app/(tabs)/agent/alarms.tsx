@@ -23,6 +23,7 @@ const TASKS: AlarmTask[] = [
   'find_emails',
   'send_emails',
   'bulk_email',
+  'whatsapp_send',
   'linkedin_apply',
   'naukri_apply',
   'scan_posts',

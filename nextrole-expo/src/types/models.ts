@@ -507,6 +507,7 @@ export type AlarmTask =
   | 'find_emails'
   | 'send_emails'
   | 'bulk_email'
+  | 'whatsapp_send'
   | 'linkedin_apply'
   | 'naukri_apply'
   | 'scan_posts'
@@ -563,6 +564,14 @@ export interface ResumeMeta {
   naukri_synced_at?: string;
 }
 
+export interface AtsBreakdownItem {
+  key: string;
+  part: string;
+  points: number;
+  max: number;
+  reason?: string;
+}
+
 export interface AtsResult {
   source: 'saved' | 'upload';
   filename: string;
@@ -571,7 +580,7 @@ export interface AtsResult {
   missing_keywords: string[];
   format_checks: Array<{ label: string; passed: boolean; note: string }>;
   checked_at: string;
-  breakdown?: Record<string, number>;
+  breakdown?: AtsBreakdownItem[];
   roles?: string[];
   roles_source?: string;
   keyword_coverage_pct?: number | null;

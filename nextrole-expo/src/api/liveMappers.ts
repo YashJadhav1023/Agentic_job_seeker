@@ -9,6 +9,7 @@ import type {
   AnswerRulesMap,
   AnswerSource,
   AnswerSourcesReport,
+  AtsBreakdownItem,
   AtsResult,
   ConversionReport,
   DocumentItem,
@@ -274,11 +275,29 @@ export function mapResume(payload: unknown): ResumeMeta {
 
 export function mapAts(payload: unknown, filename: string): AtsResult {
   const r = asObj(payload);
-  const rawBreakdown = asObj(r.breakdown);
-  const breakdown: Record<string, number> = {};
-  for (const [k, v] of Object.entries(rawBreakdown)) {
-    const n = Number(v);
-    if (v !== null && v !== '' && Number.isFinite(n)) breakdown[k] = n;
+  const breakdown: AtsBreakdownItem[] = [];
+  if (Array.isArray(r.breakdown)) {
+    for (const rawItem of r.breakdown) {
+      const item = asObj(rawItem);
+      const key = str(item.key) || str(item.part);
+      const maxVal = num(item.max, 0);
+      const pointsVal = num(item.points, 0);
+      if (!key && !str(item.part)) continue;
+      breakdown.push({
+        key: key || `part-${breakdown.length}`,
+        part: str(item.part) || key,
+        points: pointsVal,
+        max: maxVal > 0 ? maxVal : 100,
+        reason: str(item.reason) || undefined,
+      });
+    }
+  } else {
+    for (const [k, v] of Object.entries(asObj(r.breakdown))) {
+      const n = Number(v);
+      if (v !== null && v !== '' && Number.isFinite(n)) {
+        breakdown.push({ key: k, part: k, points: n, max: 100 });
+      }
+    }
   }
   const layoutIssues = strings(r.layout_issues);
   const fixes = strings(r.fixes);
@@ -302,7 +321,7 @@ export function mapAts(payload: unknown, filename: string): AtsResult {
       ...layoutIssues.map((note, i) => ({ label: `Layout issue ${i + 1}`, passed: false, note })),
     ],
     checked_at: new Date().toISOString(),
-    breakdown: Object.keys(breakdown).length ? breakdown : undefined,
+    breakdown: breakdown.length ? breakdown : undefined,
     roles: roles.length ? roles : undefined,
     roles_source: str(r.roles_source) || undefined,
     keyword_coverage_pct: keywordCoveragePct,
@@ -467,8 +486,8 @@ export function mapWhatsAppContacts(payload: unknown): WhatsAppContact[] {
 
 const DAYS: readonly AlarmDay[] = ['mon', 'tue', 'wed', 'thu', 'fri', 'sat', 'sun'];
 const TASKS: readonly AlarmTask[] = [
-  'find_emails', 'send_emails', 'bulk_email', 'linkedin_apply', 'naukri_apply', 'scan_posts', 'global_search',
-  'autopilot', 'all',
+  'find_emails', 'send_emails', 'bulk_email', 'whatsapp_send', 'linkedin_apply', 'naukri_apply', 'scan_posts',
+  'global_search', 'autopilot', 'all',
 ];
 
 /** An alarm saved without dry_run follows the profile's default on the server. */

@@ -198,7 +198,40 @@ export async function routeReceipt(
     if (after('run-') !== null) {
       const name = text(payload.tool);
       const reply = await tool(name, asObj(payload.args));
-      if (asObj(reply).job_run_ids) return done(launched(reply, context.dryRun), reply);
+      const replyObj = asObj(reply);
+      if (replyObj.job_run_ids) return done(launched(reply, context.dryRun), reply);
+      if (Array.isArray(replyObj.started)) {
+        const started = replyObj.started.map(asObj);
+        const runIds = [
+          ...new Set(
+            started
+              .map((entry) => text(entry.run_id))
+              .filter(Boolean)
+          ),
+        ];
+        const errors = started
+          .map((entry) => {
+            const err = text(entry.error);
+            if (!err) return '';
+            const task = text(entry.task);
+            return task ? `${task}: ${err}` : err;
+          })
+          .filter(Boolean);
+        if (!runIds.length && errors.length) {
+          throw new ApiError('refused', errors.join(' · '), { status: 200 });
+        }
+        if (runIds.length) {
+          const message = errors.length
+            ? `Started ${runIds.length} ${runIds.length === 1 ? 'task' : 'tasks'}. Issues: ${errors.join(' · ')}`
+            : `Started ${runIds.length} ${runIds.length === 1 ? 'task' : 'tasks'}. Submission counts only after the server confirms it.`;
+          return done(
+            runIds.length > 1
+              ? { ...queued(message), runIds, ctaLabel: 'View runs' }
+              : queued(message, runIds[0]),
+            reply
+          );
+        }
+      }
       const runId = runIdOf(reply);
       return done(
         runId ? queued('Submission counts only after the server confirms it.', runId) : verified(`Ran ${name}`),

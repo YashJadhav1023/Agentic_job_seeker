@@ -361,11 +361,13 @@ export default function WhatsAppScreen() {
 
   const settingsError = !template.trim()
     ? 'Write a message template.'
-    : !/^[1-9]\d*$/.test(cap) || Number(cap) > 50 || !/^\d+$/.test(delay)
-      ? 'Daily cap must be 1–50 and delay must be a whole number.'
-      : !/^\+\d{1,4}$/.test(code)
-        ? 'Enter a country code such as +91.'
-        : null;
+    : !/^[1-9]\d*$/.test(cap) || Number(cap) > 50
+      ? 'Daily cap must be a whole number from 1 to 50.'
+      : !/^\d+$/.test(delay) || Number(delay) < 5
+        ? 'Delay between messages must be a whole number of at least 5 seconds.'
+        : !/^\+\d{1,4}$/.test(code)
+          ? 'Enter a country code such as +91.'
+          : null;
 
   const blocked = !status.gateway_online
     ? rawGatewayError

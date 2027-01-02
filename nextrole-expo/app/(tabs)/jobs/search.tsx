@@ -118,10 +118,17 @@ interface HiringPostItem {
   title: string;
   company: string;
   author: string;
+  location?: string;
   snippet: string;
   url?: string;
+  links: string[];
   emails: string[];
   postedAt?: string;
+  applyStatus?: string;
+  applyReason?: string;
+  emailStatus?: string;
+  jobId?: number;
+  applicationRunId?: string;
 }
 
 interface LiveWhatsAppExtra {
@@ -353,19 +360,25 @@ function parseProviderFailures(
 
 function parseHiringPosts(payload: unknown): { items: HiringPostItem[]; summary: string } {
   const root = asRecord(payload);
-  const rawList = Array.isArray(root.posts)
-    ? root.posts
-    : Array.isArray(root.items)
-      ? root.items
-      : Array.isArray(root.results)
-        ? root.results
-        : Array.isArray(root.jobs)
-          ? root.jobs
-          : Array.isArray(root.contacts)
-            ? root.contacts
-            : Array.isArray(payload)
-              ? payload
-              : [];
+  const outcomeSummary = asRecord(root.outcome_summary);
+  const outcomeDetails = asRecord(outcomeSummary.details ?? root.details);
+  const rawList = Array.isArray(outcomeDetails.post_findings)
+    ? outcomeDetails.post_findings
+    : Array.isArray(root.post_findings)
+      ? root.post_findings
+      : Array.isArray(root.posts)
+        ? root.posts
+        : Array.isArray(root.items)
+          ? root.items
+          : Array.isArray(root.results)
+            ? root.results
+            : Array.isArray(root.jobs)
+              ? root.jobs
+              : Array.isArray(root.contacts)
+                ? root.contacts
+                : Array.isArray(payload)
+                  ? payload
+                  : [];
 
   const items: HiringPostItem[] = [];
   rawList.forEach((entry, idx) => {
@@ -376,26 +389,52 @@ function parseHiringPosts(payload: unknown): { items: HiringPostItem[]; summary:
       : emailSingle
         ? [emailSingle]
         : [];
+    const linkList = Array.isArray(rec.links)
+      ? rec.links.map((u) => strOf(u)).filter(Boolean)
+      : [];
+    const singleUrl = strOf(rec.url) || strOf(rec.source_url) || strOf(rec.post_url) || strOf(rec.apply_url);
+    const allLinks = Array.from(new Set([...(singleUrl ? [singleUrl] : []), ...linkList]));
+    const url = allLinks[0] || undefined;
     const text = strOf(rec.snippet) || strOf(rec.text) || strOf(rec.body) || strOf(rec.summary);
     const title = strOf(rec.title) || strOf(rec.role) || strOf(rec.headline) || 'Hiring post';
     const company = strOf(rec.company) || strOf(rec.organization);
     const author = strOf(rec.author) || strOf(rec.poster) || strOf(rec.name);
-    const url = strOf(rec.url) || strOf(rec.source_url) || strOf(rec.post_url) || strOf(rec.apply_url);
+    const location = strOf(rec.location) || undefined;
     const postedAt = strOf(rec.posted_at) || strOf(rec.posted) || strOf(rec.found_at) || undefined;
-    if (!title && !text && emailList.length === 0) return;
+    const applyStatus = strOf(rec.apply_status) || undefined;
+    const applyReason = strOf(rec.apply_reason) || undefined;
+    const emailStatus = strOf(rec.email_status) || undefined;
+    const parsedJobId = Number(rec.job_id);
+    const jobId = Number.isFinite(parsedJobId) && parsedJobId > 0 ? parsedJobId : undefined;
+    const applicationRunId = strOf(rec.application_run_id) || undefined;
+    if (!title && !text && emailList.length === 0 && allLinks.length === 0) return;
     items.push({
-      key: strOf(rec.id) || url || `${title}-${idx}`,
+      key: strOf(rec.id) || (jobId ? `job-${jobId}` : url) || `${title}-${company}-${idx}`,
       title,
       company,
       author,
+      location,
       snippet: text.slice(0, 260),
-      url: url || undefined,
+      url,
+      links: allLinks,
       emails: Array.from(new Set(emailList)),
       postedAt,
+      applyStatus,
+      applyReason,
+      emailStatus,
+      jobId,
+      applicationRunId,
     });
   });
 
   const summaryParts: string[] = [];
+  const phaseNotesRaw = Array.isArray(outcomeDetails.phase_notes)
+    ? outcomeDetails.phase_notes
+    : Array.isArray(root.phase_notes)
+      ? root.phase_notes
+      : [];
+  const phaseNotes = phaseNotesRaw.map((n) => strOf(n)).filter(Boolean);
+  if (phaseNotes.length > 0) summaryParts.push(phaseNotes.join(' · '));
   const note = strOf(root.note) || strOf(root.summary) || strOf(root.message);
   if (note) summaryParts.push(note);
   const savedCount = Number(root.saved ?? root.saved_count ?? root.contacts_saved);
@@ -414,8 +453,10 @@ function makeDemoHiringPosts(keywords: string[], locations: string[]): HiringPos
       title: `Hiring: ${roleHint}`,
       company: 'Atlan',
       author: 'Sample recruiter post',
+      location: locHint,
       snippet: `Looking for a hands-on engineer (${locHint}) with Kubernetes, Terraform, and CI/CD experience. Share your resume directly.`,
       url: 'https://www.linkedin.com/feed/',
+      links: ['https://www.linkedin.com/feed/'],
       emails: ['careers-sample@atlan.example'],
       postedAt: new Date(Date.now() - 2 * 3600_000).toISOString(),
     },
@@ -424,8 +465,10 @@ function makeDemoHiringPosts(keywords: string[], locations: string[]): HiringPos
       title: `Open role: Senior ${roleHint}`,
       company: 'Postman',
       author: 'Sample engineering manager',
+      location: locHint,
       snippet: `Team is expanding across ${locHint}. Drop a quick intro and resume link — fast interview loop.`,
       url: 'https://www.linkedin.com/feed/',
+      links: ['https://www.linkedin.com/feed/'],
       emails: ['talent-sample@postman.example'],
       postedAt: new Date(Date.now() - 9 * 3600_000).toISOString(),
     },
@@ -856,9 +899,40 @@ const HiringPostRow = memo(function HiringPostRow({
         ) : null}
       </View>
       <ThemedText strong>{item.title}</ThemedText>
+      {item.location ? (
+        <ThemedText variant="caption" tone="tertiary">
+          {item.location}
+        </ThemedText>
+      ) : null}
       {item.snippet ? (
         <ThemedText variant="caption" tone="secondary">
           {item.snippet}
+        </ThemedText>
+      ) : null}
+      {item.applyStatus || item.emailStatus ? (
+        <View style={styles.resultBadges}>
+          {item.applyStatus && item.applyStatus !== 'not_requested' ? (
+            <StatusChip
+              label={item.applyStatus.replace(/_/g, ' ')}
+              tone={
+                item.applyStatus === 'emailed' || item.applyStatus === 'applied'
+                  ? 'verified'
+                  : item.applyStatus === 'needs_review'
+                    ? 'attention'
+                    : item.applyStatus === 'queued' || item.applyStatus === 'email_queued'
+                      ? 'accent'
+                      : 'neutral'
+              }
+            />
+          ) : null}
+          {item.emailStatus ? (
+            <StatusChip label={`Email: ${item.emailStatus.replace(/_/g, ' ')}`} tone="neutral" />
+          ) : null}
+        </View>
+      ) : null}
+      {item.applyReason ? (
+        <ThemedText variant="caption" tone="attention">
+          {item.applyReason}
         </ThemedText>
       ) : null}
       {item.emails.length > 0 ? (
@@ -883,15 +957,36 @@ const HiringPostRow = memo(function HiringPostRow({
           ))}
         </View>
       ) : null}
-      {isSafeWebUrl(item.url) ? (
-        <ActionButton
-          label="Open post"
-          variant="quiet"
-          dense
-          icon={ExternalLink}
-          style={styles.alignStart}
-          onPress={() => void Linking.openURL(item.url!)}
-        />
+      {item.links.filter(isSafeWebUrl).length > 0 || item.jobId || item.applicationRunId ? (
+        <View style={styles.resultBadges}>
+          {item.links.filter(isSafeWebUrl).map((link, idx) => (
+            <ActionButton
+              key={link}
+              label={item.links.length > 1 ? `Open link ${idx + 1}` : 'Open post'}
+              variant="quiet"
+              dense
+              icon={ExternalLink}
+              onPress={() => void Linking.openURL(link)}
+            />
+          ))}
+          {item.jobId ? (
+            <ActionButton
+              label="Open job"
+              variant="quiet"
+              dense
+              icon={Briefcase}
+              onPress={() => router.push(asHref(`/(tabs)/jobs/${item.jobId}`))}
+            />
+          ) : null}
+          {item.applicationRunId ? (
+            <ActionButton
+              label="Application progress"
+              variant="quiet"
+              dense
+              onPress={() => router.push(runDetailHref(item.applicationRunId!))}
+            />
+          ) : null}
+        </View>
       ) : null}
     </View>
   );
@@ -1657,7 +1752,12 @@ export default function SearchScreen() {
           clearPostTimer();
           setPostBusy(false);
           const state = strOf(run.state, 'ok');
-          const parsed = parseHiringPosts(run.result ?? run.output ?? run.data ?? run);
+          const outcomeSummary = asRecord(run.outcome_summary);
+          const source =
+            outcomeSummary.details !== undefined
+              ? run
+              : (run.result ?? run.output ?? run.data ?? run);
+          const parsed = parseHiringPosts(source);
           setPostItems(parsed.items);
           if (state === 'failed') {
             setPostError(parsed.summary || 'Hiring post scan failed. Open progress for details.');

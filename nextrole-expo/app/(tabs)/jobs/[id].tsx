@@ -636,9 +636,13 @@ export default function JobDetailScreen() {
         );
         return;
       }
+      if (!(typeof taskId === 'number' && Number.isFinite(taskId) && taskId > 0)) {
+        setOutcomeError('No recorded attempt ID is available for this job yet. Refresh and try again.');
+        return;
+      }
       const reply = await liveApi.reviewApplication({
         job_id: job.id,
-        ...(taskId ? { task_id: taskId } : {}),
+        task_id: taskId,
         outcome: outcomeModal,
         ...(note ? { note } : {}),
       });
@@ -1251,10 +1255,16 @@ export default function JobDetailScreen() {
             <ThemedText variant="caption" tone="secondary">
               Open the original posting and check your application history before recording what happened.
             </ThemedText>
+            {liveApi && !(typeof taskId === 'number' && Number.isFinite(taskId) && taskId > 0) ? (
+              <ThemedText variant="caption" tone="attention">
+                No recorded attempt ID is available for this job yet. Refresh before recording an outcome.
+              </ThemedText>
+            ) : null}
             <View style={styles.stack}>
               <ActionButton
                 label="I found a submitted application"
                 variant="secondary"
+                disabled={Boolean(liveApi && !(typeof taskId === 'number' && Number.isFinite(taskId) && taskId > 0))}
                 onPress={() => {
                   setOutcomeChecked(false);
                   setOutcomeNote('');
@@ -1265,6 +1275,7 @@ export default function JobDetailScreen() {
               <ActionButton
                 label="I confirmed it was not submitted"
                 variant="secondary"
+                disabled={Boolean(liveApi && !(typeof taskId === 'number' && Number.isFinite(taskId) && taskId > 0))}
                 onPress={() => {
                   setOutcomeChecked(false);
                   setOutcomeNote('');
